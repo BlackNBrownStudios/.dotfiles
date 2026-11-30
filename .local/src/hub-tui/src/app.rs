@@ -56,7 +56,7 @@ pub const REDS_REFRESH: Duration = Duration::from_secs(300);
 /// VictoriaMetrics has no push and a check runs every one to five minutes, so the tick re-reads
 /// the open app's checks this often, the web page's cadence.
 pub const APP_STATUS_REFRESH: Duration = Duration::from_secs(60);
-/// One `fleet-bench epics` read takes about 10s and an epic moves in hours, so the tick re-reads
+/// One `fleet-bench epics` read takes about 6s and an epic moves in hours, so the tick re-reads
 /// Deliverables only this often; entering Projects and `r` still read it at once.
 pub const DELIVERABLES_REFRESH: Duration = Duration::from_secs(300);
 /// A Schedules read shells out to systemd and Prometheus for seconds, and a schedule changes by
@@ -362,6 +362,19 @@ impl Boards {
     }
 }
 
+/// The pass card: the shepherd's numbers worded, or why there are none.
+pub type PassCard = Result<hub_core::shepherd::Card, String>;
+
+/// One shepherd read: the ledger and the pass card.
+pub type ShepherdRead = (boards::Due, Option<PassCard>);
+
+/// The ledger is a file; the pass card is `fleet-shepherd stats`. Blocking, so a caller on the
+/// draw thread (`--once` aside) reads it in a thread.
+fn shepherd_read(dir: &Path) -> ShepherdRead {
+    let pass = hub_core::shepherd::read(&actions::System).map(|v| hub_core::shepherd::Card::of(&v));
+    (boards::due(dir), Some(pass))
+}
+
 pub enum Msg {
     Input(Event),
     Tick,
@@ -429,13 +442,16 @@ pub enum Msg {
     /// An opened project's sprint page (hub_core::sprint_page::read): its version, then the page
     /// or why it failed.
     SprintPage(String, Box<Result<hub_core::sprint_page::Page, String>>),
+    /// An opened project's By area across sprints (hub_core::sprint_page::read_across): the
+    /// `<profile>/<project>` it was asked for, then the table.
+    SprintAcross(String, Box<hub_core::sprint_page::Across>),
     /// The Costs tab's one read of every source it cuts (hub_core::costs::read).
     Costs(Box<hub_core::costs::Costs>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
     Fleet(Box<hub_core::fleet::Fleet>),
     /// The shepherd's ledger, for Sessions' Shepherd.
-    Shepherd(Box<boards::Due>),
+    Shepherd(Box<ShepherdRead>),
     /// The shepherd wrote its ledger (`.due`, `.lease`).
     ShepherdFiles,
     /// One runner's page (hub_core::fleet::runner), for the name it was read for.
@@ -572,6 +588,9 @@ pub struct App {
     pub sessions_inner: &'static str,
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
+    /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
+    /// there is none. None until the first read.
+    pub shepherd_pass: Option<PassCard>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
     /// None is the Runners table.
     pub fleet_page: Option<String>,
@@ -770,6 +789,7 @@ impl App {
             fleet_follow: false,
             sessions_inner: hub_core::layout::inner_tab(sessions_tab(), None).map_or("", |i| i.id),
             shepherd: None,
+            shepherd_pass: None,
             fleet_page: None,
             fleet_runner: None,
             infra_page: None,
@@ -1039,6 +1059,7 @@ impl App {
             return;
         }
         let Some(so) = self.pv.sprint.as_mut() else {
+            self.read_across_due(profile, project);
             return;
         };
         if so.page.is_some() || so.busy {
@@ -1070,6 +1091,49 @@ impl App {
             );
             let _ = tx.send(Msg::SprintPage(version, Box::new(r)));
         });
+    }
+
+    /// The Sprint tab's By area across sprints reads once per opened project, once the board
+    /// feed has answered which window is open (a feed that failed is said in its errors): as with
+    /// a page, the notes reads behind it have no file to watch.
+    fn read_across_due(&mut self, profile: String, project: String) {
+        if self.pv.across.is_some() {
+            return;
+        }
+        let now = chrono::Local::now().naive_local();
+        let (open, note) = match &self.tasks {
+            None => return,
+            Some(Ok(f)) => (
+                hub_core::sprint_page::open_windows(f, &profile, &project, now),
+                None,
+            ),
+            Some(Err(e)) => (Vec::new(), Some(format!("board: {e}"))),
+        };
+        let scope = format!("{profile}/{project}");
+        self.pv.across = Some(crate::projtab::AcrossRead {
+            scope: scope.clone(),
+            table: None,
+        });
+        let (tx, runner) = (self.tx.clone(), self.runner.clone());
+        std::thread::spawn(move || {
+            let mut a = hub_core::sprint_page::read_across(
+                runner.as_ref(),
+                hub_core::areas::Areas::load(),
+                &profile,
+                &project,
+                &open,
+            );
+            a.errors.extend(note);
+            let _ = tx.send(Msg::SprintAcross(scope, Box::new(a)));
+        });
+    }
+
+    /// A By area across sprints read came back: kept only for the `<profile>/<project>` it was
+    /// asked for, since one opened after it starts its own.
+    fn sprint_across_in(&mut self, scope: &str, a: hub_core::sprint_page::Across) {
+        if let Some(r) = self.pv.across.as_mut().filter(|r| r.scope == scope) {
+            r.table = Some(a);
+        }
     }
 
     /// A sprint page's read came back: kept only when it is still the version the view wants. A
@@ -1314,8 +1378,8 @@ impl App {
         let (runs, items) = (b.rows.clone(), self.queue_items());
         let (project, version) = (project.to_string(), version.to_string());
         self.rv.ver.busy = true;
-        let (jobs, tx, runner) = (
-            self.files.builds.jobs.clone(),
+        let (paths, tx, runner) = (
+            self.files.builds.clone(),
             self.tx.clone(),
             self.runner.clone(),
         );
@@ -1325,7 +1389,7 @@ impl App {
                 &rel,
                 &runs,
                 &items,
-                &jobs,
+                &paths,
                 &project,
                 &version,
             )
@@ -1653,8 +1717,16 @@ impl App {
             let tx = self.tx.clone();
             let dir = self.files.shepherd.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Shepherd(Box::new(boards::due(&dir))));
+                let _ = tx.send(Msg::Shepherd(Box::new(shepherd_read(&dir))));
             });
+        }
+    }
+
+    fn took_shepherd(&mut self, (due, pass): ShepherdRead) {
+        self.shepherd = Some(due);
+        self.shepherd_pass = pass;
+        if self.shepherd_read.done() {
+            self.read_shepherd();
         }
     }
 
@@ -1701,7 +1773,11 @@ impl App {
             .unwrap_or(self.sessions_inner);
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
-            "shepherd" => self.shepherd = Some(boards::due(&self.files.shepherd)),
+            "shepherd" => {
+                let (due, pass) = shepherd_read(&self.files.shepherd);
+                self.shepherd = Some(due);
+                self.shepherd_pass = pass;
+            }
             _ => {}
         }
     }
@@ -1947,6 +2023,23 @@ impl App {
         });
     }
 
+    /// The board feed came back: the selection follows its row, and a Sprint tab opened before
+    /// the first feed reads its across table now that the open window is known.
+    fn tasks_in(&mut self, f: Result<Feed, String>) {
+        if let Ok(new) = f.as_ref() {
+            let was = match &self.tasks {
+                Some(Ok(old)) => self.tv.selected(old).cloned(),
+                _ => None,
+            };
+            self.tv.reselect(was, new);
+        }
+        self.tasks = Some(f);
+        if self.tasks_read.done() {
+            self.read_tasks();
+        }
+        self.read_sprint_due();
+    }
+
     /// The rows and the cards are read through `notes board --json` (hub_core::tasks) and
     /// `notes projects --stats --json` (hub_core::projects), never from the sheets: on entering
     /// the Projects tab, on `r`, after a write, and on the tick while shown. Home reads the rows
@@ -2073,16 +2166,17 @@ impl App {
     }
 
     /// The open card's name and stage; None on the list or with All open.
-    fn open_card(&self) -> Option<(String, String)> {
-        if !self.pv.open {
-            return None;
-        }
-        let (profile, name) = self.tv.project.as_ref()?;
-        self.cards()
-            .cards
-            .into_iter()
-            .find(|c| c.profile == *profile && c.name == *name)
-            .map(|c| (c.name, c.stage))
+    pub fn open_card(&self) -> Option<(String, String)> {
+        opened(&self.pv, &self.tv, self.cards().cards)
+    }
+
+    /// The card `hub tab projects <q>` would open, resolved over scratch views: the real open
+    /// waits for the queue, which orders the cards and lists the sprint windows (ar-1140).
+    pub fn card_for(&self, q: &str) -> Option<(String, String)> {
+        let cards = self.cards().cards;
+        let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
+        pv.go(&mut tv, &cards, q.trim());
+        opened(&pv, &tv, cards)
     }
 
     /// Read the open card's page in a worker; it comes back as Msg::ProjPage.
@@ -2103,14 +2197,16 @@ impl App {
         }
     }
 
-    /// Read the open card's page here and now, for `--once`.
-    pub fn read_proj_page_now(&mut self, runner: &(dyn Runner + Sync)) {
-        if let Some((name, stage)) = self.open_card() {
-            let now = jobs::now();
-            let mut pg = hub_core::page::read(runner, &name, &stage, now);
-            pg.read_checks(runner, now);
-            self.proj_page = Some(pg);
-        }
+    /// One card's page read here and now, for `--once`, which runs it beside its other reads.
+    pub fn proj_page_now(
+        runner: &(dyn Runner + Sync),
+        name: &str,
+        stage: &str,
+    ) -> hub_core::page::Page {
+        let now = jobs::now();
+        let mut pg = hub_core::page::read(runner, name, stage, now);
+        pg.read_checks(runner, now);
+        pg
     }
 
     /// Read the page when the open card is not the one last asked for.
@@ -2408,6 +2504,7 @@ impl App {
                 }
             }
             Msg::SprintPage(version, r) => self.sprint_page_in(version, *r),
+            Msg::SprintAcross(scope, a) => self.sprint_across_in(&scope, *a),
             Msg::StagesFile if self.ladder_shown() => self.read_ladder(),
             Msg::StagesFile => {}
             Msg::Deliverables(r) => {
@@ -2482,12 +2579,7 @@ impl App {
                     self.read_fleet();
                 }
             }
-            Msg::Shepherd(d) => {
-                self.shepherd = Some(*d);
-                if self.shepherd_read.done() {
-                    self.read_shepherd();
-                }
-            }
+            Msg::Shepherd(d) => self.took_shepherd(*d),
             Msg::ShepherdFiles => {
                 if self.tab == Tab::Sessions && self.sessions_inner == "shepherd" {
                     self.read_shepherd();
@@ -2647,19 +2739,7 @@ impl App {
                     self.read_candidates();
                 }
             }
-            Msg::Tasks(f) => {
-                if let Ok(new) = f.as_ref() {
-                    let was = match &self.tasks {
-                        Some(Ok(old)) => self.tv.selected(old).cloned(),
-                        _ => None,
-                    };
-                    self.tv.reselect(was, new);
-                }
-                self.tasks = Some(*f);
-                if self.tasks_read.done() {
-                    self.read_tasks();
-                }
-            }
+            Msg::Tasks(f) => self.tasks_in(*f),
             Msg::Proposals(r) => {
                 self.proposals = Some(*r);
                 let n = self.prv.shown(open_rows(&self.proposals)).len();
@@ -3056,7 +3136,7 @@ impl App {
                     self.infra_open = None;
                     self.scroll = 0;
                 } else if let Some((table, chip)) = hub_core::layout::moved_chip("infra", &q) {
-                    // `hub --tab 'infra governor'`: the table it moved into, under its chip.
+                    // `hub --tab 'infra cloud'`: the table it moved into, under its chip.
                     if let Some(t) = self.itab.view(table) {
                         t.clear();
                         t.view.state = chip.into();
@@ -4296,8 +4376,7 @@ impl App {
         self.runs().selected(self.builds.as_ref()?)
     }
 
-    /// Enter on a run: its detail and failed-job log, read now and never before. The detail is
-    /// priced with the rates the Infra board last read; before its first read, nothing is priced.
+    /// Enter on a run: its detail and failed-job log, read now and never before.
     fn open_build_log(&mut self) {
         let Some(r) = self.selected_build() else {
             return;
@@ -4317,19 +4396,12 @@ impl App {
             read: None,
             top: 0,
         });
-        let rates = self.infra.as_ref().map_or_else(
-            || hub_core::run_detail::Rates {
-                error: Some("the infra board has not been read yet".into()),
-                ..Default::default()
-            },
-            Infra::rates,
-        );
         let (tx, paths, dkey) = (self.tx.clone(), self.files.builds.clone(), key.clone());
         let (joined, cache) = (self.builds.clone(), self.paths.cache.clone());
         std::thread::spawn(move || {
             let d = joined
                 .ok_or_else(|| "the runs table has not been read yet".to_string())
-                .and_then(|b| builds::open_detail(&b, &paths, &cache, &rates, &dkey, jobs::now()));
+                .and_then(|b| builds::open_detail(&b, &paths, &cache, &dkey, jobs::now()));
             let _ = tx.send(Msg::BuildDetail(gen, Box::new(d)));
         });
         let (tx, paths, jobs_paths) = (
@@ -5091,7 +5163,7 @@ impl App {
                 let (mut l, at) = match &self.shepherd {
                     None => reading("the shepherd's ledger"),
                     Some(d) => (
-                        fleettab::shepherd_page(d, self.p, now, w),
+                        fleettab::shepherd_page(d, self.shepherd_pass.as_ref(), self.p, now, w),
                         vec![("shepherd", 1)],
                     ),
                 };
@@ -5797,6 +5869,22 @@ fn audited<T>(e: hub_core::audit::Entry, r: &Result<T, String>) {
     hub_core::audit::record(&e);
 }
 
+/// The card the views have open, by name and stage; None on the list or with All open.
+fn opened(
+    pv: &ProjView,
+    tv: &TaskView,
+    cards: Vec<hub_core::projects::Card>,
+) -> Option<(String, String)> {
+    if !pv.open {
+        return None;
+    }
+    let (profile, name) = tv.project.as_ref()?;
+    cards
+        .into_iter()
+        .find(|c| c.profile == *profile && c.name == *name)
+        .map(|c| (c.name, c.stage))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6035,6 +6123,74 @@ mod tests {
         assert_eq!(a.scroll, 0);
     }
 
+    /// A waybar chip's popup (`hub --popup --tab <req>`) on a screen shorter than its page:
+    /// Ctrl-d moves the view half a page down and Ctrl-u brings it back, as nvim's do.
+    fn assert_popup_scrolls_half_a_page(req: &str, mut a: App) {
+        let (t, q) = crate::tabreq::parse(req).unwrap();
+        a.handle(Msg::Tab(t, q));
+        let top = screen(&mut a, 100, 14);
+        // A section request (`infra machines`) opens scrolled to that section.
+        let (page, start) = (a.page, a.scroll);
+        let half = page / 2;
+        assert!(half > 0, "{req}: the page is {page} lines");
+        a.handle(ctrl('d'));
+        let down = screen(&mut a, 100, 14);
+        assert_eq!(
+            a.scroll,
+            start + half,
+            "{req}: Ctrl-d is half a page ({page})\n{down}"
+        );
+        assert_ne!(down, top, "{req}: the view moved");
+        a.handle(ctrl('u'));
+        let back = screen(&mut a, 100, 14);
+        assert_eq!(a.scroll, start, "{req}");
+        assert_eq!(back, top, "{req}: Ctrl-u comes back");
+        // NEGATIVE CONTROL: a plain d is no scroll.
+        a.handle(key('d'));
+        assert_eq!(a.scroll, start, "{req}");
+    }
+
+    #[test]
+    fn the_home_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
+        let mut a = infra_app();
+        a.handle(Msg::Boards(Box::new(boards())));
+        assert_popup_scrolls_half_a_page("home", a);
+    }
+
+    #[test]
+    fn the_projects_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
+        let mut a = app(Tab::Home);
+        a.handle(Msg::Projects(Box::new(loaded_n(40))));
+        assert_popup_scrolls_half_a_page("projects", a);
+    }
+
+    #[test]
+    fn the_queue_popup_moves_half_a_page_on_ctrl_d_and_ctrl_u() {
+        let mut a = app(Tab::Home);
+        let (t, q) = crate::tabreq::parse("queue").unwrap();
+        a.handle(Msg::Tab(t, q));
+        a.handle(Msg::Queue(Box::new(long_queue(60))));
+        screen(&mut a, 100, 14);
+        let half = a.page / 2;
+        assert!(half > 0);
+        a.handle(ctrl('d'));
+        assert_eq!(a.qv.table.sel, half);
+        let s = screen(&mut a, 100, 14);
+        assert!(s.contains(&format!("Task {half}")), "{s}");
+        a.handle(ctrl('u'));
+        assert_eq!(a.qv.table.sel, 0);
+    }
+
+    #[test]
+    fn the_infra_machines_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
+        assert_popup_scrolls_half_a_page("infra machines", infra_app());
+    }
+
+    #[test]
+    fn the_infra_ci_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
+        assert_popup_scrolls_half_a_page("infra ci", ci_app());
+    }
+
     #[test]
     fn a_record_named_like_a_sessions_inner_tab_still_opens() {
         // `hub tab 'fleet shepherd'` is the runner named shepherd (as `#fleet/shepherd` is on
@@ -6246,6 +6402,14 @@ mod tests {
         let wl: Vec<&str> = wide.lines().collect();
         assert!(wl[4].contains("ACCOUNT  HARNESS  CLOSE"), "{wide}");
         assert!(wl[4].contains("IDLE  CTX"), "CTX sits beside IDLE: {wide}");
+        assert!(
+            wl[4].contains("MACHINE  ETA"),
+            "MACHINE sits after SESSION: {wide}"
+        );
+        assert!(
+            wl[5].contains("local"),
+            "a session here runs on local: {wide}"
+        );
         assert!(wl[5].contains("bnb      claude"), "{wide}");
 
         // The stages join by target: the NEEDS row is the live session, and it sorts first.
@@ -6989,6 +7153,11 @@ mod tests {
 
     /// The cards for tasktab's fixture feed: bnb/demo and personal/garden.
     fn loaded() -> projtab::Loaded {
+        loaded_n(0)
+    }
+
+    /// `loaded()` plus `extra` more projects, so the Projects table is taller than a screen.
+    fn loaded_n(extra: usize) -> projtab::Loaded {
         let stat = |profile: &str, name: &str, done: u32, open: u32| hub_core::projects::Stats {
             profile: profile.into(),
             name: name.into(),
@@ -7011,12 +7180,9 @@ mod tests {
             }),
             ..Default::default()
         };
-        projtab::Loaded {
-            stats: Ok(vec![
-                stat("personal", "garden", 1, 1),
-                stat("bnb", "demo", 1, 3),
-            ]),
-        }
+        let mut stats = vec![stat("personal", "garden", 1, 1), stat("bnb", "demo", 1, 3)];
+        stats.extend((0..extra).map(|i| stat("bnb", &format!("extra-{i:02}"), 1, 2)));
+        projtab::Loaded { stats: Ok(stats) }
     }
 
     /// Answer the reads entering the tab started (the fake prints nothing): wait for both.
@@ -7044,7 +7210,7 @@ mod tests {
             st[1].prio = "focus".into();
         }
         a.handle(Msg::Projects(Box::new(l)));
-        let s = screen(&mut a, 140, 30);
+        let s = screen(&mut a, 160, 30);
         assert!(s.contains("v0.1.0   focus"), "{s}");
         assert!(s.lines().last().unwrap().contains("P focus"), "{s}");
         fake.0.lock().unwrap().clear();
@@ -8328,6 +8494,10 @@ mod tests {
         let rel = Arc::new(Rel::default());
         a.runner = rel.clone();
         a.releases = Some(hub_core::releases::read(rel.as_ref(), &[]));
+        // The page reads take the PR store and job archive from here, never the real ones: the
+        // human's 11 MB PR store outran the answer wait under load (ar-6139).
+        a.files.builds.prs = "/nonexistent/prs".into();
+        a.files.builds.jobs = "/nonexistent/ci/jobs.jsonl".into();
         (a, rel, rx)
     }
 
@@ -9217,12 +9387,18 @@ mod tests {
             (on(&a), a.tv.table.view.q.as_str()),
             (Some("all"), "id:=ar-1")
         );
-        // A row's link (links::Link::tab_args, `projects all id:=<id>`) is Board searched to it.
+        // A row's link (links::Link::tab_args, `projects all id:=<id>`) is Board searched to it,
+        // on the default chip, which lists an open epic it names (hub-core `Row::PIN`).
+        a.tv.table.view.state = "epics".into();
         a.go(Tab::Home);
         a.follow(&Link::to(Kind::Row, "ar-2"));
         assert_eq!(
             (a.tab, on(&a), a.tv.table.view.q.as_str()),
             (Tab::Projects, Some("all"), "id:=ar-2")
+        );
+        assert!(
+            a.tv.table.view.state.is_empty(),
+            "the link opens the default chip"
         );
     }
 
@@ -9310,7 +9486,8 @@ mod tests {
             "MACHINES  all",
             "JOB KINDS  all",
             "CI RUNNERS",
-            "RUNNERS  all",
+            "CI MACHINES  all",
+            "RUNNERS  3 jobs running",
             "WAITING  all",
             "LOCAL UNITY",
             "PIPELINES",
@@ -9341,12 +9518,11 @@ mod tests {
             !s.contains("HEALTH") && !s.contains("RED NOW") && !s.contains("RED FIXES"),
             "{s}"
         );
-        // Machines holds the machines and the pools, in that order; CI is its own. The governor
-        // and cloud power are machine columns.
+        // Machines holds the machines and the pools, in that order; CI is its own.
         assert_eq!(a.infra_inner, "machines");
         let at = |s: &str, t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
         assert!(at(&s, "MACHINES  all") < at(&s, "JOB KINDS  all"), "{s}");
-        assert!(at(&s, "GOVERNOR") < at(&s, "JOB KINDS  all"), "{s}");
+        assert!(!s.contains("GOVERNOR") && !s.contains("POWER"), "{s}");
         assert!(!s.contains("CI RUNNERS"), "{s}");
         let right = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right)));
         a.handle(right());
@@ -9433,14 +9609,14 @@ mod tests {
             a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
         }
         assert!(a.itab.views[1].is_default());
-        // The old Governor and Cloud names open Machines under their chips.
-        for (word, chip) in [("infra governor", "governed"), ("infra cloud", "cloud")] {
+        // The old Cloud name opens Machines under its chip; the old Governor name opens it.
+        for word in ["infra governor", "infra cloud"] {
             let (t, q) = crate::tabreq::parse(word).unwrap();
             a.handle(Msg::Tab(t, q));
             assert_eq!((a.tab, a.infra_inner), (Tab::Infra, "machines"), "{word}");
-            assert_eq!(a.itab.views[0].view.state, chip, "{word}");
-            assert_eq!(a.itab.focus("machines"), Some(0), "{word}");
         }
+        assert_eq!(a.itab.focus("machines"), Some(0));
+        assert_eq!(a.itab.views[0].view.state, "cloud");
     }
 
     #[test]

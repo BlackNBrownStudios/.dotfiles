@@ -19,11 +19,7 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-fn env(k: &str) -> Option<PathBuf> {
-    std::env::var_os(k)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
+use agent_core::paths::env_path as env;
 
 /// Claude Code's live session files, one per process: its status changes here first.
 pub fn claude_sessions_dir() -> PathBuf {
@@ -51,9 +47,9 @@ pub fn budget() -> PathBuf {
     fleet_state().with_file_name("budget.json")
 }
 
-/// agent-ask's store, one `<project>/<id>.md` per ask, by the variable agent-ask resolves.
+/// agent-ask's store, one `<project>/<id>.md` per ask: agent-core's `asks::root`.
 pub fn asks_dir() -> PathBuf {
-    env("AGENT_ASK_ROOT").unwrap_or_else(|| home().join(".agent/asks"))
+    agent_core::asks::root()
 }
 
 /// agent-propose's store.
@@ -68,7 +64,7 @@ pub fn outbound_dir() -> PathBuf {
 
 /// Whether a changed path is a proposal record in `dir`, not its lock or a half-written temp.
 pub fn is_proposal_file(dir: &Path, p: &Path) -> bool {
-    p.parent() == Some(dir) && p.extension().is_some_and(|e| e == "json")
+    p.parent() == Some(dir) && agent_core::paths::has_suffix(p, agent_core::paths::JSON)
 }
 
 /// `state.json` (null when missing or unreadable) with what must not lag read live over it: who
@@ -263,11 +259,23 @@ pub struct Ask {
     /// The judge's verdict as one line (`Ask::judge_line`); empty for an ask it never judged.
     pub judge_line: String,
     /// The id of the live judge answer this ask audits (`--audit-of`); empty for any other ask.
-    /// A review sample, so the needs pager never buzzes for it.
+    /// A review sample: hub-core's Needs you (`home::has_decision`) lists no ask that has one.
     pub audit_of: String,
+    /// The answer judge's level (`self`, `repo`, `fleet` or `critical`); empty for an ask it never
+    /// levelled (an approval, a gate sent past it, one judged before levels).
+    pub judge_level: String,
 }
 
 impl Ask {
+    /// Whether the daily Decisions batch lists it: a question or gate the judge levelled below
+    /// critical. An approval, an ask with no level and a critical one are not batched, since nothing
+    /// shows they can wait a day, and the needs pager pages them (`agent-ask batch`).
+    pub fn batchable(&self) -> bool {
+        self.kind != "approval"
+            && self.audit_of.is_empty()
+            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+    }
+
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
     /// what it did or would do, the rule that decided it, then its reason. A deferral shows too,
     /// so the card says why the judge left the ask to the human, and an armed ask says when its
@@ -316,7 +324,7 @@ impl Ask {
 /// task, answered_at, resumed_at, recommend, created, session, closed_at, closed_reason,
 /// claude_session, judge, answered_by, option_notes, context, recommend_why, judge_rule,
 /// judge_reason, answer_note, assume_at, resume, parked_until, delivery, delivery_note, answer,
-/// delivery_answer, previews, audit_of. A row short of the options column is skipped.
+/// delivery_answer, previews, audit_of, judge_level. A row short of the options column is skipped.
 pub fn parse_asks(tsv: &str) -> Vec<Ask> {
     let list = |v: &str| -> Vec<String> {
         v.split('|')
@@ -369,6 +377,7 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                     .collect(),
                 judge_line: String::new(),
                 audit_of: col(32),
+                judge_level: col(33),
             };
             a.judge_line = a.judge_words();
             Some(a)
@@ -510,7 +519,7 @@ pub fn dispatch_dir() -> PathBuf {
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
 /// snapshot each real pass writes (its `FLEET_DISPATCH_STATE`).
 pub fn dispatch_state_dir() -> PathBuf {
-    env("FLEET_DISPATCH_STATE").unwrap_or_else(|| home().join(".local/state/agentctl/dispatch"))
+    agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
 }
 
 /// The ranked Candidates snapshot `fleet-dispatch suggest --write` keeps.
@@ -526,8 +535,7 @@ pub fn dispatch_hosts_file() -> PathBuf {
 
 /// The JSON `fleet-bench` writes each tick for the pipeline line (its `PIPELINE_SNAPSHOT`).
 pub fn pipeline_snapshot() -> PathBuf {
-    env("PIPELINE_SNAPSHOT")
-        .unwrap_or_else(|| agent_core::vocab::state_home().join("agentctl/pipeline/pipeline.json"))
+    agent_core::paths::state_dir("PIPELINE_SNAPSHOT", "agentctl/pipeline/pipeline.json")
 }
 
 /// `day-log`'s records, one `<YYYY-MM-DD>.json` per local day (its `DAYLOG_DIR`).
@@ -588,10 +596,11 @@ pub fn days(dir: &Path) -> Vec<String> {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .filter_map(|e| {
-                    e.file_name()
-                        .to_str()?
-                        .strip_suffix(".json")
-                        .map(String::from)
+                    agent_core::paths::strip_suffix(
+                        e.file_name().to_str()?,
+                        agent_core::paths::JSON,
+                    )
+                    .map(String::from)
                 })
                 .filter(|n| is_day(n))
                 .collect()
@@ -982,6 +991,8 @@ pub struct Watch {
     pub state: Value,
     /// Oldest first.
     pub transitions: Vec<Transition>,
+    /// The last day's swimlanes, drawn as served.
+    pub lanes: Lanes,
 }
 
 pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
@@ -993,12 +1004,185 @@ pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
         .unwrap_or_default();
     let lines: Vec<&str> = log.lines().collect();
     let skip = lines.len().saturating_sub(WATCH_LOG_LINES);
+    let transitions: Vec<Transition> = lines[skip..]
+        .iter()
+        .filter_map(|l| parse_transition(l))
+        .collect();
+    let lanes = lanes(
+        &state,
+        &transitions,
+        chrono::Utc::now().timestamp_millis(),
+        &chrono::Local,
+    );
     Watch {
         state,
-        transitions: lines[skip..]
-            .iter()
-            .filter_map(|l| parse_transition(l))
-            .collect(),
+        transitions,
+        lanes,
+    }
+}
+
+/// How far back the swimlanes reach.
+pub const LANE_HOURS: i64 = 24;
+
+/// One bucket a session held, from `a` to `b` (epoch ms).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct LaneSeg {
+    pub a: i64,
+    pub b: i64,
+    pub key: String,
+    /// `09:12-10:40`, in the host's clock.
+    pub span: String,
+}
+
+/// One session's last day: its buckets in order. A lane of a session that ended is `gone`.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Lane {
+    pub target: String,
+    pub gone: bool,
+    pub segs: Vec<LaneSeg>,
+}
+
+/// The swimlanes over `t0..until` (epoch ms), live sessions first in bucket order.
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct Lanes {
+    pub t0: i64,
+    pub until: i64,
+    pub lanes: Vec<Lane>,
+}
+
+/// A watch.log target carries no tmux server (`dotfiles:2`); state.json's does (`hub/dotfiles:2`).
+fn short_target(t: &str) -> &str {
+    t.rsplit('/').next().unwrap_or(t)
+}
+
+struct Building {
+    lane: Lane,
+    cur: Option<String>,
+    since: i64,
+    gone_at: Option<i64>,
+}
+
+/// One lane per session: its bucket over the last day, from the transitions, ending in the bucket
+/// `state.json` shows now. A session whose first change in the window is a stage change was in
+/// that change's `from` bucket before it. `now` is epoch ms and `tz` the zone watch.log's local
+/// times were written in.
+pub fn lanes<Tz: chrono::TimeZone>(
+    state: &Value,
+    transitions: &[Transition],
+    now: i64,
+    tz: &Tz,
+) -> Lanes {
+    use chrono::{NaiveDateTime, Timelike};
+    let t0 = now - LANE_HOURS * 3_600_000;
+    let clock = |ms: i64| {
+        tz.timestamp_millis_opt(ms)
+            .single()
+            .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
+            .unwrap_or_default()
+    };
+    let at_of = |ts: &str| {
+        NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M")
+            .ok()
+            .and_then(|n| tz.from_local_datetime(&n).earliest())
+            .map(|d| d.timestamp_millis())
+    };
+    let mut all: Vec<Building> = vec![];
+    let mut index = std::collections::HashMap::<String, usize>::new();
+    let mut lane = |all: &mut Vec<Building>, t: &str| -> usize {
+        *index.entry(t.to_string()).or_insert_with(|| {
+            all.push(Building {
+                lane: Lane {
+                    target: t.to_string(),
+                    gone: false,
+                    segs: vec![],
+                },
+                cur: None,
+                since: 0,
+                gone_at: None,
+            });
+            all.len() - 1
+        })
+    };
+    let close = |l: &mut Building, at: i64| {
+        if let Some(key) = l.cur.take() {
+            let span = format!("{}-{}", clock(l.since), clock(at));
+            l.lane.segs.push(LaneSeg {
+                a: l.since,
+                b: at,
+                key,
+                span,
+            });
+        }
+    };
+    for tr in transitions {
+        let Some(at) = at_of(&tr.ts).filter(|at| *at >= t0) else {
+            continue;
+        };
+        let i = lane(&mut all, &tr.target);
+        let l = &mut all[i];
+        match tr.kind {
+            "new" => {
+                close(l, at);
+                l.cur = tr.to.clone();
+                l.since = at;
+            }
+            "gone" => {
+                close(l, at);
+                l.gone_at = Some(at);
+            }
+            _ => {
+                if let Some(to) = &tr.to {
+                    if l.cur.is_none() && l.lane.segs.is_empty() {
+                        l.cur = tr.from.clone();
+                        l.since = t0;
+                    }
+                    close(l, at);
+                    l.cur = Some(to.clone());
+                    l.since = at;
+                }
+            }
+        }
+    }
+    let vocab = agent_core::vocab::Vocab::from_state(state);
+    let mut live = std::collections::HashMap::<&str, &str>::new();
+    for s in state["sessions"].as_array().into_iter().flatten() {
+        let (Some(t), Some(b)) = (s["target"].as_str(), s["bucket"].as_str()) else {
+            continue;
+        };
+        let t = short_target(t);
+        live.insert(t, b);
+        let i = lane(&mut all, t);
+        let l = &mut all[i];
+        l.gone_at = None;
+        if l.cur.is_none() {
+            // Its first bucket starts where its age says; one after earlier segments, where the last ended.
+            l.since = match l.lane.segs.last() {
+                None => {
+                    let age = (s["age_min"].as_f64().unwrap_or(0.0) * 60_000.0) as i64;
+                    t0.max(now - age)
+                }
+                Some(g) => g.b,
+            };
+        }
+        l.cur = Some(b.to_string());
+        close(l, now);
+    }
+    let mut out: Vec<Lane> = all
+        .into_iter()
+        .map(|mut l| {
+            l.lane.gone = l.gone_at.is_some();
+            l.lane
+        })
+        .collect();
+    let key = |l: &Lane| {
+        live.get(l.target.as_str())
+            .map_or(usize::MAX, |b| vocab.rank(b))
+    };
+    out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target)));
+    Lanes {
+        t0,
+        until: now,
+        lanes: out,
     }
 }
 
@@ -1091,7 +1275,7 @@ pub struct Rundown {
 /// Newest-first sort key for a rundown file: its minute, then the `-N` a second record in the
 /// same minute gets (the first has none, so it counts as 1).
 fn rundown_key(file: &str) -> (String, u32) {
-    let stem = file.strip_suffix(".md").unwrap_or(file);
+    let stem = agent_core::paths::stem(file, agent_core::paths::MD);
     match stem.rsplit_once('-') {
         Some((base, n)) if base.ends_with('Z') => (base.to_string(), n.parse().unwrap_or(1)),
         _ => (stem.to_string(), 1),
@@ -1758,6 +1942,60 @@ mod tests {
         assert_eq!(st["sessions"][0]["bucket"], "WORKING");
     }
 
+    fn tr(line: &str) -> Transition {
+        parse_transition(line).unwrap()
+    }
+
+    // 2026-11-28 12:00 UTC, in ms.
+    const NOON: i64 = 1_795_867_200_000;
+
+    #[test]
+    fn a_lane_runs_from_its_first_bucket_to_the_one_state_shows_now() {
+        let state = json!({"vocab": {"buckets": ["WAITING", "WORKING"]}, "sessions": [
+            {"target": "hub/a:1", "bucket": "WORKING", "age_min": 600},
+            {"target": "hub/b:2", "bucket": "WAITING", "age_min": 30}]});
+        let trs = [
+            tr("2026-11-28 09:00  a:1  new: WAITING (asked) sid=x"),
+            tr("2026-11-28 10:00  a:1  stage WAITING -> WORKING (answered)"),
+            tr("2026-11-28 11:00  old:3  gone sid=y"),
+        ];
+        let l = lanes(&state, &trs, NOON, &chrono::Utc);
+        assert_eq!(l.until, NOON);
+        assert_eq!(l.t0, NOON - 24 * 3_600_000);
+        let names: Vec<_> = l
+            .lanes
+            .iter()
+            .map(|x| (x.target.as_str(), x.gone))
+            .collect();
+        assert_eq!(names, [("b:2", false), ("a:1", false), ("old:3", true)]);
+        let a = &l.lanes[1];
+        let keys: Vec<_> = a
+            .segs
+            .iter()
+            .map(|g| (g.key.as_str(), g.span.as_str()))
+            .collect();
+        assert_eq!(
+            keys,
+            [("WAITING", "09:00-10:00"), ("WORKING", "10:00-12:00")]
+        );
+        assert_eq!(a.segs[1].b, NOON);
+        // b has no transition: its lane starts where its age says.
+        assert_eq!(l.lanes[0].segs[0].a, NOON - 30 * 60_000);
+    }
+
+    #[test]
+    fn a_first_stage_change_in_the_window_means_the_from_bucket_held_before_it() {
+        let state = json!({"sessions": [{"target": "hub/a:1", "bucket": "DONE", "age_min": 5}]});
+        let trs = [tr("2026-11-28 11:00  a:1  stage WORKING -> DONE (merged)")];
+        let l = lanes(&state, &trs, NOON, &chrono::Utc);
+        let segs = &l.lanes[0].segs;
+        assert_eq!((segs[0].key.as_str(), segs[0].a), ("WORKING", l.t0));
+        assert_eq!(segs[1].key, "DONE");
+        // A line older than the window is not drawn.
+        let old = [tr("2026-11-26 11:00  z:9  new: WORKING (x) sid=q")];
+        assert!(lanes(&json!({}), &old, NOON, &chrono::Utc).lanes.is_empty());
+    }
+
     #[test]
     fn watch_survives_missing_files() {
         let w = watch(
@@ -1881,6 +2119,18 @@ mod tests {
         );
         assert_eq!(parse_asks(&shown)[0].previews, ["shot.png", "b.jpg"]);
         assert!(parse_asks(&parked)[0].previews.is_empty());
+        // judge_level is the last column, after audit_of; only a level below critical batches.
+        let levelled = |lv: &str, kind: &str| {
+            let mut a = parse_asks(&format!("{}\t\t{lv}\n", shown.trim_end_matches('\n')));
+            a[0].kind = kind.into();
+            a.remove(0)
+        };
+        assert_eq!(levelled("fleet", "question").judge_level, "fleet");
+        assert!(levelled("fleet", "question").batchable());
+        assert!(levelled("self", "gate").batchable());
+        assert!(!levelled("critical", "question").batchable());
+        assert!(!levelled("", "question").batchable());
+        assert!(!levelled("fleet", "approval").batchable());
     }
 
     #[test]

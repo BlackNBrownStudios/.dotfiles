@@ -18,7 +18,7 @@ Every number comes from a deterministic source, never a model's score of a trans
 | Stage | Source |
 |---|---|
 | queue wait and run, by origin | `agent-queue stats --json --flow --since D`, `agent-queue list --json --state all --since D` |
-| why dispatch did not start something | `~/.local/state/agentctl/fleet-dispatch/activity.log` (outcome and reason per pass) |
+| why dispatch did not start something | `~/.local/state/agentctl/fleet-dispatch/passes.jsonl` (one `{ts, outcome, gate, started, floor}` line per pass; `fleet-bench pipeline` reads it). `activity.log` beside it is the human-readable tail |
 | time per session stage, waits by reason, CI reruns, PR open to merged, conflicts, phase ticks and unticks, wind-down | `fleet-sessions stages --from T --to T --json` (replays `~/.agent/shepherd/watch.log`) |
 | sessions with no PR, time use, cost | the nightly session outcomes, read through the day-log record's `agents.outcomes` |
 | ETA accuracy | `fleet-bench accuracy --json` and `fleet-bench report` |

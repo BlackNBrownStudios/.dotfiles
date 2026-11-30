@@ -195,7 +195,7 @@ fn status_rank(a: &Agent) -> u8 {
 /// `${XDG_STATE_HOME:-$HOME/.local/state}/panels/<name>`, beside the layout file
 /// `panel_layout_file` writes.
 pub(crate) fn panels_file(name: &str) -> Option<PathBuf> {
-    let state = agent_core::vocab::state_home();
+    let state = agent_core::paths::state_home();
     (!state.as_os_str().is_empty()).then(|| state.join("panels").join(name))
 }
 

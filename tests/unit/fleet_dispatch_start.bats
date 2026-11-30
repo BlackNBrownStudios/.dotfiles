@@ -213,6 +213,31 @@ load 'fleet_dispatch/common'
   assert_not_called 'wt new'
 }
 
+@test "a start that cannot mark its item running closes the session it opened, so no pass starts the item twice (ar-2753)" {
+  two_items
+  # The queue refuses the move to running, as a lock miss does; every other call goes through.
+  local real="$SANDBOX/bin/agent-queue.real"; cp "$SANDBOX/bin/agent-queue" "$real"
+  stub agent-queue "[ \"\$1 \$3\" = 'move running' ] && { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; exec '$real' \"\$@\""
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_failure
+  assert_output --partial 'could not mark queue item fix-app running; closed'
+  assert_called 'tmux-close -L'
+  [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
+  # A close that fails too is said, not hidden.
+  stub tmux-close 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_failure
+  assert_output --partial "could not mark queue item fix-app running, nor close"
+  # Negative control: a move that goes through leaves the session up.
+  : > "$NOTES_FIXTURE/calls.log"
+  cp "$real" "$SANDBOX/bin/agent-queue"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game
+  assert_success
+  assert_not_called 'tmux-close'
+  [ -n "$(qitem running fix-game)" ] || fail "fix-game is not running"
+}
+
 # --- start: the one launch path for every agent-started session --------------------------
 # 2026-10-28: only `run` tagged @dispatch and kept a record, so restored and hand-launched
 # sessions showed no [dispatch] and an agent tagged two by hand with set-option.
@@ -282,6 +307,92 @@ load 'fleet_dispatch/common'
   assert_output --partial 'row no longer open'
   assert_not_called 'wt new'
   [ -z "$(ls "$AGENT_QUEUE_DIR"/*/ 2>/dev/null)" ] || fail "queued an item"
+}
+
+# 2026-11-20: a row whose item closed cancelled was left started, a start of it was refused as "no longer
+# open", and agent-11 filed its own item with --repeat to land it (ar-225, ar-5932).
+@test "start --brief of a row left started by a cancelled item files a fresh item under its id and starts it, open, in the launch env" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 '- [ ] tidy the loader <!-- id:gm-1 -->'
+  printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "%s\n" "$WT_NEW_CMD" > "$NOTES_FIXTURE/cmd"; echo "game-agent-1"'
+  stub tmux-close 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
+  assert_success
+  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not left started"
+  rm -f "$NOTES_FIXTURE/cmd"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
+  assert_success
+  assert_output --partial 'started game-agent-1: game: gm-1'
+  grep -qF 'AGENT_QUEUE_ITEM=gm-1' "$NOTES_FIXTURE/cmd" || fail "the session does not know its item"
+  f=$(qitem running gm-1)
+  [ -n "$f" ] || fail "no fresh running item for the row"
+  assert_equal "$(qfield "$f" from)" 'board:game:gm-1'
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .state)" running
+  assert_equal "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md | wc -l)" 1
+  grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not started"
+}
+
+@test "start --brief of a started row whose cancelled item a live item replaced is refused naming both, and files nothing" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
+  printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
+  agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
+  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  agent-queue add --project game --slug other --from board:game:gm-1 'tidy the loader again' >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
+  assert_failure
+  assert_output --partial 'row gm-1 is started, its queue item gm-1 is done cancelled, and queue item other works it'
+  assert_not_called 'wt new'
+  [ -z "$(qitem queued gm-1)$(qitem running gm-1)" ] || fail "filed a fresh item beside the live one"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/running/ 2>/dev/null)" ] || fail "an item is running"
+}
+
+@test "a row left started by a failed item restarts only by start --brief: the board's Start still refuses it, and a queued item of the row is refused by name" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
+  printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "%s\n" "$WT_NEW_CMD" > "$NOTES_FIXTURE/cmd"; echo "game-agent-1"'
+  agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
+  assert_failure
+  assert_output --partial 'row gm-1 is started and its queue item gm-1 is queued, so no fresh item is filed'
+  agent-queue move gm-1 done --status failed >/dev/null 2>&1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [/] tidy the loader <!-- id:gm-1 -->'
+  assert_failure
+  assert_output --partial 'row no longer open: gm-1'
+  [ -z "$(qitem queued gm-1)" ] || fail "the board's Start filed an item for a started row"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
+  assert_success
+  grep -qF 'AGENT_QUEUE_ITEM=gm-1' "$NOTES_FIXTURE/cmd" || fail "the session does not know its item"
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .state)" running
+}
+
+# 2026-11-22 (ar-4654): a red's row whose item closed ok with no PR sat started 72h with no owner.
+@test "promote --restart files a fresh item for a row its item closed ok with no PR; one with a PR, or without --restart, is refused" {
+  project game beta "$SANDBOX/repos/game"
+  # the ok close closes its row (close_row_on_item); the row is written after it, as one whose close failed
+  agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
+  agent-queue move gm-1 done --status ok >/dev/null 2>&1
+  row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [/] tidy the loader <!-- id:gm-1 -->'
+  assert_failure
+  assert_output --partial 'row no longer open: gm-1'
+  [ -z "$(qitem queued gm-1)" ] || fail "a promote without --restart filed an item for a started row"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --restart --raw '- [/] tidy the loader <!-- id:gm-1 -->'
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "no fresh item for the row"
+  grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not left started"
+  # negative control: an ok item that records a PR is the orphan pass's (land_orphan), never restarted
+  agent-queue add --project game --slug gm-2 --from board:game:gm-2 'fix the saver' >/dev/null
+  agent-queue move gm-2 done --status ok >/dev/null 2>&1
+  agent-queue set gm-2 pr=o/r#5 >/dev/null
+  row game agent gm-2 '- [/] fix the saver <!-- id:gm-2 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --restart --raw '- [/] fix the saver <!-- id:gm-2 -->'
+  assert_failure
+  assert_output --partial 'queue item gm-2 is done ok, so no fresh item is filed'
+  [ -z "$(qitem queued gm-2)" ] || fail "restarted a row whose item records a PR"
 }
 
 # 2026-11-19: a start of an open agent row without --agent was told "row no longer open".
@@ -879,8 +990,10 @@ load 'fleet_dispatch/common'
   # The canary oracle runs before and the score after, outside the sandbox; the run's line starts from env -i.
   # A start that fails skips the run and the score (the tree is not at base); the settings go either way.
   [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'exit 129' HUP TERM; fleet-bench canary start c-7 && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
-  # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item.
-  [[ "$line" == *"; fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" AGENT_QUEUE_ITEM=fix-menu fleet-bench canary score c-7 && agent-queue move fix-menu done --status ok; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
+  # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
+  # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
+  # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
+  [[ "$line" == *"; fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu "*"XDG_DATA_HOME=$qr/data "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "opencode is not inside srt: $line"
   # The config is named by its target, which the sandbox re-allows; a link inside a masked dir would not resolve.
   [[ "$line" == *"OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-paid.json") "* ]] || fail "config not by its target: $line"
@@ -902,7 +1015,7 @@ load 'fleet_dispatch/common'
   printf '#!/usr/bin/env bash\necho "srt ${*: -1} key=${LITELLM_MASTER_KEY:-none} tmp=$TMPDIR" >> %q\n' "$pane/log" > "$pane/srt"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' timeout "$pane/log" > "$pane/timeout"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
-  printf '#!/usr/bin/env bash\n[ "$1" != run-result ] || echo "no queue item"\n[ "$1" != record-end ] || echo "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != run-result ] || echo "no queue item"\n[ "$1" != record-end ] && [ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
   run env START_FAILS=1 PATH="$pane:$PATH" bash -c "${line#* :: }"
   assert_failure 1
@@ -911,7 +1024,7 @@ load 'fleet_dispatch/common'
   : > "$pane/log"; PATH="$pane:$PATH" bash -c "${line#* :: }"
   # Then the replay: srt again, on the run's session id (the last argument).
   run cut -d' ' -f1-3 "$pane/log"
-  assert_equal "$(head -n 6 <<<"$output")" "$(printf '%s\n' 'fleet-bench canary start' 'timeout 180m env' 'fleet-dispatch record-end fix-menu' 'fleet-bench canary score' 'srt oracle-cmd key=none' 'agent-queue move fix-menu')"
+  assert_equal "$(head -n 6 <<<"$output")" "$(printf '%s\n' 'fleet-bench canary start' 'timeout 180m env' 'fleet-dispatch record-end fix-menu' 'fleet-bench canary score' 'srt oracle-cmd key=none' 'fleet-dispatch canary-close fix-menu')"
   [[ "$(sed -n 7p <<<"$output")" == "srt ses_eval"*" key=none" ]] || fail "no replay after the score: $output"
   grep -q '^fleet-dispatch record-end fix-menu paid ses_eval' "$pane/log" || fail "the end was not recorded on the item: $(cat "$pane/log")"
   grep -qx 'fleet-bench canary score c-7' "$pane/log" || fail "the score was given more than the task: $(cat "$pane/log")"
@@ -960,7 +1073,7 @@ agy_ready() {
   printf '#!/usr/bin/env bash\nif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
     "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" "$pane/log" > "$pane/agy"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
-  printf '#!/usr/bin/env bash\n[ "$1" != record-end ] || exec %q "$@"\necho "no queue item"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != record-end ] || exec %q "$@"\n[ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\necho "no queue item"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
   PATH="$pane:$PATH" bash -c "${line#* :: }" >/dev/null
   run cat "$pane/log"
@@ -968,7 +1081,7 @@ agy_ready() {
   assert_line --index 1 'srt key=none'
   assert_line --index 2 'agent-queue set fix-menu end_reason=stopped'
   assert_line --index 3 'fleet-bench canary score c-7'
-  assert_line --index 4 'agent-queue move fix-menu done --status ok'
+  assert_line --index 4 'fleet-dispatch canary-close fix-menu'
   assert_line --index 6 'agy tui --conversation 8138a473-5239-47fc-afb9-b84f14384328'
   log=$(ls "$runs"/agy_*.jsonl)
   assert_equal "$(jq -r .event "$log" | sed -n '1p;$p' | tr '\n' ' ')" 'start exit '
@@ -1001,7 +1114,7 @@ agy_ready() {
   assert_failure 2
   assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and it carries no #pts/N (fix-menu)'
   # A canary tag without its task id is refused too: the score step would have nothing to score.
-  agent-queue set fix-menu tags=canary >/dev/null
+  agent-queue set fix-menu from=canary tags=canary >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
   assert_output --partial 'takes only a canary item with its task id'
@@ -1213,6 +1326,7 @@ trainee_start_ready() {
 
 @test "trainee-review: a run with no diff says what ended its session (provider, timeout), and 'left no diff' only when the model finished its turn" {
   trainee_start_ready
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   m="$SANDBOX/main" && git init -q "$m" && printf 'a\n' > "$m/menu.txt"
   git -C "$m" add menu.txt && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base
   w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
@@ -1222,13 +1336,30 @@ trainee_start_ready() {
               't-stop|stop|-|60|paid:glm left no diff'; do
     IFS='|' read -r slug finish etype secs want <<<"$spec"
     agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Fix the $slug title #pts/1" >/dev/null
-    agent-queue set "$slug" agent=paid model=glm trainee=paid:glm host=elsewhere >/dev/null; agent-queue move "$slug" running >/dev/null
+    agent-queue set "$slug" agent=paid model=glm trainee=paid:glm host=elsewhere "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
     agent-queue claim "$slug" --sid "ses_eval${slug#t-}" >/dev/null
     oc_session "ses_eval${slug#t-}" "$finish|$etype" "$secs"
     run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review $slug"
     assert_success
     assert_output --partial "trainee-reject: $slug is back in the queue, on claude: $want"
   done
+  # An end outside the model is queued again unrated, with that end on the item, and never filed as the trainee's redo.
+  grep -qx 'model-lane outcome run-t-prov unrated --why paid:glm'"'"'s session ended on a provider refusal or error (end provider: a rate limit, budget or provider fault), with no diff --cause provider' "$NOTES_FIXTURE/calls.log" || fail "a provider end filed no unrated run: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qx 'model-lane outcome run-t-prov unrated --cause provider' "$NOTES_FIXTURE/calls.log" || fail "a provider end's requeue filed no unrated cause"
+  grep -qx 'model-lane outcome run-t-time unrated --why paid:glm'"'"'s session ran out its harness timeout (end timeout), with no diff --cause timeout' "$NOTES_FIXTURE/calls.log" || fail "a timeout filed no unrated run"
+  grep -qx 'model-lane outcome run-t-time unrated --cause timeout' "$NOTES_FIXTURE/calls.log" || fail "a timeout's requeue filed no unrated cause"
+  ! grep -E 'run-t-(prov|time) redo' "$NOTES_FIXTURE/calls.log" || fail "an end outside the model was filed as a redo"
+  assert_equal "$(agent-queue show t-prov --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued provider'
+  assert_equal "$(agent-queue show t-time --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued timeout'
+  # Negative control: the model finished its turn and left nothing, so that is the trainee's redo.
+  grep -qx 'model-lane outcome run-t-stop redo --why paid:glm left no diff --cause reject' "$NOTES_FIXTURE/calls.log" || fail "a model that gave up is no redo"
+  # --end takes an outside end only.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-stop --end stopped --why x
+  assert_failure 2; assert_output --partial 'trainee-reject: --end is one of'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-stop --end timeout --cause blocked --why x
+  assert_failure 2; assert_output --partial 'give one'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-stop --cause provider --why x
+  assert_failure 2; assert_output --partial '--cause is one of'
 }
 
 @test "trainee-review: a no-diff run that declares already-fixed or blocked files its run unrated with that cause, never a reject; an unknown word, no file, or a real diff beside the file is as before" {
@@ -1266,6 +1397,46 @@ trainee_start_ready() {
   run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-diff"
   assert_success; assert_output --partial 'lanes.yaml names no trainee reviewer'
   refute_output --partial 'no diff'
+}
+
+@test "canary-close: an item closes by the oracle verdict (fail is failed, pass ok); a run that ended outside the model (provider, timeout) is queued again unrated, once" {
+  trainee_start_ready
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+  # fleet-bench canary verdict <run>: the verdict is the slug's own, so c-ok passes and c-bad fails.
+  stub fleet-bench '[ "$1 $2" = "canary verdict" ] || exit 2
+case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >&2; exit 1 ;; *) echo pass ;; esac'
+  FD="$REPO_ROOT/.local/bin/fleet-dispatch"
+  for spec in "c-ok|stopped" "c-bad|stopped" "c-nr|stopped" "c-none|stopped" "c-prov|provider" "c-time|timeout"; do
+    IFS='|' read -r slug end <<<"$spec"
+    agent-queue add --project game --slug "$slug" --from canary --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
+    agent-queue set "$slug" "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
+    agent-queue set "$slug" "end_reason=$end" >/dev/null
+    run "$FD" canary-close "$slug"
+    if [ "$slug" = c-none ]; then assert_failure 1; else assert_success; fi
+  done
+  assert_equal "$(agent-queue show c-ok --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+  assert_equal "$(agent-queue show c-bad --json | jq -r '[.state, .status, .outcome] | join(" ")')" 'done failed unrated'
+  assert_equal "$(agent-queue show c-nr --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+  # No score row for the run: the item stays open, not closed ok on a score that never ran.
+  assert_equal "$(agent-queue show c-none --json | jq -r .state)" running
+  # A canary's failed verdict is the task's, not the lane's: its model-lane run is filed unrated, never failed.
+  grep -qx 'model-lane outcome run-c-bad unrated --cause close' "$NOTES_FIXTURE/calls.log" || fail "a failed canary was not filed unrated: $(cat "$NOTES_FIXTURE/calls.log")"
+  ! grep -E 'run-c-bad failed' "$NOTES_FIXTURE/calls.log" || fail "a failed canary was charged to its lane"
+  # Outside the model: back in the queue with its end, its run filed unrated (a provider end by itself, a timeout by its cause).
+  assert_equal "$(agent-queue show c-prov --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued provider'
+  assert_equal "$(agent-queue show c-time --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued timeout'
+  grep -qx 'model-lane outcome run-c-prov unrated --cause provider' "$NOTES_FIXTURE/calls.log" || fail "a provider end filed no unrated run: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qx 'model-lane outcome run-c-time unrated --cause timeout' "$NOTES_FIXTURE/calls.log" || fail "a timeout filed no unrated run"
+  ! grep -E 'run-c-(prov|time) redo' "$NOTES_FIXTURE/calls.log" || fail "an end outside the model was filed as a redo"
+  # Once: the same item running again and ending outside the model again closes ok (its score row reads not run).
+  agent-queue move c-time running >/dev/null; agent-queue set c-time end_reason=timeout >/dev/null
+  run "$FD" canary-close c-time
+  assert_success
+  assert_equal "$(agent-queue show c-time --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
+  run "$FD" canary-close
+  assert_failure 2
+  run "$FD" canary-close no-such-item
+  assert_failure 1
 }
 
 @test "trainee_waiting fetches the patch a trainee run left on its fleet worker; a run here, or a worker with no patch, fetches nothing" {
@@ -1656,7 +1827,7 @@ trainee_start_ready() {
     codex_ran "c-$k" "th-$k"
     case $k in
       pr) agent-queue set c-pr pr=acme/game#7 >/dev/null ;;
-      canary) agent-queue set c-canary tags=canary >/dev/null ;;
+      canary) agent-queue set c-canary from=canary tags=canary >/dev/null ;;
       lost) rm "$HOME"/.codex/sessions/2026/11/09/*-th-lost.jsonl ;;
     esac
     run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "c-$k" --harness codex --model sol
@@ -1840,6 +2011,11 @@ trainee_start_ready() {
   touch "$NOTES_FIXTURE/agy.hang"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
   assert_output 'agy: agy /usage did not answer in 20s: not signed in here? (agy, as the human)'
+  # An srt on PATH that cannot start fails the harness with srt's own error (ar-3897, 2026-11-19).
+  stub srt '[ "$1" = --settings ] && [ -s "$2" ] && [ "$3 $4" = "-- true" ] || exit 2
+echo "node: error while loading shared libraries: libsimdjson.so.36" >&2; exit 127'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready paid
+  assert_output "paid: lane sandbox 'pub' cannot hold paid: srt cannot start here (rc 127): node: error while loading shared libraries: libsimdjson.so.36"
 }
 
 @test "start: a hand start takes the account room names, not the one pick would (ar-275)" {
@@ -1918,6 +2094,30 @@ stacked_pair() {
   assert_output 0
 }
 
+# ar-2940: validate-ask-du3ev0 (agent-runtime) stacked on home-config#1666 was cut in its project's repo, where the
+# head is no commit, and failed every pass; since ar-5124 a phase on such a PR holds instead.
+@test "start --item of a validate item stacked on another repo's open PR cuts its worktree in that PR's repo (ar-2940)" {
+  stacked_pair
+  project tools alpha "$SANDBOX/repos/tools"
+  # Real checkouts: stack_base tells repos apart by their git common dir, and moves nothing it cannot read.
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
+  git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
+  agent-queue set base open_pr=Org/tools#7
+  legacy validate-base "after: base\ntags: validate" --project game "check(validate): base, Org/tools#7"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "tools-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base
+  assert_success
+  assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/tools"
+  assert_output --partial "in $SANDBOX/repos/tools, that PR's repo"
+  # NEGATIVE CONTROL: a phase on the same PR is not stacked (ar-5124): it waits, and no worktree is cut.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  assert_failure
+  assert_output --partial "waits on after base"
+  run grep -c -e "repos/tools" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'
@@ -1928,134 +2128,248 @@ stacked_pair() {
   [ -n "$(qitem queued second)" ] || fail "second left the queue"
 }
 
-# --- trainee-rollup ---------------------------------------------------------------------------
+# --- rollup ---------------------------------------------------------------------------
 
-# reject <harness> <model> <why> [days ago] -- one lane trainee run in model-lane's log that a review sent back
+# reject <harness> <model> <why> [days ago] -- one lane trainee run in model-lane's log that a review sent back;
+# its id is its line number, since the log folds a run's copies by id
 reject() {
   jq -nc --arg h "$1" --arg m "$2" --arg w "$3" --arg t "$(date -u -d "${4:-0} days ago" +%FT%T+00:00)" \
-    '{id: ("r" + ($t | gsub("[^0-9]"; ""))), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
+    --arg n "$(wc -l < "$DISPATCH_LANE_RUNS")" '{id: ("r" + $n), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
 }
 
 rollup_setup() {
   export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   : > "$DISPATCH_LANE_RUNS"
+  export DISPATCH_LANE_EVENTS="$SANDBOX/demotions.jsonl"
+  : > "$DISPATCH_LANE_EVENTS"
   : > "$NOTES_FIXTURE/rows.agent-runtime.agent"
 }
 
-@test "trainee-rollup: three 'left no diff' rejects on one pair file one row naming the pair; the next night files none" {
+@test "rollup: three 'left no diff' rejects on one pair file one row naming the pair; the next night files none" {
   rollup_setup
   for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
   # an approved run and another lane's reject are no rejects of a trainee
   jq -nc '{ts: "2099-01-01T00:00:00+00:00", lane: "trainee", ran: "glm", harness: "nim", outcome: "ok"}' >> "$DISPATCH_LANE_RUNS"
   jq -nc '{ts: "2099-01-01T00:00:00+00:00", lane: "sonnet", ran: "sonnet", outcome: "redo", why: "x left no diff"}' >> "$DISPATCH_LANE_RUNS"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep leaving no diff (3 since'
   run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run grep -F 'add --why minor-fault fix(trainee): nim:glm runs keep leaving no diff #size/s #of/ar-3691 #low --origin fleet-dispatch --detail 3 trainee rejects since' "$NOTES_FIXTURE/calls.log"
+  run grep -F 'add --why minor-fault fix(trainee): nim:glm runs keep leaving no diff #size/s #of/ar-4724 #low --origin fleet-dispatch --detail 3 trainee rejects since' "$NOTES_FIXTURE/calls.log"
   assert_success
   assert_output --partial 'nim:glm 3. Fix it in how nim:glm runs, or drop the pair'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
-  assert_output 'trainee-rollup: no new trainee rejects since '"$(date -u -d '7 days ago' +%F)"
+  assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
   run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
-@test "trainee-rollup: two rejects of a cause, or three older than the window, file nothing" {
+@test "rollup: a trainee reject the union merge doubled beside its later ok rating counts by the newest, so it files nothing" {
+  rollup_setup
+  for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
+  # each run was re-rated ok on another clone; ~/.agent's union merge kept the old redo copy beside it
+  printf '%s\n' "$(jq -c '. + {outcome: "ok", rated: "2099-01-01T00:00:00+00:00"}' "$DISPATCH_LANE_RUNS")" >> "$DISPATCH_LANE_RUNS"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
+  assert_not_called 'ptask agent-runtime --agent add'
+}
+
+@test "rollup: two rejects of a cause, or three older than the window, file nothing" {
   rollup_setup
   for i in 1 2; do reject nim minimax "nim:minimax's session ended on a provider refusal or error (end provider: a rate limit), with no diff"; done
   for i in 1 2 3; do reject agy flash 'agy:flash left no diff' 9; done
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'under the bar (2 of 3): fix(trainee): nim:minimax runs keep ending on end provider (nim:minimax 2)'
   assert_not_called 'ptask agent-runtime --agent add'
 }
 
-@test "trainee-rollup: a cause on two pairs names the harnesses, and an open row with its title is joined, not twinned" {
+@test "rollup: a diff refused for the file it touched is one cause whichever file it was (ar-5117)" {
+  rollup_setup
+  tail="which is no markdown file, nor a shell or bats file outside a cargo or npm tree, so the sandbox could not build it"
+  reject agy flash "agy:flash's its diff touches .local/bin/fleet-bench.py, $tail"
+  reject agy flash "agy:flash's its diff touches src/main.rs, $tail"
+  reject agy flash "agy:flash's its diff touches package.json, $tail"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'filed: fix(trainee): agy:flash runs touch a file the sandbox cannot build (3 since'
+}
+
+@test "rollup: a cause on two pairs names the harnesses, and an open row with its title is joined, not twinned" {
   rollup_setup
   why=" session ended on a provider refusal or error (end provider: a rate limit), with no diff"
   reject nim minimax "nim:minimax's$why"; reject nim minimax "nim:minimax's$why"; reject ocfree beam "ocfree:beam's$why"
   row agent-runtime agent ar-9 '- [ ] fix(trainee): trainee runs keep ending on end provider #low <!-- id:ar-9 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'joined ar-9: fix(trainee): trainee runs keep ending on end provider (3 since'
   assert_output --partial 'nim:minimax 2, ocfree:beam 1)'
   assert_not_called 'ptask agent-runtime --agent add'
   # with no open row it files one, and says which harnesses to look in
-  : > "$NOTES_FIXTURE/rows.agent-runtime.agent"; rm -f "$FLEET_DISPATCH_DIR/trainee-rollup.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  : > "$NOTES_FIXTURE/rows.agent-runtime.agent"; rm -f "$FLEET_DISPATCH_DIR/rollup.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_output --partial 'filed: fix(trainee): trainee runs keep ending on end provider'
   run grep -F 'Fix it in the harness or source (nim, ocfree): more than one model hits it.' "$NOTES_FIXTURE/calls.log"
   assert_success
 }
 
-@test "trainee-rollup: a board it cannot read files nothing and fails; --dry files nothing and stamps nothing" {
+@test "rollup: a board it cannot read files nothing and fails; --dry files nothing and stamps nothing" {
   rollup_setup
   for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup --dry
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
   assert_success
   assert_output --partial 'would file: fix(trainee): nim:glm runs keep leaving no diff (3 since'
-  [ ! -e "$FLEET_DISPATCH_DIR/trainee-rollup.tsv" ] || fail "--dry stamped a title"
+  [ ! -e "$FLEET_DISPATCH_DIR/rollup.tsv" ] || fail "--dry stamped a title"
   stub notes 'exit 1'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_failure
   assert_output --partial 'cannot read the agent-runtime board, so no row is filed'
 }
 
-@test "trainee-rollup: a cause that spreads keeps its pair's row; a run with no reason counts; a torn line is skipped" {
+@test "rollup: a cause that spreads keeps its pair's row; a run with no reason counts; a torn line is skipped" {
   rollup_setup
   for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
   printf '{"ts": "2099-01-01T00:00:00+00:00", "lane": "trai\n' >> "$DISPATCH_LANE_RUNS"
   for i in 1 2 3; do
     jq -nc --arg t "$(date -u +%FT%T+00:00)" '{ts: $t, lane: "trainee", ran: "minimax", harness: "nim", outcome: "failed"}' >> "$DISPATCH_LANE_RUNS"
   done
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep leaving no diff (3 since'
   assert_output --partial 'filed: fix(trainee): nim:minimax runs end with no reason recorded (3 since'
   run grep -F -- '--detail e.g. no reason recorded (outcome failed)' "$NOTES_FIXTURE/calls.log"
   assert_success
-  run cut -f1 "$FLEET_DISPATCH_DIR/trainee-rollup.tsv"
+  run cut -f1 "$FLEET_DISPATCH_DIR/rollup.tsv"
   assert_output --partial 'keep leaving no diff'
   # the no-diff cause spreads to a second pair: the open row naming nim:glm is joined, not twinned by a "trainee runs" one, and a longer title that starts the same is another cause
   row agent-runtime agent ar-8 '- [ ] fix(trainee): nim:glm runs keep leaving no diff behind a lock #low <!-- id:ar-8 -->'
   row agent-runtime agent ar-7 '- [ ] fix(trainee): nim:glm runs keep leaving no diff #low <!-- id:ar-7 -->'
   for i in 1 2 3; do reject agy flash "agy:flash left no diff" -1; done   # dated tomorrow: newer than the stamp, whatever second it lands in
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'joined ar-7: fix(trainee): trainee runs keep leaving no diff (3 since '"$(date -u -d '7 days ago' +%F)"': agy:flash 3)'
   run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
 }
 
-@test "trainee-rollup: under agentctl each pass declares its outcome (WORKED filed, NOOP quiet, FAILED unread board); --dry declares none" {
+@test "rollup: under agentctl each pass declares its outcome (WORKED filed, NOOP quiet, FAILED unread board); --dry declares none" {
   rollup_setup
-  export AGENTCTL_NAME=trainee-rollup
-  out="$AGENTCTL_STATE_DIR/trainee-rollup/last-outcome"
+  export AGENTCTL_NAME=rollup
+  out="$AGENTCTL_STATE_DIR/rollup/last-outcome"
   for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup --dry
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
   assert_success
   [ ! -e "$out" ] || fail "--dry declared $(cat "$out")"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   [ "$(cat "$out")" = WORKED ] || fail "filing pass: $(cat "$out")"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   [ "$(cat "$out")" = NOOP ] || fail "quiet pass: $(cat "$out")"
   # a fresh log, so these rejects are not read as counted by the stamp written in the same second
-  rollup_setup; rm -f "$FLEET_DISPATCH_DIR/trainee-rollup.tsv"
+  rollup_setup; rm -f "$FLEET_DISPATCH_DIR/rollup.tsv"
   for i in 1 2; do reject nim beam 'nim:beam left no diff'; done
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'under the bar (2 of 3)'
   [ "$(cat "$out")" = NOOP ] || fail "under the bar: $(cat "$out")"
   reject nim beam 'nim:beam left no diff'
   stub notes 'exit 1'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-rollup
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_failure
   [ "$(cat "$out")" = FAILED ] || fail "unread board: $(cat "$out")"
+}
+
+@test "rollup: a row the board's daily cap holds (notes exit 6) is no FAILED pass and is filed again the next night (ar-2940)" {
+  rollup_setup
+  export AGENTCTL_NAME=rollup
+  out="$AGENTCTL_STATE_DIR/rollup/last-outcome"
+  for i in 1 2 3; do reject nim glm 'nim:glm left no diff'; done
+  echo 6 > "$NOTES_FIXTURE/refuse.agent-runtime"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial "held by the agent-runtime board's daily cap, filed again next night: fix(trainee): nim:glm runs keep leaving no diff"
+  [ "$(cat "$out")" = NOOP ] || fail "capped pass: $(cat "$out")"
+  run grep -c 'keep leaving no diff' "$FLEET_DISPATCH_DIR/rollup.tsv"
+  assert_output 0
+  # the next night the cap has room: the same cause files its row
+  rm -f "$NOTES_FIXTURE/refuse.agent-runtime"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'filed: fix(trainee): nim:glm runs keep leaving no diff (3 since'
+  [ "$(cat "$out")" = WORKED ] || fail "filing pass: $(cat "$out")"
+  # any other refusal still fails the pass
+  rollup_setup; rm -f "$FLEET_DISPATCH_DIR/rollup.tsv"
+  for i in 1 2 3; do reject nim beam 'nim:beam left no diff'; done
+  touch "$NOTES_FIXTURE/refuse.agent-runtime"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_failure
+  assert_output --partial 'board refused fix(trainee): nim:beam runs keep leaving no diff (notes exit 1)'
+  [ "$(cat "$out")" = FAILED ] || fail "refused pass: $(cat "$out")"
+}
+
+# lane_event <lane> <event> <class> <candidate> [days ago] -- one line of model-lane's demotions.jsonl
+lane_event() {
+  jq -nc --arg l "$1" --arg e "$2" --arg c "$3" --arg h "$4" --arg t "$(date -u -d "${5:-0} days ago" +%FT%T+00:00)" \
+    '{lane: $l, event: $e, ts: $t, why: "run abc: 2 of 4 rated items redo or failed, past 25%"} + (if $h == "" then {} else {class: $c, candidate: $h} end)' >> "$DISPATCH_LANE_EVENTS"
+}
+
+@test "rollup: three failed items on any harness, Claude included, file one fix(runs) row under the plan epic; a landed, unrated or cancelled one is no non-landing" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug nl-$i "non-landing $i" >/dev/null
+    agent-queue move nl-$i done --status failed --end stopped >/dev/null
+  done
+  agent-queue add --project agent-runtime --slug lim-1 "limit" >/dev/null
+  agent-queue move lim-1 done --status failed --end limit >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'filed: fix(runs): claude:'
+  assert_output --partial 'runs end on stopped (3 since'
+  refute_output --partial 'end on limit'
+  run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial '#size/s #of/ar-4724 #low'
+  assert_output --partial 'Fix it in why claude:'
+  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
+}
+
+@test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
+  rollup_setup
+  lane_event opus demoted fix/m claude:sonnet 1
+  lane_event trainee retired - nim:glm 1
+  lane_event opus demoted chore/s claude:sonnet 3; lane_event opus promoted chore/s claude:sonnet 2
+  lane_event trainee retired - nim:old 3; lane_event trainee retrial - nim:old 2   # back on the roster
+  lane_event trainee demoted feat/s nim:back 1   # a promoted class sent back to review: a page, no row
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'filed: fix(model-lane): claude:sonnet left lane opus for fix/m (1 since'
+  assert_output --partial 'filed: fix(model-lane): nim:glm left the trainee roster (1 since'
+  refute_output --partial 'chore/s'
+  refute_output --partial 'nim:old'
+  refute_output --partial 'nim:back'
+  run grep -F "Undo: model-lane promote opus --class 'fix/m' --candidate claude:sonnet" "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -F 'Undo: model-lane promote trainee --class - --candidate nim:glm' "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  # the next night, and a later event while the row is open: joined, not twinned
+  row agent-runtime agent ar-5 '- [x] fix(model-lane): nim:glm left the trainee roster #low <!-- id:ar-5 -->'
+  row agent-runtime agent ar-6 '- [ ] fix(model-lane): claude:sonnet left lane opus for fix/m #low <!-- id:ar-6 -->'
+  lane_event trainee retired - nim:glm -1   # retired again after its row closed: a new row, not a join of the closed one
+  lane_event opus demoted fix/m claude:sonnet -1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'joined ar-6: fix(model-lane): claude:sonnet left lane opus for fix/m'
+  assert_output --partial 'filed: fix(model-lane): nim:glm left the trainee roster'
+  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 3
 }
 
 @test "the brief of an item a run handed off names its note first, then its salvage branch; one never handed off names none (ar-2777)" {
@@ -2068,6 +2382,27 @@ rollup_setup() {
   assert_output --partial 'An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read /home/u/.claude/plans/fix-menu.md first.'
   assert_output --partial 'left its unfinished work on branch feat/menu at abc123 on origin'
   [[ "$output" == *"read /home/u/.claude/plans/fix-menu.md first"*"left its unfinished work on branch feat/menu"* ]] || fail "the note is not named before the salvage branch"
+}
+
+# ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.
+@test "a validate brief lands an author holding one open plan phase with that phase's --plan and --phase" {
+  started_item fix-crash lab:game-agent-9 run
+  cat > "$SANDBOX/plan.md" <<'EOF'
+# p
+
+## Phases
+
+- [x] P1 first
+- [ ] P2 the user's fix (after 1)
+- [ ] P3 last
+EOF
+  agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=2 >/dev/null
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)'"
+  # NEGATIVE CONTROL: an author holding two phases, or none, gets the bare landing.
+  agent-queue set fix-crash phases='2 3' >/dev/null
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash` from this worktree'
 }
 
 @test "start never runs a validate item as its author: no author item, itself, the author's conversation or session (ar-1689)" {
@@ -2095,4 +2430,30 @@ rollup_setup() {
   run cmd_start --item validate-fix-crash-01234567
   refute_output --partial 'never its author'
   assert_not_called 'claude --resume abc-123'
+}
+
+# ar-3645: an item on a PR that already merged is that work done; a session started on it finds nothing to do.
+@test "start closes a queued item whose recorded PR already merged and starts no session; an open PR starts as before" {
+  pr_item MERGED
+  agent-queue add --project game --slug land-12 --pr o/game#13 "land PR 13" >/dev/null
+  agent-queue add --project game --slug land-14 --pr o/game#14 "land PR 14" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
+  assert_failure 4
+  assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
+  done12="$(ls "$AGENT_QUEUE_DIR"/done/*/*-land-12.md)" || fail "land-12 is not done"
+  assert_equal "$(qfield "$done12" status)" ok
+  assert_equal "$(qfield "$done12" merged)" "$OID"
+  assert_not_called 'wt new'
+  assert_not_called 'claude'
+  # negative control: the same item with its PR open is not closed
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-14
+  refute_output --partial 'already merged'
+  ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-land-14.md" >/dev/null || fail "an item on an open PR was closed"
+  # a validate item reviews its author's PR: a merged PR does not close it unread
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug val-1 --tags validate --pr o/game#15 "validate PR 15" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item val-1
+  refute_output --partial 'already merged'
+  ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"
 }

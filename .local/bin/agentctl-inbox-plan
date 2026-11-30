@@ -40,6 +40,8 @@ LIB="$HERE/../lib"
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null
 . "$LIB/prompt-render.sh"
+# shellcheck source=/dev/null
+. "$LIB/door-allowance.sh"   # door_load, door_room: the split rows this door may add a day, by its ship rate
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
 # script in its repo, as the conf's PROMPT path resolves to the same file once stowed.
 PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
@@ -132,6 +134,18 @@ plan_row() {
     < <(jq -r '[.checks[]? | strings] | .[:6][]' <<<"$ans")
   mapfile -t rows < <(jq -r '[.split[]? | strings] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
+  # The door's allowance (door-allowance.sh) bounds the split rows a day: those past it stay on the
+  # plan as `held split:` detail lines, so no words are lost and no board row is made.
+  local room="" held=0
+  [ "$lane" = agent ] && room="$(door_room)"   # the allowance counts agent rows only
+  if [ -n "$room" ] && [ "${#rows[@]}" -gt "$room" ]; then
+    for r in "${rows[@]:room}"; do
+      r="$(clean 150 <<<"$r")"; [ -n "$r" ] && dets+=(--detail "held split: $r")
+    done
+    held=$(( ${#rows[@]} - room )); rows=("${rows[@]:0:room}")
+    say "$p $id: $held split rows held on the plan, $(door_reason)"
+    proof_why "$p $id: $held split rows held, $(door_reason)"
+  fi
   [ "${#rows[@]}" -gt 0 ] && dets+=(--detail "split: ${#rows[@]} rows under $id")
   size="$(jq -r '.size // "" | tostring' <<<"$ans")"
   # The row's words without #plan, its size the plan's.
@@ -165,14 +179,18 @@ plan_row() {
     notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
     rc=$?
     if [ "$rc" = 0 ]; then
-      n=$((n + 1)); SPLIT=$((SPLIT + 1))
+      n=$((n + 1)); SPLIT=$((SPLIT + 1)); { [ "$lane" != agent ] || DOOR_TAKEN=$((DOOR_TAKEN + 1)); }
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
+    elif [ "$rc" = 6 ]; then
+      # The board's daily cap (intake_daily_cap): the plan's goal stays on the row, and the split row is no fault.
+      say "$p $id: split row held by the board's daily cap: $r"
     else
       say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1))
     fi
   done
   [ "$n" -gt 0 ] && why="$why, split into $n rows"
+  [ "$held" -gt 0 ] && why="$why, $held held by the door allowance"
   notes ingest record --action planned --from "$p" --id "$id" --why "$why" -- "$new" >/dev/null 2>&1 \
     || say "$p $id: not recorded as planned"
 }
@@ -239,6 +257,7 @@ main() {
   local dir board rows rc=0 r row summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
+  door_load "$NAME" "$RECORD" || say "the door allowance is unread (no ingest record): the board cap alone holds"
   if ! read_board; then
     [ "$KICK" = 1 ] || [ "$DRY" = 1 ] || proof_report "$NAME" FAILED
     return 1

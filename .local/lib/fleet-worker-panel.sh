@@ -19,8 +19,8 @@
 # ahead_paths names ahead_files' files and head_at is HEAD's committer epoch (superseded_here in fleet-sessions
 # reads both).
 #
-# wp_base needs merge_proof_ref (agent-merge-proof.sh) defined first: fleet-sessions sources both
-# files, and fleet_host_panel sends both texts.
+# wp_base needs merge_proof_ref (agent-merge-proof.sh) and wp_git needs main_checkout (origin-repo.sh)
+# defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
 
 # wp_base <dir> -> origin's default branch as a ref name (merge_proof_ref); nothing when it has none.
 # Thinner than fleet-sessions' default_base, which needs gh and this machine's cache: it reads origin
@@ -30,10 +30,12 @@ wp_base() {
 }
 
 # ahead_files <dir> <base>: files the branch changed since the merge base whose content in
-# HEAD still differs from the base tip. A squash-merged branch, or a local merge commit
+# HEAD the base has not had. A squash-merged branch, or a local merge commit
 # whose content is already on origin, changed files that origin now has, so it counts 0.
 # A branch that merged main while main merged it has two merge bases (a criss-cross); a file
 # the branch only took in from the base differs from one of them, so it must differ from all.
+# A file the base took and then changed again is landed too (not_landed), as is a submodule pin the
+# base has moved past (ar-89: ucp agent-2 and agent-57 read STALLED after squash #1521 and #1580).
 ahead_files() {
   ahead_paths "$@" | grep -c . || true
 }
@@ -47,7 +49,66 @@ ahead_paths() {
     [ -n "$changed" ] || break
     changed="$(comm -12 <(git -C "$d" diff --name-only "$mb" HEAD 2>/dev/null | sort) <(printf '%s\n' "$changed"))"
   done <<<"$mbs"
-  [ -z "$changed" ] || printf '%s\n' "$changed"
+  [ -z "$changed" ] || not_landed "$d" "$base" "$mbs" "$changed"
+}
+
+# not_landed <dir> <base> <merge bases> <paths, one per line>: the paths whose HEAD content the base has
+# not kept, one per line. A path is landed when a base commit the branch lacks (HEAD..base, a merge by
+# its first-parent diff) gave it HEAD's mode and blob or pin, so a squash the base then moved past counts 0, or
+# when HEAD moved a submodule pin forward from every merge base's to a commit the base's pin descends
+# from (checked only where the submodule is checked out). Either way the base tip must differ from
+# every merge base there: a base that reverted the path holds none of the branch's work. Only the paths
+# that differ from the base tip and every merge base get here, so the walk is bounded by them. A path
+# git quotes (core.quotePath) matches no pathspec and still counts, as diff --name-only named it.
+not_landed() {
+  local d="$1" base="$2" mbs="$3" top kind sha p bpin mb fwd
+  local -a ps
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || { printf '%s\n' "$4"; return 0; }
+  mapfile -t ps <<<"$4"
+  {
+    # P first: the awk below needs every path before a merge base closes.
+    printf 'P\t%s\n' "${ps[@]}"
+    git -C "$top" --literal-pathspecs log --no-renames --diff-merges=first-parent --format= --raw --no-abbrev \
+      "HEAD..$base" -- "${ps[@]}" 2>/dev/null \
+      | awk -F'\t' '/^:/ { split($1, f, " "); print "S\t" f[2] " " f[4] "\t" $2 }'
+    # "<tag>\t<mode> <sha>\t<path>" for each path HEAD (H), the base tip (B) and each merge base (M) has.
+    while read -r kind rev; do
+      git -C "$top" --literal-pathspecs ls-tree -r "$rev" -- "${ps[@]}" 2>/dev/null \
+        | awk -F'\t' -v t="$kind" '{ split($1, f, " "); print t "\t" f[1] " " f[3] "\t" $2 }'
+      [ "$kind" != M ] || printf 'M\t-\t\n'
+    done < <(printf 'H HEAD\nB %s\n' "$base"; sed 's/^/M /' <<<"$mbs")
+  } | awk -F'\t' '
+    # A path a tree lacks reads as the all-zero blob, which git log --raw gives a deletion.
+    function ent(e) { return e == "" ? "000000 0000000000000000000000000000000000000000" : e }
+    function sha(e) { split(ent(e), f, " "); return f[2] }
+    $1 == "S" { seen[$3 "\t" $2] = 1; next }
+    $1 == "H" { head[$3] = $2; next }
+    $1 == "B" { tip[$3] = $2; next }
+    # One M record with an empty path closes a merge base: a path it lacked compares as absent.
+    $1 == "M" && $3 == "" { for (p in want) if (sha(tip[p]) == sha(mbe[p])) reverted[p] = 1; delete mbe; nmb++; next }
+    $1 == "M" { mbe[$3] = $2; next }
+    { want[$2] = 1; order[++n] = $2 }
+    END {
+      if (!nmb) for (p in want) reverted[p] = 1
+      for (i = 1; i <= n; i++) {
+        p = order[i]; h = head[p]; s = sha(h); split(h, f, " ")
+        if (!(p in reverted) && ((p "\t" ent(h)) in seen)) continue
+        if (!(p in reverted) && f[1] == "160000") print "G\t" s "\t" p; else print "F\t-\t" p
+      }
+    }' \
+  | while IFS=$'\t' read -r kind sha p; do
+      if [ "$kind" = G ] && [ -e "$top/$p/.git" ] \
+        && bpin="$(git -C "$top" rev-parse -q --verify "$base:$p" 2>/dev/null)" \
+        && git -C "$top/$p" merge-base --is-ancestor "$sha" "$bpin" 2>/dev/null; then
+        # A pin moved back to an older commit is the branch's change, though the base descends from it.
+        fwd=1
+        while read -r mb; do
+          git -C "$top/$p" merge-base --is-ancestor "$sha" "$(git -C "$top" rev-parse -q --verify "$mb:$p" 2>/dev/null)" 2>/dev/null && fwd=0
+        done <<<"$mbs"
+        [ "$fwd" = 0 ] || continue
+      fi
+      printf '%s\n' "$p"
+    done
 }
 
 # submodule_pin <dir> [<base reader>] -> the commit the superproject's default branch pins for <dir> (when
@@ -85,20 +146,24 @@ unlanded_files() {
   echo "$ahead"
 }
 
-# dirty_paths <dir> <edited files, one absolute path per line>: the session's dirty files,
+# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>]: the session's dirty files,
 # one repo-relative path per line. In its own worktree (under ~/.worktrees/) every dirty file
 # is its own. A repo's main checkout is shared with the human and other sessions, so there
 # only the files this session edited count: the human's half-done config is not this
-# session's to land. -z: no quoting of odd names; --no-renames: one record per path.
+# session's to land. <foreign> (1) marks a worktree the session edited that is not its own
+# cwd (edited_work_blockers): there a submodule pointer is another writer's (foreign_pin).
+# -z: no quoting of odd names; --no-renames: one record per path.
 dirty_paths() {
-  local d="$1" edited="$2" top
+  local d="$1" edited="$2" foreign="${3:-}" top
   # Recursive status across many worktrees multiplies index reader and preload threads.
   # Keep these scans serial without changing the repo config or hiding submodule dirt. A read takes
   # no optional index.lock: a pass killed mid-scan would leave one and fail the repo's next commit.
   case "$d/" in
     "$HOME/.worktrees/"*)
       git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames 2>/dev/null \
-        | while IFS= read -r -d '' e; do submodule_noise "$d" "$e" || printf '%s\n' "${e:3}"; done; return ;;
+        | while IFS= read -r -d '' e; do
+            submodule_noise "$d" "$e" || { [ -n "$foreign" ] && foreign_pin "$d" "${e:3}" "$edited"; } || printf '%s\n' "${e:3}"
+          done; return ;;
   esac
   [ -n "$edited" ] || return 0
   top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -114,6 +179,25 @@ dirty_paths() {
 submodule_noise() {
   local d="$1" e="$2"
   empty_submodule "$d" "${e:3}" || { [ "${e:0:2}" = " M" ] && moved_pin "$d" "${e:3}"; }
+}
+
+# foreign_pin <dir> <path> <edited files>: a submodule pointer in a worktree the session edited but
+# does not sit in, with no edited path at or inside that submodule. The session that owns that tree,
+# or a canary cut at an old commit, moved or staged the pin (a staged pin moved_pin keeps), so it is
+# not this session's to land (ar-5937). Only a bare pointer: a working or untracked file inside the
+# submodule, or a commit there no remote ref holds, is work a Bash edit (not in edited_files) may have
+# made, so it stays dirt. -z and literal pathspecs: odd names match as status -z prints them.
+foreign_pin() {
+  local d="$1" path="$2" edited="$3" sub f mode=
+  [ -e "$d/$path/.git" ] || return 1
+  IFS= read -r -d ' ' mode < <(git --literal-pathspecs -C "$d" ls-files -s -z -- "$path" 2>/dev/null)
+  [ "$mode" = 160000 ] || return 1
+  sub="$(realpath -m -- "$d/$path")"
+  while IFS= read -r f; do
+    [[ "$f" == "$sub" || "$f" == "$sub"/* ]] && return 1
+  done < <(printf '%s\n' "$edited" | xargs -r -d '\n' realpath -m -- 2>/dev/null)
+  [ -z "$(git -C "$d/$path" rev-list -1 HEAD --not --remotes 2>/dev/null)" ] || return 1
+  [ -z "$(git --no-optional-locks -C "$d/$path" -c index.threads=1 -c core.preloadIndex=false status --porcelain --ignore-submodules=none 2>/dev/null)" ]
 }
 
 # moved_pin <dir> <path>: a submodule whose checkout sits at another commit than the index pin
@@ -153,14 +237,13 @@ empty_submodule() {
 # wp_git <dir> <edited files> -> the row's `git` object. `based` says HEAD shares history with the base,
 # so an `ahead` of 0 was measured, not a count ahead_files could not make (no merge base reads 0).
 wp_git() {
-  local d="$1" edited="$2" common main base up origin ahead apaths=""
+  local d="$1" edited="$2" main base up origin ahead apaths=""
   [ -n "$d" ] && [ -d "$d" ] || { echo '{"in":"gone"}'; return; }
   git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo '{"in":0}'; return; }
   # A credential in an https remote stays on the worker: the rows are published (worker-panel.json).
   origin="$(git -C "$d" remote get-url origin 2>/dev/null)"
   [[ "$origin" =~ ^([a-z+]+://)[^/@]+@(.*)$ ]] && origin="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
-  common="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
-  case "$common" in */.git) main="${common%/.git}" ;; *) main="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" ;; esac
+  main="$(main_checkout "$d")"
   base="$(wp_base "$d")"
   up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"
   ahead="$(unlanded_files "$d" "$base")"
@@ -186,8 +269,7 @@ wp_git() {
 # wp_main -> this machine's agent-panel rows, each with its `git` (wp_git); agent-panel's exit.
 wp_main() {
   local out rc=0 row f g
-  # AGENT_PANEL_CODEX: a run on another harness (codex, opencode) is a row too, as fleet-sessions reads locally.
-  out="$(AGENT_PANEL_CODEX=1 agent-panel list --json)" || rc=$?
+  out="$(agent-panel list --json)" || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
   while IFS= read -r row; do
     [ -n "$row" ] || continue

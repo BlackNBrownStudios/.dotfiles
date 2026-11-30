@@ -60,13 +60,15 @@
 #                        # exit that target's claude and resume it on the account pick
 #                        # returns (or the one --to names), in the same pane: park, then unpark.
 #                        # A claude on the Lazer gateway moves onto that account too; park refuses one
-#   claude-acct park <target> [--server S] [--why <reason>] [--for <slug>] [--stop-shells] [--dry-run]
+#   claude-acct park <target> [--server S] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--dry-run]
 #                        # exit that target's claude so it costs nothing while it waits,
 #                        # keeping the pane; the resume goes to ~/.agent/parked/<key>, with
 #                        # why=<reason>, the park's owner (default park, which takes only a
 #                        # dispatched session; human, the hub's Park of any session; fleet-dispatch's
 #                        # preempt writes preempt, fleet-shepherd's budget checkpoint budget) and
-#                        # for=<slug>, the queue item the park made room for
+#                        # for=<slug>, the queue item the park made room for. --why pr --pr <ref>
+#                        # parks a dispatched session on its PR wait (an open PR, per the PR store):
+#                        # pr=<ref> goes in the ledger, and the PR event resumes it, never unpark --all
 #   claude-acct unpark <target>|--all
 #                        # resume a parked session in its pane, on the account pick returns now;
 #                        # --all leaves preempt parks to fleet-dispatch and budget parks to an
@@ -80,7 +82,7 @@
 #                        # (its mode footer), answering the folder trust prompt on the way
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
-# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [parent=name] [alert=off] [priority=must|low] [host=a,b]`
+# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [alert=off] [priority=must|low] [host=a,b]`
 # per line (host: the row exists only on those hosts, by hostname; CLAUDE_ACCT_HOST overrides it), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
@@ -88,7 +90,8 @@
 # (ref: a key file of a member; the team's budget from /team/info). reserve overrides RESERVE_PCT,
 # max_live caps the running queue items on the source; rpm (the provider's request limit) over run_rpm
 # (what one run draws) caps them too, the lower of the two winning; run_usd (what one run costs) paces
-# a route with a deployment budget to the runs that budget carries a window (route_paced); parent names a pool the source spends inside:
+# a route with a deployment budget to the runs that budget carries a window (route_paced); rpd (requests a UTC day) refuses a
+# --model route once its requests since 00:00 UTC reach it (route_rpd); parent names a pool the source spends inside:
 # a source has room only when its parent does. A harness is tied to its source by `source` in
 # harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
 # treat all sources alike. Each source is in exactly one of the two files.
@@ -170,12 +173,12 @@ sources_elsewhere() {
         { for (i = 4; i <= NF; i++) if ($i ~ /^host=/) { h = "," substr($i, 6) ","; if (index(h, "," me ",") == 0) print $1 } }' "$SRC_CONF"
 }
 
-# sources -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis" per line of the
+# sources -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" per line of the
 # sources file, max_live the computed cap (cap_of) and basis how it was reached. A
 # line that cannot be read says so on stderr and is skipped, so a typo never becomes a silent row.
 sources() {
     [[ -f "$SRC_CONF" ]] || return 0
-    local name kind ref opts opt reserve max_live parent alert priority rpm run_rpm run_usd basis seen=''
+    local name kind ref opts opt reserve max_live parent alert priority rpm run_rpm run_usd rpd basis seen=''
     while read -r name kind ref opts; do
         [[ -z "$name" || "$name" == \#* ]] && continue
         if [[ ! "$name" =~ ^[A-Za-z0-9_-]+$ || -z "$kind" || -z "$ref" ]]; then
@@ -188,7 +191,7 @@ sources() {
             echo "claude-acct: $SRC_CONF: $name is listed twice; the later line is skipped" >&2; continue
         fi
         seen+=" $name"
-        reserve='' max_live='' parent='' alert='' priority='' host='' rpm='' run_rpm='' run_usd=''
+        reserve='' max_live='' parent='' alert='' priority='' host='' rpm='' run_rpm='' run_usd='' rpd=''
         for opt in $opts; do
             case "$opt" in
                 host=*) host=${opt#host=} ;;
@@ -197,6 +200,7 @@ sources() {
                 rpm=*) rpm=${opt#rpm=} ;;
                 run_rpm=*) run_rpm=${opt#run_rpm=} ;;
                 run_usd=*) run_usd=${opt#run_usd=} ;;
+                rpd=*) rpd=${opt#rpd=} ;;
                 parent=*) parent=${opt#parent=} ;;
                 alert=on|alert=off) alert=${opt#alert=} ;;
                 priority=must|priority=low) priority=${opt#priority=} ;;
@@ -207,9 +211,11 @@ sources() {
         [[ -z "$host" || ",$host," == *",${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}},"* ]] || continue
         [[ -z "$reserve" || "$reserve" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "claude-acct: $SRC_CONF: $name: reserve is not a number" >&2; reserve=''; }
         [[ -z "$max_live" || "$max_live" =~ ^[0-9]+$ ]] || { echo "claude-acct: $SRC_CONF: $name: max_live is not a whole number" >&2; max_live=''; }
+        [[ -z "$rpd" || "$rpd" =~ ^[1-9][0-9]*$ ]] || { echo "claude-acct: $SRC_CONF: $name: rpd is not a whole number over 0" >&2; rpd=''; }
+        [[ -z "$rpd" || "$kind" == litellm-* ]] || { echo "claude-acct: $SRC_CONF: $name: rpd caps a gateway route, so a $kind source has none" >&2; rpd=''; }
         [[ -z "$run_usd" || "$run_usd" =~ $NUM_RE && ! "$run_usd" =~ ^0*\.?0*$ ]] || { echo "claude-acct: $SRC_CONF: $name: run_usd is not a number over 0" >&2; run_usd=''; }
         IFS=$'\t' read -r max_live basis < <(cap_of "$name" "$max_live" "$rpm" "$run_rpm")
-        printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "$name" "$kind" "${ref/#\~/$HOME}" "$reserve" "$max_live" "$parent" "$alert" "$priority" "$run_usd" "$basis"
+        printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "$name" "$kind" "${ref/#\~/$HOME}" "$reserve" "$max_live" "$parent" "$alert" "$priority" "$run_usd" "$basis" "$rpd"
     done < "$SRC_CONF"
 }
 
@@ -236,13 +242,13 @@ cap_of() {
 # priced route's starts a window (route_paced).
 runs_in() { awk -v a="$1" -v b="$2" 'BEGIN { n = int(a / b); print (n < 1 ? 1 : n) }'; }
 
-# rows_in -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis" for every row usage_json reads:
+# rows_in -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" for every row usage_json reads:
 # the Claude accounts (kind claude, ref their dir), then the sources when USAGE_SOURCES=1
 rows_in() {
     local name dir row
     while IFS=$'\037' read -r name dir; do
         usage_wants "$name" || continue
-        printf '%s\037claude\037%s\037\037\037\037\037\037\037\n' "$name" "$dir"
+        printf '%s\037claude\037%s\037\037\037\037\037\037\037\037\n' "$name" "$dir"
     done < <(accounts)
     if [[ "${USAGE_SOURCES:-0}" == 1 ]]; then
         while IFS= read -r row; do
@@ -480,10 +486,21 @@ gateway_refused() {
 # $68.80). Only a route with a budget_duration, or one the gateway sheds now (route_shed), is probed,
 # with one completion capped at 1 token: the router refuses it before any call when the window is spent,
 # the upstream answers 429 while it rate-limits the route, and it bills a few tokens when neither.
-# The verdict is cached for TTL like a source's reading, so a pass's retries send one probe.
+# A plan's own window refusal ("usage limit reached (monthly, resets in 13d 5h)", OpenCode Go's
+# GoUsageLimitError) refuses on any route probed (budgeted or shed): it is no passing 429, and the gateway's
+# budgets mirror only Go's 5h window, so a spent month read as room and dispatch ran 24 go runs into
+# it on 11-27 and 11-28 (ar-4225).
+# The verdict is cached for TTL like a source's reading, so a pass's retries send one probe. A plan's
+# window refusal is held until the reset it names (the epoch in <cache>.until): each probe of a spent
+# route is a failed request, and one per Go route per dispatch pass was enough of a quiet hour's traffic
+# to fire LiteLLMHighFailureRate (11-28 22:06Z, ar-4225). Extra Usage turned on early: delete
+# $CACHE/route-* to probe again.
 route_refused() {
     local info='' body cache="$CACHE/route-${2//[^A-Za-z0-9._-]/_}.txt" why='' re='crossed budget.*: ([0-9]+(\.[0-9]+)?) >= ([0-9]+[smhdw])'
-    if [[ -f "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )); then cat "$cache"; return 0; fi
+    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)' now held=0 last=0 t reset until
+    now=$(date +%s)
+    until=$(cat "$cache.until" 2>/dev/null); [[ "$until" =~ ^[0-9]+$ ]] || until=0
+    if [[ -f "$cache" ]] && (( now - $(stat -c %Y "$cache") < TTL || now < until )); then cat "$cache"; return 0; fi
     # A route with no budget that is not shed is cached as room too, so a pass asks Prometheus once a TTL.
     if ! info=$(route_info "$1" "$2"); then
         info=''
@@ -496,6 +513,18 @@ route_refused() {
             "$(jq -r '.max_budget // "?"' <<< "${info:-null}")" "${BASH_REMATCH[3]}" "${BASH_REMATCH[1]}")
     elif [[ "$body" == *'crossed budget'* ]]; then
         why="the gateway refuses $2: its deployment budget is spent"
+    elif [[ "$body" =~ $plan_re ]]; then
+        why="the upstream refuses $2: its ${BASH_REMATCH[1]} usage limit is spent, resets in ${BASH_REMATCH[2]}"
+        reset=${BASH_REMATCH[2]}
+        # "13d 5h" drops its minutes, so the hold runs one smallest unit past it rather than just short.
+        local -A unit=([w]=604800 [d]=86400 [h]=3600 [m]=60 [s]=1)
+        for t in $reset; do
+            [[ "$t" =~ ^([0-9]+)([wdhms])$ ]] || { held=0; last=0; break; }
+            last=${unit[${BASH_REMATCH[2]}]}
+            held=$((held + 10#${BASH_REMATCH[1]} * last))
+        done
+        held=$((held + last))
+        (( held > 0 )) || echo "claude-acct: ${1##*/}: $2 resets in \"$reset\", which is not read; its refusal is cached for TTL only" >&2
     # Only on a shed route: on a budgeted one a 429 that Prometheus does not show may be a passing one.
     elif [[ -z "$info" && "$body" == *RateLimitError* ]]; then
         why="the upstream refuses $2: it answers 429, a rate limit or a spent quota"
@@ -504,6 +533,8 @@ route_refused() {
         return 0
     fi
     mkdir -p "$CACHE" && printf '%s' "$why" > "$cache"
+    if (( held > 0 )); then echo $((now + held)) > "$cache.until.$$" && mv -f "$cache.until.$$" "$cache.until"
+    else rm -f "$cache.until"; fi
     printf '%s' "$why"
 }
 
@@ -535,6 +566,22 @@ route_shed() {
     out=$(prom_q "max(litellm_deployment_state{model_id=\"$id\"}) > 0") ||
         { echo "claude-acct: ${1##*/}: Prometheus is unreadable, so whether the gateway sheds $2 is not read" >&2; return 1; }
     jq -e '.data.result | length > 0' <<< "$out" >/dev/null 2>&1
+}
+
+# route_rpd <model> <rpd> -> the requests the gateway took on <model> (requested_model) since 00:00 UTC,
+# read from Prometheus; nothing when it cannot be read, which reads as room and says so on stderr, as
+# route_shed does. room --source refuses a start at <rpd> or more: beam-free 429s past about 2,000
+# requests a UTC day (home-config apps/litellm/README.md), and route_shed sees that only once the
+# upstream already refuses, so starts went in as the quota ran out (ar-5732). increase() extrapolates,
+# and reads nothing in the first scrape or two after midnight (0), so the count is near, not exact:
+# the rpd headroom under the provider's limit covers it.
+route_rpd() {
+    local now secs out n
+    [[ "$1" != *[\"\\]* ]] || return 0
+    now="${CLAUDE_ACCT_NOW:-$(date +%s)}"; secs=$(( now % 86400 )); (( secs > 0 )) || secs=1
+    out=$(prom_q "sum(increase(litellm_proxy_total_requests_metric_total{requested_model=\"$1\"}[${secs}s]))" "$now") ||
+        { echo "claude-acct: Prometheus is unreadable, so today's requests on $1 are not read against its rpd $2" >&2; return 0; }
+    n=$(jq -r '.data.result[0].value[1] // "0" | tonumber | floor' <<< "$out" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n"
 }
 
 # route_paced <key file> <model> <source> <run_usd> -> why the route takes no more starts this window,
@@ -1154,7 +1201,7 @@ session_rate() {
 # nospend skips Prometheus, so a `cl` off the LAN does not wait out its timeout.
 usage_json() {
     local name kind dir json rc state now resets start gone used over live spend lives rate slack reserve
-    local own_reserve max_live parent win paced srclive row_reserve email working cost read_at run_usd basis
+    local own_reserve max_live parent win paced srclive row_reserve email working cost read_at run_usd basis rpd
     srclive='{}'; [[ "${USAGE_SOURCES:-0}" == 1 ]] && srclive=$(source_live)
     # The room verdict is for automatic starts, so the machine-mode level scales its slack and reserve;
     # pick's rank, which `cl` uses, keeps the conf's own reserve.
@@ -1162,7 +1209,7 @@ usage_json() {
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
     if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
     lives=$(live_of)
-    while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis; do
+    while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
         case "$kind" in
             claude) json=$(fetch "$name"); rc=$?; rate=$(session_rate "${1:-}") ;;
             litellm-*) json=$(fetch_source "$name" "$kind" "$dir"); rc=$?; rate=$SESSION_RATE ;; # a dollar budget has no pace
@@ -1193,7 +1240,7 @@ usage_json() {
         row_reserve=$reserve
         [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
         jq -cn --arg name "$name" --arg dir "$dir" --arg email "$email" --arg state "$state" \
-            --arg kind "$kind" --argjson window "$win" --argjson paced "$paced" --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" \
+            --arg kind "$kind" --argjson window "$win" --argjson paced "$paced" --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" --arg rpd "$rpd" \
             --argjson usage "$json" --arg used "$used" --arg gone "$gone" \
             --arg resets "$resets" --arg read_at "$read_at" --argjson live "${live:-0}" --argjson working "${working:-0}" --argjson cost "${cost:-0}" --argjson spend "$spend" \
             --argjson now "$now" --argjson reserve "${own_reserve:-$RESERVE_PCT}" --argjson rate "$rate" \
@@ -1275,6 +1322,7 @@ usage_json() {
              paced: $paced, window: $window, reserve: $room_reserve, plan: ($usage.plan // null), reached: ($usage.reached // false),
              parent: (if $parent == "" then null else $parent end), alert: ($alert != "off"), max_live: (if $max_live == "" then null else ($max_live | tonumber) end),
              max_live_basis: (if $basis == "" then null else $basis end), run_usd: (if $run_usd == "" then null else ($run_usd | tonumber) end),
+             rpd: (if $rpd == "" then null else ($rpd | tonumber) end),
              usd_used: ($usage.usd_used // null), usd_max: ($usage.usd_max // null),
              five_hour: ($usage.five_hour.utilization // null),
              five_hour_resets: ($usage.five_hour.resets_at // null | if . == null then null else (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601? // null) end),
@@ -1314,8 +1362,14 @@ all_json() {
           else . end'
 }
 
-# day_time <epoch> -> "Thu 19:00", or - when there is none
-day_time() { if [[ -n "$1" && "$1" != null ]]; then date -d "@$1" '+%a %H:%M'; else printf -- -; fi; }
+# day_time <epoch> -> "Thu 19:00", "11-30 16:00" when it is more than 6 days out (a weekday would
+# read as this coming one), or - when there is none
+day_time() {
+    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+    if [[ -z "$1" || "$1" == null ]]; then printf -- -
+    elif (( $1 - now > 6 * 86400 )); then date -d "@$1" '+%m-%d %H:%M'
+    else date -d "@$1" '+%a %H:%M'; fi
+}
 
 # cmd_run [--acct <name>] [claude args]: exec claude on the account cmd_pick chooses. Main is the
 # unset dir, so an alt account inherited from a parent session is dropped, not passed on. The
@@ -1398,7 +1452,7 @@ cmd_status() {
     fi
     local line state rows
     rows=$(all_json)
-    printf '%-8s %-4s %-5s %-5s %-10s %-10s %-5s %-7s %-6s %-7s %-11s %-10s %-13s %s\n' \
+    printf '%-8s %-4s %-5s %-5s %-11s %-11s %-5s %-7s %-6s %-7s %-11s %-10s %-13s %s\n' \
         SOURCE 5H WEEK GONE RUNS-OUT RESETS LIVE '24H-$' BURN/H KEEPS/H ON-PACE ROOM KIND DETAIL
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
@@ -1407,7 +1461,7 @@ cmd_status() {
             printf '%-8s fetch failed (%s live)\n' "$(jq -r .name <<< "$line")" "$(jq -r .live <<< "$line")"
             continue
         fi
-        printf '%-8s %-4s %-5s %-5s %-10s %-10s %-5s %-7s %-6s %-7s %-11s %-10s %-13s %s\n' \
+        printf '%-8s %-4s %-5s %-5s %-11s %-11s %-5s %-7s %-6s %-7s %-11s %-10s %-13s %s\n' \
             "$(jq -r .name <<< "$line")" \
             "$(jq -r 'if .five_hour == null then "-" else "\(.five_hour | floor)%" end' <<< "$line")" \
             "$(jq -r 'if .week_used == null then "-" else "\(.week_used | floor)%" end' <<< "$line")" \
@@ -1688,9 +1742,19 @@ room_source() {
         why=$(route_paced "$ref" "$model" "$name" "$run_usd") && [[ -n "$why" ]]; then
         row=$(jq -c --arg w "$why" '.room += {ok: false, reason: "route_pace", reasons: ((.room.reasons // []) + ["route_pace"]), why: $w}' <<< "$row")
     fi
+    # The route's daily request cap: rpd requests since 00:00 UTC (route_rpd); the count rides on the row.
+    local rpd n
+    rpd=$(jq -r '.rpd // empty' <<< "$row")
+    if [[ -n "$model" && -n "$rpd" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
+        n=$(route_rpd "$model" "$rpd") && [[ -n "$n" ]]; then
+        row=$(jq -c --argjson n "$n" --arg m "$model" '.rpd_used = $n | if $n >= .rpd then .room += {ok: false, reason: "route_rpd",
+            reasons: ((.room.reasons // []) + ["route_rpd"]),
+            why: "\($n) requests on \($m) since 00:00 UTC, at its rpd of \(.rpd); it takes starts again after midnight UTC"} else . end' <<< "$row")
+    fi
     if [[ -n "$json" ]]; then jq -c . <<< "$row"
     else jq -r '"\(.name): " + (if .room.ok then "room, \(.week_used // 0 | floor)% of its window used"
         + (if .usd_max != null then " ($\(.usd_used * 100 | round / 100) of $\(.usd_max | floor))" else "" end)
+        + (if .rpd_used != null then ", \(.rpd_used) of its rpd \(.rpd) requests today" else "" end)
         else .room.why end)' <<< "$row"
     fi
     jq -e '.room.ok' <<< "$row" >/dev/null && return 0
@@ -1724,9 +1788,10 @@ cmd_room() {
     # ranks behind every paced one, so naming the closest alone hid why a mostly unused week was
     # refused. Only a committed one carries the week clock, which is what refuses it. \x1f, not a
     # tab: read collapses a run of tabs, so an empty field would shift the rest.
-    IFS=$'\x1f' read -r pick pdir pline unread closest cwhy within < <(jq -r '
-        def tail: if .run_out != null then ", runs out \(.run_out | strflocaltime("%a %H:%M")) at this rate"
-                  elif .resets != null then ", lasts to its reset \(.resets | strflocaltime("%a %H:%M"))" else "" end;
+    IFS=$'\x1f' read -r pick pdir pline unread closest cwhy within < <(jq -r --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
+        def at: if . - $now > 518400 then strflocaltime("%m-%d %H:%M") else strflocaltime("%a %H:%M") end;
+        def tail: if .run_out != null then ", runs out \(.run_out | at) at this rate"
+                  elif .resets != null then ", lasts to its reset \(.resets | at)" else "" end;
         ([.[] | select(.room.ok)] | sort_by(.rank) | first) as $p
         | ([.[] | select(.state != "unread")] | sort_by(.rank) | first) as $c
         | [($p.name // ""), ($p.dir // ""),
@@ -2063,13 +2128,19 @@ await() {
 }
 
 # exited <server> <pane> <pid> <stop shells 0|1> -- the claude is gone; with --stop-shells
-# it answers the background-shell dialog on the way with "Exit and stop tasks".
+# it answers the background-shell dialog on the way with "Exit and stop tasks", once per claude:
+# the dialog stays on screen until claude is gone, and a second answer would be typed into the
+# pane's shell ahead of the resume (ar-5592). A dialog that closes and comes back is answered
+# again; an answer lost while it stays drawn is not resent, and the move times out on it.
+# EXIT_ANSWERED lives across polls only because await runs exited in this shell, never a subshell.
+EXIT_ANSWERED=""
 exited() {
     [[ -d "$PROC/$3" ]] || return 0
     [[ "$4" == 1 ]] || return 1
     local n
     n=$(dialog_choice "$(tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null)")
-    [[ -n "$n" ]] && tmux -L "$1" send-keys -t "$2" "$n"
+    [[ -n "$n" ]] || { EXIT_ANSWERED=""; return 1; }
+    [[ "$EXIT_ANSWERED" != "$3" ]] && tmux -L "$1" send-keys -t "$2" "$n" && EXIT_ANSWERED=$3
     return 1
 }
 
@@ -2198,7 +2269,7 @@ split_target() {
     printf '%s\037%s\037%s\037%s\n' "$srv" "$ses" "$win" "$pane"
 }
 
-# resume_prompt <move|park> <from name> <to name> <status> -> what the resumed session is told
+# resume_prompt <move|a park ledger's why> <from name> <to name> <status> [pr ref] -> what the resumed session is told
 resume_prompt() {
     local p old="the $2 Claude account" why="$2 is out of usage"
     if [[ "$1" == move ]]; then
@@ -2210,7 +2281,10 @@ resume_prompt() {
         [[ "$1" == preempt ]] && cause="so an urgent queue item could take its run unit: its claude exited at the end of a turn"
         [[ "$1" == budget ]] && cause="at a budget checkpoint, its queue item past its budget: its claude exited at the end of a turn, and it now runs one more budget before the next"
         [[ "$1" == human ]] && cause="by the human (the hub's Park)"
-        p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree. Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."
+        [[ "$1" == pr ]] && cause="waiting on ${5:-its PR}: its claude exited while that PR's checks or merge were pending"
+        p="This session was parked $cause, and it is now resumed on the $3 account. Same conversation, same worktree."
+        if [[ "$1" == pr ]]; then p+=" Re-read ${5:-that PR}'s checks and merge state before you carry on."
+        else p+=" Whatever you were waiting on (CI, a PR, a review, a hold) may have moved while you were parked, so re-check it before you carry on."; fi
         [[ "$4" == shell ]] && p+=" Parking stopped your background waits: check what they watched directly instead of restarting them."
     fi
     printf '%s' "$p"
@@ -2273,9 +2347,42 @@ drop_legacy_ledgers() {
     return 0
 }
 
-# park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--stop-shells] [--dry-run]
+# park_arg_ok <verb> <flag> <value> -- park's own flag: for park only, and the value of --why, --for (a
+# lowercase word) or --pr (<owner>/<repo>#<N>)
+park_arg_ok() {
+    [[ "$1" == park ]] || { echo "claude-acct: $1: $2 is for park" >&2; return 1; }
+    local re='^[a-z0-9][a-z0-9._-]*$' need="a lowercase word"
+    [[ "$2" != --pr ]] || { re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'; need="<owner>/<repo>#<N>"; }
+    [[ "$3" =~ $re ]] || { echo "claude-acct: $1: $2 needs $need" >&2; return 1; }
+}
+
+# pr_park_ok <verb> <why> <pr> -- a pr park names the PR it waits on, and only a pr park does; that PR
+# must be open now, read from the PR store like every other PR reader (never a live gh call). rc 2 for a
+# bad call, 1 for a PR that is not open.
+pr_park_ok() {
+    if [[ "$2" == pr && -z "$3" ]]; then echo "claude-acct: $1: --why pr needs --pr <owner>/<repo>#<N>" >&2; return 2; fi
+    if [[ -n "$3" && "$2" != pr ]]; then echo "claude-acct: $1: --pr goes with --why pr" >&2; return 2; fi
+    [[ -z "$3" ]] || verb="$1" pr_open "$3"
+}
+
+# pr_open <owner/repo#N> -- succeeds when the PR store (`schedules-sync prs`, the one reader of it) holds
+# that PR open. Else says why on stderr and fails: closed or merged, not in the store, or the store
+# cannot answer (stale). A repo the store lists under a Forgejo host is found through `prs all`.
+pr_open() {
+    local repo="${1%#*}" n="${1##*#}" rows rc=0
+    rows=$(schedules-sync prs "$repo" --state open 2>/dev/null) || rc=$?
+    # prs all prints the rest when one repo is stale (exit 1), so its rows count whatever it exits with
+    if ((rc == 3)); then rows=$(schedules-sync prs all --state open 2>/dev/null) || :; rc=0; fi
+    if ((rc != 0)) || [[ -z "$rows" ]]; then
+        echo "claude-acct: $verb: cannot tell whether $1 is open: the PR store has no answer for $repo (schedules-sync prs)" >&2; return 1
+    fi
+    jq -e --argjson n "$n" --arg r "${repo,,}" 'any(.[]; .number == $n and ((.repo // "" | ascii_downcase) | (. == $r or endswith("/" + $r))))' <<< "$rows" > /dev/null ||
+        { echo "claude-acct: $verb: $1 is not open in the PR store (closed, merged, absent, or its repo stale): there is nothing to wait on" >&2; return 1; }
+}
+
+# park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--dry-run]
 park_flow() {
-    local verb="$1" what="" session="" window="" pane_t="" key="" server="" dry=0 stop=0 to_name="" to_dir="" srv reason="" for_item=""
+    local verb="$1" what="" session="" window="" pane_t="" key="" server="" dry=0 stop=0 to_name="" to_dir="" srv reason="" for_item="" pr=""
     shift
     while (($#)); do
         case "$1" in
@@ -2284,10 +2391,9 @@ park_flow() {
             --to) [[ "$verb" == move ]] || { echo "claude-acct: $verb: --to is for move" >&2; return 2; }
                   [[ -n "${2:-}" ]] || { echo "claude-acct: $verb: --to needs an account name" >&2; return 2; }
                   to_name="$2"; shift 2 ;;
-            --why|--for)
-                [[ "$verb" == park ]] || { echo "claude-acct: $verb: $1 is for park" >&2; return 2; }
-                [[ "${2:-}" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "claude-acct: $verb: $1 needs a lowercase word" >&2; return 2; }
-                if [[ "$1" == --why ]]; then reason="$2"; else for_item="$2"; fi
+            --why|--for|--pr)
+                park_arg_ok "$verb" "$1" "${2:-}" || return 2
+                case "$1" in --why) reason="$2" ;; --for) for_item="$2" ;; *) pr="$2" ;; esac
                 shift 2 ;;
             --dry-run) dry=1; shift ;;
             --stop-shells) stop=1; shift ;;
@@ -2297,6 +2403,7 @@ park_flow() {
         esac
     done
     [[ -n "$what" ]] || { echo "claude-acct: $verb: name the tmux session, window or pane to $verb" >&2; return 2; }
+    pr_park_ok "$verb" "$reason" "$pr" || return
     srv=$(split_target "$what") ||
         { echo "claude-acct: $verb: '$what' is not [server/]session[:window] or a pane id" >&2; return 2; }
     IFS=$'\037' read -r srv session window pane_t <<< "$srv"
@@ -2393,14 +2500,14 @@ park_flow() {
         [[ -n "$shells" ]] && cut -c1-100 <<< "$shells" | sed 's/^/  shell /' >&2
         return 1
     fi
-    # A plain park (why=park, what a load hold or an agent asks for) takes only a dispatched
+    # A plain park (why=park, what a load hold or an agent asks for) or a pr park takes only a dispatched
     # session, whose claude carries AGENT_QUEUE_ITEM. A hand start is the human's work: a hold
     # lowers it (agent-hold lower) and never stops it. The human's own park is --why human (the hub's
     # Park), and budget and preempt keep their own rules. Why: 2026-11-18 13:42 a cpu hold parked
     # the human's hub windows, which read as /exit.
-    if [[ "$verb" == park && "${reason:-park}" == park ]] &&
+    if [[ "$verb" == park && ( "${reason:-park}" == park || "$reason" == pr ) ]] &&
         ! tr '\0' '\n' 2>/dev/null < "$PROC/$pid/environ" | grep -q '^AGENT_QUEUE_ITEM=.'; then
-        refuse "it is a hand-started session (its claude has no AGENT_QUEUE_ITEM): a load hold lowers it with agent-hold lower, never parks it; the human parks their own with --why human"
+        refuse "it is a hand-started session (its claude has no AGENT_QUEUE_ITEM): a load hold lowers it with agent-hold lower, and a PR wait is a dispatched session's, never parks it; the human parks their own with --why human"
         return 1
     fi
 
@@ -2429,7 +2536,7 @@ park_flow() {
     if [[ "$verb" == move ]]; then
         echo "  then: $(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt move "$(name_of "$from")" "$name" "$status")" "$item")"
     else
-        echo "  then: write $PARKED/$key; claude-acct unpark $key resumes it with $base, on the account with room then"
+        echo "  then: write $PARKED/$key${pr:+ (why=pr, pr=$pr)}; claude-acct unpark $key resumes it with $base, on the account with room then"
     fi
     ((dry)) && return 0
     leave_mode "$server" "$pane" || { refuse "pane $pane is in a tmux mode that did not close, or its mode cannot be read; typed nothing"; return; }
@@ -2440,7 +2547,7 @@ park_flow() {
     if ! mkdir -p "$PARKED" || ! tmp=$(mktemp "$PARKED/.$key.XXXXXX"); then refuse "cannot write to $PARKED"; return; fi
     printf '%s\n' "session=$session" "server=$server" "target=$server/$session${win:+:$win}" "pane=$pane" \
         "direct=$direct" "pid=$pid" "session_id=$sid" "cwd=$cwd" "from=$from" "status=$status" \
-        "why=${reason:-$verb}" "for=$for_item" "parked=$(date +%s)" "resume=$base" "item=$item" > "$tmp"
+        "why=${reason:-$verb}" "for=$for_item" "pr=$pr" "parked=$(date +%s)" "resume=$base" "item=$item" > "$tmp"
 
     # A fleet-dispatch pane closes with its claude, and with it the session, its @dispatch
     # label and the name its ledger is filed under; held open, it is respawned in place.
@@ -2458,7 +2565,7 @@ park_flow() {
     if [[ "$verb" == park ]]; then
         park_unlock
         echo "claude-acct: parked $key: $PARKED/$key; claude-acct unpark $key resumes it"
-        record "$key" "parked on $(name_of "$from") ($status)${reason:+, $reason}${for_item:+ for $for_item}" parked "$sid"
+        record "$key" "parked on $(name_of "$from") ($status)${reason:+, $reason}${for_item:+ for $for_item}${pr:+ $pr}" parked "$sid"
         return 0
     fi
     unpark_ledger move "$PARKED/$key" "$to" "$name" "$note"
@@ -2469,14 +2576,14 @@ park_flow() {
 # A failure keeps the ledger, so `claude-acct unpark` can try again.
 unpark_ledger() {
     local verb="$1" file="$2" what session server pane direct pid sid cwd from status why base item to name note b cmd got scope
-    local created parked
+    local created parked pr
     what="${file##*/}"
     [[ -f "$file" ]] || { refuse "not parked: no $file"; return; }
     session=$(ledger_session "$file")
     server=$(ledger_get "$file" server); pane=$(ledger_get "$file" pane); direct=$(ledger_get "$file" direct)
     pid=$(ledger_get "$file" pid); sid=$(ledger_get "$file" session_id); cwd=$(ledger_get "$file" cwd)
     from=$(ledger_get "$file" from); status=$(ledger_get "$file" status); why=$(ledger_get "$file" why)
-    base=$(ledger_get "$file" resume); item=$(ledger_get "$file" item)
+    base=$(ledger_get "$file" resume); item=$(ledger_get "$file" item); pr=$(ledger_get "$file" pr)
     [[ -n "$server" && -n "$pane" && -n "$sid" && -n "$cwd" && -n "$base" ]] || { refuse "$file is missing a field"; return; }
     # claude finds a session by its folder, so with the worktree gone nothing can resume it; the
     # ledger would only fail every later unpark (and unpark --all). Checked before tmux, since
@@ -2516,7 +2623,7 @@ unpark_ledger() {
     scope=""; [[ "$what" == *:* ]] && scope="$pane"
     [[ -z "$(find_claude "$server" "$session" "" "$scope")" ]] ||
         { refuse "a claude is already live in ${scope:-its panes}; delete $file if it is this session"; return; }
-    cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status")" "$item")
+    cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status" "$pr")" "$item")
 
     cmd_link
     if [[ "$direct" == 1 ]]; then
@@ -2585,6 +2692,7 @@ cmd_unpark() {
                 case "${why:-park}" in
                     park) ;;
                     preempt) owned+=("$k (preempt: fleet-dispatch resumes it)"); continue ;;
+                    pr) owned+=("$k (pr $(ledger_get "$f" pr): resumes on its merge or red)"); continue ;;
                     *) owned+=("$k ($why: claude-acct unpark $k)"); continue ;;
                 esac
                 # wake_take refuses every later call once it refuses one: skip the lock wait for those.

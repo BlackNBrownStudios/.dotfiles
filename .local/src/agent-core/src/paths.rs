@@ -1,0 +1,146 @@
+//! Where the stores live and what their files are called: the one accessor for the state home,
+//! the store file suffixes and the project registry's path. hub-core, agent-web and the panel
+//! read these here, so no view joins `.local/state` by hand, matches a literal `.md` or `.json`
+//! on a store file, or resolves `project-map.json` its own way.
+
+use std::path::{Path, PathBuf};
+
+pub use project_map::map_path;
+
+/// A store's markdown record: an ask, a queue item, a rundown, an anchor, a plan.
+pub const MD: &str = "md";
+/// A store's JSON record: a proposal, a session file, a day's snapshot.
+pub const JSON: &str = "json";
+/// A store's line ledger: a run ledger or a session transcript.
+pub const JSONL: &str = "jsonl";
+
+/// A path from the environment variable `k`, None when it is unset or empty.
+pub fn env_path(k: &str) -> Option<PathBuf> {
+    std::env::var_os(k)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The state home under a given `home`: `<home>/.local/state`, for a caller that holds an injected
+/// home instead of this process's.
+pub fn state_under(home: &Path) -> PathBuf {
+    home.join(".local/state")
+}
+
+/// The state home: `$XDG_STATE_HOME`, else `~/.local/state`. For a store whose writer follows
+/// XDG too (fleet-sessions, fleet-bench, the ci ledger).
+pub fn state_home() -> PathBuf {
+    state_home_from(env_path("XDG_STATE_HOME"), env_path("HOME"))
+}
+
+fn state_home_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    xdg.or_else(|| home.map(|h| state_under(&h)))
+        .unwrap_or_default()
+}
+
+/// A state directory or file whose writer follows XDG: what `$var` names when it is set, else
+/// `rel` under `state_home()`. The env override a writer reads goes here as `var`, never as a
+/// second join at the call site.
+pub fn state_dir(var: &str, rel: &str) -> PathBuf {
+    env_path(var).unwrap_or_else(|| state_home().join(rel))
+}
+
+/// `rel` under `~/.local/state`, whatever `$XDG_STATE_HOME` says: for a store whose writer joins
+/// `$HOME/.local/state` itself (notes, the agentctl runners, Sentinel, agent-web), so the reader
+/// finds what the writer wrote.
+pub fn home_state(rel: &str) -> PathBuf {
+    state_under(&crate::session::home()).join(rel)
+}
+
+/// `home_state(rel)`, or what `$var` names when it is set.
+pub fn home_state_dir(var: &str, rel: &str) -> PathBuf {
+    env_path(var).unwrap_or_else(|| home_state(rel))
+}
+
+/// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
+pub fn has_suffix(p: &Path, ext: &str) -> bool {
+    p.extension().is_some_and(|e| e == ext)
+}
+
+/// The file name without its `.ext` suffix, None when it does not end in one.
+pub fn strip_suffix<'a>(name: &'a str, ext: &str) -> Option<&'a str> {
+    name.strip_suffix(ext)?.strip_suffix('.')
+}
+
+/// The file name without its `.ext` suffix, whole when it has none.
+pub fn stem<'a>(name: &'a str, ext: &str) -> &'a str {
+    strip_suffix(name, ext).unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_home_follows_xdg_then_home() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(state_home_from(p("/x/st"), p("/h")), PathBuf::from("/x/st"));
+        assert_eq!(
+            state_home_from(None, p("/h")),
+            PathBuf::from("/h/.local/state")
+        );
+        assert_eq!(state_home_from(None, None), PathBuf::new());
+    }
+
+    #[test]
+    fn an_empty_xdg_is_unset() {
+        // env_path drops an empty value, which is what makes `XDG_STATE_HOME=` mean unset.
+        std::env::set_var("PATHS_TEST_EMPTY", "");
+        assert_eq!(env_path("PATHS_TEST_EMPTY"), None);
+        assert_eq!(env_path("PATHS_TEST_NEVER_SET"), None);
+    }
+
+    #[test]
+    fn state_under_is_the_injected_homes() {
+        assert_eq!(
+            state_under(Path::new("/k")),
+            PathBuf::from("/k/.local/state")
+        );
+    }
+
+    #[test]
+    fn an_env_override_wins_over_the_state_home() {
+        std::env::set_var("PATHS_TEST_STATE", "/elsewhere");
+        assert_eq!(
+            state_dir("PATHS_TEST_STATE", "a/b"),
+            PathBuf::from("/elsewhere")
+        );
+        assert_eq!(
+            home_state_dir("PATHS_TEST_STATE", "a/b"),
+            PathBuf::from("/elsewhere")
+        );
+        assert_eq!(
+            state_dir("PATHS_TEST_NO_OVERRIDE", "a/b"),
+            state_home().join("a/b")
+        );
+        assert!(home_state_dir("PATHS_TEST_NO_OVERRIDE", "a/b").ends_with(".local/state/a/b"));
+    }
+
+    #[test]
+    fn stem_strips_only_the_named_suffix() {
+        assert_eq!(stem("plan.md", MD), "plan");
+        assert_eq!(stem("a.b.md", MD), "a.b");
+        assert_eq!(stem("plan.json", MD), "plan.json");
+        assert_eq!(stem("plan", MD), "plan");
+        assert_eq!(stem("mdx", MD), "mdx");
+    }
+
+    #[test]
+    fn strip_suffix_wants_the_dot() {
+        assert_eq!(strip_suffix("a.json", JSON), Some("a"));
+        assert_eq!(strip_suffix("ajson", JSON), None);
+        assert_eq!(strip_suffix("a.md", JSON), None);
+    }
+
+    #[test]
+    fn has_suffix_matches_the_extension_exactly() {
+        assert!(has_suffix(Path::new("/d/a.json"), JSON));
+        assert!(!has_suffix(Path::new("/d/a.json.tmp"), JSON));
+        assert!(!has_suffix(Path::new("/d/json"), JSON));
+    }
+}
