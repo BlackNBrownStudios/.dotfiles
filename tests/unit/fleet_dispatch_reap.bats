@@ -424,8 +424,12 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
       {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
       {"id": "gm-6", "title": "still building", "system": "ui", "open": 1, "done": 2},
-      {"id": "gm-7", "title": "childless", "system": "", "open": 0, "done": 0}]},
+      {"id": "gm-7", "title": "childless", "system": "", "open": 0, "done": 0},
+      {"id": "gm-4", "title": "ui to standard", "system": "ui", "open": 0, "done": 5, "standing": true},
+      {"id": "gm-9", "title": "shared login", "system": "ui", "open": 0, "done": 2}]},
     {"name": "game", "profile": "work", "automation": false, "epics": [{"id": "gm-8", "title": "off", "open": 0, "done": 1}]}]'
+  # gm-9's last open leaf sits on another project's board, where its own rollup cannot see it
+  printf 'k\t%s\n' '- [ ] fix(auth): token refresh #of/gm-9 <!-- id:hc-1 -->' > "$NOTES_FIXTURE/rows.home.agent"
   run reconcile_epics
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
@@ -502,7 +506,7 @@ real_epic_board() {
   assert_success
 }
 
-@test "reap queues no verify item when it is off or the epics or the queue cannot be read" {
+@test "reap queues no verify item when it is off or the epics, the board or the queue cannot be read" {
   project game beta "$SANDBOX/repos/game"
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
   DISPATCH_EPIC_VERIFY=0 run reconcile_epics
@@ -512,8 +516,14 @@ real_epic_board() {
   run reconcile_epics
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
-  # negative control: the same fixture readable queues it
+  # an unread board could hide an open leaf in another project
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
+  echo 'not json' > "$NOTES_FIXTURE/board.rows"
+  run reconcile_epics
+  assert_success
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # negative control: the same fixtures readable queue it
+  rm "$NOTES_FIXTURE/board.rows"
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
 }
