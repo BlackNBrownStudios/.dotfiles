@@ -45,6 +45,11 @@
 # asset: that one can answer 504 for longer than any curl retry waits.
 FROM koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d AS shellcheck
 
+# gitleaks, the lint job's secret scan (tests/secret-scan.sh), pinned the same way and for the same
+# reason: a new release adds rules, and an unpinned scan goes red on a PR that added no secret. Its
+# official image holds a static binary at /usr/bin (amd64 and arm64).
+FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
+
 FROM debian:trixie-slim AS lean
 
 # Pinned so a CI run and a laptop run agree, and so a distro bump cannot silently change
@@ -90,6 +95,8 @@ RUN printf 'retry = 8\nretry-delay = 15\nretry-all-errors\n' > /root/.curlrc
 # having to install a linter.
 COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 RUN shellcheck --version | grep version:
+COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
+RUN gitleaks version
 
 # THE MARKER. tmux_harness.bash's require_disposable_host() checks for this together with
 # /.dockerenv, and hard-fails the test otherwise. Both are needed: the env var alone could

@@ -1,0 +1,69 @@
+#!/usr/bin/env bats
+# tests/secret-scan.sh: gitleaks over the lines a pull request adds. Each case builds an origin whose
+# base already holds a token, merges a PR branch into it with --no-ff as actions/checkout's merge
+# commit is, and scans a depth-2 clone, the lint job's checkout. The tokens are made at run time, so
+# this file holds none for the scan of its own PR to find.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  SUBJECT="$BATS_TEST_DIRNAME/../secret-scan.sh"
+  export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
+  mkdir -p "$HOME"
+  O="$BATS_TEST_TMPDIR/origin" C="$BATS_TEST_TMPDIR/clone"
+  git init -q -b main "$O"
+  printf 'base\n' >"$O/a.txt"
+  printf 'old=%s\n' "$(token)" >"$O/old.txt"
+  commit base
+  git -C "$O" checkout -q -b pr
+  printf 'pr\n' >"$O/b.txt"
+  commit pr1
+}
+
+# token: a fresh GitHub personal access token shape, which gitleaks's github-pat rule matches
+token() { printf 'ghp_%s' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"; }
+
+commit() { git -C "$O" add -A && git -C "$O" -c user.name=t -c user.email=t@t commit -qm "$1"; }
+
+# merge_and_scan: main moves on, merges pr with a merge commit, and the script scans a depth-2 clone
+merge_and_scan() {
+  git -C "$O" checkout -q main
+  printf 'main\n' >>"$O/a.txt"
+  commit main2
+  git -C "$O" -c user.name=t -c user.email=t@t merge -q --no-ff pr -m merge
+  git clone -q --depth 2 "file://$O" "$C"
+  cd "$C"
+  run "$SUBJECT"
+}
+
+@test "a token the pull request adds fails the scan, named by file and redacted" {
+  tok=$(token)
+  printf 'tok=%s\n' "$tok" >"$O/c.txt"
+  commit pr2
+  merge_and_scan
+  assert_failure 1
+  assert_output --partial 'leaks found: 1'
+  assert_output --regexp 'File: +c\.txt'
+  refute_output --partial "$tok"
+  # The token already on the base is not read again: the shallow PR head is not printed as the whole tree.
+  refute_output --partial 'old.txt'
+}
+
+@test "a pull request that adds no token passes, though the base holds one" {
+  merge_and_scan
+  assert_success
+  assert_output --partial 'no leaks found'
+  # NEGATIVE CONTROL: the same clone scanned without --first-parent prints the shallow PR head as
+  # the whole tree, the base's token included.
+  run gitleaks git --no-banner --log-opts="HEAD^1..HEAD" .
+  assert_failure 1
+}
+
+@test "a token marked gitleaks:allow on its line passes" {
+  printf 'fixture=%s # gitleaks:allow\n' "$(token)" >"$O/c.txt"
+  commit pr2
+  merge_and_scan
+  assert_success
+}
