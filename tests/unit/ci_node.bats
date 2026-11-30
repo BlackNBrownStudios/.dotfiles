@@ -25,7 +25,7 @@ setup() {
 args=" \$* "
 echo "\$*" >> "$SANDBOX/kubectl.log"
 case "\$args" in
-  *" auth can-i "*) [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
+  *" auth can-i "*) [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/nswarn" ] && printf 'Warning: resource %s is not namespace scoped\n\n' "'nodes'" >&2; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
   *" get nodes "*) if [ -e "$SANDBOX/stale.json" ]; then cat "$SANDBOX/stale.json"; else cat "$NODES"; fi ;;
   *" taint node "*)
     set -- \${args##* taint node }
@@ -150,6 +150,15 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_equal "$(off_nodes)" ""
   run "$CN" list
   assert_line --regexp '^ms-a2 +unreadable'
+}
+
+@test "a context with a namespace warns on stderr next to its yes, and apply still patches" {
+  touch "$SANDBOX/nswarn"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_output "ci-node: ms-a2 is off for CI (running jobs finish, no new one lands)"
+  assert_equal "$(off_nodes)" "ms-a2"
 }
 
 @test "an API that cannot be asked fails loudly instead of skipping" {
