@@ -219,6 +219,7 @@ VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
 LOG="$DIR/log.md"
+PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
 CODEX_SESSIONS="${DISPATCH_CODEX_SESSIONS:-$HOME/.codex/sessions}"             # Codex's rollouts, where item_end reads why a run ended
 DISPATCH_PROC="${DISPATCH_PROC:-/proc}"                                          # where codex_run_live reads a run's environment
@@ -7726,20 +7727,27 @@ preempt_items() {
   return 0
 }
 
+# parked_by <why> -> "<parked epoch>\t<ledger path>" for each park ledger of that owner, oldest park first.
+parked_by() {
+  local f
+  for f in "$PARKED_DIR"/*; do
+    [ -f "$f" ] && [ "$(sed -n '/^why=/{s///p;q;}' "$f")" = "$1" ] || continue
+    printf '%s\t%s\n' "$(sed -n '/^parked=/{s///p;q;}' "$f")" "$f"
+  done | sort -n
+}
+
 # unpark_preempted -- resume the sessions preempt_for parked (ledger why=preempt), oldest park first,
 # while their run units fit beside the ones the first urgent item or fresh ask that waits to preempt
 # (preempt_items, which must read) needs. An ask the gate (account room, github) or this machine's own
 # pace (machine_why) holds keeps none, since the pass would not start it or preempt for it (cmd_run,
 # preempt_pick): any runnable ask used to hold every victim, up to DISPATCH_ASK_FRESH_H (ar-3467). A
-# budget (why=budget), agent (why=park) or human (why=human) park is never this pass's to resume. It runs before a pass picks, so a victim gets
+# budget (why=budget), agent (why=park) or human (why=human) park is never this pass's to resume, and a PR
+# wait (why=pr) is unpark_pr_waits'. It runs before a pass picks, so a victim gets
 # its units back ahead of any new start; a dispatch hold holds it too.
 unpark_preempted() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
   local ledgers f free key sess server w units out items urgent keep=0 held first
-  ledgers=$(for f in "$PARKED_DIR"/*; do
-              [ -f "$f" ] && [ "$(sed -n '/^why=/{s///p;q;}' "$f")" = preempt ] || continue
-              printf '%s\t%s\n' "$(sed -n '/^parked=/{s///p;q;}' "$f")" "$f"
-            done | sort -n)
+  ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
   agent-hold check dispatch >/dev/null 2>&1 || return 0
   urgent=$(preempt_items) || return 0
@@ -7773,6 +7781,59 @@ unpark_preempted() {
       out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; logline "unpark $key failed: $out"; continue
     fi
     free=$(( free - units ))
+  done <<<"$ledgers"
+  return 0
+}
+
+# pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store
+# (schedules-sync prs): merged, closed (without a merge), red (open, every run on its head finished and one
+# failed: --checks FAIL) or wait (open with checks pending, passing or none, or a store that cannot say, which
+# the next pass reads again). The open list alone is asked for checks: --checks joins every listed PR's head.
+pr_event() {
+  local pr repo n st
+  pr=$(sed -n '/^pr=/{s///p;q;}' "$1")
+  [[ "$pr" =~ ^(.+)#([0-9]+)$ ]] || { echo wait; return 0; }
+  repo=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+  st=$(schedules-sync prs "$repo" 2>/dev/null | jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .state // empty' 2>/dev/null)
+  case $st in
+    MERGED) echo merged ;;
+    CLOSED) echo closed ;;
+    OPEN) st=$(schedules-sync prs "$repo" --state open --checks 2>/dev/null |
+                 jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .ci // empty' 2>/dev/null)
+          if [ "$st" = FAIL ]; then echo red; else echo wait; fi ;;
+    *) echo wait ;;
+  esac
+}
+
+# unpark_pr_waits -- resume each session parked on its PR (ledger why=pr, claude-acct park --why pr), oldest
+# park first, once pr_event reads its PR merged, closed or red, and at no other time; the resume prompt names
+# the event (claude-acct unpark --event). Every other why is left alone: preempt is unpark_preempted's, park,
+# budget and human never this pass's. A dispatch hold holds it, and each resume takes one from the shared wake
+# budget (wake-pace.sh), the rest waiting for a later pass; a failed resume is noted in PR_WAIT_FAILED and not
+# retried for the same park and event. It runs in each pass beside unpark_preempted and in
+# each kick round (kick_start), which schedules-sync wakes on a PR's merge, close or red head (dispatch_wake).
+unpark_pr_waits() {
+  local ledgers f key ev pr out tried
+  ledgers=$(parked_by pr)
+  [ -n "$ledgers" ] || return 0
+  agent-hold check dispatch >/dev/null 2>&1 || return 0
+  while IFS=$'\t' read -r _ f; do
+    key=${f##*/}
+    ev=$(pr_event "$f")
+    [ "$ev" != wait ] || continue
+    pr=$(sed -n '/^pr=/{s///p;q;}' "$f")
+    # A resume that failed on this park and event (its pane gone, a claude live in it) is tried again
+    # only on a new event or a new park, so one stuck ledger spends no wake on every kick.
+    tried="$key $(sed -n '/^parked=/{s///p;q;}' "$f") $ev"
+    grep -qxF "$tried" "$PR_WAIT_FAILED" 2>/dev/null && continue
+    if [ "$DRY" = 1 ]; then say "would unpark $key: PR $pr $ev"; continue; fi
+    wake_take pr "$key" || { say "unpark $key (PR $pr $ev) waits for the wake budget"; break; }
+    if out=$(claude-acct unpark "$key" --event "$ev" 2>&1); then
+      say "unparked $key: PR $pr $ev"; logline "unparked $key: PR $pr $ev"
+    else
+      out=$(tail -n 1 <<<"$out"); say "unpark $key (PR $pr $ev) failed: $out"; logline "unpark $key (PR $pr $ev) failed: $out"
+      echo "$tried" >> "$PR_WAIT_FAILED"
+    fi
   done <<<"$ledgers"
   return 0
 }
@@ -10124,6 +10185,9 @@ kick_start() {
   fleet_hosts >/dev/null
   # `agent-hold check` exits 0 when nothing holds dispatch, as cmd_run reads it.
   agent-hold check dispatch >/dev/null 2>&1 || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
+  # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
+  # within a kick, not at the next timed pass.
+  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
   GATES_LOADED=''; load_gates; pass_mark "${KICK_ROUND:-}gates"
   pass_reset
   pace_target
@@ -10191,7 +10255,7 @@ cmd_run() {
   [ -z "$TOTAL_LIVE" ] || fresh_starts
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min, so the pace target cannot be read"; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
-  unpark_preempted
+  unpark_preempted; unpark_pr_waits
   pass_room
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY

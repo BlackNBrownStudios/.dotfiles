@@ -243,9 +243,10 @@ function pOverview(c, pg) {
       `<b>${esc(g.says)}</b>${g.go ? ` ${pGoLink(g.go)}` : ""}`, pLines(g.items), pst.folds)).join("") +
       (note ? `<div class="muted">${esc(note)}</div>` : "") + `</div>`;
   }
+  // The running items are Queue's Running table, one full home; here the served count links to it
+  // filtered to this project (hub_core::projects::flight_line), then the card's own counts.
   html += secHead("p-flight", "In flight", c.running.length) +
-    `<div class="card">${c.running.length ? `<div class="panel scroll">${runTable(c.running_table, c.running, true)}</div>` : `<div class="muted">nothing running</div>`}` +
-    (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `<div class="cline"><a href="#queue?q=${encodeURIComponent("project:" + c.name)}">this project's queue</a></div></div>`;
+    `<div class="card">${c.flight ? countLine(c.flight) : `<div class="cline warn">In flight: ${NOT_READ}</div>`}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
   if (pg) html += secHead("p-systems", "Systems", pg.systems.length) + pSysTable(pg.systems);
   return html;
 }

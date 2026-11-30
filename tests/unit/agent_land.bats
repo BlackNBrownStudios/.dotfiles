@@ -22,6 +22,18 @@ load 'agent_land/common'
   assert_output 0
 }
 
+@test "a worktree list longer than the pipe buffer after the match: still names the PR's worktree, not a silent 141 (ar-6685)" {
+  printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
+  printf 'pr-42\n' >"$NOTES_FIXTURE/head.ref"
+  {
+    printf '%s\n' 'worktree /srv/wt/r-pr-42' 'HEAD aaaaaaaabbbbbbbb' 'branch refs/heads/pr-42' ''
+    for i in $(seq 1 4000); do printf '%s\n' "worktree /srv/wt/pad-$i" 'HEAD cccccccc' "branch refs/heads/pad-$i" ''; done
+  } >"$NOTES_FIXTURE/worktree.list"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "run from the PR's checkout: /srv/wt/r-pr-42"
+}
+
 @test "head differs in the PR's own checkout (unpushed or unpulled): says push or pull, not run from here" {
   printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"
   printf '%s\n' 'worktree /srv/here' 'HEAD 0123456789abcdef' 'branch refs/heads/pr-42' >"$NOTES_FIXTURE/worktree.list"

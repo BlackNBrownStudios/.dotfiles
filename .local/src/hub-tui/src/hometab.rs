@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 
 use hub_core::briefing::{self, Fix, Night};
 use hub_core::cards::Card;
-use hub_core::home::{Home, Level, Need, Running, SHOWN};
+use hub_core::home::{Home, Level, Need, SHOWN};
 use hub_core::vitals::Vitals;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, clip_line, Cell, Table};
+use crate::fit::{cell, clip_line, Table};
 
-use crate::fmt::{clock, dash, Palette};
+use crate::fmt::{dash, Palette};
 use hub_core::display::fmt::dur_since;
 
 /// Home's one table with a view: Needs you.
@@ -378,72 +378,6 @@ pub fn cards(cards: &[Card], p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The running items as one table: a project page's In flight, so it
-/// never words a phase or an estimate apart from the Queue tab (the PHASE cell is `Phases::shown`). `mark` is the
-/// sort column of `Row::COLUMNS` with its direction. `scoped` is one project's table: no PROJECT
-/// column, which every row would repeat.
-pub(crate) fn running_table(
-    rows: &[&Running],
-    p: Palette,
-    now: i64,
-    mark: Option<(usize, &'static str)>,
-    scoped: bool,
-) -> Table {
-    let or_dash = |s: Option<&String>| s.cloned().unwrap_or("-".into());
-    let cells = |r: &Running| -> Vec<Cell> {
-        let ph = r.phases.as_ref();
-        // Late by `overdue`, fleet-sessions' verdict, which the web's Overdue chip counts too.
-        let eta = match (ph.and_then(|x| x.eta_epoch), r.overdue) {
-            (Some(e), true) => cell(format!("{} late", clock(e, now)), p.warn()),
-            (Some(e), false) => clock(e, now).into(),
-            (None, true) => cell("late".to_string(), p.warn()),
-            (None, false) => "-".into(),
-        };
-        let ci = match r.ci.as_deref() {
-            Some(c) if r.ci_failing() => cell(c.to_string(), p.bad()),
-            Some(c) => c.to_string().into(),
-            None => "-".into(),
-        };
-        vec![
-            r.title.clone().into(),
-            r.project.clone().into(),
-            or_dash(r.row.as_ref()).into(),
-            or_dash(r.epic.as_ref()).into(),
-            ph.map_or("-".into(), |x| x.shown()).into(),
-            ph.and_then(|x| x.next.clone()).unwrap_or("-".into()).into(),
-            eta,
-            or_dash(r.pr.as_ref()).into(),
-            ci,
-        ]
-    };
-    // `hub_core::table::Row::COLUMNS` for Running, with NEXT after PHASE (the web prints it
-    // under the item) and without SINCE, which the session page carries.
-    let t = Table {
-        // The sort column in `Row::COLUMNS` order, moved past NEXT; SINCE is not drawn.
-        mark: mark.and_then(|(i, m)| match i {
-            0..=4 => Some((i, m)),
-            5..=7 => Some((i + 1, m)),
-            _ => None,
-        }),
-        header: vec![
-            "ITEM", "PROJECT", "ROW", "EPIC", "PHASE", "NEXT", "ETA", "PR", "CI",
-        ],
-        rows: rows.iter().map(|r| cells(r)).collect(),
-        // ITEM, then what is late or red, then where it sits; NEXT goes first.
-        keep: vec![0, 6, 8, 4, 7, 1, 2, 3, 5],
-        flex: Some(0),
-        flexmin: 20,
-        flexkeep: true,
-        right: vec![4],
-        cap: vec![(1, 22), (3, 12), (5, 40)],
-    };
-    if scoped {
-        const PROJECT: usize = 1;
-        return t.without_col(PROJECT);
-    }
-    t
-}
-
 /// Home as lines.
 pub fn page(
     h: &Home,
@@ -735,55 +669,6 @@ mod tests {
             "nothing counted is no bar, never green"
         );
         assert_eq!(out[3], "prometheus: timeout");
-    }
-
-    /// A running item as the one table both Home once drew and a project's In flight still does.
-    fn running_lines(r: &Running, w: usize) -> String {
-        let p = Palette { no_color: true };
-        running_table(&[r], p, 1_000, None, false)
-            .fit_wrapped(w, p.dim())
-            .0
-            .iter()
-            .map(plain)
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    #[test]
-    fn a_running_row_shows_its_row_epic_pr_and_ci_and_narrows_to_what_is_late_or_red() {
-        let mut r = hub_core::home::Running {
-            slug: "s1".into(),
-            title: "fix(x): the thing".into(),
-            project: "dotfiles".into(),
-            row: Some("ar-1494".into()),
-            epic: Some("ar-1292".into()),
-            pr: Some("#1871".into()),
-            ci: Some("fail".into()),
-            ..Default::default()
-        };
-        let out = running_lines(&r, 160);
-        assert!(
-            out.contains("ROW")
-                && out.contains("EPIC")
-                && out.contains(" PR ")
-                && out.contains(" CI"),
-            "{out}"
-        );
-        assert!(
-            ["ar-1494", "ar-1292", "#1871", "fail"]
-                .iter()
-                .all(|s| out.contains(s)),
-            "{out}"
-        );
-        let narrow = running_lines(&r, 50);
-        assert!(
-            narrow.contains("fail") && !narrow.contains("ar-1292"),
-            "{narrow}"
-        );
-        // A title wider than the page wraps under ITEM instead of pushing CI off.
-        r.title = "fix(red): ".to_string() + &"word ".repeat(30);
-        let long = running_lines(&r, 80);
-        assert!(long.contains("fail") && long.contains("#1871"), "{long}");
     }
 
     #[test]
