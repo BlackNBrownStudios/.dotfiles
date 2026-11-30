@@ -6,6 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "ptask_writer/epics.rs"]
+mod epics;
+
 struct Home(PathBuf);
 
 #[test]
@@ -1283,61 +1286,6 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
     )
     .status
     .success());
-}
-
-#[test]
-fn edit_and_move_never_make_an_epic() {
-    let h = Home::new("edit-epic");
-    ok(&h.run(&["ptask", "demo", "add", "fix(ui): a plain row"]));
-    ok(&h.run(&["ptask", "demo", "add", "epic(ui): an epic"]));
-    let before = h.sheet();
-    let o = h.run(&[
-        "ptask",
-        "demo",
-        "edit",
-        "plain row",
-        "--text",
-        "epic(ui): now an epic",
-    ]);
-    assert!(
-        !o.status.success(),
-        "{}",
-        String::from_utf8_lossy(&o.stdout)
-    );
-    assert_eq!(h.sheet(), before);
-    // An epic's own words may still change.
-    ok(&h.run(&[
-        "ptask",
-        "demo",
-        "edit",
-        "an epic",
-        "--text",
-        "epic(ui): a better epic",
-    ]));
-    assert!(
-        h.sheet().contains("epic(ui): a better epic"),
-        "{}",
-        h.sheet()
-    );
-    // An epic written onto the board by hand cannot be moved onto another board.
-    let board = h.board_path();
-    let b = h.board();
-    fs::write(
-        &board,
-        b.replace("## Tasks\n", "## Tasks\n- [ ] epic(ui): hand-written\n"),
-    )
-    .unwrap();
-    let o = h.run(&[
-        "ptask",
-        "demo",
-        "--agent",
-        "move",
-        "hand-written",
-        "--project",
-        "demo",
-    ]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("an epic belongs on the human sheet"));
 }
 
 #[test]
