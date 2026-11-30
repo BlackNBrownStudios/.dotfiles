@@ -84,13 +84,13 @@ setup() {
   local f n=0
   for f in "$REPO_ROOT"/tests/unit/fleet_dispatch/*.bats; do
     n=$((n + 1))
-    run test_picked .local/bin/agentctl "tests/unit/${f##*/}" <"$f"
+    run test_picked .local/bin/agentctl "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_failure
-    run test_picked .local/bin/fleet-dispatch "tests/unit/${f##*/}" <"$f"
+    run test_picked .local/bin/fleet-dispatch "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_success
-    run test_picked tests/unit/fleet_dispatch/common.bash "tests/unit/${f##*/}" <"$f"
+    run test_picked tests/unit/fleet_dispatch/common.bash "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_success
-    run test_picked tests/helpers/sandbox.bash "tests/unit/${f##*/}" <"$f"
+    run test_picked tests/helpers/sandbox.bash "tests/unit/fleet_dispatch/${f##*/}" <"$f"
     assert_success
   done
   [ "$n" -gt 1 ]
@@ -155,7 +155,7 @@ setup() {
   assert_success
   # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
   # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.
-  run test_picked .local/bin/fleet-dispatch tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
+  run test_picked .local/src/fleet-dispatch/lib/hosts.sh tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
   assert_success
 }
 
