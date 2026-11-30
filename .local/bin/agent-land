@@ -1452,7 +1452,7 @@ validate_gate() {
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug="validate-$item-${head:0:8}"
-  out=$("$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" 2>&1) &&
+  out=$("$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
   printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
   exit "$VALIDATE_WAIT"
