@@ -56,6 +56,8 @@ FIX_SUBJECT = re.compile(r"^(fix|revert)\b|^Revert \"", re.I)
 # The transcript is read backwards this many bytes at a time, up to the review command or the
 # ReportFindings call before it, however far back that is.
 CHUNK_BYTES = 1_000_000
+# A reviewer name is a lane name: judge-eval splits its lane list on white space.
+REVIEWER = re.compile(r"[A-Za-z0-9._-]+")
 # The record's timestamps, UTC.
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 LEVELS = {"low", "medium", "high", "xhigh", "max"}
@@ -258,9 +260,15 @@ def at_epoch(v):
 
 
 def read_record():
+    """The record's objects. A line cut short by a kill or a full disk is skipped, never the rest."""
+    rows = []
     try:
-        with open(RECORD, encoding="utf-8") as f:
-            rows = [json.loads(x) for x in f if x.strip()]
+        with open(RECORD, encoding="utf-8", errors="replace") as f:
+            for x in f:
+                try:
+                    rows.append(json.loads(x))
+                except ValueError:
+                    continue
     except OSError:
         return []
     return [r for r in rows if isinstance(r, dict)]
@@ -321,16 +329,22 @@ class Repo:
             commits.append((sha, int(ct or 0), subject, changes))
         return commits
 
-    def blamed(self, commit, path, merge):
-        """Whether `commit` changes a line of `path` that `merge` added (blame --first-parent of its parent)."""
-        hunks = re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git_out(self.root, "diff", "-U0", f"{commit}^", commit, "--", path), re.M)
-        for start, count in hunks:
+    def blamed(self, commit, old, new, merge, seen):
+        """Whether `commit` changes a line of `old` (`new` after a rename) that `merge` added and the
+        reviewer saw: blame --first-parent of its parent, the line's text in `seen` (None: unknown)."""
+        diff = git_out(self.root, "diff", "-U0", "-M", f"{commit}^", commit, "--", old, new)
+        seen = None if seen is None else {ln.strip() for ln in seen.split("\n")}
+        for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", diff, re.M):
             n = 1 if count == "" else int(count)
             if n == 0:
                 continue
-            b = git_out(self.root, "blame", "--first-parent", "--porcelain", "-L", f"{start},+{n}", f"{commit}^", "--", path)
-            if any(ln.split(" ")[0] == merge for ln in b.splitlines() if re.match(r"^[0-9a-f]{40} ", ln)):
-                return True
+            b = git_out(self.root, "blame", "--first-parent", "--porcelain", "-L", f"{start},+{n}", f"{commit}^", "--", old)
+            sha = ""
+            for ln in b.splitlines():
+                if re.match(r"^[0-9a-f]{40} ", ln):
+                    sha = ln.split(" ")[0]
+                elif ln.startswith("\t") and sha == merge and (seen is None or ln[1:].strip() in seen):
+                    return True
         return False
 
 
@@ -373,9 +387,12 @@ def label_finding(f, p, repo, commits, now):
     if not f.get("ctx"):
         return finding_row(f, "unscorable", unscorable="no line, or a file the reviewer could not read"), None
     merge = p.get("merge_sha") or ""
-    final = p.get("head_sha") if repo.has(p.get("head_sha")) else merge
+    final = p.get("head_sha") or ""
     if not repo.has(merge):
         return finding_row(f, "unscorable", unscorable="merge not in the clone"), None
+    # The squash merge also holds every PR merged since the review: only the PR head shows this PR's fix.
+    if not repo.has(final):
+        return finding_row(f, "unscorable", unscorable="PR head not in the clone"), None
     # The file as the PR left it, following a rename since the review.
     path = repo.renamed(f["head"], final, f["file"]) if repo.has(f.get("head")) else f["file"]
     if f["ctx"] not in windows(repo.show(final, path), f["ctx_n"]):
@@ -398,14 +415,17 @@ def label_finding(f, p, repo, commits, now):
 
 def label_misses(r, p, repo, unit):
     """A reviewer's misses on one merged PR: each fix or revert commit in the window that changes a
-    line the merge added and that no finding of this reviewer moved with."""
+    line the merge added, that the reviewer saw at its head, and that no finding of this reviewer moved with."""
     rows = []
+    head = r.get("head") if repo.has(r.get("head")) else None
     for sha, ct, subject, changes in unit["commits"]:
         if not FIX_SUBJECT.search(subject) or sha in unit["fixed"].get(r["reviewer"], set()):
             continue
         if (r["reviewer"], sha) in unit["missed"]:
             continue
-        if any(repo.blamed(sha, c[1], p["merge_sha"]) for c in changes if not c[0].startswith("A")):
+        # The file as the reviewer read it, back across any rename since its head.
+        if any(repo.blamed(sha, c[1], c[2], p["merge_sha"], repo.show(head, repo.renamed(f"{sha}^", head, c[1])) if head else None)
+               for c in changes if not c[0].startswith("A")):
             unit["missed"].add((r["reviewer"], sha))
             rows.append({"agent": r["reviewer"], "id": f"{r['repo']}#{p.get('number')} {sha[:7]}",
                          "project": r["repo"], "question": subject, "rule": "unflagged", "kind": "miss",
@@ -485,12 +505,15 @@ def cmd_record(argv):
         other = pr is not None
         reviewer = name or "code-review"
         data = data.get("tool_input") or {}
+    reviewer = reviewer or "code-review"
+    if not REVIEWER.fullmatch(reviewer):
+        raise SystemExit(f"reviewer name {reviewer!r} is not letters, digits, dot, dash or underscore")
     findings = data.get("findings", []) if isinstance(data, dict) else data
     if not isinstance(findings, list):
         raise SystemExit("stdin holds no findings list")
     if any(isinstance(f, dict) and f.get("outcome") for f in findings):
         return
-    append_review([f for f in findings if isinstance(f, dict)], cwd, reviewer or "code-review", pr, level, ref, other)
+    append_review([f for f in findings if isinstance(f, dict)], cwd, reviewer, pr, level, ref, other)
 
 
 def main():
@@ -500,7 +523,7 @@ def main():
         return 0
     if argv[0] == "lanes":
         print("\n".join(sorted({r.get("reviewer") for r in read_record()
-                                if r.get("kind") == "review" and r.get("reviewer")})))
+                                if r.get("kind") == "review" and REVIEWER.fullmatch(str(r.get("reviewer") or ""))})))
         return 0
     if argv[0] == "label":
         now = int(argv[2]) if argv[1:2] == ["--now"] and len(argv) > 2 else time.time()

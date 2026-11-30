@@ -863,7 +863,8 @@ merge() {
 #   PR 1: the flagged line changes on the PR before it merges: right.
 #   PR 2: merged 32 days ago, its file renamed after and the line never fixed: wrong.
 #   PR 3: its file moved, then a fix changes the flagged line: right; a second fix changes a line
-#         PR 3 added that nothing flagged: a miss.
+#         PR 3 added that nothing flagged: a miss. A fix of a line added after the review, and a
+#         fix that only renames, are no miss.
 #   PR 4: still open; PR 5: merged a day ago and untouched: both pending.
 review_fixture() {
   R="$HOME/rr"
@@ -877,11 +878,14 @@ review_fixture() {
   git -C "$R" checkout -qb p2 main; sed -i 's/^b 5$/b 5 new/' "$R/b.sh"; rc 33 "feat: b"
   flag 2 b.sh 5; merge 2 32
   git -C "$R" mv b.sh bb.sh; rc 31 "refactor: rename b"
-  git -C "$R" checkout -qb p3 main; sed -i 's/^c 10$/c 10 new/; s/^c 15$/c 15 new/' "$R/c.sh"; rc 31 "feat: c"
-  flag 3 c.sh 10; merge 3 30
+  git -C "$R" checkout -qb p3 main; sed -i 's/^c 5$/c 5 new/; s/^c 10$/c 10 new/; s/^c 15$/c 15 new/' "$R/c.sh"; rc 31 "feat: c"
+  flag 3 c.sh 10
+  sed -i 's/^c 17$/c 17 late/' "$R/c.sh"; rc 31 "feat: c 17, after the review"; merge 3 30
   mkdir "$R/d"; git -C "$R" mv c.sh d/c.sh; rc 29 "chore: move c"
   sed -i 's/^c 10 new$/c 10 fixed/' "$R/d/c.sh"; rc 28 "fix: c 10"
   sed -i 's/^c 15 new$/c 15 fixed/' "$R/d/c.sh"; rc 27 "fix(c): c 15"
+  sed -i 's/^c 17 late$/c 17 fixed/' "$R/d/c.sh"; rc 26 "fix: c 17"
+  git -C "$R" mv d/c.sh d/cc.sh; rc 25 "fix: name c"
   git -C "$R" checkout -qb p4 main; sed -i 's/^a 3$/a 3 new/' "$R/a.sh"; rc 2 "feat: a 3"
   flag 4 a.sh 3
   jq -cn '{number: 4, branch: "p4", state: "OPEN", created_at: "2026-01-01T00:00:00Z"}' >> "$HOME/store.jsonl"

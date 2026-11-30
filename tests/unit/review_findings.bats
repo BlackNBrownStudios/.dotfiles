@@ -125,3 +125,13 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   # A line JSON reads as infinity is no line.
   assert_line --index 3 '["finding","kb-reviewer",7,null,0]'
 }
+
+@test "lanes: a line cut short is skipped, not the record, and a reviewer name with white space is refused" {
+  cd "$REPO"
+  run -0 bash -c "$(printf '%q' "$RF") record --reviewer kb-reviewer <<<'[]'"
+  printf '{"kind":"review","reviewer":"code-rev\n{"kind":"review","reviewer":"a b"}\n' >> "$REVIEW_FINDINGS"
+  run -1 bash -c "$(printf '%q' "$RF") record --reviewer 'kb reviewer' <<<'[]'"
+  assert_output --partial "reviewer name 'kb reviewer' is not"
+  run -0 "$RF" lanes
+  assert_output 'kb-reviewer'
+}
