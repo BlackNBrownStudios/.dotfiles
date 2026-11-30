@@ -2434,6 +2434,22 @@ lane_event() {
   [[ "$output" == *"read /home/u/.claude/plans/fix-menu.md first"*"left its unfinished work on branch feat/menu"* ]] || fail "the note is not named before the salvage branch"
 }
 
+@test "the brief of an item agent-land handed off awaiting its PR names the note and the landing to re-run, on a land and a fix-ci start alike (ar-6496)" {
+  started_item fix-menu lab:game-agent-1
+  f="$(qitem running fix-menu)"
+  sed -i 's|^slug: .*|&\nhandoff: /home/u/.agent/handoffs/fix-menu-land-42.md\nhandoffs: 1\nawaiting: o/r#42\npr: o/r#42|' "$f"
+  for owner in land fix; do
+    run item_brief "$(agent-queue show fix-menu --json | jq -c --arg o "$owner" '. + {pr_owner: $o, ($o + "_tries"): 1}')"
+    assert_output --partial 'ended its wait on the checks of o/r#42 before the prompt cache lapsed (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
+    refute_output --partial 'handed it to this fresh session'
+  done
+  # NEGATIVE CONTROL: a plain handoff's note (no awaiting: line) is not a lander's plan, and its stale handoff: line stays out.
+  sed -i '/^awaiting:/d' "$f"
+  run item_brief "$(agent-queue show fix-menu --json | jq -c '. + {pr_owner: "land", land_tries: 1}')"
+  refute_output --partial 'handed it to this fresh session'
+  refute_output --partial 'ended its wait on the checks'
+}
+
 # ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.
 @test "a validate brief lands an author holding one open plan phase with that phase's --plan and --phase" {
   started_item fix-crash lab:game-agent-9 run

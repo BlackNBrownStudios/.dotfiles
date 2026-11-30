@@ -107,7 +107,7 @@ fn who_table(
     if rows.is_empty() {
         return vec![Line::styled(
             if none_at_all {
-                "No runners configured in ~/.config/agentctl/agents."
+                "No runners without a timer in ~/.config/agentctl/agents; scheduled ones are on Schedules."
             } else {
                 "No runner matches (/ query, f state, x clears)."
             },
