@@ -219,7 +219,12 @@ chain_links() {
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
-    ($b[0].open_of? // null) as $parents | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
+    ($b[0].open_of? // null) as $parents
+    # a parent id -> the newest day one of its children closed in the window (the feed'"'"'s done rows)
+    | ([$b[0].done? // [] | .[] | .closed as $c | (.tags // [])[] | strings | select(startswith("of/"))
+        | {k: (ltrimstr("of/") | ascii_downcase), v: $c}] | group_by(.k) | map({key: .[0].k, value: (map(.v) | max)})
+        | from_entries) as $kidclosed
+    | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
     | (if $a == null or $d == null or $c == null then null
        else (($a + $d) | map(prkeys[]) | INDEX(.)) as $refs
          | {total: ($c | length),
@@ -236,7 +241,8 @@ chain_links() {
         else $d | map(select(.merged and .status != "cancelled")
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and $parents[split(":")[-1] | ascii_downcase] == null
-                and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
+                and ($f == null or (($reopens[.] // 0) <= $f
+                  and ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F"))))))) | length end))",
       "ownerless_running=\(n(if $a == null then null
         else $a | map(ownerless) | length end))",
       "epic_linked_share=\(n(if $b == null or $p == null then null

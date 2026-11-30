@@ -5208,6 +5208,19 @@ LIB
   assert_success
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}] | .open_of = {"g-3": 1}' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
+  # a child that closed on or after the item's finish day took the close: a #requested parent stays open past its
+  # children on its own work (ar-6521: ucp-1446 landed #3189 under open children, ucp-2405 closed five days later);
+  # a child closed before the item finished, or a child of another row, frees nothing
+  kid_closed() { jq -c --arg of "$1" --arg day "$2" '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]
+    | .done = [{project: "game", lane: "agent", state: "done", id: "g-7", closed: $day, tags: ["of/\($of)"]}]' "$BJSON.ok" > "$BJSON"
+    jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; }
+  kid_closed G-2 2026-11-04
+  run "$SUBJECT" chain --check
+  assert_success
+  kid_closed g-2 2026-11-03
+  check 'merged_open_rows 1 (max 0)'
+  kid_closed g-3 2026-11-09
+  check 'merged_open_rows 1 (max 0)'
   # a feed with no open_of (a notes built before it) knows no parent: unreadable, never a guess either way
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]},
     {project: "game", lane: "agent", state: "open", id: "g-9", type: "fix", tags: ["of/g-2"]}] | del(.open_of)' "$BJSON.ok" > "$BJSON"
