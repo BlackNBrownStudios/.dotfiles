@@ -9559,11 +9559,10 @@ repose_ask() {
 # so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
 # waits), so that plan is tried again next pass. One still open after that shows in plans_unqueued.
-# `- [-]` is how a human drops a phase. A plan whose orphan line carries loose rows (plans_orphaned: an open row
-# one of its items filed that no phase takes; a finished plan claims no row of its epic, and a plan with an open phase
-# goes the ordinary orphan way) gets one `takes <row>` phase line a row, appended to its
-# checklist, and a second agent-queue add --plan files them (plan_file_loose); a row so taken is no longer loose,
-# so the next pass files nothing (read-1-file-ctrl-o-jiggly-quasar P3).
+# `- [-]` is how a human drops a phase. A plan whose orphan line has loose rows (plans_orphaned: an open row one of its
+# items filed that no phase takes; a finished plan claims no row of its epic, one with an open phase is an ordinary orphan)
+# gets one `takes <row>` phase line a row, appended to its checklist, and a second agent-queue add --plan files them
+# (plan_file_loose); a row so taken is no longer loose, so no later pass files it (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
