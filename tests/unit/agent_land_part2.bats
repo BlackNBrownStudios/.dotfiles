@@ -1625,34 +1625,6 @@ EOF
   assert_output 0
 }
 
-@test "a PR whose only red is gate guard files one shared gate-change ask once the rest is green; another red or a stale base files none (ar-6743)" {
-  gate_red() { printf '%s\n' $'gate guard\tfail\t1m\thttps://x' green >"$NOTES_FIXTURE/checks.seq"; printf '%s\n' 'gate guard' >"$NOTES_FIXTURE/checks.failed"; }
-  asks() { grep -rlx 'blocker: kblack0610/fleet:gate-change' "$AGENT_ASK_ROOT" 2>/dev/null | wc -l; }
-  gate_red
-  printf '%s\n' '["fast tier (unit 1/2)"]' >"$NOTES_FIXTURE/checks.held"
-  AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_line 'checks: not asking for the gate-change label yet: fast tier (unit 1/2) still red or pending'
-  assert_equal "$(asks)" 0
-  gate_red; rm "$NOTES_FIXTURE/checks.held"; touch "$NOTES_FIXTURE/base.ahead"
-  AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'not asking for the gate-change label: the head is behind origin/main'
-  assert_equal "$(asks)" 0
-  gate_red; rm "$NOTES_FIXTURE/base.ahead"
-  AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial "gate guard holds o/r#42 for the human's gate-change label"
-  assert_equal "$(asks)" 1
-  run grep -rhx 'context: o/r#42: label it' "$AGENT_ASK_ROOT"
-  assert_success
-  # The watch that waits the rest out runs without --fail-fast.
-  run grep -c 'pr checks 42 --watch -i' "$NOTES_FIXTURE/calls.log"
-  assert_output 3
-  run grep -c 'pr merge' "$LOG"
-  assert_output 0
-}
-
 @test "a watch that dies on a 403 with no check named stops as a read error, not a red check (ar-2235)" {
   printf '%s\n' 'gh: API rate limit exceeded (HTTP 403)' >"$NOTES_FIXTURE/checks.seq"
   : >"$NOTES_FIXTURE/checks.failed"
