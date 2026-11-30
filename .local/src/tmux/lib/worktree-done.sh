@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # worktree lib: done (the cleanup from inside a session), branch pruning and gc.
-# Functions and constants only, sourced by .local/src/tmux/worktree.sh, which owns the globals they read (WT_*, SELF)
-# and the verb dispatch. No top-level side effect, so the sourcing order does not matter.
+# Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
+# and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
 # wt_other_claude <session> -- print "<window index> <pane id>" for each Claude agent in <session>
 # other than the pane `done` was run from ($TMUX_PANE, on the caller's own server), nothing when

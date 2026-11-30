@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # worktree lib: orphan daemons in a Unity Library/: the live pane scopes, the keep list, cmd_orphans.
-# Functions and constants only, sourced by .local/src/tmux/worktree.sh, which owns the globals they read (WT_*, SELF)
-# and the verb dispatch. No top-level side effect, so the sourcing order does not matter.
+# Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
+# and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
 # WT_ORPHAN_KEEP -- what a closed pane's scope may hold that is not left over, matched against
 # /proc/<pid>/comm: a tmux server started from a pane (its own panes have their own scopes, so

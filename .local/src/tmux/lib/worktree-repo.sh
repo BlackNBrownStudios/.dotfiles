@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # worktree lib: repo plumbing: the main checkout, trunk and base refs, branch names, dirty and landed checks, submodules, the editor.
-# Functions and constants only, sourced by .local/src/tmux/worktree.sh, which owns the globals they read (WT_*, SELF)
-# and the verb dispatch. No top-level side effect, so the sourcing order does not matter.
+# Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
+# and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
 # wt_main_repo <dir> -- the MAIN checkout of the repo containing <dir>: main_checkout (origin-repo.sh),
 # the one rule, under the name every wt caller and test uses.
