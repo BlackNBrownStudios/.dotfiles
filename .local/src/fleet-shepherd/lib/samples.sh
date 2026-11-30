@@ -209,7 +209,7 @@ close_page() {
 # close_sample: the timer closer. Every row it reads already has a close verdict of now (CLOSE_JQ in
 # fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, nothing that would lose work), so it re-proves none of it.
 # - Empty prompt, nothing typed yet: claim (mark --close, once per session) and type /wind-down auto,
-#   /wind-down for CHAT. Typing is the one model-free way in; a SendMessage to another permission mode
+#   /wind-down quiet for CHAT. Typing is the one model-free way in; a SendMessage to another permission mode
 #   waits unseen. A pane another send holds (exit 75) gives its claim back.
 # - Prompt not typeable (a draft, a dialog, copy mode), nothing typed yet: close its window.
 # - Manual (investigate-only) permission mode, nothing typed yet: its hook denies every write, so a
