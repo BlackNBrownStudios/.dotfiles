@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # store-sync's notes-store merge drivers (ar-6829): two hosts that each take a board id inside one sync
-# window must sync clean. `board` merges the sheets and outbox.md, `ids` takes the higher n of each code.
+# window must sync clean. `board` merges the sheets, version sheets and outbox.md, `ids` takes the higher n of each code;
+# `derived` and `note` take the generated feeds and the continuous log (ar-6890).
 # Each "machine" is a clone of a local bare origin, synced in the foreground with its own state dir.
 
 setup() {
@@ -209,4 +210,111 @@ STUB
   run sync_on b
   assert_success
   [ "$(wc -l < "$SANDBOX/aq.log")" = 2 ]
+}
+
+# seed <path> <content>: one file both hosts start from, committed on a and pulled on b.
+seed() {
+  mkdir -p "$(dirname "$SANDBOX/a/$1")" && printf '%b' "$2" > "$SANDBOX/a/$1"
+  git -C "$SANDBOX/a" add -A && git -C "$SANDBOX/a" commit -qm seed && git -C "$SANDBOX/a" push -q origin master
+  git -C "$SANDBOX/b" pull -q --no-rebase origin master
+}
+
+# The rest of what two hosts write in the notes store (ar-6890): each of these stopped razer-laptop's
+# sync, or the fleet home's, until a person merged it by hand.
+@test "a profile tree's board renumbers a collision as the personal tree's does" {
+  local U=lab/bnb/projects/current/unity-core-playground/agent/README.md
+  seed "$U" '# ucp - agent board\n\n## Tasks\n- [ ] base <!-- id:ucp-100 -->\n'
+  printf -- '- [ ] a row <!-- id:ucp-101 -->\n' >> "$SANDBOX/a/$U"
+  printf -- '- [ ] b row <!-- id:ucp-101 -->\n' >> "$SANDBOX/b/$U"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$U"
+  assert_line "- [ ] a row <!-- id:ucp-101 -->"
+  assert_line "- [ ] b row <!-- id:ucp-102 -->"
+}
+
+@test "a version sheet merges both hosts' closes and keeps one copy of a row both moved, never renumbered" {
+  local V=lab/bnb/projects/current/proj-a/agent/versions/v1.2.0.md
+  seed "$V" '# v1.2.0\n\n- [x] old <!-- id:pa-1 -->\n'
+  printf -- '- [x] a close <!-- id:pa-2 done:2026-11-30 -->\n- [x] both <!-- id:pa-3 pr:1 -->\n' >> "$SANDBOX/a/$V"
+  printf -- '- [x] b close <!-- id:pa-4 done:2026-11-30 -->\n- [x] both <!-- id:pa-3 done:2026-11-30 -->\n' >> "$SANDBOX/b/$V"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$V"
+  assert_line --partial "a close <!-- id:pa-2"
+  assert_line --partial "b close <!-- id:pa-4"
+  [ "$(printf '%s\n' "$output" | grep -c 'id:pa-3')" = 1 ]
+  refute_output --partial "pa-5"
+}
+
+@test "summary.md keeps this host's AUTO and STATUS blocks and both hosts' edits around them" {
+  local S=lab/projects/current/agent-runtime/summary.md
+  seed "$S" 'top\n\n<!-- STATUS:START -->\nstatus base\n<!-- STATUS:END -->\n\n<!-- AUTO:START -->\nfeed base\n<!-- AUTO:END -->\n\nnotes\n'
+  sed -i 's/feed base/feed a/; s/status base/status a/; s/^top$/top from a/' "$SANDBOX/a/$S"
+  sed -i 's/feed base/feed b/; s/status base/status b/; s/^notes$/notes from b/' "$SANDBOX/b/$S"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$S"
+  assert_line "feed b"
+  assert_line "status b"
+  assert_line "top from a"
+  assert_line "notes from b"
+  refute_output --partial "status a"
+}
+
+@test "summary.md takes the other host's first STATUS block when this one has none" {
+  local S=lab/projects/current/agent-runtime/summary.md
+  seed "$S" 'top\n\n<!-- AUTO:START -->\nfeed base\n<!-- AUTO:END -->\n'
+  sed -i 's/^top$/top\n\n<!-- STATUS:START -->\nstatus a\n<!-- STATUS:END -->/' "$SANDBOX/a/$S"
+  sed -i 's/feed base/feed b/' "$SANDBOX/b/$S"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$S"
+  assert_line "status a"
+  assert_line "feed b"
+}
+
+@test "a job profile's sheet merges as board" {
+  local J=employment/jobs/acme/projects/current/x/agent/README.md
+  seed "$J" '# x\n\n## Tasks\n- [ ] base <!-- id:x-1 -->\n'
+  printf -- '- [ ] a row <!-- id:x-2 -->\n' >> "$SANDBOX/a/$J"
+  printf -- '- [ ] b row <!-- id:x-2 -->\n' >> "$SANDBOX/b/$J"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$J"
+  assert_line "- [ ] a row <!-- id:x-2 -->"
+  assert_line "- [ ] b row <!-- id:x-3 -->"
+}
+
+@test "a generated feed keeps this host's copy whole, also when only the other side's copy is marked" {
+  seed lab/projects/board.md '---\nid: board\ntags: [board]\n---\n\n# Board - 2026-11-29\n'
+  sed -i 's/2026-11-29/2026-11-30 a/; s/^id: board$/id: board\ngenerated: true/' "$SANDBOX/a/lab/projects/board.md"
+  sed -i 's/2026-11-29/2026-11-30 b/' "$SANDBOX/b/lab/projects/board.md"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file lab/projects/board.md
+  assert_line "# Board - 2026-11-30 b"
+  refute_output --partial "30 a"
+}
+
+@test "the continuous log keeps the day each host summarized" {
+  local C=journal/summaries/continuous/2026-11.md
+  seed "$C" '# Continuous Log: 2026-11\n\n### 2026-11-27\n\n**Focus:**\n- x\n'
+  printf '\n### 2026-11-28\n\n**Focus:**\n- from a\n' >> "$SANDBOX/a/$C"
+  printf '\n### 2026-11-29\n\n**Focus:**\n- from b\n' >> "$SANDBOX/b/$C"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$C"
+  assert_line "### 2026-11-28"
+  assert_line "- from a"
+  assert_line "### 2026-11-29"
+  assert_line "- from b"
+  [ "$(printf '%s\n' "$output" | grep -c '^### 2026-11-27')" = 1 ]
 }

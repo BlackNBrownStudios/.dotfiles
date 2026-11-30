@@ -305,7 +305,7 @@ test("a search with no hit says so, and an unconfigured fleet says where runners
   assert.match(box.innerHTML, /No runner matches\./);
   f.data = { ...fleetData, who: [], table: table({ total: 0, shown: 0 }) };
   ctx.renderRunners();
-  assert.match(box.innerHTML, /No runner configured in ~\/\.config\/agentctl\/agents\./);
+  assert.match(box.innerHTML, /No runner without a timer in ~\/\.config\/agentctl\/agents/);
   f.data = fleetData;
 });
 
