@@ -19,7 +19,7 @@ Each pass also appends every run of every event, on GitHub and on the list's For
 the run ledger SCHEDULES_RUNS_LEDGER
 (~/.local/state/ci/runs.jsonl), one JSON row per run each time it changes: forge, repo, id,
 attempt (the key), workflow, path, title, branch, event, sha, status, conclusion, created_at,
-started_at, ended_at, queue_wait_s, url. A reader dedupes on the key and keeps the last
+started_at, ended_at, queue_wait_s, url, class. A reader dedupes on the key and keeps the last
 row; a torn last line is skipped. Rows whose run was created more than 30 days ago are pruned
 by an atomic rewrite, which also drops superseded rows once they outnumber the live ones.
 Forgejo has no attempt (always 1) and lists jobs, not runs: a run is its jobs grouped by run
@@ -123,6 +123,14 @@ MERGED or CLOSED, or a run that finished in the pass leave an open PR's head FAI
 (dispatch_wake pr-event, .local/lib/dispatch-wake.sh), which resumes a session parked on that PR. No reader stores a PR fact of its own:
 run -> PR is a join against this store, so the ledger's runs carry no PR list.
 
+`class` is the run's class (gate, full, release, store, checks, perf, maintenance, or
+`unclassed`): the first rule of SCHEDULES_RUN_CLASSES (dotfiles .config/ci/run-classes.toml) that
+matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads the rules first and
+exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
+ledger that changed, so a rule edit and a ledger from before `class` are both backfilled by the next
+pass. A job record carries its run's class, kept once its run leaves the 30-day run ledger.
+Runner kind and cost are ar-6127's.
+
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
 kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter
 collects (its feed names them, and is the list's GitHub half) it comes from the exporter's
@@ -179,6 +187,7 @@ closed, like the `pr:` hold when gh cannot answer).
 
 import base64
 import fcntl
+import importlib.util
 import io
 import json
 import os
@@ -213,6 +222,12 @@ RUN_TAGS = os.environ.get("SCHEDULES_RUN_TAGS", os.path.join(os.path.dirname(LED
 # A step's env (TAG, RUN_ID) or a reusable workflow's input (tag), as the log echoes them.
 LOG_NAMES = re.compile(rb"^\S+Z\s+(TAG|tag|RUN_ID): (\S+)\s*$", re.M)
 JOBS_KEEP = timedelta(days=90)  # the job archive's window
+# The class rules (ar-6126, .local/lib/ci-run-classes.py): the only place a run's class is decided.
+# The file is the checkout's own, found from this script's real path, so it deploys with the script
+# (a stowed copy under ~/.config would lag the merge); a test points at another with this variable.
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(SCRIPT_DIR, "../../.config/ci/run-classes.toml")
+_CLASSES = None
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
 # The repo's own quarantine reader and list; a repo whose base has the script has a lane.
@@ -644,16 +659,29 @@ def window(entry, open_since, t):
     return max(stop, floor)
 
 
+def run_classes():
+    """The class rules, read once per process, the helper loaded with them so only a pass that
+    classes a run needs it; a bad file raises ClassRules, a ValueError."""
+    global _CLASSES
+    if _CLASSES is None:
+        spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(SCRIPT_DIR, "../lib/ci-run-classes.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _CLASSES = mod.RunClasses(RUN_CLASSES)
+    return _CLASSES
+
+
 def gh_row(repo, r):
     done = r.get("status") == "completed"
-    return {"forge": "github", "repo": repo, "id": r["id"], "attempt": r.get("run_attempt", 1),
-            "workflow": r.get("name"), "path": r.get("path"), "title": r.get("display_title"),
-            "branch": r.get("head_branch"), "event": r.get("event"), "sha": r.get("head_sha"),
-            "status": r.get("status"), "conclusion": r.get("conclusion") if done else None,
-            "created_at": r.get("created_at"), "started_at": r.get("run_started_at"),
-            "ended_at": r.get("updated_at") if done else None,
-            "queue_wait_s": wait_s(r.get("created_at"), r.get("run_started_at")),
-            "url": r.get("html_url"), **({"gone": True} if r.get("gone") else {})}
+    row = {"forge": "github", "repo": repo, "id": r["id"], "attempt": r.get("run_attempt", 1),
+           "workflow": r.get("name"), "path": r.get("path"), "title": r.get("display_title"),
+           "branch": r.get("head_branch"), "event": r.get("event"), "sha": r.get("head_sha"),
+           "status": r.get("status"), "conclusion": r.get("conclusion") if done else None,
+           "created_at": r.get("created_at"), "started_at": r.get("run_started_at"),
+           "ended_at": r.get("updated_at") if done else None,
+           "queue_wait_s": wait_s(r.get("created_at"), r.get("run_started_at")),
+           "url": r.get("html_url")}
+    return {**row, "class": run_classes().of(row), **({"gone": True} if r.get("gone") else {})}
 
 
 def fj_run(host, repo, n):
@@ -717,12 +745,13 @@ def forgejo_rows(host, repo, entry, open_since, t, last):
         created = min((j.get("created_at") for j in jobs if when(j.get("created_at"))), default=None)
         started = min((j.get("run_started_at") for j in jobs if when(j.get("run_started_at"))), default=None)
         j = jobs[0]
-        rows.append({"forge": "forgejo", "repo": repo, "id": n, "attempt": 1,
-                     "workflow": j.get("workflow_id"), "path": j.get("workflow_id"), "title": j.get("display_title"),
-                     "branch": j.get("head_branch"), "event": j.get("event"), "sha": j.get("head_sha"),
-                     "status": "completed" if done else ("in_progress" if "running" in st else "queued"),
-                     "conclusion": conclusion, "created_at": created, "started_at": started, "ended_at": ended,
-                     "queue_wait_s": wait_s(created, started), "url": j.get("url")})
+        row = {"forge": "forgejo", "repo": repo, "id": n, "attempt": 1,
+               "workflow": j.get("workflow_id"), "path": j.get("workflow_id"), "title": j.get("display_title"),
+               "branch": j.get("head_branch"), "event": j.get("event"), "sha": j.get("head_sha"),
+               "status": "completed" if done else ("in_progress" if "running" in st else "queued"),
+               "conclusion": conclusion, "created_at": created, "started_at": started, "ended_at": ended,
+               "queue_wait_s": wait_s(created, started), "url": j.get("url")}
+        rows.append({**row, "class": run_classes().of(row)})
     return rows, runs
 
 
@@ -2036,6 +2065,31 @@ def pending(name, t, day=None):
     return out
 
 
+def oldest_open(last):
+    """-> {(forge, repo): the oldest run the ledger still has open}."""
+    opened = {}
+    for r in last.values():
+        c = when(r.get("created_at")) if r.get("status") != "completed" else None
+        if c:
+            k = (r["forge"], r["repo"])
+            opened[k] = min(opened.get(k, c), c)
+    return opened
+
+
+def repo_failed(e, entry):
+    """Record a repo's GhError on its sync entry -> the reset time of a budget error, if it has one."""
+    entry["error"] = str(e)
+    if isinstance(e, GhShared):
+        entry["error_shared"] = e.kind
+    else:
+        entry.pop("error_shared", None)
+    reset = budget_reset() if getattr(e, "kind", None) == "budget" else None
+    if reset:
+        entry["error_reset"] = reset
+    else:
+        entry.pop("error_reset", None)
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -2088,16 +2142,23 @@ def main(argv):
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return 2
+    try:
+        classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
+    except ValueError as e:  # the helper's ClassRules
+        print(f"schedules-sync: class rules: {e}", file=sys.stderr)
+        return 2
     prev, t, out, bad = read_prev(), now(), [], 0
     last, n, torn = read_ledger()
     sync = read_sync() if last is not None else {}  # no ledger: an ETag would hide its rows
     last = last or {}
-    opened = {}  # (forge, repo) -> the oldest run the ledger still has open
     jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key)
     exporter = read_sync("exporter") if jlast is not None else {}  # no archive: read the window again
     jlast = jlast or {}
+    redo = classes.reclass(last, jlast, job_key)  # rows older than the rules, or than an edit of them: rewritten whole once
     fed_jobs, fed_runs = import_feed(exporter, t)
-    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, fed_jobs), t, JOBS_LEDGER, job_key, JOBS_KEEP), False
+    fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
+    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
+                             JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
     try:
         repos = read_repos(exporter)  # the feed names them: its repos' runs come from it alone
     except OSError as e:
@@ -2109,11 +2170,7 @@ def main(argv):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
     budget = [0, BACKFILL_CALLS]
     fj_share = max(1, FJ_JOB_CALLS // max(1, sum(1 for r in repos if r[0] == "forgejo")))
-    for r in last.values():
-        c = when(r.get("created_at")) if r.get("status") != "completed" else None
-        if c:
-            k = (r["forge"], r["repo"])
-            opened[k] = min(opened.get(k, c), c)
+    opened = oldest_open(last)
     for forge, repo, base, host in repos:
         if forge == PRS_ONLY:  # the PR store alone: no runs, schedules or quarantine
             bad += bool(sync_prs("github", repo, None, t))
@@ -2136,14 +2193,14 @@ def main(argv):
                 seen = {**last, **{run_key(r): r for r in rows}}
                 recs, entry["jobs_error"] = forgejo_jobs(host, repo, [r for r in seen.values() if r["forge"] == forge and r["repo"] == repo],
                                                          tasks, jlast, [0, fj_share], t)
-                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, recs), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
             elif forge == "github":
                 got = fed_runs.get(repo.lower(), [])
                 got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
                 rows.extend(gh_row(repo, r) for r in got)
                 seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
-                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct_jobs(repo, seen, jlast, exporter, budget, t)), t,
-                                  JOBS_LEDGER, job_key, JOBS_KEEP)
+                direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key, jlast)
+                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
                 state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
                 if exporter.get("error"):
                     # The pages it served before failing are kept above: the cursor is past them.
@@ -2157,16 +2214,7 @@ def main(argv):
         except GhError as e:
             bad += not isinstance(e, GhDeferred)
             print(f"schedules-sync: {repo}: {e.detail}", file=sys.stderr)
-            entry["error"] = str(e)
-            if isinstance(e, GhShared):
-                entry["error_shared"] = e.kind
-            else:
-                entry.pop("error_shared", None)
-            reset = budget_reset() if getattr(e, "kind", None) == "budget" else None
-            if reset:
-                entry["error_reset"] = reset
-            else:
-                entry.pop("error_reset", None)
+            repo_failed(e, entry)
             if forge == "github":
                 kept = dict(state or p or {"repo": repo, "base": base, "synced_at": None, "workflows": []})
                 kept["error"] = str(e)
@@ -2178,7 +2226,8 @@ def main(argv):
                     and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
         # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
         # ledger goes first: a crash between the two re-reads the repo, it never skips it.
-        n, torn = write_ledger(last, n, torn, rows, t), False
+        n, torn = write_ledger(last, n, torn, rows, t, rewrite=redo), False
+        redo = False
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         if has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
             bad += 1

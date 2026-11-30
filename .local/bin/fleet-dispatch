@@ -9292,7 +9292,7 @@ reap_once() {
 reap_reconcile() {
   reap_replays; pass_mark "reap replays"
   unstart_orphans; pass_mark "reap orphans"
-  ask_failed_rows; pass_mark "reap failed rows"
+  ask_failed_rows; pass_mark "reap held rows"
   settle_answered_gates; pass_mark "reap answered gates"
   follow_moved_gates; pass_mark "reap moved gates"
   reconcile_plans; pass_mark "reap plans"
