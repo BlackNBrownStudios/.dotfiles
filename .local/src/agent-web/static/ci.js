@@ -7,9 +7,10 @@
 // /api/pipelines/detail.
 // Tests: one block per declared test workflow (lane) of the picked repo from /api/tests
 // (hub_core::junit), each with the suites of its latest nightly unless its run picker names
-// another, then the Quarantine table, one row per quarantined test (hub_core::quarantine), from the same read.
+// another, then the Quarantine table, one row per quarantined test (hub_core::quarantine), and the Flake
+// table, one row per scored case of the picked repo (hub_core::flake_read), from the same read.
 // Each is the shared table (table.js) under its own view keys (bq, bs, bsort, bdir; lq, ls, lsort,
-// ldir; tq, ts, tsort, tdir, trepo, trun; qq, qs, qsort, qdir), so it sits beside another table
+// ldir; tq, ts, tsort, tdir, trepo, trun; qq, qs, qsort, qdir; fq, fs, fsort, fdir), so it sits beside another table
 // on its tab. A run's jobs and log, a pipeline's detail and a suite's tests are read when the row
 // opens, never before; a run's workflow opens its own page, `#infra/runs/<repo>/<run>`.
 
@@ -412,14 +413,14 @@ const TESTS_PRE = "t";
 const TESTS_HINT = "search, or tier:unit state:failed suite:fleet, or a test's name";
 const tst = tblTab({
   tab: "infra", id: "tst", pre: TESTS_PRE, el: "ci-tests", api: "/api/tests", hint: TESTS_HINT,
-  // The Quarantine table's view rides the same read.
+  // The Quarantine and Flake tables' views ride the same read.
   params: (p) => {
     const v = new URLSearchParams(st.views.infra || "");
     for (const k of ["trepo", "trun"]) if (v.get(k)) p.set(k, v.get(k));
-    for (const [k, v] of tblParams(st.views.infra, QTN_PRE)) p.set(k, v);
+    for (const pre of [QTN_PRE, FLK_PRE]) for (const [k, v] of tblParams(st.views.infra, pre)) p.set(k, v);
   },
   head: (t) => testsHead(t.data), body: (t) => testsBody(t.data), tiles: (t) => testsTiles(t.data),
-  render: () => ciPaint("ci-tests", tst, qtn, cas),
+  render: () => ciPaint("ci-tests", tst, qtn, flk, cas),
   after: () => renderInfra(),
   // An opened suite belongs to the run it was read from: a run no lane shows any more has none open.
   got: (t) => { if (cas.run && !(t.data.lanes || []).some((l) => l.run && l.run.id === cas.run)) { t.sel = null; shutSuite(); } },
@@ -577,14 +578,57 @@ const qtnBlock = (d) => {
   return q && q.table && (q.lanes.length || q.error) ? qtn.html() : "";
 };
 
+// Tests' Flake table: the picked repo's cases from flake.json (hub_core::flake_read), worst first, one
+// row each: verdict, fails/runs, the 95% bound of the fail rate, flips (an `o` after the count when
+// a batch fail passed alone), cause and code patterns. Its footer is the gate's false-red line. It
+// rides the suites' read like the Quarantine (its keys ride tst's params).
+const FLK_PRE = "f";
+const FLK_HINT = "search, or verdict:flaky cause:clock patterns:wait";
+const FLK_COLS = { case: ["case"], verdict: ["verdict"], fails: ["fails/runs", "n"], bound: ["bound95", "n"], flips: ["flips", "n"], cause: ["cause"], patterns: ["patterns"] };
+const flk = tblTab({
+  tab: "infra", id: "flk", pre: FLK_PRE, el: "ci-tests", hint: FLK_HINT,
+  refresh: () => tst.refresh(), render: () => tst.render(), table: () => tst.data?.flake?.table,
+  wrap: (h) => `<div data-tbl="${FLK_PRE}">${h}</div>`,
+  head: () => flkHead(tst.data.flake), body: () => flkBody(tst.data.flake), tail: () => flkFoot(tst.data.flake),
+});
+
+// The heading with the table's red line (a file that did not parse) and the stale line (a score
+// that stopped being refreshed).
+function flkHead(f) {
+  return secHead("tests-flake", "Flake", tblCount(f.table), f.stale || f.error ? "bad" : "", "h3") +
+    (f.error ? `<div class="panel down">${esc(f.error)}</div>` : "") + (f.stale ? `<div class="panel down">${esc(f.stale)}</div>` : "");
+}
+
+function flkBody(f) {
+  const t = f.table, rows = f.rows || [];
+  if (!rows.length) return `<div class="panel">${t.total ? "No case matches." : f.error ? "No score to list." : "No case is scored."}</div>`;
+  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td class="${levelClass(r.level)}">${esc(r.verdict)}</td><td class="n">${esc(r.fails)}</td><td class="n">${esc(r.bound)}</td>` +
+    `<td class="n"${r.flips.endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(r.flips)}</td>` +
+    `<td class="${r.cause ? "" : "muted"}">${esc(r.cause || "-")}</td><td class="wrap muted">${esc((r.patterns || []).join(" ")) || "-"}</td></tr>`;
+  return `<div class="panel scroll"><table class="tbl">${tblHead(t, FLK_COLS)}${rows.map(row).join("")}</table></div>`;
+}
+
+// Under the table: the gate's false-red rate over the policy window against its budget, then when
+// the score was written (none when the file did not parse). A file from before the window was scored has no gate line.
+function flkFoot(f) {
+  const gate = f.gate ? `<div class="cline ${levelClass(f.gate.level)}">${esc(f.gate.says)}</div>` : "";
+  return gate + (f.scored ? `<div class="cline muted">scored ${ago(f.scored)} ago, ${f.cases.toLocaleString("en-US")} cases in ${esc(f.repo)}</div>` : "");
+}
+
+// The Flake block: none until flake.json has a score of the repo, or says why it has not.
+const flkBlock = (d) => {
+  const f = d.flake;
+  return f && f.table && (f.repo || f.error) ? flk.html() : "";
+};
+
 // The Tests block, once it has been read. The first look at a run waits on GitHub for its
 // artifacts, so the heading shows before the rows do.
 tst.block = () => {
   if (!tst.data) return tst.err ? `<div class="panel down">${esc(tst.err)}</div>` : secHead("tests", "Tests") + `<div class="empty">Reading...</div>`;
-  if (!(tst.data.lanes || []).length) return `<div id="tst-head">${testsHead(tst.data)}</div><div id="tst-body">${testsBody(tst.data)}</div>` + qtnBlock(tst.data);
+  if (!(tst.data.lanes || []).length) return `<div id="tst-head">${testsHead(tst.data)}</div><div id="tst-body">${testsBody(tst.data)}</div>` + qtnBlock(tst.data) + flkBlock(tst.data);
   const body = tblBodyFirst(tst.data.table, () => testsBody(tst.data));
   return `<div data-tbl="${TESTS_PRE}"><div id="tst-head">${testsHead(tst.data)}</div>${tblBar("tst", tst.data.table, TESTS_HINT, testsTiles(tst.data))}` +
-    `<div id="tst-body">${body}</div></div>` + qtnBlock(tst.data);
+    `<div id="tst-body">${body}</div></div>` + qtnBlock(tst.data) + flkBlock(tst.data);
 };
 
 // A suite's tests, read when its row opens, on all of them.
