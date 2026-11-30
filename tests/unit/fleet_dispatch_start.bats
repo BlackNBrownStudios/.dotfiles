@@ -2468,6 +2468,7 @@ EOF
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
   assert_failure 4
   assert_equal "$(cat "$NOTES_FIXTURE/watch.waits")" 'wait=30'
+  assert_output --partial 'land-12 not started: its PR o/game#13 merged but its close found a lock busy; it stays queued'
   assert_equal "$(agent-queue show land-12 --json | jq -r '[.state, (.merged // "")] | join("|")')" 'queued|'
   assert_not_called 'claude'
   # NEGATIVE CONTROL: the lock free, the same start closes it done ok.
