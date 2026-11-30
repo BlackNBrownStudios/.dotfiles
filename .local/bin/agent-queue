@@ -2065,7 +2065,9 @@ overflow_row() {
 # add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
 # Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) file directly,
 # and so does the row of an item being worked (<keep> empty:
-# its own record, not a follow-up). A kept row from a queue item or runner is its follow-up: notes sends
+# its own record, not a follow-up). Only a started item's row (AQ_STORY_STARTED: cmd_add's --running, a started item's missing row) names it; a queued
+# add's row names no origin: it is new work, so notes judges it by its writer and the daily cap holds it like any agent row
+# (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). A kept row from a queue item or runner is its follow-up: notes sends
 # it to the outbox (exit 4), and this prints `inbox` instead of a row; from a session the human opened,
 # notes checks it first and a shortlist of similar rows (exit 5) is reported on stderr, with no row, and an
 # item's own row (<keep> empty) prints `similar`, which cmd_add refuses; cmd_add's --checked ids
@@ -2080,7 +2082,7 @@ file_story() {
   [ -n "$keep" ] || [ -z "${AQ_ADD_CHECKED:-}" ] || checked=("--checked=$AQ_ADD_CHECKED")
   if [ -n "${5:-}" ]; then :
   elif [ -n "${AQ_ITEM_PLAN:-}" ]; then origin=(--origin plan)
-  elif [ -z "$keep" ]; then origin=(--origin agent-queue); fi
+  elif [ -z "$keep" ] && [ -n "${AQ_STORY_STARTED:-}" ]; then origin=(--origin agent-queue); fi
   [ -f "$AQ_MAP" ] || return 0
   IFS=$'\t' read -r project lab code < <(project_board "$1")
   [ -n "$lab" ] && [ -n "$code" ] || return 0
@@ -2714,7 +2716,7 @@ cmd_add() {
            project="$named_project" linked_row=1
            echo "agent-queue: $slug works row $named, which its title names; it closes that row when it lands" >&2
          fi
-         [ -n "$story" ] || { story="$(file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags")"; priority_given=''; }
+         [ -n "$story" ] || { story="$(AQ_STORY_STARTED="$running" file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags")"; priority_given=''; }
        fi ;;
   esac
   story_refused "$story" "$slug" "$project"; [ -z "$story" ] || IFS=$'\t' read -r sboard sprof srow <<<"$story"
@@ -4681,7 +4683,7 @@ story_row_for() {
   local slug=$1 f=$2 title prio proj board prof id
   title="$(fm_get "$f" title)"; [ -n "$title" ] || title="$(fm_body "$f" | awk 'NR==1')"
   prio="$(fm_get "$f" priority)"; proj="$(fm_get "$f" project)"
-  IFS=$'\t' read -r board prof id < <(file_story "$proj" "$title" "${prio:-high}" "" "" "$(fm_body "$f")" "" "" "$(fm_get "$f" tags)" </dev/null)
+  IFS=$'\t' read -r board prof id < <(AQ_STORY_STARTED=1 file_story "$proj" "$title" "${prio:-high}" "" "" "$(fm_body "$f")" "" "" "$(fm_get "$f" tags)" </dev/null)
   [ -n "$id" ] || return 1
   "$0" set "$slug" row="$board:$id" lane=agent profile="$prof" </dev/null >/dev/null ||
     { echo "agent-queue: row $board:$id filed but not linked to $slug; link it with agent-queue set $slug row=$board:$id" >&2; return 2; }
@@ -5370,7 +5372,7 @@ cmd_backfill_briefs() {
       title="$(fm_get "$f" title)"; [ -n "$title" ] || title="$(head -1 <<<"$brief")"
       if [ -n "$dry" ]; then echo "$slug: no row; would file one on the $proj board with its brief"; filed=$((filed + 1)); continue; fi
       # file_story writes the brief with the row, less a first line that is the title.
-      IFS=$'\t' read -r proj prof srow < <(file_story "$proj" "$title" "$prio" "" "" "$brief" </dev/null)
+      IFS=$'\t' read -r proj prof srow < <(AQ_STORY_STARTED=1 file_story "$proj" "$title" "$prio" "" "" "$brief" </dev/null)
       [ -n "$srow" ] || { failed=$((failed + 1)); echo "agent-queue: $slug: no story row filed" >&2; continue; }
       if "$0" set "$slug" row="$proj:$srow" lane=agent profile="$prof" </dev/null >/dev/null; then filed=$((filed + 1))
       else failed=$((failed + 1)); echo "agent-queue: $slug: row $proj:$srow filed but not linked; link it with agent-queue set $slug row=$proj:$srow" >&2; fi ;;
