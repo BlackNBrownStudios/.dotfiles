@@ -61,7 +61,7 @@
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch_reap_restore_part2.bats",
       "test": "reap settles a claude-lazer item whose claude exited, like claude's; an opencode one waits for its session to end",
       "launchers": [
        "opencode"
