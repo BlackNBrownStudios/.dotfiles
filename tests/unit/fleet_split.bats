@@ -14,7 +14,7 @@ setup() {
 #!/usr/bin/env bash
 # demo: a fixture tool
 set -euo pipefail
-BIN=$(dirname "$(readlink -f "$0")")
+BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 
 # greet says hello
 greet() {
@@ -50,7 +50,7 @@ DEMO
   run "$R/.local/bin/demo" greet w
   assert_output "hello w"
   run "$R/.local/bin/demo" other
-  assert_output "helper $R/.local/bin"
+  assert_output "helper $R/.local/src/demo/../../bin"
 }
 
 @test "a function the map does not name exits 2 and writes nothing; --unmapped places it" {

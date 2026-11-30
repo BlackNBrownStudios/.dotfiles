@@ -390,7 +390,7 @@ after_merge_steps() {
     task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths: $step"
     [ -z "$roles" ] || task+=$'\n'"Roles: $roles"
     rc=0
-    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
+    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
       "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
     case "$rc" in
       0) echo "after-merge: added $slug: $step" ;;
@@ -532,7 +532,7 @@ close_plan_rows() {
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
 
 settle_prior() {
-  local refs oids i out
+  local refs oids i out rc
   read -ra refs <<<"$it_pr"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   # Space-split lists lose an empty slot, so a shorter merged: cannot say which PR lacks its merge.
@@ -541,11 +541,11 @@ settle_prior() {
   for i in "${!refs[@]}"; do
     [ "${refs[i]}" != "$pr_ref" ] && [ "${refs[i]}" != "$pr" ] && [ -z "${oids[i]:-}" ] || continue
     [[ "${refs[i]}" == */*#* ]] || die "queue item $item records pr:${refs[i]} with no merge, and a bare number names no repo to look it up in"
-    out=$(gh pr view "${refs[i]##*#}" -R "${refs[i]%#*}" --json state,mergeCommit -q '.mergeCommit.oid // .state' 2>&1) ||
-      die "gh pr view ${refs[i]}: $(lastline "$out")"
+    out=$(so_pr_view "${refs[i]}" "$(so_pr_dir "${refs[i]}")" state,mergeCommit '.mergeCommit.oid // .state') ||
+      { rc=$?; [ "$rc" -eq 3 ] && out=CLOSED || die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run"; }
     case "$out" in
-    MERGED) die "queue item $item records ${refs[i]}, which gh reads MERGED with no merge commit: record it (agent-queue set $item merged=<sha>), then re-run" ;;
-    CLOSED) die "queue item $item records ${refs[i]}, closed unmerged: drop it from the item's pr: (agent-queue set $item pr=...), then re-run" ;;
+    MERGED) die "queue item $item records ${refs[i]}, which its forge reads MERGED with no merge commit: record it (agent-queue set $item merged=<sha>), then re-run" ;;
+    CLOSED) die "queue item $item records ${refs[i]}, closed unmerged or not found: drop it from the item's pr: (agent-queue set $item pr=...), then re-run" ;;
     esac
     [ "$partial" -eq 0 ] || [ "$out" != OPEN ] || continue
     [[ "$out" =~ ^[0-9a-f]{40}$ ]] ||

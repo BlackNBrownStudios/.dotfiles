@@ -25,7 +25,7 @@
 # merged:<sha>, this Claude session in its sessions (unless --partial lands on an item another session owns) and "<session>=<pr>" in its landed_by, the project credited by the PR's changed
 # files (agent-queue attribute), and moves to done, status ok unless --partial keeps it open (a red watch item resolves its watch with this PR first and refuses to close ok while its probe still trips, watch_gate, as agent-queue move does by hand, lib/watch-item.sh); a done ok item with no PR in this
 # PR's repo adds it to its pr: and merged: lists instead, one PR per repo; an open item's earlier PR with
-# no merge recorded takes its merge commit from gh, and one not merged refuses before the merge, settle_prior;
+# no merge recorded takes its merge commit from its forge, and one not merged refuses before the merge, settle_prior;
 # a --partial landing passes one still open and leaves merged: empty for the final landing), board (the
 # item's row, whatever its origin: the story `agent-queue add` filed, the board row it was
 # promoted from, or the row its PR body's Task: line names when the item had none, done with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing), plan (--plan: the one "- [ ] <phase>"
@@ -34,7 +34,7 @@
 # against comms-standard (comms-lint --channel pr-body); it never fails the landing. Before that, a *.md or *.txt
 # file at the top of ~/.cache whose text is the merged body (the --body-file a session wrote) is deleted. Each "After deploy: <step>"
 # line of the body, a step that can run only once the change is live, is added as its own item (deploy_steps). One line per step.
-# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} in the step becomes the roles the merge changed, or all, and a queued item carries a merge only when its Roles cover them).
+# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} in the step becomes the roles the merge changed, or all, and a queued item carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
 # The item is --item, else $AGENT_QUEUE_ITEM (set in a session fleet-dispatch started), else the
 # one this session added or claimed (`agent-queue mine`). No item, no landing: every merged PR
 # is a unit of work on the work ledger, so add one first (`agent-queue add --running`). An item
@@ -438,7 +438,7 @@ own_item
 done_as=$(item_pr_gate) || exit $?
 # settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its
 # merge commit before this one joins them. One recorded with none (its pr= set while it was open, or
-# merged outside agent-land) takes it from gh into prior_oid; one not merged refuses here, before
+# merged outside agent-land) takes it from its forge (so_pr_view) into prior_oid; one not merged refuses here, before
 # the merge, never after it. Why: private #762 merged and was left off its item, whose public #1794
 # had no merge recorded (2026-11-11). A --partial landing takes one still OPEN: pr: lists
 # both before either merges (move review, --pr-only), and refusing each landing for the other's merge
