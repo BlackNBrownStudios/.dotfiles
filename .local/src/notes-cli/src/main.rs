@@ -41,6 +41,7 @@ mod md;
 mod meeting;
 mod migrate_rows;
 mod outbox;
+mod phone;
 mod playtest;
 mod project_space;
 mod project_sweep;
@@ -254,6 +255,12 @@ enum Cmd {
     Outbox {
         #[command(subcommand)]
         sub: Option<OutboxCmd>,
+    },
+    /// The daily note's phone section: a checkbox list the phone adds to and ticks off, written
+    /// only here. No subcommand = list.
+    Phone {
+        #[command(subcommand)]
+        sub: Option<phone::Cmd>,
     },
     /// Keep an agent's nice-to-have in the project's `improvements.md`, never as a board row
     /// (the triager's `improvement` verdict). Writes only that file; `ideas.md` is the person's
