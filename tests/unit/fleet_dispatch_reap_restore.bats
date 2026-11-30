@@ -594,26 +594,43 @@ LOG
   # first sighting: a row a session started a moment ago keeps it while its item is filed
   run cmd_reap
   assert_success
-  refute_output --partial 'closed game: gm-7'
+  refute_output --partial 'settled game: gm-7'
   : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-7 1
   printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
   assert_success
-  refute_output --partial 'closed game: gm-7'
+  refute_output --partial 'settled game: gm-7'
   touch "$NOTES_FIXTURE/log.fail"
   run cmd_reap
   assert_success
-  refute_output --partial 'closed game: gm-7'
+  refute_output --partial 'settled game: gm-7'
   grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "a reopened or unread row was closed"
   # a reopen before the item finished is that item's own work: the close it lost is made now
   rm "$NOTES_FIXTURE/log.fail"
   printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
   assert_success
-  assert_output --partial 'closed game: gm-7 (its item closed ok, the row close was lost)'
+  assert_output --partial 'settled game: gm-7 (closed)'
   grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
   grep -qF -- '--agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
   ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
+}
+
+@test "reap: an orphan parent whose item closed ok over open children is un-started past the reap grace, with no failed verdict (ar-6517)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-5 '- [/] fix parent <!-- id:gm-5 run:1130 -->'
+  agent-queue add --project game --from board:game:gm-5 --slug gm-5 "fix parent" >/dev/null
+  echo 'error: gm-5 has 1 open child row(s) (gm-6); pass --children drop to close them with it, or --children <id> to move them under another row' > "$NOTES_FIXTURE/ptask.done.fail"
+  agent-queue move gm-5 done --status ok >/dev/null 2>&1
+  # as a move before this fix left it, or one on a worker whose notes did not sync
+  printf 'gm-5\t- [/] fix parent <!-- id:gm-5 run:1130 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/log.jsonl"   # read, no reopen
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-5 1
+  run cmd_reap
+  assert_success
+  assert_output --partial 'settled game: gm-5 (un-started, it closes with its open children (gm-6))'
+  grep -qF -- '- [ ] fix parent' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started"
+  ! grep -q gm-5 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a waiting parent was judged failed"
 }
 
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
