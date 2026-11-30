@@ -7,7 +7,7 @@
 # any unquoted expansion in the subject fails loudly here instead of on someone's laptop.
 
 # tests/{unit,integ,ui}/x.bats -> repo root is two levels up from the test dir.
-REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TESTS_DIR="$REPO_ROOT/tests"
 export REPO_ROOT TESTS_DIR
 

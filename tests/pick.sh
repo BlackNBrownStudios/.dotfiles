@@ -37,7 +37,8 @@ elif [ "$tier" = notes ]; then
   tests=$(cd "$DIR" && cat $all | grep -c '^@test' || true)
   what="files of the notes job, $tests tests"
 else
-  all=$(cd "$DIR" && printf '%s\n' "$tier"/*.bats)
+  # A tool's files sit one folder down, tests/<tier>/<tool>/*.bats (the fleet tool folders, epic ar-6688).
+  all=$(cd "$DIR" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats)
   tests=$(cd "$DIR" && cat $all | grep -c '^@test' || true)
   what="files, $tests tests"
 fi

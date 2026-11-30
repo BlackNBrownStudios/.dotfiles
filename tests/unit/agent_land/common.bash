@@ -1,12 +1,12 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures tests/unit/agent_land/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
 
 bats_require_minimum_version 1.5.0
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   LAND="$REPO_ROOT/.local/bin/agent-land"
   LOG="$NOTES_FIXTURE/calls.log"

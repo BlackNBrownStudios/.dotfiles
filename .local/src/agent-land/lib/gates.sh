@@ -1,0 +1,347 @@
+# shellcheck shell=bash
+# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, stack, validate, shape, watch, unlisted-repo and split.
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+
+# --admin skips a required approving review, so only a session the human opened may ask for it: never a
+# headless run, never an item dispatch or an ask started (origin run, ask). A dispatched session that
+# was refused for want of a review found --admin in --help and merged a client's PR with it
+# (ar-6083). A review the repo requires waits for the human.
+# The session's own launch item (AGENT_QUEUE_ITEM, which dispatch sets) is judged as well as --item's, so a
+# dispatched session cannot pass by landing through an item it filed itself with no origin.
+admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; esac; }
+
+# workflow_gate: GitHub refuses to merge a PR that changes .github/workflows for an OAuth token with no
+# `workflow` scope, and says so only at the merge, after the checks (platform#1672, ar-5191: this
+# workstation's gh has admin:org, gist and repo). So before the wait such a PR fails with the way out. A
+# token whose scopes GitHub does not list (fine-grained, app) passes, as do a file list or a user call
+# that cannot be read: the merge itself still says what it lacks. Forgejo has no such scope.
+workflow_gate() {
+  [ -z "$fj" ] || return 0
+  local files scopes
+  files=$(pr_files 2>/dev/null) || return 0
+  grep -q '^\.github/workflows/' <<<"$files" || return 0
+  scopes=$(gh api -i user 2>/dev/null) || return 0
+  scopes=$(tr -d '\r' <<<"$scopes" | grep -i -m 1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || return 0
+  [ -n "$scopes" ] || return 0
+  [[ ",$scopes," != *,workflow,* ]] || return 0
+  # gate: al-workflow-gate
+  fail workflow "#$pr changes .github/workflows and this gh token's scopes ($scopes) have no workflow, so GitHub would refuse its merge after the checks: run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} from a host whose gh token has the scope, or ask the human to run gh auth refresh -s workflow here and re-run it"
+}
+
+# hold_gate: a hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path
+# in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
+# epic or plan: agent-queue grant-names) or this session. Checked before the checks and again on the
+# head that would merge, so a hold set during the wait still stops it. A repo no scope names costs no
+# file read; a file list or a hold that cannot be read, or a PR whose repo it cannot name, refuses. Why: home-config #1333, a
+# unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes after the human locked
+# home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
+hold_gate() {
+  local name='' scopes files names out
+  scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
+  [ -n "$scopes" ] || return 0
+  if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
+  name=${name##*/}
+  [ -n "$name" ] || fail hold "could not tell #$pr's repo, and a hold has a --scope, so whether it locks #$pr's files is unknown; re-run with --repo <owner>/<repo>"
+  awk -F'\t' -v r="${name,,}" 'tolower($2) == r { f = 1 } END { exit !f }' <<<"$scopes" || return 0
+  files=$(pr_files 2>&1) || fail hold "could not read #$pr's changed files ($(lastline "$files")), and a hold scopes $name; re-run"
+  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  # gate: al-hold-gate
+  # shellcheck disable=SC2086 # a word list: one --for name each
+  out=$("$HOLD_BIN" covers "$name" ${names:+--for $names} <<<"$files" 2>&1) && return 0
+  fail hold "$(paste -sd';' <<<"$out" | sed 's/;/; /g'). Nothing merged: wait for the hold to end, or ask its setter to grant ${item:-<item>} (agent-hold grant <resource> ${item:-<item>})"
+}
+
+# gate: al-review-gate
+review_gate() {
+  tier=$("$LAND_BIN/fleet-dispatch" item-tier "$item" 2>/dev/null) || tier=3
+  [ "$tier" = 3 ] || return 0
+  local line
+  line=$(grep -m1 '^Review: ' <<<"$body" || true)
+  [[ "$line" =~ ^Review:\ /code-review\ (low|medium|high|xhigh|max),\ *([^[:space:]].*)$ ]] &&
+    ! [[ "${BASH_REMATCH[2],,}" =~ ^(n/?a|none|-|tbd|todo)[[:space:].]*$ ]] ||
+    fail review "tier-3 item $item: no \"Review: /code-review <level>, <what it found and what you did>\" line in the PR body${line:+ (found: $line)}. Run /code-review high, fix or answer each finding, then add that line (~/.claude/skills/fix-red/SKILL.md step 5)"
+  echo "review: present (tier 3)"
+}
+
+# loose_gate: a phase of a plan (an item with plan:, agent-queue add --plan) lands only once each open agent row
+# its item filed has a home in that plan: a found blocker is a `takes <row id>` phase line (planning.md,
+# Found work:), so the chain does the work and closes the row, never a row left loose while the plan reads done.
+# The rows are plan_loose_rows's: the ingest record says who filed a row, as the board keeps no #from/ tag.
+# A --partial landing is not checked (the final one is), nor is an item of no plan, nor a PR already merged
+# (only recorded, as review_gate; P3's reconcile_plans finds a row left loose that way). A record or board it
+# cannot read refuses, so a broken read never passes a loose row.
+# gate: al-loose-gate
+loose_gate() {
+  [ "$partial" -eq 0 ] || return 0
+  local p own loose
+  p=$(jq -r '.plan // ""' <<<"$it")
+  [ -n "$p" ] && [ -f "$p" ] || return 0
+  own=$(jq -r '.row // ""' <<<"$it")
+  loose=$(plan_loose_rows "$p" "$item" "${own#*:}") ||
+    fail loose "could not read the rows $item filed (notes log, notes board); re-run once notes reads"
+  [ -n "$loose" ] || return 0
+  fail loose "$item filed open row(s) $(paste -sd' ' <<<"$loose") that no phase of $p takes. Two ways out: take each into the plan, a phase line \"- [ ] P<N> <what> takes <row id> (after N; needs ...)\" then agent-queue add --plan $p (or \"takes <row id>\" on this phase's own line when this PR does that work); or ask the human to drop it (agent-ask post). Then re-run agent-land; nothing was merged"
+}
+
+# stack_gate: an item whose after: names an item that has not closed ok was started on that item's open
+# PR (fleet-dispatch cmd_start, a stacked phase) and does not merge before it: this PR carries the
+# dependency's commits, so merging first would land them unreviewed. Exit 4 with the blocker named; a
+# re-run once it closed ok catches up on <base> (catch_up) and lands; the dependency was squash-merged, so
+# where the phase touched lines its commits touched that catch-up conflicts (exit 3): resolve it as any
+# exit 3. A dependency that closed any other
+# way never releases: the same refusal says so. Its own `open_pr:` is set first, so a phase stacked on
+# this item can start while these checks run.
+# gate: al-stack-gate
+stack_gate() {
+  local s dep st
+  [ -n "$done_as" ] || aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 ||
+    echo "item: could not record open_pr:$pr_ref on $item" >&2
+  for s in $(jq -r '.after // ""' <<<"$it"); do
+    dep=$(aq_retry show "$s" --json 2>/dev/null) || dep=''
+    [ -n "$dep" ] || { echo "agent-land: could not read $s, which $item is after, so that dependency is not checked" >&2; continue; }
+    st=$(jq -r '"\(.state // "") \(.status // "")"' <<<"${dep:-null}")
+    [ "$st" != "done ok" ] || continue
+    printf 'agent-land: #%s is stacked on %s (%s), so it does not merge before it: re-run once agent-queue show %s reads done ok\n' "$pr" "$s" "${st# }" "$s" >&2
+    exit 4
+  done
+}
+
+validate_gate() {
+  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0
+  files=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$files")), so whether its work is critical is unknown; re-run"
+  PR_FILES=$files
+  out=$(judge_work_level "$(judge_conf PROMPT "$LAND_BIN/../../.config/agent-ask/policy.md")" \
+    "$(ask_root)" "$it" <<<"$files") ||
+    fail validate "could not read the ask policy (ask-judge.conf PROMPT), so whether #$pr is critical is unknown"
+  IFS=$'\t' read -r lv ev <<<"$out"
+  if [ "$lv" = critical ]; then
+    why="critical: $ev"
+  else
+    why=$(review_why) || fail validate "$why, so whether #$pr waits on a second agent is unknown; re-run"
+    [ -n "$why" ] || { echo "validate: $lv work, no second agent needed"; return 0; }
+  fi
+  # This session is the author's unless it is the validate item's: on the item now, so a later
+  # verdict from it reads as the author's (a hand start may not have claimed it yet).
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "validate-$item-"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+    aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
+    it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
+  fi
+  vslug=$(jq -r '.validate // ""' <<<"$it") vhead=${vslug##*-}
+  vit=''; [ -z "$vslug" ] || vit=$(aq_retry show "$vslug" --json 2>/dev/null) || vit=''
+  st=''
+  if [ -n "$vit" ] && covers "$vhead"; then
+    cov=1
+    vsha=$(git rev-parse --verify -q "$vhead^{commit}") || fail validate "$vslug names $vhead, a commit this checkout cannot read"
+    out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
+    IFS=$'\t' read -r st desc <<<"$out"
+  fi
+  if [[ "$st" =~ ^(success|failure)$ ]]; then
+    [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
+    vses=$(jq -r '.sessions // ""' <<<"$vit")
+    [ -n "$vses" ] || fail validate "$vslug posted a $st status, but no session worked it: a verdict comes from a second agent's session"
+    # shellcheck disable=SC2086 # the session ids, one word each
+    ! s=$(worked_item $vses) || fail validate "$vslug was worked by session $s, which also worked $item: the verdict must come from another agent"
+    [ "$st" = success ] || fail validate "$vslug failed #$pr on ${vsha:0:8} (${desc#"$vslug: "}): a fix is a new head, which a new validate item reviews"
+    echo "validate: pass from $vslug on ${vsha:0:8} ($why)"
+    return 0
+  fi
+  if [ -n "$vit" ] && [[ "$(jq -r .state <<<"$vit")" =~ ^(queued|running|waiting|review)$ ]]; then
+    if [ "$cov" = 1 ]; then
+      printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass\n' "$pr" "$why" "$vslug" >&2
+      exit "$VALIDATE_WAIT"
+    fi
+    aq_retry cancel "$vslug" --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
+      echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
+  fi
+  vslug="validate-$item-${head:0:8}"
+  out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" 2>&1) &&
+    out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
+  printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
+  exit "$VALIDATE_WAIT"
+}
+
+# review_why -> why a PR that is not critical still waits on a second agent, or nothing: gate-guard's
+# human-only label on it (LABEL in gate-guard, its one home), or a tier-3 item (review_gate set tier)
+# whose slug's salted cksum is a multiple of REVIEW_SHARE. Unreadable labels: rc 1 and why.
+review_why() {
+  local labels label n
+  labels=$(pr_view labels '[.labels[].name] | join(" ")' 2>&1) || { echo "could not read #$pr's labels ($(lastline "$labels"))"; return 1; }
+  if [ -n "$labels" ]; then
+    label=$("$LAND_BIN/gate-guard" label 2>&1) && [ -n "$label" ] || { echo "gate-guard label: $(lastline "$label")"; return 1; }
+    if [[ " ${labels,,} " == *" ${label,,} "* ]]; then echo "the human applied $label, so it loosens a gate"; return 0; fi
+  fi
+  [ "$tier" = 3 ] || return 0
+  # Salted, apart from dispatch's own samples of the slug (tier3_pick, route's model pick).
+  n=$(cksum <<<"review:$item" | cut -d' ' -f1)
+  [ $((n % REVIEW_SHARE)) != 0 ] || echo "tier 3, one item in $REVIEW_SHARE sampled for a fresh review"
+}
+
+# review_status <sha> -> "<state>\t<description>" of the newest REVIEW_CONTEXT commit status on <sha>
+# (Forgejo's own list, not so_forgejo_checks, which reads a warning as a pass), nothing when none.
+review_status() {
+  local raw
+  # every page: CI statuses posted after the verdict would push it off the first one
+  if [ -n "$fj" ]; then raw=$(so_forgejo_statuses "$fj" "$1") || return 1
+  else raw=$(gh api "repos/${pr_ref%#*}/commits/$1/statuses?per_page=100" --paginate | jq -cs 'add // []') || return 1; fi
+  # newest by id; a stable sort keeps the forge's newest-first order among entries without one
+  jq -r --arg c "$REVIEW_CONTEXT" '[.[] | select(.context == $c)] | sort_by(-(.id // 0)) | first // empty
+    | [.state // .status, .description // ""] | @tsv' <<<"$raw"
+}
+
+# worked_item <session id>... -> the first id among them that also worked the author item ($it), exit 1 when none did.
+worked_item() {
+  local ases s
+  ases=" $(jq -r '.sessions // ""' <<<"$it") "
+  for s in "$@"; do [[ "$ases" != *" $s "* ]] || { echo "$s"; return 0; }; done
+  return 1
+}
+
+# review_verdict: --verdict pass|fail --note <text>, the second agent's verdict, run by the validate
+# item's session from its worktree at the head it reviewed. Refused from any other item or from a
+# session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
+# GitHub's 140 characters) and keeps the whole note on the validate item. A fail also sends the author
+# item back to the queue with the findings and stops, the PR left open; a pass goes on to land, where
+# validate_gate reads the status back. skip-guard denies posting that status any other way.
+review_verdict() {
+  [ -n "$verdict" ] || return 0
+  local vslug sha state desc out
+  vslug=$(jq -r '.validate // ""' <<<"$it")
+  [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
+    die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
+  # A verdict names its session, so validate_gate can tell it from the author's; with none it could be anyone's.
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || die "--verdict needs CLAUDE_CODE_SESSION_ID: the verdict must come from a session other than $item's"
+  ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null ||
+    die "session $CLAUDE_CODE_SESSION_ID also worked $item: the verdict must come from another agent"
+  sha=$(git rev-parse HEAD)
+  [[ "$sha" == "${vslug##*-}"* ]] || die "$vslug reviews ${vslug##*-}, but HEAD is ${sha:0:8}: review the head it names"
+  state=success; [ "$verdict" = pass ] || state=failure
+  # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
+  [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
+  desc="$vslug: $vnote"; desc=${desc:0:140}
+  if [ -n "$fj" ]; then
+    out=$(fj_send POST "statuses/$sha" "$(jq -nc --arg s "$state" --arg c "$REVIEW_CONTEXT" --arg d "$desc" '{state: $s, context: $c, description: $d}')" 2>&1)
+  else
+    out=$(gh api "repos/${pr_ref%#*}/statuses/$sha" -X POST -f "state=$state" -f "context=$REVIEW_CONTEXT" -f "description=$desc" 2>&1 >/dev/null)
+  fi || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
+  # The item keeps the verdict too, the record fleet-sessions' validate_hold reads; the gate reads only the status.
+  aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
+  echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
+  [ "$verdict" = fail ] || return 0
+  out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote" 2>&1) &&
+    out=$(aq_retry move "$item" queued 2>&1) || fail validate "$vslug failed #$pr, and $item could not go back to the queue: $(lastline "$out")"
+  printf 'agent-land: validate failed: %s failed #%s on %s; #%s stays open and %s is back in the queue with its findings\n' "$vslug" "$pr" "${sha:0:8}" "$pr" "$item" >&2
+  land_failed validate "$vslug failed it"
+  exit 1
+}
+
+# covers <sha>: the head that would merge is <sha>, or adds to it nothing but merges of <base>
+# (catch_up's clean merges), so a verdict on <sha> still reads its diff.
+covers() {
+  [ -n "$1" ] || return 1
+  [[ "$head" == "$1"* ]] && return 0
+  git merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
+    [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
+}
+
+# shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
+# repo whose CI runs it (a workflow at HEAD names it; dotfiles: the lint job, under gate) gets its
+# verdict from the checks wait_checks reads, so it does not run here; elsewhere it runs here, from
+# the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
+# "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
+# this script reads the boards: each such row must be open on a lab sheet and name every name on its
+# line, so a made-up or closed id, or a row about something else, is no escape.
+# gate: al-shape-gate
+shape_gate() {
+  local out rc=0 mb list kind id names row miss
+  while read -r kind id names; do
+    row=$(lab_row "$id" | grep -m1 '^[[:space:]]*- \[ \]' || true)
+    [ -n "$row" ] || fail shape "$kind: $id is not an open row on any sheet under ~/.notes/lab"
+    [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
+    miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
+    [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
+  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Split|Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
+  if git grep -qF shape-grow HEAD -- .github/workflows 2>/dev/null; then
+    echo "shape: CI runs shape-grow, so the checks carry its verdict"
+    return 0
+  fi
+  mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail shape "git merge-base HEAD $remote/$base: $(lastline "$mb")"
+  out=$("${SHAPE_GROW:-$LAND_BIN/shape-grow}" --body - "$mb" HEAD 2>&1 <<<"$body") || rc=$?
+  list=$({ grep -v '^shape-grow: ' <<<"$out" || true; } | paste -sd';' | sed 's/;/; /g')
+  case $rc in
+    0) echo "shape: clean${list:+, covered: $list}" ;;
+    1) fail shape "$list. $(grep -m1 '^shape-grow: fix' <<<"$out" | sed 's/^shape-grow: //')" ;;
+    *) fail shape "shape-grow $mb HEAD: $(lastline "$out")" ;;
+  esac
+}
+
+# json_watch <item json> -> the watch of a red item for a Sentinel watch (item_watch, lib/watch-item.sh).
+json_watch() {
+  item_watch "$(jq -r '.tags // ""' <<<"$1")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$1")"
+}
+
+# watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe
+# still trips. The PR merged (and autopull ran for dotfiles), so it resolves the watch with this PR,
+# which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red
+# step 5) and rechecks; a bare #N with no repo rechecks only. Still red means the fix did not clear
+# it, or waits on a deploy: re-running agent-land once it clears closes the item and its board row.
+# The move to done that follows rechecks it once more (agent-queue cmd_move): no flag skips that. A
+# watch routed to alert or owned: is the ask's or owner's job, so neither check refuses on it; its PR
+# still resolves the watch. So is one quarantined under an owner (watch_quarantine): it still trips, the
+# line says under whom and until when, and the close goes through (ar-5973).
+# gate: al-watch-gate
+watch_gate() {
+  local w out verb route
+  w=$(json_watch "$1")
+  [ -n "$w" ] || return 0
+  if route=$(watch_route_owned "$w"); then
+    # Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
+    [[ "$pr_ref" != */* ]] || out="$(watch_probe resolve "$w" --pr "$pr_ref")" || echo "agent-land: the fix watermark for $w: $out" >&2
+    echo "watch $w routes to $route, so its close is not probed"
+    return 0
+  fi
+  verb=(recheck "$w")
+  [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
+  out=$(watch_probe "${verb[@]}") || fail item "$out"
+  echo "$out"
+}
+
+# unlisted_repo <store key>: the merged PR's repo is in no `schedules-sync repos` list (sync-prs exit
+# 3). Says so with the fix, and files it on the outbox (notes exits 3 while a like row is open, so a
+# second landing there files nothing new; 5, a hand session's shortlist to read, files nothing and
+# prints the add to run by hand). Never fails the landing: the merge stands.
+unlisted_repo() {
+  local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
+  echo "prs: $1 is in no schedules-sync repos list, so the run ledger never reads it and fleet-bench's cleanup hold reads it as unread: add it to the exporter's FEED_REPOS or FORGEJO_REPOS (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else to a prsOnly tracker in project-map.json" >&2
+  local row="fix(ledger): $1 is in no schedules-sync repos list, so nothing guards its main after a cleanup merge: add it to the exporter's repo list (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else a prsOnly tracker in project-map.json #high #size/s"
+  out=$(notes ptask "$board" --agent add --why runtime-fault "$row" 2>&1 </dev/null) || rc=$?
+  case "$rc" in
+    0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
+    3) echo "prs: a like row is already open on $board" >&2 ;;
+    5) echo "prs: not filed, notes wants its shortlist read first: notes ptask $board --agent add --why runtime-fault --checked <ids> '$row'" >&2 ;;
+    *) echo "prs: could not file it on $board ($(lastline "$out"))" >&2 ;;
+  esac
+}
+
+# split_gate: settle_prior sees only the PRs an item records, and a full landing closes the item, which frees
+# every item held after: it. So before it, an open PR in any repo of this PR's owner whose body names the item
+# (its first "Item:" line, as own_item reads it) refuses the landing as a recorded one does: the item is split,
+# so this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since
+# recording it in full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949,
+# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). GitHub search only:
+# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet. The search is
+# GraphQL: on a spent budget the gh wrapper waits for its reset (ar-6683), so a land no longer dies on it.
+split_gate() {
+  [ "$partial" -eq 0 ] && [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
+  local hits open ref
+  # gate: al-split-gate
+  hits=$(gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $item" 2>&1) ||
+    die "split: gh search prs for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
+  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" '.[]
+    | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
+    | .repository.nameWithOwner + "#" + (.number | tostring) | select(ascii_downcase != $me)' <<<"$hits" 2>&1) ||
+    die "split: reading gh search prs for $item: $(lastline "$open")"
+  [ -n "$open" ] || return 0
+  ref=${open%%$'\n'*}
+  # gate: al-split-gate
+  die "$(tr '\n' ' ' <<<"$open")is open and names $item, which a full landing would close: land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial), then $ref with the full flags (agent-land ${ref##*#} --repo ${ref%#*} --item $item); if $ref is not $item's work, drop its \"Item: $item\" line"
+}

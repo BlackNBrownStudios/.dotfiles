@@ -3,9 +3,9 @@
 # stale head or closes a board row for a PR that never merged, so each stop gets a case.
 # gh, git and notes are stubbed; every call lands in calls.log in order.
 # One of two files, split so CI shards can spread them (the other is agent_land_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in agent_land/common.bash.
+# a shard by itself (ar-5740). The setup and fixtures both use are in common.bash beside it.
 
-load 'agent_land/common'
+load 'common'
 
 @test "run from a checkout that is not the PR's head: stops before the body or anything else, names the PR's worktree" {
   printf 'aaaaaaaabbbbbbbb\n' >"$NOTES_FIXTURE/head.oid"

@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""fleet-split - split a monolith fleet script into a tool folder, and prove the split moved nothing.
+
+  fleet-split <tool> [--source FILE] [--map TSV] [--unmapped LIB] [--root DIR]
+  fleet-split --prove <tool> --source FILE [--root DIR]
+
+Reads the concern map (docs/fleet-code.tsv: tool, function, target lib file; the concerns are
+docs/architecture.md "Fleet code") and writes, under .local/src/<tool>/:
+
+  <tool>          the entry point: every top-level line of the monolith in its order, plus one
+                  generated block that sources the libs
+  lib/<name>.sh   function definitions only, each with the comment block above it, in source order
+
+then replaces .local/bin/<tool> with a link to the entry point and runs the proof. The proof is
+the whole point: a split is a move, so it must change nothing.
+  1. `declare -f` after sourcing the monolith and after sourcing the libs is byte-identical (both
+     run with every top-level command skipped, so only the definitions are compared, and a lib
+     with a top-level command fails);
+  2. the monolith's lines outside its functions equal the entry point's lines outside the block;
+  3. bash -n parses the entry point and every lib.
+Any failure exits 1 with nothing trusted; a function the map does not name exits 2 before writing.
+
+An open PR that edited the monolith reruns the split on its own copy instead of a hand rebase:
+  git show <pr head>:.local/bin/<tool> >"$TMPDIR/<tool>.old"
+  fleet-split <tool> --source "$TMPDIR/<tool>.old" --unmapped lib/<concern>.sh
+where --unmapped names the lib that takes the functions the PR added (add their rows to the map
+in the same PR). The source must be the monolith: a tool already split has no copy to read.
+
+Entry points find .local/bin and .local/lib through SPLIT_BIN, which the generated block sets to
+<tool folder>/../../bin; the monolith's own line is `X=${SPLIT_BIN:-<its own dir>}`, so both
+layouts resolve the same directory.
+Contract and the map: docs/architecture.md "Fleet code", "Splitting a tool".
+"""
+import argparse
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+BEGIN = "# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md \"Fleet code\")"
+END = "# <<< fleet-split"
+FUNC_RE = re.compile(r"^(?:function\s+)?([A-Za-z_][A-Za-z0-9_:.+-]*)\s*\(\)\s*(.*)$")
+HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def die(msg, code=2):
+    print(f"fleet-split: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def repo_root(arg):
+    if arg:
+        return os.path.realpath(arg)
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if r.returncode:
+        die("not in a git checkout; pass --root")
+    return r.stdout.strip()
+
+
+def bash_ok(text):
+    return subprocess.run(["bash", "-n"], input=text, capture_output=True, text=True).returncode == 0
+
+
+def heredoc_ends(line, pending):
+    """Terminators of the heredocs a line opens, appended to pending."""
+    for m in HEREDOC_RE.finditer(line):
+        pending.append((m.group(3), m.group(1) == "-"))
+
+
+def parse(lines):
+    """The monolith's functions: [{name, a, b}] with a..b the line range, comments above included.
+
+    A function starts at a column-0 `name() {` (or `name()` with `{` on the next line) and ends at the
+    next column-0 `}` outside a heredoc; a one-line function is one that bash -n accepts as it stands.
+    """
+    funcs = []
+    i, n = 0, len(lines)
+    pending = []  # heredoc terminators the current line opened, read from the next lines
+    header_end = 0
+    while header_end < n and (not lines[header_end].strip() or lines[header_end].startswith("#")):
+        header_end += 1
+    while i < n:
+        ln = lines[i]
+        if pending:
+            word, dash = pending[0]
+            if (ln.strip() if dash else ln) == word:
+                pending.pop(0)
+            i += 1
+            continue
+        m = FUNC_RE.match(ln)
+        if not m:
+            heredoc_ends(ln, pending)
+            i += 1
+            continue
+        name, rest = m.group(1), m.group(2).strip()
+        start = i
+        if rest == "" and i + 1 < n and lines[i + 1].startswith("{"):
+            i += 1
+            rest = lines[i].strip()
+        if not rest.startswith(("{", "(")):
+            i += 1
+            continue
+        closer = "}" if rest.startswith("{") else ")"
+        if bash_ok("\n".join(lines[start:i + 1]) + "\n"):
+            end = i
+        else:
+            end, doc = None, []
+            j = i
+            heredoc_ends(lines[j], doc)
+            j += 1
+            while j < n:
+                if doc:
+                    word, dash = doc[0]
+                    if (lines[j].strip() if dash else lines[j]) == word:
+                        doc.pop(0)
+                    j += 1
+                    continue
+                if lines[j].startswith(closer):
+                    end = j
+                    break
+                heredoc_ends(lines[j], doc)
+                j += 1
+            if end is None:
+                die(f"function {name} at line {start + 1} never closes at column 0")
+        a = start
+        while a > header_end and lines[a - 1].startswith("#"):
+            a -= 1
+        if funcs and a <= funcs[-1]["b"]:
+            a = funcs[-1]["b"] + 1
+        funcs.append({"name": name, "a": a, "b": end, "at": start})
+        i = end + 1
+    return funcs
+
+
+def read_map(path, tool):
+    rows, tooldir = [], f".local/src/{tool}/lib/"
+    with open(path) as f:
+        for ln in f:
+            if ln.startswith("#") or not ln.strip():
+                continue
+            cols = ln.rstrip("\n").split("\t")
+            if len(cols) != 3 or cols[0] != tool:
+                continue
+            if not (cols[2].startswith(tooldir) and cols[2].endswith(".sh") and "/" not in cols[2][len(tooldir):]):
+                die(f"map row for {cols[1]}: {cols[2]} is not a lib file of {tool} ({tooldir}<name>.sh)")
+            rows.append((cols[1], cols[2][len(tooldir):]))
+    if not rows:
+        die(f"{path} has no rows for {tool}")
+    return dict(rows)
+
+
+def concern_text(root, tool, lib):
+    doc = os.path.join(root, "docs", "architecture.md")
+    pat = re.compile(r"^\| " + re.escape(tool) + r" \| [a-z-]+ \| `\.local/src/" + re.escape(tool) + "/lib/" + re.escape(lib) + r"` \|.*\| ([^|]+) \|$")
+    try:
+        with open(doc) as f:
+            for ln in f:
+                m = pat.match(ln.rstrip("\n"))
+                if m:
+                    return m.group(1).strip()
+    except OSError:
+        pass
+    return ""
+
+
+def collapse(lines):
+    out = []
+    for ln in lines:
+        if not ln.strip() and (not out or not out[-1].strip()):
+            continue
+        out.append(ln)
+    while out and not out[-1].strip():
+        out.pop()
+    return out
+
+
+def block(libs):
+    lines = [BEGIN, 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")', "SPLIT_BIN=$SPLIT_DIR/../../bin", "# shellcheck source=/dev/null"]
+    for i, lib in enumerate(libs):
+        lines.append(f'. "$SPLIT_DIR/lib/{lib}"')
+        if i + 1 < len(libs):
+            lines.append("# shellcheck source=/dev/null")
+    lines.append(END)
+    return lines
+
+
+def split(tool, source, mapfile, unmapped, root):
+    with open(source) as f:
+        text = f.read()
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if any(ln == BEGIN for ln in lines):
+        die(f"{source} is already split (it has the fleet-split block): pass the monolith with --source")
+    funcs = parse(lines)
+    cmap = read_map(mapfile, tool)
+    missing = [f["name"] for f in funcs if f["name"] not in cmap]
+    if missing and not unmapped:
+        die("functions the map does not name (add rows to " + os.path.relpath(mapfile, root) + " or pass --unmapped lib/<name>.sh): " + " ".join(missing))
+    libname = {}
+    for f in funcs:
+        libname[f["name"]] = cmap.get(f["name"]) or os.path.basename(unmapped)
+    libs, bodies = [], {}
+    for f in funcs:
+        lib = libname[f["name"]]
+        if lib not in bodies:
+            libs.append(lib)
+            bodies[lib] = []
+        bodies[lib].append("\n".join(lines[f["a"]:f["b"] + 1]))
+    inside = set()
+    for f in funcs:
+        inside.update(range(f["a"], f["b"] + 1))
+    top = collapse([ln for k, ln in enumerate(lines) if k not in inside])
+    at = 0
+    while at < len(top) and (not top[at].strip() or top[at].startswith("#")):
+        at += 1
+    # The block goes after the header's last blank line, so the usage comment stays the file's top.
+    ins = at
+    while ins > 0 and top[ins - 1].strip():
+        ins -= 1
+    if ins == 0:
+        ins = at
+    entry = top[:ins] + block(libs) + [""] + top[ins:]
+    entry = collapse(entry)
+    tdir = os.path.join(root, ".local", "src", tool)
+    os.makedirs(os.path.join(tdir, "lib"), exist_ok=True)
+    mode = os.stat(source).st_mode & 0o777 or 0o755
+    epath = os.path.join(tdir, tool)
+    with open(epath, "w") as f:
+        f.write("\n".join(entry) + "\n")
+    os.chmod(epath, mode | 0o111)
+    for lib in libs:
+        what = concern_text(root, tool, lib)
+        head = ["# shellcheck shell=bash", f"# {tool} lib/{lib}" + (f": {what}" if what else "")]
+        head.append("# Function definitions only; the entry point sources it (docs/architecture.md \"Fleet code\").")
+        with open(os.path.join(tdir, "lib", lib), "w") as f:
+            f.write("\n".join(head) + "\n\n" + "\n\n".join(bodies[lib]) + "\n")
+    link = os.path.join(root, ".local", "bin", tool)
+    if os.path.realpath(link) != os.path.realpath(epath):
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(f"../src/{tool}/{tool}", link)
+    return libs
+
+
+def sourced_libs(entry_path):
+    libs = []
+    with open(entry_path) as f:
+        on = False
+        for ln in f:
+            ln = ln.rstrip("\n")
+            if ln == BEGIN:
+                on = True
+            elif ln == END:
+                break
+            elif on:
+                m = re.match(r'^\. "\$SPLIT_DIR/lib/([^"/]+)"$', ln)
+                if m:
+                    libs.append(m.group(1))
+    return libs
+
+
+HARNESS = r"""
+shopt -s extdebug
+skipped=$1; shift
+files=("$@")
+set --
+declare -A seen
+# Every command in a sourced file is skipped (extdebug: a DEBUG trap that fails skips its command), so only
+# function definitions run. A skipped loop test would never end, so a test of the form [ ... ] or (( ... ))
+# that comes up again and again is let run, with the arguments cleared above.
+trap 'if [ ${#BASH_SOURCE[@]} -eq 0 ]; then true
+  else
+    k="$LINENO:$BASH_COMMAND"; seen[$k]=$(( ${seen[$k]:-0} + 1 ))
+    if [ "${seen[$k]}" -gt 3 ] && [[ $BASH_COMMAND == "["* || $BASH_COMMAND == "(("* ]]; then true
+    else printf "%s\n" "$BASH_COMMAND" >>"$skipped"; [ "${seen[$k]}" -lt 100000 ]; false; fi
+  fi' DEBUG
+for f in "${files[@]}"; do . "$f"; done
+trap - DEBUG
+declare -f
+"""
+
+
+def defs(files):
+    with tempfile.NamedTemporaryFile("w+") as sk:
+        r = subprocess.run(["bash", "-c", HARNESS, "fleet-split", sk.name, *files], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        sk.seek(0)
+        return r.stdout, r.returncode, r.stderr, [ln for ln in sk.read().split("\n") if ln]
+
+
+def dump_map(dump):
+    """declare -f output as {name: text}."""
+    out, cur, name = {}, [], None
+    for ln in dump.split("\n"):
+        m = re.match(r"^(\S+) \(\) $", ln) if name is None else None
+        if m:
+            name, cur = m.group(1), [ln]
+        elif name is not None:
+            cur.append(ln)
+            if ln == "}":
+                out[name] = "\n".join(cur)
+                name = None
+    return out
+
+
+def prove(tool, source, root):
+    """Raise SystemExit(1) with the first difference; return the counts when the split is exact."""
+    tdir = os.path.join(root, ".local", "src", tool)
+    entry = os.path.join(tdir, tool)
+    libs = sourced_libs(entry)
+    if not libs:
+        die(f"{entry} has no fleet-split block", 1)
+    paths = [os.path.join(tdir, "lib", lib) for lib in libs]
+    old, rc, err, _ = defs([source])
+    if rc:
+        die(f"sourcing {source} failed: {err.strip()}", 1)
+    new, rc, err, skipped = defs(paths)
+    if rc:
+        die(f"sourcing the libs failed: {err.strip()}", 1)
+    if skipped:
+        die("a lib has a top-level command (libs hold function definitions only): " + skipped[0], 1)
+    with open(source) as f:
+        src = f.read()
+    om, nm = dump_map(old), dump_map(new)
+    # A function an `if` at the top level defines runs only when the skipped test happens to pass, so
+    # one defined with indentation is the entry point's own and may be in the monolith's dump alone.
+    nested = {k for k in om if k not in nm and re.search(r"^[ \t]+(function\s+)?" + re.escape(k) + r"\s*\(\)", src, re.M)}
+    for k in sorted(set(om) | set(nm)):
+        if k in nested:
+            continue
+        if om.get(k) != nm.get(k):
+            what = "is not in the libs" if k not in nm else "is not in the monolith" if k not in om else "differs"
+            die(f"declare -f: {k} {what}", 1)
+    lines = src.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    inside = set()
+    for fn in parse(lines):
+        inside.update(range(fn["a"], fn["b"] + 1))
+    want = [ln for k, ln in enumerate(lines) if k not in inside and ln.strip()]
+    with open(entry) as f:
+        got, skip = [], False
+        for ln in f.read().split("\n"):
+            if ln == BEGIN:
+                skip = True
+            if not skip and ln.strip():
+                got.append(ln)
+            if ln == END:
+                skip = False
+    if want != got:
+        k = next((k for k in range(min(len(want), len(got))) if want[k] != got[k]), min(len(want), len(got)))
+        die(f"top-level lines differ at {k + 1}: monolith {want[k:k + 1]!r}, entry {got[k:k + 1]!r}", 1)
+    for p in [entry, *paths]:
+        r = subprocess.run(["bash", "-n", p], capture_output=True, text=True)
+        if r.returncode:
+            die(f"bash -n {p}: {r.stderr.strip()}", 1)
+    return len(nm), len(libs), len(want)
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True, description="Split a monolith fleet script into a tool folder, proved by identical declare -f.")
+    ap.add_argument("tool")
+    ap.add_argument("--source", help="the monolith (default: .local/bin/<tool> when it is a regular file)")
+    ap.add_argument("--map", help="the concern map (default: docs/fleet-code.tsv)")
+    ap.add_argument("--unmapped", help="lib that takes functions the map does not name, as lib/<name>.sh")
+    ap.add_argument("--root", help="the checkout (default: the one the working directory is in)")
+    ap.add_argument("--prove", action="store_true", help="prove an existing split against --source, write nothing")
+    a = ap.parse_args()
+    root = repo_root(a.root)
+    tool = a.tool
+    source = a.source or os.path.join(root, ".local", "bin", tool)
+    if not os.path.isfile(source) or (not a.source and os.path.islink(source)):
+        die(f"{source} is not a monolith file: pass the copy to split with --source")
+    mapfile = a.map or os.path.join(root, "docs", "fleet-code.tsv")
+    unmapped = a.unmapped
+    if unmapped and not re.match(r"^(lib/)?[A-Za-z0-9_-]+\.sh$", unmapped):
+        die("--unmapped is lib/<name>.sh")
+    if not a.prove:
+        # The source may be the file this run replaces: read it before the link goes in.
+        with open(source) as f:
+            keep = f.read()
+        with tempfile.NamedTemporaryFile("w", suffix=f".{tool}.old", delete=False) as t:
+            t.write(keep)
+            source = t.name
+        os.chmod(source, os.stat(os.path.join(root, ".local", "bin", tool)).st_mode & 0o777 if os.path.isfile(os.path.join(root, ".local", "bin", tool)) else 0o755)
+        try:
+            libs = split(tool, source, mapfile, unmapped, root)
+            nf, nl, nt = prove(tool, source, root)
+        finally:
+            os.unlink(source)
+        print(f"fleet-split: {tool}: {nf} functions in {nl} libs ({', '.join(libs)}), {nt} top-level lines; declare -f identical")
+        return
+    nf, nl, nt = prove(tool, source, root)
+    print(f"fleet-split: {tool}: {nf} functions in {nl} libs, {nt} top-level lines; declare -f identical")
+
+
+if __name__ == "__main__":
+    main()

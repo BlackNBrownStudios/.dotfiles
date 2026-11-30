@@ -116,9 +116,9 @@ One row per concern. The target lib file is where the concern's functions move; 
 | agent-queue | settle | `.local/src/agent-queue/lib/settle.sh` | 28 | 419 | - | 4: `integ/agent_queue_part2.bats`, `integ/agent_queue.bats` | cancel, return, reclose and settle-after: closing an item and settling the after: chain behind it, with the cancel guard and the ask and answer settle steps. |
 | agent-queue | set | `.local/src/agent-queue/lib/set.sh` | 12 | 271 | - | 2: `integ/agent_queue_part2.bats`, `integ/agent_queue.bats` | set, bump, rehome, retask, attribute, credit-of and grant-names: editing an open item's fields, owners, priority, project and row. |
 | agent-land | core | `.local/src/agent-land/lib/core.sh` | 18 | 126 | - | 0 | Shared plumbing: usage, die and fail with the land_failed record, aq_retry, the gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with network retry, and the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files). |
-| agent-land | checks | `.local/src/agent-land/lib/checks.sh` | 19 | 518 | - | 2: `unit/agent_land.bats`, `unit/fleet_sessions_part2.bats` | The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, reruns, newer runs, no-checks refusals), the check policy, and catch_up of a branch behind its base. |
-| agent-land | gates | `.local/src/agent-land/lib/gates.sh` | 17 | 246 | - | 12: `unit/agent_land_part2.bats`, `unit/fleet_sessions_part2.bats` | The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, stack, validate, shape, watch, unlisted-repo and split. |
-| agent-land | item | `.local/src/agent-land/lib/item.sh` | 30 | 416 | - | 4: `unit/agent_land_part2.bats`, `integ/agent_queue.bats` | The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker. |
+| agent-land | checks | `.local/src/agent-land/lib/checks.sh` | 19 | 518 | - | 2: `unit/agent_land/agent_land.bats`, `unit/fleet_sessions_part2.bats` | The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, reruns, newer runs, no-checks refusals), the check policy, and catch_up of a branch behind its base. |
+| agent-land | gates | `.local/src/agent-land/lib/gates.sh` | 17 | 246 | - | 12: `unit/agent_land/agent_land_part2.bats`, `unit/fleet_sessions_part2.bats` | The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, stack, validate, shape, watch, unlisted-repo and split. |
+| agent-land | item | `.local/src/agent-land/lib/item.sh` | 30 | 416 | - | 4: `unit/agent_land/agent_land_part2.bats`, `integ/agent_queue.bats` | The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker. |
 | agent-ask | core | `.local/src/agent-ask/lib/core.sh` | 30 | 183 | whether an ask is pending | 0 | Shared ask-store helpers: loading and finding asks, the queue waits and holders, field and line drops, the human floor and cancel checks, session lookups (alive, cwd, branch, transcript, live row), named-option parsing, close_ask and is_parked, and usage. |
 | agent-ask | post | `.local/src/agent-ask/lib/post.sh` | 17 | 382 | - | 1: `integ/agent_ask.bats` | The post verb: form and term checks, human work approval, blockers that join one ask, the gh login ask and its settle, and waiting for the answer. |
 | agent-ask | view | `.local/src/agent-ask/lib/view.sh` | 15 | 377 | - | 1: `integ/agent_ask.bats` | Rendering and reading asks: render_ask and the story card (card, decision), list, count, the answer route, and trace with its Langfuse lookup. |
@@ -186,6 +186,21 @@ The layers are stores < actors < read-only observers: `agent-queue` is the store
 - A change may not add an UPPER_CASE write that is not `local` to a tool, outside its conf-load functions (`conf-load` lines in the conf). The counts at 24381e1e9 (`shape-grow --coupling`): 393 in `fleet-dispatch`, 96 in `agent-queue`, 64 in `fleet-bench`, 26 in `agent-ask`, 15 in `fleet-sessions`, 11 in `claude-acct`, 2 in `fleet-shepherd`, 1 in `agent-land`.
 
 The confs are read at the base commit, so a PR cannot loosen its own check. An escape is a `Split: <row> <key>` line in the PR body, the key being the pair (`fleet-bench->fleet-dispatch`), `upper:<tool>`, or a new file's base name. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.local/src/docs/fleet-states.md` Owners.
+
+### Splitting a tool
+
+`fleet-split <tool>` (`.local/bin/fleet-split`) does the split from the concern map (`docs/fleet-code.tsv`): it writes `.local/src/<tool>/<tool>` (every top-level line of the monolith in order, plus one generated block that sources the libs), `.local/src/<tool>/lib/<concern>.sh` (function definitions and the comment block above each, in source order), and replaces `.local/bin/<tool>` with a link to the entry. A function the map does not name exits 2 before anything is written. It then proves the split moved nothing: `declare -f` after sourcing the monolith and after sourcing the libs is byte-identical (both run with every top-level command skipped, so a lib that holds a command fails), the monolith's lines outside its functions equal the entry's lines outside the block, and `bash -n` parses every file. `fleet-split --prove <tool> --source <monolith>` reruns the proof on a split that exists (`tests/unit/fleet_split.bats`).
+
+An open PR that edited the monolith is not rebased by hand: its copy is split again.
+
+```
+git show <pr head>:.local/bin/<tool> >"$TMPDIR/<tool>.old"
+fleet-split <tool> --source "$TMPDIR/<tool>.old" --unmapped lib/<concern>.sh
+```
+
+`--unmapped` names the lib that takes the functions the PR added; their rows go into `docs/fleet-code.tsv` in the same PR.
+
+The entry finds the tool's siblings (`.local/bin`) and `.local/lib` through `SPLIT_BIN`, which the generated block sets to `<tool folder>/../../bin`; the monolith's own line is `X=${SPLIT_BIN:-<its own dir>}`, so both layouts resolve the same directory. The tool's tests move with it to `tests/<tier>/<tool>/` beside a `common.bash` and a `setup_suite.bash` (`tests/unit/suite_home.bats` fails a folder without one); `tests/pick.sh` and `tests/shard.sh` read `<tier>/*.bats` and `<tier>/*/*.bats`, and the shard weights stay keyed `<tier>/<basename>`, so a basename is unique within a tier. Split so far: `agent-land` (ar-6698).
 
 ## Tests
 

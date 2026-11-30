@@ -90,10 +90,10 @@ FAST_PAR  := $(if $(shell command -v parallel 2>/dev/null),--jobs $(UNIT_JOBS))
 
 test-unit: $(BATS)
 	@$(if $(FAST_PAR),echo "==> unit tier: bats $(FAST_PAR)",echo "==> unit tier: serial (no GNU parallel)")
-	@$(call junit_mk,unit) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,unit) $(HERE)unit
+	@$(call junit_mk,unit) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,unit) -r $(HERE)unit
 
 test-integ: $(BATS)
-	@$(call junit_mk,integ) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,integ) $(HERE)integ
+	@$(call junit_mk,integ) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,integ) -r $(HERE)integ
 
 # CI's entry (one shard.sh shard) and a session's by hand (the files tests/pick.sh picks).
 # One bats run over every file, in parallel like test-unit and test-integ, so one report names
