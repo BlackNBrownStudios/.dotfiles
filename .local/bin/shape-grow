@@ -43,7 +43,7 @@ T n`) at <ref> (HEAD): the debt the epic's later phases pay down. The escape key
 covers none of its calls. Why: the fleet tools call each other up and across layers, dispatch and
 the queue both ways, and fleet-dispatch's functions pass state in global writes, so a change to one
 runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1; the
-map and the counts at its base are docs/architecture.md "Fleet code").
+map and the counts at its base are that plan, "Concern map at 24381e1e9").
 
 Escape: --body names a file, or - for stdin (the PR body; pre-push passes the pushed commit messages), whose lines
 "Split: <row id> <function or file name>..." and "Dup: <row id> <name or path>..." cover the grown

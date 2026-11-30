@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch.bats and fleet_dispatch_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures the fleet_dispatch_*.bats files that `load 'main'` share; the others load common.bash alone. Split so CI shards can spread them.
 
 load 'common'
 bats_require_minimum_version 1.5.0
