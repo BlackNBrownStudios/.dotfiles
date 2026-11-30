@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply the CI nodes' on/off settings every 5 minutes
+
+# A window set from the Settings page ends with no write, so no event says a node's setting changed
+# back, and the page's own write is a direct `settings` child that does not call apply. This one
+# sample is the cadence: a node follows its setting within 5 minutes; `ci-node on|off` applies at once.
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
