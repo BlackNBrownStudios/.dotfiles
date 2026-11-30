@@ -276,7 +276,7 @@ set -uo pipefail
 : "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
 : "${BENCH_CAL_MIN:=0.25}"           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
-: "${BENCH_SESSIONS_CMD:=fleet-sessions --write}" # also refreshes the fleet state document
+: "${BENCH_SESSIONS_CMD:=state_sessions}"   # the live session rows, from the state document
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_NEEDS_CMD:=hub needs --json}"   # hub Home's ranked NEEDS YOU (hub_core::home::needs)
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
@@ -476,7 +476,7 @@ FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 EPIC_BASELINES="$DIR/epic-baselines.jsonl"   # an open epic's ETA, frozen when first seen and on each scope change
 FINDINGS_PASS="$DIR/findings.last"   # epoch of the last evaluation: a healthy pass writes no findings row
 REVIEW_PASS="$DIR/review.last"   # review: the epoch before which every merge is counted or left out for good; the next window starts there
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"   # fleet-sessions --write
+STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"   # fleet-state.timer its one writer
 RUNDOWNS="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}/rundowns"   # the newest one is the last summary
 SHEPHERD_PASSES="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}/passes.tsv"   # one scored pass a row, fleet-shepherd the writer
 DREAM_TRIAL="${DREAM_TRIAL_FILE:-$HOME/.agent/dreams/trial.tsv}"   # one counted sweep a row, agentctl-dream the writer
@@ -856,7 +856,24 @@ def forecast_score($b; $t; $hz): . as $p | $b.made_epoch as $m
 '
 JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
-# sample_rows -> the live fleet-sessions rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
+# state_sessions -> the state document's session rows, one a line. fleet-state.timer is its one writer, each
+# minute on the lease holder, where this sampler runs too (SCOPE=singleton). A document older than
+# FLEET_STATE_STALE_SECS (.config/fleet-sessions/state.conf, the bound fleet-sessions reads) or none fails the
+# sample and names the timer. Why: the sampler ran its own `fleet-sessions --write`, about 50 s of CPU each
+# tick, to rebuild a document fleet-state wrote under a minute before (ar-6797).
+state_sessions() {
+  local conf max epoch age
+  conf="${FLEET_STATE_CONF:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/fleet-sessions/state.conf}"
+  max="$(sed -n '/^FLEET_STATE_STALE_SECS=/{s///p;q;}' "$conf" 2>/dev/null)"
+  [[ "$max" =~ ^[0-9]+$ ]] || { echo "fleet-bench: FLEET_STATE_STALE_SECS is not set to a number in $conf" >&2; return 1; }
+  epoch="$(jq -r '.generated_epoch // empty' "$STATE_FILE" 2>/dev/null)"
+  [[ "$epoch" =~ ^[0-9]+$ ]] || { echo "fleet-bench: no state document at $STATE_FILE: check fleet-state.timer" >&2; return 1; }
+  age=$(( $(now) - epoch ))
+  [ "$age" -le "$max" ] || { echo "fleet-bench: the state document is $((age / 60))m old: check fleet-state.timer" >&2; return 1; }
+  jq -c '.sessions[]?' "$STATE_FILE"
+}
+
+# sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h).
@@ -941,8 +958,8 @@ cmd_sample() {
   flock -n 9 || { say "another sample is running"; return 0; }
   t=$(now)
   if ! rows=$(sample_rows "$t"); then
-    say "fleet-sessions failed; nothing written"
-    report_outcome FAILED "fleet-sessions failed"
+    say "the session rows are unreadable; nothing written"
+    report_outcome FAILED "the session rows are unreadable"
     return 1
   fi
   if [ -z "$rows" ]; then

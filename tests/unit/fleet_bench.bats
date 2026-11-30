@@ -36,6 +36,27 @@ load 'fleet_bench/common'
   assert_output --partial FAILED
 }
 
+@test "sample reads the session rows from the state document, and a stale or missing one fails naming fleet-state.timer" {
+  unset BENCH_SESSIONS_CMD
+  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_CONF="$SANDBOX/state.conf"
+  echo FLEET_STATE_STALE_SECS=300 > "$FLEET_STATE_CONF"
+  jq -n --argjson e "$T0" --argjson r "$(rowj 'labels: ["manual"]')" '{generated_epoch: $e, sessions: [$r]}' > "$FLEET_STATE_FILE"
+  run sample_at 300
+  assert_success
+  assert_equal "$(jq -r '[.session_id, .held, .epoch] | @tsv' "$FLEET_BENCH_DIR/progress.jsonl")" "$(printf 'a	true	%s' $((T0 + 300)))"
+  # one second past the bound: no rows are written, and the stale age and the timer are named
+  run sample_at 301
+  assert_failure
+  assert_output --partial "the state document is 5m old: check fleet-state.timer"
+  assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 1
+  run outcome
+  assert_output --partial FAILED
+  rm "$FLEET_STATE_FILE"
+  run sample_at 0
+  assert_failure
+  assert_output --partial "no state document at $FLEET_STATE_FILE"
+}
+
 @test "no live session is NOOP" {
   echo '{"session_id":"m","target":"game","bucket":"NIGHTLY"}' > "$SNAP"
   run sample_at 0
