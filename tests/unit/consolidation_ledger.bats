@@ -159,6 +159,21 @@ NS
   assert_line 'launches_direct=1'
 }
 
+@test "a launch in a tool folder's lib is held by the tool's row, and another tool's row does not hold it" {
+  mkdir -p "$LEDGER_SRC/.local/src/runner/lib" "$LEDGER_SRC/.local/src/other/lib"
+  printf '#!/bin/sh\nclaude -p "do it"\n' > "$LEDGER_SRC/.local/src/runner/lib/launch.sh"
+  run "$SUBJECT" ledger --unlisted
+  assert_failure
+  assert_output --partial "launch with no PIPELINES.md row: $LEDGER_SRC/.local/src/runner/lib/launch.sh"
+  sed -i 's/^| --- | --- |$/&\n| `other` (its probe) | a hand run |/' "$LEDGER_PIPELINES"
+  run "$SUBJECT" ledger --unlisted
+  assert_failure
+  assert_output --partial "launch with no PIPELINES.md row: $LEDGER_SRC/.local/src/runner/lib/launch.sh"
+  sed -i 's/^| --- | --- |$/&\n| `runner` (its probe) | a hand run |/' "$LEDGER_PIPELINES"
+  run "$SUBJECT" ledger --unlisted
+  refute_output --partial "runner/lib/launch.sh"
+}
+
 @test "a launch table row whose file no longer launches fails the check (negative control)" {
   sed -i 's/^| --- | --- |$/&\n| `gone.sh` | retired |/' "$LEDGER_PIPELINES"
   run "$SUBJECT" ledger --check
