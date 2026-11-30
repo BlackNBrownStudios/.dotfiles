@@ -1551,15 +1551,17 @@ share_door_of() {
 # against its 420m bound (watch queue-age, ar-4554); on 2026-11-28 the landing-queue finding held 19
 # unity-core-playground items 5h and more, and the p90 read 667m. A finding returns no item the share cap
 # would pass (share_passes: work held, red, the human's ask, urgent or plan phase) and no urgent one. A
-# canary has no row; canary_top_up skips a Claude lane's task of a full project (--off-claude <projects>,
-# ar-5406). A sprint row is left to its floor (sprint_floor_start). Unread findings return only what the
+# canary has no row: one its pinned source holds goes back to its lane (canary_release), and canary_top_up
+# skips a Claude lane's task of a full project (--off-claude <projects>, ar-5406). A sprint row is left to its floor (sprint_floor_start). Unread findings return only what the
 # share cap holds. Run after the pass, so the floors and the let-go have started what they would.
+# A canary its pinned source holds goes back to its lane first (canary_release).
 held_return() {
   local cut it slug why err share=0 found=0
+  cut=$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)
+  canary_release "$cut"
   share_full && share=1
   load_findings && [ -n "${FIRING}${DEEP_LANDING}" ] && found=1
   [ "$share$found" != 00 ] || return 0
-  cut=$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     why=''
@@ -1577,6 +1579,36 @@ held_return() {
     logline "returned queue item $slug to its board row: held by the $why"
   done < <(agent-queue list --json --state queued 2>/dev/null |
     jq -c --arg cut "$cut" 'select((.from // "") | startswith("board:")) | select((" " + (.tags // "") + " ") | contains(" sprint ") | not) | select((.queued // "") != "" and .queued <= $cut)' 2>/dev/null)
+  return 0
+}
+
+# canary_release <cut> -- each canary queued at or before <cut> (DISPATCH_STARVED_MIN ago) that is pinned to a
+# harness (item_pinned) whose source holds it (source_held_why) goes back to its lane (fleet-bench canary
+# release): it has no board row for held_return to send it to, and the lane queues it again in its week once
+# its source has room, the room canary_top_up asks before it queues. Held, it kept a DISPATCH_CANARY_KEEP slot
+# and the queued age p90 with it: three agy-claude canaries sat 14-19.5h while agy-3p ran 4-10 points over
+# its weekly pace (2026-11-29, watch queue-age, ar-4554). A Claude baseline canary is pinned to no source: the
+# pace target and the share cap hold it, as any item. Room unreadable, nothing goes back.
+canary_release() {
+  local cut="$1" it slug h m src why err ACCT_ROWS=''
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    item_pinned "$it" || continue
+    { read -r slug; read -r h; read -r m; } < <(jq -r '.slug, .agent, (.model // "")' <<<"$it")
+    src=$(harness_source "$h"); [ -n "$src" ] || continue
+    if [ -z "$ACCT_ROWS" ]; then
+      ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+      jq -e '.sources | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1 ||
+        { say "canaries stay queued: claude-acct room --json gave no sources, so no source's hold can be read"; return 0; }
+    fi
+    why=$(source_held_why "$h" "$m" "$src") || continue
+    if ! err=$(fleet-bench canary release "$slug" --why "queued ${DISPATCH_STARVED_MIN}m or more and held by its source: $h: $why" 2>&1 >/dev/null); then
+      say "canary $slug stays queued, held by its source ($h: $why): fleet-bench canary release refused it${err:+: ${err//$'\n'/; }}"; continue
+    fi
+    say "returned canary $slug to its lane: its source holds it ($h: $why)"
+    logline "returned canary $slug to its lane: held by its source ($h: $why)"
+  done < <(agent-queue list --json --state queued 2>/dev/null |
+    jq -c --arg cut "$cut" "$CANARY_JQ"'select(canary_item) | select((.queued // "") != "" and .queued <= $cut)' 2>/dev/null)
   return 0
 }
 
@@ -8319,6 +8351,23 @@ item_pinned() {
   jq -e '(.agent // "claude") as $a | ($a != "claude" and $a != "claude-cloud" and $a != (.routed // ""))' <<<"$1" >/dev/null 2>&1
 }
 
+# source_held_why <harness> <model> <source> -> why <source> takes no start of the harness's model now, rc 0, or
+# nothing and rc 1: a provider hold (provider_hold_why), no room in ACCT_ROWS (claude-acct room --json), or the
+# model's own route spent (its deployment budget or pace), which every start but a claude-cloud one asks
+# (gateway_launch), so what would refuse the start is skipped, never a failed start on every pass. route refuses
+# a candidate by it, and canary_release sends back a canary its pinned source holds by the same answer.
+source_held_why() {
+  local h="$1" m="$2" src="$3" why r
+  if why=$(provider_hold_why "$src"); then echo "$why"; return 0; fi
+  if ! jq -e --arg s "$src" 'any(.sources[]?; .name == $s and .room.ok == true)' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
+    jq -r --arg s "$src" '[.sources[]? | select(.name == $s) | "\($s): \(.room.why)"][0] // "no source \($s) in claude-acct room --json"' <<<"$ACCT_ROWS"
+    return 0
+  fi
+  if [ "$(harness_launcher "$h")" != claude-cloud ] && r=$(harness_route "$h" "$m") && [ -n "$r" ] &&
+    ! why=$(claude-acct room --source "$src" --model "$r" 2>&1); then echo "$why"; return 0; fi
+  return 1
+}
+
 # route <item json> <verdict json, or empty> -- the candidate a run start takes: ROUTE_HARNESS and
 # ROUTE_MODEL (empty for claude, which runs the verdict's model), or rc 1 with every refusal in
 # ROUTE_WHY. A pinned item's harness is its one candidate; an item with no verdict candidates runs on
@@ -8394,14 +8443,7 @@ route() {
     elif [ "$pinned" = 0 ] && [ "$tier" -gt "$UNATTENDED_TIER_CEILING" ] && ! is_red "$it" &&
       ! { [ -n "$(harness_sandbox "$h")" ] && trainee_why "$it" "$h" >/dev/null; }; then
       why+=("$h: tier $tier is past the unattended ceiling")
-    elif pwhy=$(provider_hold_why "$src"); then why+=("$h: $pwhy")
-    elif ! jq -e --arg s "$src" 'any(.sources[]?; .name == $s and .room.ok == true)' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
-      why+=("$h: $(jq -r --arg s "$src" '[.sources[]? | select(.name == $s) | "\($s): \(.room.why)"][0] // "no source \($s) in claude-acct room --json"' <<<"$ACCT_ROWS")")
-    # The source has room, but the model's own route may not (its deployment budget or pace): every
-    # start but a claude-cloud one asks this same verdict (gateway_launch), so what would refuse the
-    # start is skipped here, never a failed start on every pass.
-    elif [ "$(harness_launcher "$h")" != claude-cloud ] && pwhy=$(harness_route "$h" "$m") && [ -n "$pwhy" ] &&
-      ! pwhy=$(claude-acct room --source "$src" --model "$pwhy" 2>&1); then why+=("$h: $pwhy")
+    elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
     else ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0
     fi
   done < <(jq -r --argjson c "$cands" --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
