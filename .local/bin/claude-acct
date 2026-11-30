@@ -2587,7 +2587,7 @@ park_flow() {
     if [[ "$verb" == move ]]; then
         echo "  then: $(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt move "$(name_of "$from")" "$name" "$status")" "$item")"
     else
-        echo "  then: write $PARKED/$key${pr:+ (why=pr, pr=$pr)}${cancel_ci:+, cancel its branch's CI runs no job has started}; claude-acct unpark $key resumes it with $base, on the account with room then"
+        echo "  then: write $PARKED/$key${pr:+ (why=pr, pr=$pr)}${cancel_ci:+, cancel the CI runs of its branch no job has started}; claude-acct unpark $key resumes it with $base, on the account with room then"
     fi
     ((dry)) && return 0
     leave_mode "$server" "$pane" || { refuse "pane $pane is in a tmux mode that did not close, or its mode cannot be read; typed nothing"; return; }
