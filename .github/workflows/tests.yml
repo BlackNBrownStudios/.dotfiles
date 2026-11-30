@@ -294,6 +294,7 @@ jobs:
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image]
+    # lint shares this anchor and has no matrix: there matrix.runner is null, never 'hosted', so it keeps the pool route.
     runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
     # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
     container: &job-image

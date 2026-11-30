@@ -17,7 +17,8 @@
 #                                   each shard also names its runner, "pool" (the workflow's own
 #                                   choice) or "hosted" (GitHub-hosted): with $SHARD_POOL_MAX set,
 #                                   the first that many shards of the run are pool and the rest
-#                                   hosted; unset or empty, every shard is pool (today's routing);
+#                                   hosted, counted in the order the tiers are given (the first
+#                                   tier's shards first); unset or empty, every shard is pool (today's routing);
 #                                   with $SHARD_FORK non-empty, every shard is hosted (a fork's
 #                                   code never runs on the home pool)
 #
