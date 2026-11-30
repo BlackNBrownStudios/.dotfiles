@@ -184,7 +184,7 @@ const QUEUED_CELLS = {
   n: (q) => td("n", q.n),
   wait: (q) => td("n", secs(q.wait)),
   needs: (q) => td("muted", esc(q.needs.join(", "))),
-  can: (q) => td("wrap", q.can.length ? q.can.map((f) => `${esc(f.host)} <span class="muted">${esc(f.state)}</span>`).join(", ") : q.needs.length ? (q.pool === "github-hosted" ? "GitHub" : "nobody") : "-"),
+  can: (q) => td("wrap", q.can.length ? q.can.map((f) => `${esc(f.host)} <span class="muted">${esc(f.state)}</span>`).join(", ") : q.needs.length ? (q.hosted ? "GitHub" : "nobody") : "-"),
   // hub_core::ci::Queued::starts: now, in about its fitting slot's usual time left, or - (no usual).
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };

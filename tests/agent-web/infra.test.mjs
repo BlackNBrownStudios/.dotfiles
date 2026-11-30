@@ -110,10 +110,14 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
 
 test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
   Object.assign(ist, { open: {} });
-  const h = section({ ...ci, red: [], queue: [queued({ pool: "github-hosted", needs: ["ubuntu-24.04"], missing: [], stuck: false })] });
+  const job = { pool: "personal", hosted: true, needs: ["ubuntu-24.04"], missing: [], stuck: false };
+  const h = section({ ...ci, red: [], queue: [queued(job)] });
   assert.ok(!h.includes('class="panel down"'), "no red panel");
   assert.match(h, /<td class="wrap">GitHub<\/td>/);
   assert.ok(!h.includes(">nobody<"));
+  // Negative control: the same kind and labels off GitHub's runners is nobody's.
+  const own = section({ ...ci, red: [], queue: [queued({ ...job, hosted: false })] });
+  assert.match(own, /<td class="wrap">nobody<\/td>/);
 });
 
 test("CI runners: a queued job some host can take names it, and is not red", () => {

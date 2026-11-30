@@ -6950,7 +6950,7 @@ cmd_health() {
 
 FINDING_METRICS='cc:host_load1|cc:host_cores|cc:host_cpu_busy_ratio|cc:pool_waiting|cc:pool_busy|cc:pool_slots|cc:pool_oldest_wait_seconds|cc:pool_done_24h'
 # Only throughput reads cc:pool_done_24h (findings fetches it with the rest and ignores it): it names every pool
-# that ran a job in 24h, github-hosted included, which has no slot row, so an idle hosted pool keeps its line (ar-5963).
+# that ran a job in 24h, one whose jobs ran only on GitHub's runners included, which has no slot row, so it keeps its line (ar-5963).
 # A rule whose series is missing cannot fire, so its absence must not read as healthy. cc:pool_oldest_wait_seconds
 # is left out: it is only there while something waits.
 FINDING_REQUIRED='["cc:host_load1","cc:host_cores","cc:host_cpu_busy_ratio","cc:pool_waiting","cc:pool_busy","cc:pool_slots"]'

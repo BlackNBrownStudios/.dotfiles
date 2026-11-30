@@ -31,7 +31,8 @@ const LONG_RUN_SECS: i64 = 3600;
 
 /// Labels every runner and job carries, left out of NEEDS: they say where, not what.
 const COMMON: &[&str] = &["self-hosted", "linux"];
-/// The pool the exporter files a job GitHub runs on its own runners under.
+/// The machine GitHub's own runners are in the CI tables: a place a job runs, never a kind. The
+/// exporter files a job there under the kind it would have on ours, with `hosted="true"`.
 pub const HOSTED: &str = "github-hosted";
 
 /// Waiting groups the glance names under NEXT.
@@ -116,7 +117,11 @@ pub struct Queued {
     pub missing: Vec<String>,
     /// No online runner can take it: a label none of them holds, or no one runner holding all.
     pub stuck: bool,
-    /// Where it starts first (`starts`' slot), else the first host that can take it.
+    /// GitHub runs it on its own runners (the exporter's `hosted="true"`), so none of ours can
+    /// take it and none need to.
+    pub hosted: bool,
+    /// Where it starts first (`starts`' slot), else the first host that can take it; `HOSTED`
+    /// for a job GitHub runs on its own runners.
     pub at: String,
     /// Seconds until a fitting slot frees: 0 with one idle, else the soonest busy one's usual
     /// time (the exporter median, `Slot::usual`) less what it has run. None: no fitting slot
@@ -125,11 +130,6 @@ pub struct Queued {
 }
 
 impl Queued {
-    /// GitHub runs it on its own runners, so none of ours can take it and none need to.
-    pub fn hosted(&self) -> bool {
-        self.pool == HOSTED
-    }
-
     /// The red line for a job nobody can take.
     pub fn problem(&self) -> String {
         let what = if self.repo.is_empty() {
@@ -231,8 +231,9 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
     }
 }
 
-/// One kind of CI job: unity, unity-build, light, heavy, forgejo, macos, gates (the local Unity
-/// gates) or github-hosted, with its jobs running, its queue and its last day.
+/// One kind of CI job: unity, unity-build, light, heavy, personal, forgejo, macos or gates (the
+/// local Unity gates), with its jobs running, its queue and its last day. A job on GitHub's own
+/// runners counts in its kind.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct JobKind {
     pub kind: String,
@@ -492,9 +493,8 @@ pub struct Hosted {
     pub n: u32,
 }
 
-/// The jobs GitHub's own runners run now over every repo (`github_hosted_jobs_running`): the
-/// github-hosted kind's RUNNING, so the head counts them. The series keeps only repos above 0, so
-/// none read is 0.
+/// The jobs GitHub's own runners run now over every repo (`github_hosted_jobs_running`), which no
+/// machine row holds, so the head adds them. The series keeps only repos above 0, so none read is 0.
 pub fn hosted_running(infra: &Infra) -> u32 {
     hosted(infra).iter().map(|h| h.n).sum()
 }
@@ -1533,7 +1533,7 @@ fn shared<'a>(vals: impl Iterator<Item = &'a str>) -> String {
 /// Waiting jobs grouped by repo, workflow and kind (`Queued`), oldest first. A stuck run (queued
 /// with no jobs) is RED NOW's, so it cannot pass for the queue's age.
 fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
-    let mut by: BTreeMap<[String; 6], (Queued, Vec<&Series>)> = BTreeMap::new();
+    let mut by: BTreeMap<[String; 7], (Queued, Vec<&Series>)> = BTreeMap::new();
     for s in infra.get("waiting") {
         if s.label("stuck") == "true" {
             continue;
@@ -1553,6 +1553,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                 s.label("forge").into(),
                 owner_of(s.label("url")).into(),
                 s.label("pool").into(),
+                s.label("hosted").into(),
                 labels.join(","),
             ])
             .or_insert_with(|| {
@@ -1563,6 +1564,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                         repo: s.label("repo").into(),
                         owner: owner_of(s.label("url")).into(),
                         forge: s.label("forge").into(),
+                        hosted: s.label("hosted") == "true",
                         needs: s
                             .label("labels")
                             .split(',')
@@ -1590,7 +1592,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         q.pr = shared(members.iter().map(|s| s.label("pr")));
         q.branch = shared(members.iter().map(|s| s.label("branch")));
     }
-    let by: BTreeMap<[String; 6], Queued> = by.into_iter().map(|(k, (q, _))| (k, q)).collect();
+    let by: BTreeMap<[String; 7], Queued> = by.into_iter().map(|(k, (q, _))| (k, q)).collect();
     let online: Vec<&Runner> = all
         .iter()
         .filter(|r| matches!(r.s.label("state"), "running" | "idle"))
@@ -1601,7 +1603,9 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         .into_iter()
         .map(|([.., labels], mut q)| {
             let need = lower(&labels);
-            if !need.is_empty() {
+            if q.hosted {
+                q.at = HOSTED.into();
+            } else if !need.is_empty() {
                 q.can = fits(all, &serving(&pools, &q.forge, &q.owner, &q.repo), &need);
                 (q.at, q.starts) = starts(all, &usual, &need);
                 if q.at.is_empty() {
@@ -1613,7 +1617,7 @@ fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         .collect();
     for q in &mut out {
         // GitHub's own runners are not ours to hold: a hosted job waits on GitHub, never stuck.
-        q.stuck = !q.hosted() && q.can.is_empty() && !q.needs.is_empty();
+        q.stuck = !q.hosted && q.can.is_empty() && !q.needs.is_empty();
         if q.stuck {
             // The labels no online runner or pool of its own holds; empty when each is held but
             // never together.
@@ -1727,7 +1731,7 @@ pub fn pool_match(infra: &Infra, min_wait: i64) -> Vec<PoolMatch> {
         if s.label("stuck") != "true"
             && s.value.is_some_and(|v| v as i64 >= min_wait)
             && !s.label("pool").is_empty()
-            && s.label("pool") != HOSTED
+            && s.label("hosted") != "true"
             && !labels.is_empty()
             && !serving(
                 &pools,
@@ -2342,29 +2346,38 @@ mod tests {
     }
 
     /// GitHub's own runners hold their label, not ours: a hosted job that waits is queued on
-    /// GitHub, never stuck (2026-11-25: `hub ci` flagged every .dotfiles check).
+    /// GitHub, never stuck (2026-11-25: `hub ci` flagged every .dotfiles check). It keeps its
+    /// kind; `hosted="true"` alone says where it runs.
     #[test]
     fn a_github_hosted_job_waits_but_is_never_stuck() {
         let mut i = board();
+        let job = |name: &str, hosted: &str| {
+            json!({"pool": "personal", "repo": ".dotfiles", "job_name": name, "hosted": hosted,
+                "labels": "ubuntu-24.04", "stuck": "false"})
+        };
         i.instant.insert(
             "waiting",
             series(vec![
-                (
-                    json!({"pool": "github-hosted", "repo": ".dotfiles", "job_name": "gate",
-                        "labels": "ubuntu-24.04", "stuck": "false"}),
-                    "300",
-                ),
+                (job("gate", "true"), "300"),
+                // Negative control: the same job off GitHub's runners is one nobody holds.
+                (job("own", "false"), "300"),
                 waiting("Soak", "self-hosted,no-such-label", "10"),
             ]),
         );
         let ci = build(&i);
         let hosted = ci.queue.iter().find(|q| q.job == "gate").unwrap();
         assert!(!hosted.stuck);
-        assert_eq!(ci.queued, 2);
-        let stuck: Vec<&str> = ci.problems().iter().map(|q| q.job.as_str()).collect();
+        assert!(hosted.hosted);
+        assert_eq!(
+            (hosted.pool.as_str(), hosted.at.as_str()),
+            ("personal", HOSTED)
+        );
+        assert_eq!(ci.queued, 3);
+        let mut stuck: Vec<&str> = ci.problems().iter().map(|q| q.job.as_str()).collect();
+        stuck.sort();
         assert_eq!(
             stuck,
-            ["Soak"],
+            ["Soak", "own"],
             "an unheld label on our own pool still reads stuck"
         );
         assert!(ci.red.iter().all(|l| !l.contains("gate")), "{:?}", ci.red);
@@ -3235,30 +3248,45 @@ mod tests {
         assert_eq!(g.busy, 2);
     }
 
-    /// GitHub's own runners' jobs running are the github-hosted kind's RUNNING and so part of the
-    /// head, which still equals the KIND column summed.
+    /// GitHub's own runners' jobs running count in their own kind's RUNNING, seated on machine
+    /// `HOSTED`, and so in the head, which still equals the KIND column summed. No kind row is
+    /// named github-hosted: it is a place, not a kind.
     #[test]
-    fn hosted_jobs_running_count_in_the_head_and_the_kind_row() {
+    fn hosted_jobs_running_count_in_their_kind_on_the_github_hosted_seat() {
         let mut i = crate::machines::tests::fleet();
         i.instant.insert(
             "hosted",
             series(vec![
-                (json!({"repo": ".dotfiles"}), "32"),
-                (json!({"repo": "web"}), "8"),
+                (json!({"repo": ".dotfiles", "pool": "personal"}), "32"),
+                (json!({"repo": "web", "pool": "other"}), "8"),
+                (json!({"repo": "quiet", "pool": "personal"}), "0"),
             ]),
         );
         i.derive();
         let g = &i.ci.glance;
-        assert_eq!(running_of(g, HOSTED), 40);
+        assert!(g.kinds.iter().all(|k| k.kind != HOSTED), "{:?}", g.kinds);
+        assert_eq!(running_of(g, "personal"), 32);
         let kinds: u32 = g.kinds.iter().filter_map(|k| k.running).sum::<f64>() as u32;
         assert_eq!(g.busy, kinds);
         assert_eq!(g.busy, 41);
         assert!(g.head.starts_with("41 running"), "{}", g.head);
-        // Negative control: no hosted job running, no github-hosted row claims one.
+        let personal = i.pools.iter().find(|p| p.pool == "personal").unwrap();
+        let seats: Vec<(&str, u32)> = personal
+            .machines
+            .iter()
+            .map(|m| (m.host.as_str(), m.running))
+            .collect();
+        assert_eq!(seats, [(HOSTED, 32)]);
+        // Negative control: no hosted job running, no kind gains one and no seat is GitHub's.
         let mut n = crate::machines::tests::fleet();
         n.derive();
-        assert_eq!(running_of(&n.ci.glance, HOSTED), 0);
+        assert_eq!(running_of(&n.ci.glance, "personal"), 0);
         assert_eq!(n.ci.glance.busy, 1);
+        assert!(n
+            .pools
+            .iter()
+            .flat_map(|p| &p.machines)
+            .all(|m| m.host != HOSTED));
     }
 
     /// The drain ETA is the queue over the last hour's finished jobs, `-` with the reason when
