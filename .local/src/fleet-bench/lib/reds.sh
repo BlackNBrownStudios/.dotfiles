@@ -25,23 +25,25 @@ watch_tripped_since() {
   printf '%s\n' "$since"
 }
 
-# failed_units -> "<unit> TAB <Result> TAB <LoadState>" for each failed user unit. Status 1 when
-# systemctl cannot list them, so a reader can tell "none failed" from "could not read".
+# failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit.
+# Status 1 when systemctl cannot list them, so a reader can tell "none failed" from "could not read".
 failed_units() {
   local list u
   list=$($TRIAGE_SYSTEMCTL --user list-units --failed --plain --no-legend 2>/dev/null) || return 1
   awk '{ print $1 }' <<<"$list" | while read -r u; do
     [ -n "$u" ] || continue
-    printf '%s\t%s\t%s\n' "$u" "$($TRIAGE_SYSTEMCTL --user show -p Result --value "$u" 2>/dev/null)" \
-      "$($TRIAGE_SYSTEMCTL --user show -p LoadState --value "$u" 2>/dev/null)"
+    printf '%s\t%s\t%s\t%s\n' "$u" "$($TRIAGE_SYSTEMCTL --user show -p Result --value "$u" 2>/dev/null)" \
+      "$($TRIAGE_SYSTEMCTL --user show -p LoadState --value "$u" 2>/dev/null)" \
+      "$($TRIAGE_SYSTEMCTL --user show -p Transient --value "$u" 2>/dev/null)"
   done
 }
 
-# unit_reset_why <unit> <LoadState> -> why a failed unit has nothing left to fix but its failed state,
-# rc 1 when it has a cause to fix (triage_reset_gone)
+# unit_reset_why <unit> <LoadState> <Transient> -> why a failed unit has nothing left to fix but its
+# failed state, rc 1 when it has a cause to fix (triage_reset_gone). A transient service is a
+# systemd-run job of any name, auto (run-u<N>) or --unit (hd-proof-ucp-3449, ar-6975).
 unit_reset_why() {
   if [ "$2" = not-found ]; then echo 'the unit file is gone'
-  elif [[ $1 =~ ^run-(u[0-9]+|p[0-9]+-i[0-9]+)\.service$ ]]; then echo 'a hand systemd-run with no --collect'
+  elif [[ $1 == *.service && $3 == yes ]]; then echo 'a hand systemd-run with no --collect'
   else return 1; fi
 }
 
@@ -67,14 +69,14 @@ triage_alert_rows() {
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local u res load f n since sev what why t unc qowner title
+  local u res load trans f n since sev what why t unc qowner title
   t=$(now)
   triage_runner_rows
-  failed_units | while IFS=$'\t' read -r u res load; do
+  failed_units | while IFS=$'\t' read -r u res load trans; do
     # a unit triage_reset_gone cleared (or, on a dry run, would) is no fault
     grep -qxF -- "$u" <<<"${TRIAGE_GONE:-}" && continue
     printf 'fix(unit): %s failed\tfix(unit): %s failed: %s%s\t#high\n' "$u" "$u" "${res:-unknown}" \
-      "$(why=$(unit_reset_why "$u" "$load") && echo ", $why")"
+      "$(why=$(unit_reset_why "$u" "$load" "$trans") && echo ", $why")"
   done
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] || continue

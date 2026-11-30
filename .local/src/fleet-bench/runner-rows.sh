@@ -18,7 +18,7 @@ triage_runner_rows() {
   for c in "$LEDGER_CONF_DIR"/*.conf; do
     [ -e "$c" ] || continue
     grep -qE '^KIND=["'"'"']?call' "$c" && continue
-    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
+    runner_off "$c" && continue
     [ "$held" = 1 ] || grep -qE '^SCOPE=["'"'"']?every-node' "$c" || continue
     name=$(scheduled_runner "$c") || continue
     v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)

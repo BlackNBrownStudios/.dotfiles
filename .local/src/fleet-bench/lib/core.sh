@@ -93,6 +93,14 @@ commit_paths() {
   gh api --paginate "repos/$1/commits/$2?per_page=100" --jq '.files[].filename'
 }
 
+# runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
+# override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
+runner_off() {
+  # shellcheck source=../../../lib/settings.sh
+  declare -F settings_runner_enabled >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
+  [ "$(settings_runner_enabled "$(basename "$1" .conf)" "$1")" = no ]
+}
+
 # scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
 # roster: a retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is
 # fired by hand, so neither can count as bad. The caller has already skipped KIND=call and ENABLED=no.

@@ -51,7 +51,7 @@ Not for a spend alert (`sentinel`), why one queue item is not starting (`fleet-q
 ## Other verbs
 
 - `agentctl stop|restart <name>`; `start` and `restart` refuse `KIND=call` (its caller starts it).
-- `agentctl disable <name>` and `enable <name>` write `ENABLED` into the tracked conf and reload, so they dirty the private repo.
+- `agentctl disable <name>` and `enable <name>` set the settings override `runner.<name>.ENABLED` (`settings`, `~/.local/src/docs/settings.md`) and reload; the conf is not touched, so nothing dirties the private repo. `agentctl enabled <name>` exits 0 when it is on and is the unit's start check. A runner with no `runner.<name>.ENABLED` row in the registry cannot be switched: add the row.
 - `agentctl pause [reason]` stops every oneshot from starting until `agentctl resume`, except `CRITICAL=yes` ones (the RAM and disk reapers). The `PAUSED` file is under `~/.local/state/agentctl/`.
 - `agentctl liveness` exits 1 with one line per runner that is not running at its times (timer not armed, a fire with no run after it, STALLED or FAILED) and for a pause over a day; it is the `fleet-liveness` probe.
 - Every named model call is one line in `~/.local/state/agentctl/calls.jsonl`; budgets are computed from it. Defaults: 2 dollars a call, 10 dollars a day, 20 calls an hour.

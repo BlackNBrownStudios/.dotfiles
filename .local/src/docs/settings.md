@@ -35,12 +35,22 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
 | `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
-| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line; `default` is the value itself |
+| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test); `default` is the value itself |
 | `label`, `description` | the hub's name and help text for the key |
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
 
 Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs. The public CI cannot see a drift: the case that compares the two needs the private checkout (`SETTINGS_PRIVATE_REPO`) and skips without it. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
+
+## Runners
+
+`runner.<id>.ENABLED` and a runner's `BUDGET_CALL_USD`, `BUDGET_DAY_USD` and `MAX_CALLS_HOUR` are rows of the `runner` group, so the hub and `settings set` change them with no conf edit or PR. The runner's conf stays the default; a row has `conf: runner` when the conf has the line, else its own `default`. An override reaches the code three ways, all reading the one file:
+
+- `agentctl load_agent` (every verb, `reload` included) lays `runner.<id>.ENABLED` over the conf's `ENABLED`, and `agentctl enable|disable <id>` sets that override (ending it when the conf already says the same) and reloads, so the timer follows. `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too; fleet-bench's runner counts read it the same way (`settings_runner_enabled`).
+- `agentctl-run`'s `budget_conf` lays an override over the conf's budget lines, so a raise or cut applies to the next call.
+- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, so a runner that reads its budget or tunable from its environment sees the override too. `settings env GROUP.ID` prints an `export NAME=value` for each key with a live override and nothing for the rest; it exits 1, naming the file, on a malformed row.
+
+A window on `ENABLED` (`settings set runner.dream.ENABLED no --for 4h`) turns a runner off for four hours: the start check refuses from the moment it begins, and `agentctl reload` removes the timer (the verbs and `store-sync` run one). Nothing runs at the window's end, so the timer comes back when `dotfiles-autopull`'s `reload --if-stale` next sees it lag (`timers_lag` lists an armed timer of an off runner and an unarmed one of an on runner alike). `agentctl enable` while a window holds says so and changes nothing.
 
 ## Where the overrides live
 
@@ -66,4 +76,6 @@ agent-web alone sets and ends: the form on the Allowance section and each row's 
 | A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
 | The hub's spare or allowed figure lags a set or an end | those two come from the claude-acct textfile, written every 15 minutes; dispatch and room read the value in force on each call | wait for the timer (claude-acct-usage); `settings` and `claude-acct status` show the new value at once |
 | The Allowance section says "settings: ..." or shows no schedule | `settings --json` failed (a malformed override row, or the conf missing); the error is the CLI's own | run `settings` by hand and fix what it names |
+| `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
+| `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |

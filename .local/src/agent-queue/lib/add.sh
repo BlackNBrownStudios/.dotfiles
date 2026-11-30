@@ -256,7 +256,7 @@ file_story() {
 # refuse, keep). Kinds, by value:
 #   area  <project>:<area>      another item of the project on the same `area:`
 #   cause cause:<id>            a `cause:` tag; a later phase of AQ_ITEM_PLAN (add --plan) is the same work
-#   row   <board>:<row id>      the row it works (`row:`)
+#   row   <board>:<row id>      the row it works (`row:`) or takes (`takes:`)
 #   pr    <owner>/<repo>#<N>    a PR in its `pr:` or `open_pr:`; a `validate` item reviews its author's PR and owns none
 #   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
@@ -280,7 +280,7 @@ live_owner() {
           (.project | ascii_downcase) == $lv[:$i] and ((.area // "") | ascii_downcase) == $lv[$i + 1:]
         elif $k == "cause" then
           tagged($v) and ($own == "" or (names_plan($own) | not))
-        elif $k == "row" then .row == $v
+        elif $k == "row" then .row == $v or (words(.takes) | index($lv)) != null
         elif $k == "pr" then
           (words(.pr) + words(.open_pr) | index($lv)) != null and (tagged("validate") | not)
         elif $k == "plan" then
@@ -530,6 +530,7 @@ add_item_text() {
   [ -n "$host" ] && printf 'host: %s\n' "$host"
   [ -n "$sid" ] && printf 'sessions: %s\naccount: %s\n' "$sid" "$(claude_account)"
   [ -n "$story" ] && printf 'row: %s:%s\nlane: agent\nprofile: %s\n' "$sboard" "$srow" "$sprof"
+  [ -n "$takes" ] && printf 'takes: %s\n' "$takes"
   printf -- '---\n%s\n' "$text"
 }
 
@@ -551,6 +552,7 @@ add_parse_args() {
       --epic) epic="${2:?}"; shift 2 ;;
       --want) want="${2:?}"; ! headless_run || die "--want names a human's channel; a headless Claude run ($CLAUDE_CODE_ENTRYPOINT) has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
+      --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="${2:?}"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N>, not $pr"; shift 2 ;;
       --checked) AQ_ADD_CHECKED="${AQ_ADD_CHECKED:+$AQ_ADD_CHECKED,}$(word_list "${2:?}" | tr ' ' ,)"; shift 2 ;;
       --running) running=1; shift ;;
@@ -692,6 +694,49 @@ add_hold() {
   unlock
 }
 
+# add_takes: `takes` (add --takes, and a plan phase's AQ_ITEM_TAKES) resolved to the open rows it names, as
+# `<board>:<id>` (takes_resolve), with the lock let go while notes reads the board. An explicit row another live
+# item works is refused, as --row is (live_owner); a plan phase's taken row that a landing closed or another item
+# works adds nothing, as file_story leaves it (ar-6672).
+add_takes() {
+  local t own out="" ph=""
+  if [ -n "$takes" ]; then
+    out="$(takes_resolve "$takes")" || exit 1
+    while IFS= read -r t; do
+      [ -n "$t" ] || continue
+      own="$(live_owner row "$t" 2>/dev/null)" || own=""
+      own="${own%%$'\t'*}"
+      [ -z "$own" ] || die "--takes ${t#*:}: $own already works that row; to take it over: agent-queue claim $own"
+    done <<<"$out"
+  fi
+  if [ -n "${AQ_ITEM_TAKES:-}" ]; then
+    while IFS= read -r t; do
+      [ -n "$t" ] || continue
+      [ -z "$(live_owner row "$t" 2>/dev/null)" ] || continue
+      ph+="$t"$'\n'
+    done < <(takes_resolve "$AQ_ITEM_TAKES" lenient)
+  fi
+  takes="$(printf '%s\n%s\n' "$out" "$ph" | awk 'NF && !seen[$0]++' | paste -sd' ')"
+}
+
+# takes_warn: an add that names an open board row in its title or task, and links it neither as its row nor in
+# `takes:`, says so on stderr: its landing would not close that row, and Needs you would keep listing it while
+# an agent works it (ar-6921). Only an add by a human or a session, not a machine filer or a plan's phase.
+takes_warn() {
+  local ids id feed
+  [ -z "${AQ_ITEM_PLAN:-}" ] && command -v notes >/dev/null || return 0
+  case "$from" in human | session | item:* | ask:*) ;; *) return 0 ;; esac
+  ids="$(printf '%s\n%s\n' "${title:-}" "${text:-}" | { grep -oiE '(^|[^A-Za-z0-9-])[a-z]{2,4}-[0-9]+' || true; } | grep -oiE '[a-z]{2,4}-[0-9]+$' | tr 'A-Z' 'a-z' | awk '!seen[$0]++' | awk 'NR<=8')"
+  [ -n "$ids" ] || return 0
+  feed="$(notes board --json 2>/dev/null)" && [ -n "$feed" ] || return 0
+  for id in $ids; do
+    [ "$id" != "${srow:-}" ] && [ "$id" != "${row:-}" ] && [ "$id" != "${epic:-}" ] || continue
+    [[ " ${takes//[^ ]*:/} " != *" $id "* ]] || continue
+    jq -e --arg k "$id" 'any(.rows[]?; .id == $k and .state == "open")' >/dev/null 2>&1 <<<"$feed" || continue
+    echo "agent-queue: task names open row $id; pass --takes $id if this work closes it" >&2
+  done
+}
+
 # add_story: the board row an add works, linked or filed, with the lock let go while notes writes it.
 add_story() {
   story='' sboard='' sprof='' srow='' linked_row=''
@@ -748,7 +793,7 @@ add_write() {
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
   [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
-  [ -z "$running" ] || mark_row "$f" run
+  if [ -n "$running" ]; then mark_row "$f" run; elif [ -n "$takes" ] && [ -z "${AQ_ITEM_TAKES-}" ]; then mark_takes "$f" start; fi
   [ -z "$story" ] || [ -z "$priority_given" ] || add_row_prio "$f" "$priority"
   [ -z "$running" ] && [ "${AGENT_QUEUE_START:-1}" = 1 ] || return 0
   # A --plan phase starts from add_plan, once its whole chain is written.
@@ -762,7 +807,7 @@ add_write() {
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" priority_given="" pr="" AQ_ADD_CHECKED="" job_run=""
+  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" AQ_ADD_CHECKED="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked
@@ -779,7 +824,9 @@ cmd_add() {
   GATES='' AFTER_ITEMS='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit
   add_hold
+  add_takes
   add_story
+  takes_warn
   add_write
 }
 

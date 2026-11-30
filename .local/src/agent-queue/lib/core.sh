@@ -203,13 +203,79 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 # mark_row <file> <run|start> -- the item's board row records its queue state, through notes, the rows'
 # one writer: `run` adds run:MMDD (the sweep puts the row in Now), `start` takes it off again (Next up).
 # The item is the state and the row its view, so a row the write cannot reach warns and the move stands.
+# Each row the item `takes:` is marked the same way (mark_takes).
 mark_row() {
   local row prof flag=()
   row="$(item_row "$1")" prof="$(fm_get "$1" profile)"
+  mark_takes "$1" "$2"
   [ -n "$row" ] && command -v notes >/dev/null || return 0
   case "$(fm_get "$1" lane)" in '' | agent) flag=(--agent) ;; esac
   notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$2" "${row#*:}" >/dev/null 2>&1 ||
     echo "agent-queue: board row ${row#*:} on ${row%%:*} not marked $2: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $2 ${row#*:}" >&2
+}
+
+# item_takes <file> -> the `<board>:<id>` of each row the item takes besides its own, one a line: the rows
+# its landing closes and that no other item may work (live_owner row). Its own `row:` is never listed twice.
+item_takes() {
+  local t own
+  own="$(item_row "$1")"
+  for t in $(fm_get "$1" takes); do [ "$t" = "$own" ] || printf '%s\n' "$t"; done
+}
+
+# takes_feed <board> <id> <feed> -> "<profile><US><lane>" of the open or started row <id> on <board> in a
+# `notes board --json` feed, nothing when no row matches; US is \x1f, so an empty profile keeps its place.
+takes_feed() {
+  jq -r --arg p "$1" --arg k "$2" 'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing"))
+    | [.profile // "", .lane // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
+}
+
+# takes_do <verb> <ids...> -> each taken row <board>:<id> gets `notes ptask <verb> <id>` on its own sheet and
+# lane (the human sheet for a human row: no --agent), found in one `notes board --json` read. A row no longer
+# open is skipped, one a write cannot reach warns, and neither stops the move: the item is the state.
+takes_do() {
+  local verb=$1 t feed hit prof lane flag
+  shift
+  [ $# -gt 0 ] && command -v notes >/dev/null || return 0
+  feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not marked $verb: notes board --json failed" >&2; return 0; }
+  for t in "$@"; do
+    hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
+    [ -n "$hit" ] || continue
+    IFS=$'\x1f' read -r prof lane <<<"$hit"
+    flag=()
+    [ "$lane" != agent ] || flag=(--agent)
+    notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" "$verb" "${t#*:}" >/dev/null 2>&1 ||
+      echo "agent-queue: taken row ${t#*:} on ${t%%:*} not marked $verb: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} $verb ${t#*:}" >&2
+  done
+}
+
+# mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
+mark_takes() {
+  local -a ids
+  mapfile -t ids < <(item_takes "$1")
+  takes_do "$2" ${ids[@]+"${ids[@]}"}
+}
+
+# takes_resolve <ids> [<lenient>] -> the ids as `<board>:<id>`, one a line, each the one open or started row
+# of that id on a board (`<board>:<id>`, or a bare `<code>-<n>` on whichever board holds it), as --row finds
+# one. A word that names no such row, or two, dies naming it. With <lenient> it is left out, and only an open
+# row counts, not one already started: a plan phase's rows that a landing closed or someone works.
+takes_resolve() {
+  local id feed p k hit
+  command -v notes >/dev/null || die "--takes: no notes on PATH"
+  feed="$(notes board --json 2>/dev/null)" && [ -n "$feed" ] || die "--takes: notes board --json failed, so no row is known"
+  for id in $(word_list "${1//$'\n'/ }"); do
+    id="${id,,}"
+    [[ "$id" =~ ^([a-z0-9_-]+:)?[a-z0-9]+-[0-9]+$ ]] || die "takes names rows as <board>:<id> or <code>-<N>, not $id"
+    p="" k="$id"
+    [[ "$id" != *:* ]] || { p="${id%%:*}" k="${id#*:}"; }
+    hit="$(jq -r --arg p "$p" --arg k "$k" --arg d "${2:-}" '[.rows[]? | select(.id == $k and (.state == "open" or (.state == "doing" and $d == "")) and ($p == "" or .project == $p)) | .project]
+      | unique | if length == 1 then .[0] else "" end' <<<"$feed" 2>/dev/null)"
+    if [ -z "$hit" ]; then
+      [ -n "${2:-}" ] || die "takes $id: not one open row on any board${p:+ (on $p)}"
+      continue
+    fi
+    printf '%s:%s\n' "$hit" "$k"
+  done
 }
 
 # word_list <value> -> a comma or space list as one line of words split by single spaces, each once:
