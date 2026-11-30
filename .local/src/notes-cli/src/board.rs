@@ -45,6 +45,9 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
+// The open rows aimed past the open version: the feed's `later`, with --later.
+mod later;
+use later::later_rows;
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
 
@@ -766,6 +769,11 @@ struct Feed {
     /// release still reads as one: `fleet-dispatch` skips each id here, since its row closes
     /// with its children.
     open_of: std::collections::BTreeMap<String, usize>,
+    /// With `--later` only: every open task row aimed at a release past its project's open
+    /// version ([`later_rows`]), in `rows`' shape. Absent without the flag, so no other reader
+    /// takes a later row for one of the open version's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    later: Option<Vec<FeedRow>>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,

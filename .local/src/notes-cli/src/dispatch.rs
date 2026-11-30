@@ -76,8 +76,17 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             version,
             projects,
             ids,
+            later,
             weigh: _,
-        } => cmd_board(log, json, done_days, agent, version, &projects, &ids)?,
+        } => cmd_board(
+            log,
+            (json, later),
+            done_days,
+            agent,
+            version,
+            &projects,
+            &ids,
+        )?,
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
         cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd)?,
         Cmd::Log {
@@ -459,7 +468,7 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
 /// `notes board`: the board page, or one of its printed views.
 fn cmd_board(
     log: &Log,
-    json: bool,
+    (json, later): (bool, bool),
     done_days: Option<i64>,
     agent: bool,
     version: Option<String>,
@@ -471,7 +480,7 @@ fn cmd_board(
     } else if !ids.is_empty() {
         board::print_ids(ids)
     } else if json {
-        board::print_json(done_days)
+        board::print_json(done_days, later)
     } else if agent {
         board::print_agent(projects)
     } else {

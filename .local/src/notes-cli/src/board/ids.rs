@@ -147,7 +147,7 @@ pub(super) fn focus_rows(
 ///
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.
-pub fn print_json(done_days: Option<i64>) -> Result<i32> {
+pub fn print_json(done_days: Option<i64>, later: bool) -> Result<i32> {
     let today = Local::now().date_naive();
     let mut feed = Feed {
         today: today.format("%Y-%m-%d").to_string(),
@@ -157,6 +157,7 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
         done: Vec::new(),
         closed_of: Default::default(),
         open_of: Default::default(),
+        later: later.then(Vec::new),
         sprints: Vec::new(),
         windows: Vec::new(),
         tiers: String::new(),
@@ -203,6 +204,11 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
             fp.automation = automation;
             for r in rows.iter_mut().chain(done.iter_mut()) {
                 r.automation = automation;
+            }
+            if let Some(l) = feed.later.as_mut() {
+                let mut rows = later_rows(&name, &proj, dir, today);
+                rows.iter_mut().for_each(|r| r.automation = automation);
+                l.extend(rows);
             }
             feed.projects.push(fp);
             feed.rows.extend(rows);
