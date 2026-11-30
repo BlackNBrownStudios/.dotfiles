@@ -45,6 +45,7 @@ mod schedules;
 mod sessions;
 mod setup;
 mod shepherd;
+mod signin;
 mod sprints;
 mod stack;
 mod stages;
@@ -61,13 +62,12 @@ use std::time::Duration;
 use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
-use assets::LOGIN;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Form, Path as UrlPath, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::home::{Home, Need};
@@ -303,11 +303,11 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = Router::new()
-        .route("/", get(index))
-        .route("/login", get(login))
-        .route("/login/key", post(login_key))
-        .route("/oauth/callback", get(callback))
-        .route("/logout", post(logout))
+        .route("/", get(signin::index))
+        .route("/login", get(signin::login))
+        .route("/login/key", post(signin::login_key))
+        .route("/oauth/callback", get(signin::callback))
+        .route("/logout", post(signin::logout))
         .route("/healthz", get(|| async { "ok" }))
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
@@ -883,234 +883,6 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
 fn compression() -> CompressionLayer<impl Predicate> {
     CompressionLayer::new()
         .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("font/")))
-}
-
-/// `?next=<path>`: the page a sign-in returns to (`auth::next_path` checks it).
-#[derive(Deserialize)]
-struct NextQuery {
-    next: Option<String>,
-}
-
-/// The request's `?next=`, None for none or a query that does not parse: a stray query never
-/// turns the app or the sign-in page into a 400.
-fn next_of(uri: &axum::http::Uri) -> Option<String> {
-    Query::<NextQuery>::try_from_uri(uri).ok()?.0.next
-}
-
-/// The app for a signed-in browser, the sign-in page otherwise. A page behind sign-in sends a
-/// signed-out visit here with `?next=` its own path, so the sign-in returns to it.
-async fn index(State(s): State<Shared>, headers: HeaderMap, uri: axum::http::Uri) -> Response {
-    let next = next_of(&uri);
-    let next = auth::next_path(next.as_deref());
-    match signed_in(&s, &headers) {
-        // Signed in on another tab since this link was made: go where it was headed.
-        Some(_) if next != "/" => see_other(next, &[]),
-        Some(_) => Html(assets::index()).into_response(),
-        None => Html(login_page("", next)).into_response(),
-    }
-}
-
-fn denied(code: StatusCode, msg: &str, next: &str) -> Response {
-    let err = format!(r#"<div class="err">{msg}</div>"#);
-    (code, Html(login_page(&err, next))).into_response()
-}
-
-/// The sign-in page: the Forgejo button always, the key form while `login.key` holds a key.
-fn login_page(error: &str, next: &str) -> String {
-    login_html(error, auth::login_key().is_some(), next)
-}
-
-/// Both ways in carry `next`, already checked: the Forgejo link as `/login?next=`, the key form
-/// as a hidden field. `next_path` lets no quote or angle bracket through, so `&` is all to escape.
-fn login_html(error: &str, with_key: bool, next: &str) -> String {
-    let next = auth::next_path(Some(next));
-    let link = match next {
-        "/" => "/login".to_string(),
-        n => format!("/login?next={}", auth::pct_encode(n)),
-    };
-    let form = if with_key {
-        KEY_FORM.replace("{{next}}", &next.replace('&', "&amp;"))
-    } else {
-        String::new()
-    };
-    LOGIN
-        .replace("{{card_css}}", assets::CARD_CSS)
-        .replace("{{login}}", &link)
-        .replace("{{key_form}}", &form)
-        .replace("{{error}}", error)
-}
-
-/// One sign-in line in the audit log, written off the request's thread. `method` is `key` for the
-/// local key and None for Forgejo.
-fn record_signin(actor: &str, action: &str, method: Option<&str>) {
-    let mut e = hub_core::audit::Entry::new(actor, action, "agent-web", "web");
-    if let Some(m) = method {
-        e = e.to(serde_json::json!({ "method": m }));
-    }
-    tokio::task::spawn_blocking(move || hub_core::audit::record(&e));
-}
-
-const KEY_FORM: &str = r#"<form method="post" action="/login/key"><input type="hidden" name="next" value="{{next}}"><input type="password" name="key" autocomplete="current-password" placeholder="Sign-in key" required><button class="btn" type="submit">Sign in with key</button></form>"#;
-
-/// Start the OAuth flow: remember a random state, and the checked `?next=`, in short-lived
-/// cookies and hand the browser to Forgejo. Forgejo shows its own sign-in form if there is no
-/// session there.
-async fn login(State(s): State<Shared>, uri: axum::http::Uri) -> Response {
-    let next = next_of(&uri);
-    let next = auth::next_path(next.as_deref());
-    let Ok(state) = auth::random_hex(16) else {
-        return denied(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not start sign-in.",
-            next,
-        );
-    };
-    see_other(
-        &s.oauth.authorize_url(&state),
-        &[auth::state_cookie(&state), auth::next_cookie(next)],
-    )
-}
-
-/// A 303 to `to` that sets each cookie, one `Set-Cookie` header apiece.
-fn see_other(to: &str, cookies: &[String]) -> Response {
-    let mut resp = Response::builder()
-        .status(StatusCode::SEE_OTHER)
-        .header(header::LOCATION, to)
-        .body(axum::body::Body::empty())
-        .unwrap();
-    for c in cookies {
-        resp.headers_mut()
-            .append(header::SET_COOKIE, c.parse().unwrap());
-    }
-    resp
-}
-
-/// A new session's way out of sign-in: its cookie set, the flow's cookies cleared, and the
-/// browser back on `next`, checked again here since a cookie or a form field is the browser's.
-fn signed_in_to(id: &str, next: &str) -> Response {
-    see_other(
-        auth::next_path(Some(next)),
-        &[
-            auth::session_cookie(id),
-            auth::clear_cookie(auth::STATE_COOKIE),
-            auth::clear_cookie(auth::NEXT_COOKIE),
-        ],
-    )
-}
-
-#[derive(Deserialize)]
-struct CallbackQuery {
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
-}
-
-async fn callback(
-    State(s): State<Shared>,
-    headers: HeaderMap,
-    Query(q): Query<CallbackQuery>,
-) -> Response {
-    let expected = auth::cookie(cookie_header(&headers), auth::STATE_COOKIE);
-    let next = auth::next_path(auth::cookie(cookie_header(&headers), auth::NEXT_COOKIE));
-    let state_ok =
-        matches!((q.state.as_deref(), expected), (Some(a), Some(b)) if auth::matches(a, b));
-    if q.error.is_some() || !state_ok {
-        return denied(
-            StatusCode::BAD_REQUEST,
-            "Sign-in was cancelled or expired. Try again.",
-            next,
-        );
-    }
-    let Some(code) = q.code.as_deref() else {
-        return denied(
-            StatusCode::BAD_REQUEST,
-            "Forgejo sent no code. Try again.",
-            next,
-        );
-    };
-    let login = match s.oauth.login_for_code(code).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("agent-web: sign-in failed: {e:#}");
-            return denied(
-                StatusCode::BAD_GATEWAY,
-                "Could not reach Forgejo to finish sign-in.",
-                next,
-            );
-        }
-    };
-    if !s.oauth.is_allowed(&login) {
-        eprintln!("agent-web: rejected Forgejo user {login}");
-        record_signin(&login, "signin.refused", None);
-        return denied(
-            StatusCode::FORBIDDEN,
-            "That Forgejo account is not allowed here.",
-            next,
-        );
-    }
-    let id = match s.sessions.create(&login) {
-        Ok(id) => {
-            record_signin(&login, "signin.started", None);
-            id
-        }
-        Err(e) => {
-            eprintln!("agent-web: could not store session: {e:#}");
-            return denied(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not start a session.",
-                next,
-            );
-        }
-    };
-    signed_in_to(&id, next)
-}
-
-#[derive(Deserialize)]
-struct KeyForm {
-    key: String,
-    /// The page to return to, from the form's hidden field; absent from an older page.
-    #[serde(default)]
-    next: Option<String>,
-}
-
-/// Sign in with the local key, for when Forgejo is down. Same session as the OAuth callback
-/// makes, for the first allowed user, so that name is whoever holds the key.
-async fn login_key(State(s): State<Shared>, Form(f): Form<KeyForm>) -> Response {
-    let next = auth::next_path(f.next.as_deref());
-    let (Some(key), Some(user)) = (auth::login_key(), s.oauth.key_user()) else {
-        return denied(StatusCode::NOT_FOUND, "Key sign-in is not set up.", next);
-    };
-    if !auth::matches(f.key.trim(), &key) {
-        record_signin("login-key", "signin.refused", Some("key"));
-        return denied(StatusCode::FORBIDDEN, "That key is not right.", next);
-    }
-    let id = match s.sessions.create(user) {
-        Ok(id) => id,
-        Err(e) => {
-            eprintln!("agent-web: could not store session: {e:#}");
-            return denied(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not start a session.",
-                next,
-            );
-        }
-    };
-    record_signin(user, "signin.started", Some("key"));
-    signed_in_to(&id, next)
-}
-
-async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
-    if let Some(id) = auth::cookie(cookie_header(&headers), auth::SESSION_COOKIE) {
-        s.sessions.revoke(id);
-    }
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (header::SET_COOKIE, auth::clear_cookie(auth::SESSION_COOKIE)),
-            (header::LOCATION, "/".to_string()),
-        ],
-    )
-        .into_response()
 }
 
 async fn collect() -> Vec<agent::Agent> {
@@ -2718,92 +2490,6 @@ mod tests {
         assert_eq!(
             classify(Path::new("/h/.claude/projects/-h-x/abc.json")),
             None
-        );
-    }
-
-    #[test]
-    fn the_sign_in_page_shows_the_key_form_only_with_a_key_and_leaves_no_placeholder() {
-        let with = login_html("", true, "/");
-        let without = login_html("", false, "/");
-        assert!(with.contains(r#"action="/login/key""#));
-        assert!(!without.contains("/login/key"));
-        assert!(!with.contains("{{") && !without.contains("{{"));
-        assert!(login_html("<b>x</b>", false, "/").contains("<b>x</b>"));
-    }
-
-    #[test]
-    fn next_of_reads_the_query_and_never_fails_on_a_bad_one() {
-        let uri = |s: &str| s.parse::<axum::http::Uri>().unwrap();
-        assert_eq!(
-            next_of(&uri("/?next=%2Fwidget%2Fsetup")).as_deref(),
-            Some("/widget/setup")
-        );
-        assert_eq!(next_of(&uri("/")), None);
-        assert_eq!(next_of(&uri("/?other=1")), None);
-    }
-
-    #[test]
-    fn the_sign_in_page_carries_next_on_both_ways_in() {
-        let h = login_html("", true, "/widget/setup?a=1&b=2");
-        assert!(
-            h.contains(r#"href="/login?next=%2Fwidget%2Fsetup%3Fa%3D1%26b%3D2""#),
-            "{h}"
-        );
-        assert!(
-            h.contains(r#"name="next" value="/widget/setup?a=1&amp;b=2""#),
-            "{h}"
-        );
-        assert!(login_html("", true, "/").contains(r#"href="/login""#));
-        // A path next_path refuses is home on both ways in.
-        let bad = login_html("", true, "//evil.com");
-        assert!(bad.contains(r#"href="/login""#), "{bad}");
-        assert!(bad.contains(r#"name="next" value="/""#), "{bad}");
-        assert!(!bad.contains("evil"), "{bad}");
-    }
-
-    #[test]
-    fn a_new_session_goes_back_to_next_and_clears_the_flow_cookies() {
-        let r = signed_in_to("abc", "/widget/setup");
-        assert_eq!(r.status(), StatusCode::SEE_OTHER);
-        assert_eq!(r.headers()[header::LOCATION], "/widget/setup");
-        let set: Vec<&str> = r
-            .headers()
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .map(|v| v.to_str().unwrap())
-            .collect();
-        assert_eq!(set.len(), 3, "{set:?}");
-        assert!(set[0].starts_with("agent_web=abc;"), "{set:?}");
-        for name in [auth::STATE_COOKIE, auth::NEXT_COOKIE] {
-            assert!(
-                set.iter()
-                    .any(|c| c.starts_with(&format!("{name}=;")) && c.contains("Max-Age=0")),
-                "{name} not cleared: {set:?}"
-            );
-        }
-        // Negative control: an off-site next from a tampered cookie or field lands on Home.
-        for bad in ["//evil.com", "https://evil.com", "/\\evil.com"] {
-            assert_eq!(signed_in_to("abc", bad).headers()[header::LOCATION], "/");
-        }
-    }
-
-    #[test]
-    fn starting_sign_in_sets_the_state_and_next_cookies_apart() {
-        let r = see_other(
-            "https://git.example/login/oauth/authorize",
-            &[auth::state_cookie("s1"), auth::next_cookie("/widget/setup")],
-        );
-        assert_eq!(r.status(), StatusCode::SEE_OTHER);
-        let set: Vec<&str> = r
-            .headers()
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .map(|v| v.to_str().unwrap())
-            .collect();
-        assert!(set[0].starts_with("agent_web_state=s1;"), "{set:?}");
-        assert!(
-            set[1].starts_with("agent_web_next=/widget/setup;"),
-            "{set:?}"
         );
     }
 
