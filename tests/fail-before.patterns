@@ -1,0 +1,9 @@
+# tests/fail-before.sh: a base failure whose output has a line matching one of these (an ERE a line,
+# as awk reads it, against the line without bats' "# " prefix) is structural: the base lacks what the
+# new test calls, so the failure says nothing about the bug. Each is the shell's or bats' own error
+# form, so an assertion that only quotes the phrase mid-line still counts as the bug. One pattern a
+# line; # starts a comment.
+: command not found$
+: No such file or directory$
+: syntax error( near|:)
+^bats_load_safe: Could not find

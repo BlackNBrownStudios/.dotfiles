@@ -381,13 +381,13 @@ enum Cmd {
         /// Only events of this agent-queue item, like fix-menu
         #[arg(long)]
         item: Option<String>,
-        /// The whole record replayed into the chain's steps, inbox to done: per step what it
-        /// holds, its oldest, in and out over 1h and 24h, and dwell p50/p90 in minutes. An intake
-        /// line is keyed by its words without tags, so a line filed with other tags still closes;
-        /// inbox open also counts a worker's outbox lines whose add event reached this record, which
-        /// `fleet-bench chain` sets against the live inbox as chain_inbox_drift
+        /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
+        /// its oldest, in and out over 1h, 6h and 24h, done as ok and failed, dwell p50/p90 in
+        /// minutes; `fleet-bench chain` sets inbox open against the live inbox as chain_inbox_drift
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
+        #[command(flatten)]
+        window: steps::Window,
         /// One line's whole path, from the record's week: the events whose words hold WORDS
         /// (or whose row is the id WORDS), then every event of the rows it was filed as and of
         /// the queue items they became, to the merge. For "where did my line go?"
@@ -838,7 +838,7 @@ enum PtaskCmd {
         /// Each open row gated #after/ on it is named on stderr, with the command that frees it
         #[arg(long, value_name = "WHY")]
         why: Option<String>,
-        /// It duplicates this row (its id, like ar-142); its open children move under that row
+        /// It duplicates this row (its id, like ar-142); its open children move under that row; refused on dead work
         #[arg(long, value_name = "ID")]
         dup: Option<String>,
         /// What happens to its open children: `drop` closes each with this row's stamp, an id

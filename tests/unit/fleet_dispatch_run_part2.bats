@@ -500,3 +500,21 @@ load 'fleet_dispatch/run'
   [ -n "$(qitem running fix-menu)" ] || fail "the claude item behind it did not start"
   assert_equal "$(outcome)" WORKED
 }
+
+@test "a run pass says one pass steps line naming the reap's steps and the pass's, which add up to its total (ar-6530)" {
+  game_ready
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(grep -c 'pass steps: ' <<<"$output")" 1
+  line=$(grep 'pass steps: ' <<<"$output")
+  for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap sessions' 'reap replays' 'reap orphans' \
+      'reap failed rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
+      exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
+    [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
+  done
+  sum=$(grep -oE '[0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')
+  total=$(sed -E 's/.*; ([0-9]+)s in all$/\1/' <<<"$line")
+  # The marks telescope, so total - sum is only the process start before the pass: bounding it would time the runner.
+  [ "$sum" -le "$total" ] || fail "the steps add to ${sum}s of ${total}s: $line"
+}
