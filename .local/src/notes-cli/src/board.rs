@@ -996,9 +996,16 @@ struct Origin<'a> {
     aim: Option<&'a crate::rank::Aim>,
 }
 
-/// The human's hold on one row (`agent-hold`'s `row-<id>`, which `agent-hold release` lifts):
-/// the row is parked while the tag is on it.
-const PARK_TAG: &str = "hold/row-";
+/// `done`, `doing` or `open`, by the line's checkbox.
+fn row_state(line: &str) -> &'static str {
+    if md::is_checked(line) {
+        "done"
+    } else if line.trim_start().starts_with("- [/]") {
+        "doing"
+    } else {
+        "open"
+    }
+}
 
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
@@ -1026,9 +1033,6 @@ fn feed_row(
     let ask = all.iter().any(|t| t.starts_with("ask/"));
     let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
-    let parked = !md::is_checked(line)
-        && !line.trim_start().starts_with("- [/]")
-        && all.iter().any(|t| t.starts_with(PARK_TAG));
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
@@ -1052,13 +1056,7 @@ fn feed_row(
         lane: o.lane,
         version: o.version.map(str::to_string),
         game: o.game.map(str::to_string),
-        state: if md::is_checked(line) {
-            "done"
-        } else if line.trim_start().starts_with("- [/]") {
-            "doing"
-        } else {
-            "open"
-        },
+        state: row_state(line),
         priority,
         tier,
         worker,
@@ -1068,7 +1066,7 @@ fn feed_row(
         go,
         ask,
         held_until: crate::at_gate::feed_label(line, today),
-        parked,
+        parked: crate::dispatch_hold::parks(row_state(line), &tags),
         id: md::row_id(line),
         r#type: ty,
         area,

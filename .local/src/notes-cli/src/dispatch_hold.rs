@@ -16,6 +16,12 @@ fn dir() -> PathBuf {
     }
 }
 
+/// The human's hold on one row (`agent-hold`'s `row-<id>`, which `agent-hold release` lifts): an
+/// open row (`state`) is parked while a tag of `tags` says so.
+pub(crate) fn parks(state: &str, tags: &[String]) -> bool {
+    state == "open" && tags.iter().any(|t| t.starts_with("hold/row-"))
+}
+
 /// Every (project, row id) whose latest verdict is a held exit, read once per process. An
 /// unreadable log parks nothing: the count then reads high, never low.
 pub(crate) fn held() -> &'static HashSet<(String, String)> {
