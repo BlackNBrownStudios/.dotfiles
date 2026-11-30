@@ -182,10 +182,10 @@ row_sigs_load() {
 # that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
 # in it: picks re-reads workers.json and the tier ceiling on every pass.
 policy_sig() { cat "$DISPATCH_POLICY" 2>/dev/null | sig; }
-# skip_cut -> the time a cached `skip` verdict must be newer than to stay in force (IN_FORCE_JQ), in the
-# form the judge writes `at` (local time with its offset; a DST change shifts it by an hour at most), or
-# nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip holds until its row, the policy or a failure changes.
-skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || date -d "-$DISPATCH_SKIP_TTL_HOURS hours" '+%Y-%m-%dT%H:%M:%S%:z'; }
+# skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
+# (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
+# holds until its row, the policy or a failure changes.
+skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 )); }
 
 # policy_rules -> the policy's rule ids as a JSON array, for ROW_JQ's usable
 policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }

@@ -172,17 +172,20 @@ J
   project game alpha "$SANDBOX/repos/game"
   row game agent 'fresh' "- [ ] fresh $T"
   row game agent 'old' "- [ ] old $T"
+  row game agent 'exited' "- [ ] exited $T"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  for k in fresh old; do
+  for k in fresh old exited; do
     if [ "$k" = fresh ]; then at=$(date -d '-1 hour' '+%Y-%m-%dT%H:%M:%S%:z'); else at=$(date -d '-13 hours' '+%Y-%m-%dT%H:%M:%S%:z'); fi
     jq -cn --arg sig "$(policy_sig)" --arg k "$k" --arg l "$(line_of game agent "$k")" --arg at "$at" \
-      '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+      '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}
+       + (if $k == "exited" then {exit: "sheet"} else {} end)' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   done
+  # a skip skip_exits stamped with `exit` holds past the TTL: it is what stops a second copy
   DISPATCH_SKIP_TTL_HOURS=12 run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'old'
   DISPATCH_SKIP_TTL_HOURS=12 run cmd_suggest --json
-  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'fresh=skip old=unjudged'
+  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'fresh=skip old=unjudged exited=skip'
   # 0 is off: both skips hold
   DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
   assert_equal "$output" ''
