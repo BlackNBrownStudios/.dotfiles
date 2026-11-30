@@ -412,7 +412,6 @@ pub(crate) mod tests {
             (json!({"__name__": "cc:k3s_nodes_ready"}), "8"),
             (json!({"__name__": "cc:k3s_nodes_total"}), "8"),
             (json!({"__name__": "cc:asks_open"}), "0"),
-            (json!({"__name__": "cc:sessions_attention"}), "0"),
         ];
         for (n, v) in [
             ("cc:host_cpu_busy_ratio", "0.91"),
@@ -1290,17 +1289,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_session_tile_reads_the_series_agent_web_reads() {
+    fn the_session_tile_reads_the_state_count_agent_web_reads() {
         let mut i = fixture();
         assert!(has(&text(&i, 160), "sessions ?/?"));
+        // Prometheus' session series feed no line: the count is state.json's.
         i.instant.get_mut("cc").unwrap().extend(series(vec![
-            (json!({"__name__": "cc:sessions_working"}), "3"),
-            (json!({"__name__": "cc:sessions_total"}), "26"),
-            // The older gauge no longer feeds the line.
-            (json!({"__name__": "cc:agent_sessions_running"}), "99"),
+            (json!({"__name__": "cc:sessions_working"}), "99"),
+            (json!({"__name__": "cc:sessions_total"}), "99"),
         ]));
+        assert!(has(&text(&i, 160), "sessions ?/?"));
+        i.sessions = Some(hub_core::session_table::count(&json!({
+            "sessions": [
+                {"bucket": "WORKING"}, {"bucket": "WORKING"}, {"bucket": "WORKING"},
+                {"bucket": "DONE", "host": "mini"},
+            ],
+        })));
+        i.derive();
         let out = text(&i, 160);
-        assert!(has(&out, "sessions 3/26"), "{out}");
+        assert!(has(&out, "sessions 3/4"), "{out}");
         assert!(!out.contains("sessions 99"), "{out}");
     }
 

@@ -61,7 +61,7 @@
   {"file":".local/bin/fleet-bench","by":"keeps: sweep counts and ratios by model, and the mean of the sweeps' fleet_cost by_session dollars (the hub Costs figure publishes no per-sweep figure), no hub-core card figure","fns":{"canary_dream":6}},
   {"file":".config/waybar/ai_agents.sh","by":"keeps: the session counts are the published Sessions figures; what is counted here is textfile freshness per host, a column width and an empty-section check, no fleet figure","fns":{"main":5}},
   {"file":".config/waybar/queue.sh","by":"keeps: counts hover lines against the bar's line budget, no figure","fns":{"main":1}},
-  {"file":".local/bin/agent-mqtt-publish","by":"ar-4397: publisher drops asks_open and sensor.agent_sessions","fns":{"snapshot":6}},
+  {"file":".local/bin/agent-mqtt-publish","by":"ar-4397: publisher drops asks_open and sensor.agent_sessions","fns":{"snapshot":3}},
   {"file":".local/bin/agent-mqtt-publish","by":"keeps: the messages it sent, for its own log line","fns":{"main":2}}
  ]
 }

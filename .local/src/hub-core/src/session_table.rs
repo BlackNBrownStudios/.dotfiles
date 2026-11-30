@@ -5,7 +5,9 @@
 //! registry so a session shows the day it ends; each row names its source.
 //! Filtering, sorting and the chips are `crate::table`'s; this module is the join.
 
+mod count;
 mod live;
+pub use count::{count, Count};
 pub use live::{join_agents, split_worker, worker_pane, Live, RowAgent, Sidebar, WorkerPane};
 
 use std::collections::{HashMap, HashSet};
@@ -273,22 +275,35 @@ pub fn read_state(path: &Path) -> (Vec<Value>, Vocab, Vec<String>) {
     )
 }
 
+/// `count` of the state document at `path`; none when it is missing, not JSON or has no `sessions`
+/// array, so a reader draws `?`, never a made-up 0.
+pub fn read_count(path: &Path) -> Option<Count> {
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    doc["sessions"].is_array().then(|| count(&doc))
+}
+
 /// One line per fleet worker that did not answer the pass (the state document's `silent`): its
 /// sessions are missing from the table, which must say so rather than show fewer rows as if
 /// that were all there is (dashboards.md rule 6).
 pub fn silent(doc: &Value) -> Vec<String> {
+    silent_hosts(doc)
+        .into_iter()
+        .zip(doc["silent"].as_array().into_iter().flatten())
+        .map(|(host, s)| {
+            let why = s["why"].as_str().unwrap_or("?");
+            crate::reading::State::NotRead(format!("{host} {why}, so its sessions are not shown"))
+                .words(&host)
+        })
+        .collect()
+}
+
+/// The hosts of the document's `silent` lines, in order (`?` for one with no name).
+pub fn silent_hosts(doc: &Value) -> Vec<String> {
     doc["silent"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|s| {
-            let (host, why) = (
-                s["host"].as_str().unwrap_or("?"),
-                s["why"].as_str().unwrap_or("?"),
-            );
-            crate::reading::State::NotRead(format!("{host} {why}, so its sessions are not shown"))
-                .words(host)
-        })
+        .map(|s| s["host"].as_str().unwrap_or("?").to_string())
         .collect()
 }
 
