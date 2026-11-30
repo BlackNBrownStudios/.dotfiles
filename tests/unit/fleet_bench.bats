@@ -27,11 +27,15 @@ load 'fleet_bench/common'
   refute_output --partial freqtrade
 }
 
-@test "fleet-sessions failing writes nothing and publishes FAILED with exit 1" {
+@test "unreadable session rows write no progress line, still run the steps that need none, and publish FAILED with exit 1" {
   printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/sessions-stub"
   run sample_at 0
   assert_failure
   [ ! -e "$FLEET_BENCH_DIR/progress.jsonl" ]
+  assert_output --partial "the session rows are unreadable; no progress line written"
+  refute_output --partial "no live session"
+  # publish_window ran: it wrote the snapshot or said why it kept the last one
+  [ -s "$PIPELINE_SNAPSHOT" ] || assert_output --partial "pipeline: the rollup failed"
   run outcome
   assert_output --partial FAILED
 }
@@ -51,6 +55,11 @@ load 'fleet_bench/common'
   assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 1
   run outcome
   assert_output --partial FAILED
+  # a conf without the number reads every document stale and names the conf
+  echo '# no number' > "$FLEET_STATE_CONF"
+  run sample_at 300
+  assert_failure
+  assert_output --partial "FLEET_STATE_STALE_SECS is not set to a number in $FLEET_STATE_CONF"
   rm "$FLEET_STATE_FILE"
   run sample_at 0
   assert_failure
