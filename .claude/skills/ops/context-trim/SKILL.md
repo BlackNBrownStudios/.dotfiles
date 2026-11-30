@@ -52,7 +52,7 @@ A hard scenario is a situation where a session without the rule's text does some
    - wrong layer: text that applies to one repo, one subtree or one procedure moves to that repo's CLAUDE.md, a path-scoped `.claude/rules` file, the skill, or a memory topic file;
    - history: incident narratives, dates and superseded wording; the rule says what is true now and git keeps the rest;
    - padding: words that do not change what a session does. A rule keeps its one-line why.
-4. **Prove nothing was lost.** Step 2's register commands again, and the scenario read in "Hard scenarios". A red is fixed by restoring the text, never by editing the row away.
+4. **Prove nothing was lost.** Step 2's register commands again, `skill-drift --overrides` after a listing cut, and, after a cut to the global CLAUDE.md, `~/.dotfiles/.config/codex/splice-shared-rules.py --check ~/.dotfiles-private/.config/rulesync-global/.rulesync/rules/overview.md ~/.dotfiles-private/.claude/CLAUDE.md ~/.dotfiles-private/.config/opencode/AGENTS.md` (the worktree copies while the edit is unmerged; given no paths it exits 2). Then the scenario read in "Hard scenarios". A red is fixed by restoring the text, never by editing the row away.
 5. **Land,** one part per PR through `dotfiles-land`, `/code-review high` on any PR that touches a scenario rule.
 6. **Re-measure.** Bytes per home now; `agent-usage burn` over the same window length once a week of sessions has the change, queued as an `at:` item per the method.
 7. **Report** in `~/.notes/lab/projects/current/agent-runtime/docs/context-trim-p<N>.md` per the method, with one table row per part, where each cut moved, and the scenario count before and after. Queue the next pass per the method.

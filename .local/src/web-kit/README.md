@@ -8,7 +8,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 |---|---|
 | `tokens.css` | `:root` surface, accent and status hues with their soft tints, radii, the content cap, type scale, dark mode, the two `@font-face` rules, and the body base |
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
-| `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
+| `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button, the open tab's name and, for a `.kb-apps` block, the Apps button |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
 | `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `esc` |
 | `inter.woff2`, `jetbrains-mono.woff2` | Latin-subset fonts, with their OFL licences beside them |
@@ -44,6 +44,27 @@ The site renders the whole nav as HTML. The element only adds the phone menu, so
 - `.kb-foot` sits at the bottom of the sidebar.
 - From 900px `.kb-main` sits left, beside the sidebar, up to `--page-max` wide. A site does not centre its content again inside it.
 - `tokens.css` names the fonts relative to itself (`url(inter.woff2?v={{v}})`), so serve the fonts beside it. A site that versions its assets substitutes `{{v}}`; one that does not serves the literal query, which is ignored.
+
+### Apps menu
+
+A site that links to its sibling apps renders them as a `.kb-apps` block. It is optional: with no `.kb-apps` the element does nothing, so a site without one is unchanged.
+
+```html
+<kb-shell>
+  <a class="kb-brand" href="/">trader</a>
+  <nav class="kb-apps" aria-label="Apps">
+    <a href="https://hub.example/">Hub</a>
+    <a href="https://notes.example/" aria-current="true">Notes</a>
+  </nav>
+  <nav class="kb-nav" aria-label="Sections">...</nav>
+</kb-shell>
+```
+
+- `.kb-apps` is a direct child of `<kb-shell>`. Its items are plain `<a href>` children, and the site writes the names and URLs. The kit holds no app list.
+- Without JS the links show as a wrapped strip of chips on the bar. When the script runs the strip collapses behind the button, so content below moves up one row.
+- With JS the element inserts an `Apps` button before `.kb-apps`, with `aria-expanded` and `aria-controls`. The links hide until the button opens them as a dropdown under the bar, at any width. A pick, a tap outside, tabbing out of the bar, or Escape closes it, and a pick or Escape returns focus to the button. Opening it closes the phone menu, and the other way round.
+- The element marks the open state with `apps-open` on `<kb-shell>`, the way `open` marks the phone menu.
+- A link with `aria-current` shows as the current app.
 
 ## Renderers
 
@@ -87,4 +108,4 @@ A change that breaks the markup contract updates every site in the list above: a
 
 `tests/agent-web/kit.test.mjs` runs the renderers in a vm, checks that each class they draw has a rule in `ui.css`, and that `ui.css` holds no colour or font of its own. `tests/agent-web/text.test.mjs` refuses a hand-built list, error block or fold in agent-web's scripts.
 
-`tests/agent-web/phone/render.mjs` renders agent-web at 390px and 1280px and checks the nav: at 390px the menu shows and opens every group and tab, and Escape closes it; at 1280px the sidebar shows; at both widths there is no sideways scroll. `--wide` shoots every tab at 1280px and `--dark` in the dark scheme, for the before-and-after a token change carries. `--no-kit` serves no `kb-shell.js`, and must fail on "no menu button".
+`tests/agent-web/phone/render.mjs` renders agent-web at 390px and 1280px and checks the nav: at 390px the menu shows and opens every group and tab, and Escape closes it; at 1280px the sidebar shows; at both widths there is no sideways scroll. `--wide` shoots every tab at 1280px and `--dark` in the dark scheme, for the before-and-after a token change carries. `--no-kit` serves no `kb-shell.js`, and must fail on "no menu button". It also injects a `.kb-apps` block and checks both widths with and without the script: no script shows every link as an anchor, and with it Tab reaches the Apps button, Enter opens the list, Escape closes it and returns focus, and `aria-expanded` follows.
