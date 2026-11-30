@@ -864,7 +864,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR, then carry on with your plan."
   assert_success
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
-  grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
+  grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Shepherd nudge: Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
   grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
   # The target names the same row.
   : > "$HOME/sessions.calls"

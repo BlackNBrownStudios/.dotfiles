@@ -185,6 +185,10 @@ load 'fleet_dispatch/fleet_dispatch_run_trainee'
   assert_line --index 0 'fix the menu'
   assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
   assert_output --partial 'If the task needs another file, change nothing and write blocked in .no-diff.'
+  # The end-of-run contract: edits or a .no-diff, a final message counts for nothing, and a command is run in the foreground (ar-4265).
+  assert_output --partial 'Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed'
+  assert_output --partial 'Your final message is thrown away'
+  assert_output --partial 'Run each command in the foreground and wait for it'
   pub 'the .fact in state.json'; assert_success
   # Words with one slash and no dot, or no letter, are no path (ar-5747), and a :line suffix names its file.
   pub 'scripts/setup and/or 0/5 of 11-20/21 per /86400, see /wind-down and ar-60/#3320'; assert_success
@@ -201,6 +205,28 @@ load 'fleet_dispatch/fleet_dispatch_run_trainee'
   # A repo not in DISPATCH_TRAINEE_REPOS is refused whatever the row says.
   DISPATCH_TRAINEE_REPOS=/elsewhere pub scripts/setup; assert_failure
   assert_output "its repo $r is not one a trainee may see (DISPATCH_TRAINEE_REPOS)"
+}
+
+# 2026-11-29: three trainee harnesses each judged the same 430 board rows, 47 s of a pass (ar-6530).
+@test "trainee_board_pick: a row trainee_why refuses goes to the refused file, which the next harness's walk skips; a row only a harness's projects refuse stays" {
+  trainee_ready
+  r="$SANDBOX/repos/game"
+  mkdir -p "$r/scripts"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
+  rows='{"project":"game","key":"tr-big","text":"- [ ] fix(menu): fix scripts/setup #pts/5 <!-- id:tr-big -->"}
+{"project":"game","key":"tr-ok","text":"- [ ] fix(menu): fix scripts/setup #pts/1 <!-- id:tr-ok -->"}'
+  run trainee_board_pick gotrain "$rows" "$SANDBOX/refused"
+  assert_success
+  assert_output --partial '"key":"tr-ok"'
+  assert_equal "$(cat "$SANDBOX/refused")" "$(printf 'game\ttr-big')"
+  # A harness whose projects leave game out takes neither, and refuses tr-ok for its projects alone.
+  : > "$SANDBOX/refused"
+  jq '.harnesses.gotrain.projects = ["dotfiles"]' "$HARNESSES" > "$SANDBOX/harnesses-dotfiles.json"
+  HARNESSES="$SANDBOX/harnesses-dotfiles.json"
+  run trainee_board_pick gotrain "$rows" "$SANDBOX/refused"
+  assert_success; assert_output ''
+  assert_equal "$(cat "$SANDBOX/refused")" "$(printf 'game\ttr-big')"
 }
 
 @test "trainee floor: it reads every area's rows, so a row behind a higher one of its area that it cannot take still starts" {
