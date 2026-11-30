@@ -11,9 +11,9 @@
 #                                   $SHARD_POOL_SHARDS (k, the matrix's pool_shards) the last k shards
 #                                   are pool and each other one runs $SHARD_HOSTED_SPEED times as fast
 #   shard.sh --junit <tier> <dir>...
-#                                   a weights table, seconds<TAB><tier>/<file>, from the bats JUnit
+#                                   a weights table, seconds<TAB><tier>/<basename>, from the bats JUnit
 #                                   report.xml files under <dir>; the tier is an argument because
-#                                   bats names a suite by basename and seven exist in both tiers
+#                                   bats names a suite by basename and seven exist in both tiers, and a file in a tool folder (<tier>/<tool>/x.bats) is x.bats, so basenames stay unique per tier
 #                                   (editors: the paths tests/editors.txt gives those basenames)
 #   shard.sh --merge <table>...
 #                                   one table from several, oldest first: a later table's seconds
@@ -128,9 +128,11 @@ weigh() {
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
     awk -F'\t' -v tier="$p" -v med="$med" '
+      # The table is keyed <tier>/<basename>, as bats names a suite by its basename; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
+      function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
       FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
-      ($0 in w) { printf "%s\t%s\n", w[$0], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
+      (key($0) in w) { printf "%s\t%s\n", w[key($0)], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
       ($0 in d) { printf "%s\t%s\n", d[$0], $0; print "shard.sh: " $0 " is not in the table; it weighs its declared " d[$0] "s" > "/dev/stderr"; next }
       { printf "%s\t%s\n", med, $0; print "shard.sh: " $0 " is not in the table; it weighs the median, " med "s" > "/dev/stderr" }
     ' "$WEIGHTS" <(printf '%s\n' "$decl") <(printf '%s\n' "$files")
@@ -248,8 +250,7 @@ else
   if [ "$tier" = editors ]; then
     files=$(tier_files editors "$(cat -- "$EDITORS")")
   else
-    files=$(cd "$DIR" && printf '%s\n' "$tier"/*.bats)
-    [ "$files" != "$tier/*.bats" ] || die "tier $tier has no .bats files"
+    files=$(cd "$DIR" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats)
     files=$(tier_files "$tier" "$files")
   fi
   [ -n "$files" ] || die "tier $tier has no .bats files"
