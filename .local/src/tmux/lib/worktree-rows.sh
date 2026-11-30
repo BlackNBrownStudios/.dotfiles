@@ -110,7 +110,7 @@ cmd_preview() {
 
   printf '\n'
   panel_head 'status'
-  git -C "$path" status --short 2>/dev/null | head -20
+  git -C "$path" status --short 2>/dev/null | awk 'NR<=20'
   printf '\n'
   panel_head 'commits'
   git -C "$path" log --oneline -8 2>/dev/null
