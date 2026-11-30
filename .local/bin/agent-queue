@@ -165,6 +165,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
 # shellcheck source=../lib/watch-item.sh
 . "$AQ_BIN/../lib/watch-item.sh"
+# shellcheck source=../lib/queue-front.sh
+. "$AQ_BIN/../lib/queue-front.sh"   # front_sync, front_label: the ci-front PR label
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
@@ -3950,50 +3952,6 @@ record_active() {
     jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null
 }
 
-# front_sync <slug> -- the one writer of the PR label ci-front (tests.yml routes a labelled PR's whole run to
-# GitHub-hosted runners, so urgent work never waits behind the pool's backlog; ci.md, Runners). The label is a
-# projection of priority: it is on the item's GitHub PR (open_pr:, pr:) exactly while the item is urgent and not
-# done, and `front:` on the item lists the PRs it was put on, so an item that never was urgent costs no gh call.
-# A failed gh call leaves `front:` as it was, so the next sync retries, and it never fails the caller. A Forgejo PR
-# is no GitHub PR (ci-front P2 teaches it). Runs unlocked: it asks gh, and fm_set takes the file's own lock.
-FRONT_LABEL=ci-front
-front_sync() {
-  local f ref refs="" kept="" want="" had had_refs
-  f="$(find_item "$1" any)" && [ -n "$f" ] || return 0
-  [ "$(fm_get "$f" priority)" = urgent ] && [ "$(state_of "$f")" != done ] && want=1
-  had_refs="$(fm_get "$f" front)"
-  [ -n "$want" ] || [ -n "$had_refs" ] || return 0
-  for ref in $(fm_get "$f" open_pr) $(fm_get "$f" pr) $had_refs; do
-    [[ "$ref" =~ ^[^/#]+/[^/#]+#[0-9]+$ ]] || continue
-    case " $refs " in *" $ref "*) continue ;; esac
-    refs+="$ref "
-    forge_canonical "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" && continue
-    had=''; case " $had_refs " in *" $ref "*) had=1 ;; esac
-    if [ -n "$want" ]; then
-      [ -n "$had" ] || front_label --add-label "$ref" || { echo "agent-queue: $FRONT_LABEL not put on $ref; the next set of priority, open_pr or pr retries it" >&2; continue; }
-      kept+="$ref "
-    else
-      front_label --remove-label "$ref" || { echo "agent-queue: $FRONT_LABEL not taken off $ref; the next set of priority, open_pr or pr retries it" >&2; kept+="$ref "; }
-    fi
-  done
-  kept="${kept% }"
-  [ "$kept" = "$had_refs" ] || { if [ -n "$kept" ]; then fm_set "$f" front "$kept"; else header_del "$f" front; fi; }
-  return 0
-}
-
-# front_label <--add-label|--remove-label> <owner/repo#N> -- one write of the label on a GitHub PR, through the
-# paced gh. The label is made in the repo on first use. Taking off one that is not there is done.
-front_label() {
-  local verb="$1" repo="${2%#*}" n="${2##*#}" out
-  out="$(gh pr edit "$n" -R "$repo" "$verb" "$FRONT_LABEL" 2>&1)" && return 0
-  # Only gh's "'ci-front' not found" is about the label: any other failure (a 502, a deleted PR) is the next sync's retry,
-  # never a label rewrite or a record that the label is gone.
-  [[ "$out" == *"$FRONT_LABEL"*"not found"* ]] || return 1
-  [ "$verb" = --remove-label ] && return 0
-  gh label create "$FRONT_LABEL" -R "$repo" --color FBCA04 --description "an urgent queue item's PR: its CI run goes to GitHub-hosted runners (agent-queue writes it)" --force >/dev/null 2>&1 &&
-    gh pr edit "$n" -R "$repo" "$verb" "$FRONT_LABEL" >/dev/null 2>&1
-}
-
 cmd_bump() {
   local slug="${1:?usage: agent-queue bump <slug> <priority>}" prio="${2:?usage: agent-queue bump <slug> <priority>}" f
   prio_rank "$prio" >/dev/null || die "priority is urgent, high, normal or low, not $prio"
@@ -4117,8 +4075,7 @@ cmd_set() {
   case " $* " in *" tags="* | *" after="*)
     if [ "$(state_of "$f")" = queued ]; then hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"; gate=$HOLD; fi ;;
   esac
-  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound
-  # (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
+  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
   echo "$slug: $*"
@@ -4127,7 +4084,6 @@ cmd_set() {
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
-  # Urgent puts the item's PR at the front of CI (front_sync); a new PR on an urgent item takes the same path.
   [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   [ -n "$gate" ] || return 0
@@ -4632,8 +4588,7 @@ cmd_move() {
   item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
   # The item is written. What follows is model-lane's and notes' (the board mark, the row close, the pull),
   # and notes waits on its own ptask.lock with no bound, so a move that held the queue lock through them held
-  # every writer behind a board write: 195 lock misses on 2026-11-25 05:25Z, .lock held by a `notes ptask
-  # start` child (ar-3025). A caller under AQ_LOCKED (claim, handoff) holds the lock for writes of its own:
+  # every writer behind a board write: 195 lock misses on 2026-11-25 05:25Z, .lock held by a `notes ptask start` child (ar-3025). A caller under AQ_LOCKED (claim, handoff) holds the lock for writes of its own:
   # it gets the board mark in AQ_MARK and makes it once it lets the lock go. Unlocked, the item may move on,
   # so the rest reads it where it is now.
   local mark='' cur
