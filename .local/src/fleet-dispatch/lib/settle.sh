@@ -473,6 +473,16 @@ after_cleared_since() {
   echo "$last"
 }
 
+# partial_final <item json> -> the item with pr: set to every PR it names (pr: then open_pr:, each once), when
+# one of them is not a PR its partial landings landed (landed_by): the final landing's. Fails when none is,
+# and when landed_by records none, since then no PR can be told apart as the final one.
+partial_final() {
+  jq -ce '([.pr // "", .open_pr // ""] | join(" ") | split(" ") | map(select(. != ""))
+      | reduce .[] as $r ([]; if index([$r]) then . else . + [$r] end)) as $refs
+    | ((.landed_by // "") | split(" ") | map(select(contains("=")) | split("=")[1])) as $landed
+    | select(($landed | length > 0) and (($refs - $landed) | length > 0)) | .pr = ($refs | join(" "))' <<<"$1" 2>/dev/null
+}
+
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
@@ -511,12 +521,28 @@ settle_partial() {
     logline "reaped $2: queue item $1 waiting: its final landing waits on ask ${a%%=*}"
     return 0
   fi
+  # Parked, it is read again by its final PR (partial_final): merged another way, the work is done; open, it
+  # gets the owner every parked PR gets once its checks finish (own_parked_pr). Parked for good and never
+  # read, can-we-update-our-gleaming-axolo-p1 sat in review six days after its .dotfiles#3343 merged, and
+  # db-423 and db-519 behind open PRs nobody owned (ar-6980).
+  local fin=''
+  if [ "$st" = review ] && fin=$(partial_final "$it"); then
+    read -r state oid head ci mergeable reruns redjobs <<<"$(item_pr_state "$1" "$fin")"; head=${head#-}
+  fi
+  if [ "$state" = MERGED ] && [ -n "$oid" ] && [[ ",$oid," != *,-,* ]]; then
+    agent-queue set "$1" "pr=$(jq -r .pr <<<"$fin")" "merged=${oid//,/ }" partial= open_pr= >/dev/null || return 0
+    reap_close_ok "$1" "$it" "$2" "$st" "its final PR merged" || return 0
+    logline "reaped $2: queue item $1 done: its final landing $(jq -r .pr <<<"$fin") merged after it parked"
+    close_row "$1"
+    return 0
+  fi
   [ "$st" != review ] || cleared=$(after_cleared_since "$it" "$(jq -r '.review // ""' <<<"$it")") || cleared=''
   if [ -n "$cleared" ] || [[ "$(jq -r '.note // ""' <<<"$it")" != *"ended: its final landing"* ]]; then
     set_end; requeue_blocked "$1" "$2" "its final landing, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}"
     [ -z "$cleared" ] || reap_unstuck "$1"
     return 0
   fi
+  [ "$state" != OPEN ] || { own_parked_pr "$1" "$2" "$fin" "$head" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
   [ "$st" = review ] || agent-queue move "$1" review --if "$st" >/dev/null || return 0
   reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"

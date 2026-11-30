@@ -846,6 +846,48 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
 }
 
+# partial_park <state of o/game#13> -- pr_item's fix-crash merged o/game#12 as a partial, its final PR o/game#13
+# opened, and two runs ended without the final landing, so it parked in review with its stuck row. gh answers
+# PR 13 from pr.13 and any other from pr.state.
+partial_park() {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes landed_by=s1=o/game#12 >/dev/null
+  run cmd_reap
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 open_pr=o/game#13 >/dev/null
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case " $* " in *" 13 "*) cat "$NOTES_FIXTURE/pr.13" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+  printf '%s\n' "$1" > "$NOTES_FIXTURE/pr.13"
+}
+
+# ar-6980: can-we-update-our-gleaming-axolo-p1 sat in review six days after its final PR .dotfiles#3343
+# merged, since a parked partial was never read again.
+@test "reap: a parked partial whose final PR merged another way closes done ok with both merges recorded" {
+  local h1=1111111111111111111111111111111111111111
+  partial_park "OPEN - $h1 PENDING"
+  # NEGATIVE CONTROL: its final PR open with checks pending, it stays parked, unowned for now.
+  run cmd_reap
+  refute_output --partial 'fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.13"
+  run cmd_reap
+  assert_success
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .status, .partial // "", .pr, .merged] | join("|")' <<<"$it")" "done|ok||o/game#12 o/game#13|$OID $OID"
+  grep -qF 'queue item fix-crash done: its final landing o/game#12 o/game#13 merged after it parked' "$FLEET_DISPATCH_DIR/log.md" || fail 'close not logged'
+}
+
+# ar-6980: db-423 and db-519 parked behind open final PRs, and nothing gave those PRs an owner.
+@test "reap: a parked partial whose final PR reads green gets a lander, as any parked PR does" {
+  local h1=1111111111111111111111111111111111111111
+  partial_park "OPEN - $h1 PASS"
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 o/game#13 green at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .partial] | join("|")')" 'queued|land|yes'
+}
+
 # ar-5334: ar-5237's partial waited on validate-ar-5237-8f7334d4, and reap requeued it (a session with
 # nothing to do), then filed a stuck row on its second end.
 @test "reap: a partial whose final landing waits on a live validate item parks in review, with no requeue and no stuck row" {
