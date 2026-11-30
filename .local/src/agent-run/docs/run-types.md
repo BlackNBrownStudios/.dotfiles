@@ -25,8 +25,8 @@ What a profile does not hold: anything `harnesses.json` already says. `launcher`
 
 `.local/src/fleet-dispatch/run-types.sh`, sourced by fleet-dispatch, reads the file named by `DISPATCH_RUN_TYPES` (default `~/.config/fleet-dispatch/run-types.json`).
 
-- `run_types_check` returns 0 for a valid file, else one line per fault on stderr and 1: a missing file, bad JSON, a missing or extra field, a value outside its enum, a harness in two profiles, an `item_match` that is not a jq filter, or a count of default profiles other than one.
-- `run_type_names`, `run_type_get <type> [field]` and `run_type_of_harness <harness>` check first, so an unknown run type, field or harness is an error with the valid names, never an empty answer.
+- `run_types_check` returns 0 for a valid file, else one line per fault on stderr and 1: a missing file, bad JSON, a missing or extra field, a value outside its enum, a harness in two profiles, an `item_match` that is not a jq filter, a count of default profiles other than one, or a kind its other fields contradict (a harness type with no harness or an `item_match`, a mode with a harness or no `item_match`, an agent-run type with either, a default that is not a harness type). It does not check that a harness exists in `harnesses.json`: the harness-map test does, where the private overlay is present.
+- `run_type_names`, `run_type_get <type> [field]` and `run_type_of_harness <harness>` check first (once per process while the file is unchanged), so an unknown run type, field or harness is an error with the valid names, never an empty answer.
 - `fleet-dispatch profiles [--json]` prints one line per run type, or the profiles as JSON.
 
 The file holds names and enums only. A route that needs a key stays in `harnesses.json` and the private overlay; nothing in a profile is a secret.

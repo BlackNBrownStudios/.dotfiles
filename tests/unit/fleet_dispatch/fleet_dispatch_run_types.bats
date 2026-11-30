@@ -83,6 +83,21 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check; assert_failure; assert_output --partial 'canary: item_match is not a jq filter'
 }
 
+@test "profiles: a kind that disagrees with its fields, a string for harnesses and a filter that closes its def each fail with their own message" {
+  profile_file '.run_types.codex.harnesses = "codex"'
+  run run_types_check; assert_failure; assert_output --partial 'codex: harnesses is not a list'; refute_output --partial 'not valid JSON'
+  profile_file '.run_types.claude.kind = "mode"'
+  run run_types_check; assert_failure; assert_output --partial 'claude: the default profile must be a harness type'
+  profile_file '.run_types.canary.item_match = ""'
+  run run_types_check; assert_failure; assert_output --partial 'canary: a mode needs an item_match'
+  profile_file '.run_types.codex.item_match = ".agent == \"codex\""'
+  run run_types_check; assert_failure; assert_output --partial 'codex: a harness type has no item_match'
+  profile_file '.run_types.canary.item_match = "1; def g: 2"'
+  run run_types_check; assert_failure; assert_output --partial 'canary: item_match is not a jq filter'
+  profile_file '.run_types.canary.item_match = "(.from // \"\") == \"can\\\\ary\""'
+  run run_types_check; assert_success
+}
+
 @test "profiles: a harness in two profiles, no default profile and two default profiles fail" {
   profile_file '.run_types.nim.harnesses += ["codex"]'
   run run_types_check; assert_failure; assert_output --partial 'harness codex is in two profiles'
