@@ -73,8 +73,8 @@ setup() {
 
 @test "enter jumps to the prompt in the live pane: copy mode, search back for its first line" {
   mkdir -p "$HOME/.claude/sessions"
-  printf '%s\n' '{"sessionId":"dddddddd-1","pid":4242,"cwd":"/w"}' > "$HOME/.claude/sessions/4242.json"
-  printf '%s\n' '4242 work:2 %7' > "$NOTES_FIXTURE/tmux.panes"
+  printf '{"sessionId":"dddddddd-1","pid":%d,"cwd":"/w"}\n' "$$" > "$HOME/.claude/sessions/$$.json"   # a running pid: live-sessions.sh lists no dead one
+  printf '%s work:2 %%7\n' "$$" > "$NOTES_FIXTURE/tmux.panes"
   TMUX=/tmp/sock,1,0 run "$SUBJECT" _jump dddddddd-1 '2026-11-20 09:40:00' 'make the labels'
   assert_success
   run cat "$NOTES_FIXTURE/calls.log"
@@ -90,4 +90,18 @@ setup() {
   assert_output --partial 'the body'
   run grep -s copy-mode "$NOTES_FIXTURE/calls.log"
   assert_failure
+}
+
+@test "sessions live lists a running session from any account and leaves out a dead pid (live-sessions.sh)" {
+  mkdir -p "$HOME/.claude/sessions" "$HOME/.claude-x/sessions"
+  printf '{"sessionId":"dddddddd-1","pid":%d,"cwd":"/w","status":"busy"}\n' "$$" > "$HOME/.claude-x/sessions/$$.json"
+  printf '%s\n' '{"sessionId":"eeeeeeee-2","pid":999999999,"cwd":"/w","status":"busy"}' > "$HOME/.claude/sessions/999999999.json"
+  run "$SUBJECT" live
+  assert_success
+  assert_output --partial 'dddddddd'
+  refute_output --partial 'eeeeeeee'
+  # negative control: the dead pid's session, once running, is listed too
+  printf '{"sessionId":"eeeeeeee-2","pid":%d,"cwd":"/w","status":"busy"}\n' "$$" > "$HOME/.claude/sessions/999999999.json"
+  run "$SUBJECT" live
+  assert_output --partial 'eeeeeeee'
 }
