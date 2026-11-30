@@ -140,15 +140,18 @@ pub fn move_to_project(
     }
     let held = row_ids(&projects::project_dir(p, dest)?);
     // Every refusal of the move itself comes before a child is written.
-    if lift(&src_sheet, &dest_sheet, pick, to, &held)?.is_none() {
-        eprintln!("no open task matches '{pick}' in {src}");
-        return Ok(1);
+    let lifted = || plan_move(&src_sheet, &dest_sheet, pick, to, &held);
+    let mut moved = lifted()?;
+    if moved.is_some() {
+        settle_left_children(p, log, src, dest, pick, lane, children)?;
+        // Read again: settling the children may have rewritten the source sheet.
+        moved = lifted()?;
     }
-    settle_left_children(p, log, src, dest, pick, lane, children)?;
-    let Some(moved) = transfer(&src_sheet, &dest_sheet, pick, to, &held)? else {
+    let Some(moved) = moved else {
         eprintln!("no open task matches '{pick}' in {src}");
         return Ok(1);
     };
+    transfer(&src_sheet, &dest_sheet, &moved)?;
     log.info(
         "ptask",
         &format!(
@@ -279,9 +282,9 @@ pub(super) struct Lifted {
     pub(super) unlinked: Option<String>,
 }
 
-/// Read half of [`transfer`]: both sheets read and both edits computed, every refusal and no
+/// Read half of a cross-project move: both sheets read and both edits computed, every refusal and no
 /// write. `None` on no match.
-pub(super) fn lift(
+pub(super) fn plan_move(
     src_sheet: &Path,
     dest_sheet: &Path,
     pick: &Pick,
@@ -303,21 +306,12 @@ pub(super) fn lift(
     lift_into(&src, &dest, pick, to, dest_cur, held)
 }
 
-/// File half of `move_to_project`: read both sheets, compute both edits, then write.
+/// Write half of `move_to_project`: both edits [`plan_move`] computed.
 ///
-/// Every refusal happens before the first write. The DEST is written first and the SRC
-/// second, because if the second write fails the row then exists on BOTH sheets (a
-/// duplicate you can see and `rm`) rather than on NEITHER (a task silently gone).
-pub(super) fn transfer(
-    src_sheet: &Path,
-    dest_sheet: &Path,
-    pick: &Pick,
-    to: Option<&str>,
-    held: &HashSet<String>,
-) -> Result<Option<Lifted>> {
-    let Some(moved) = lift(src_sheet, dest_sheet, pick, to, held)? else {
-        return Ok(None);
-    };
+/// The DEST is written first and the SRC second, because if the second write fails the row
+/// then exists on BOTH sheets (a duplicate you can see and `rm`) rather than on NEITHER (a
+/// task silently gone).
+pub(super) fn transfer(src_sheet: &Path, dest_sheet: &Path, moved: &Lifted) -> Result<()> {
     write_sheet(dest_sheet, &moved.dest)?;
     write_sheet(src_sheet, &moved.src).map_err(|e| {
         anyhow::anyhow!(
@@ -326,7 +320,7 @@ pub(super) fn transfer(
             src_sheet.display()
         )
     })?;
-    Ok(Some(moved))
+    Ok(())
 }
 
 /// Pure core of a cross-project move: the first open row matching `query` in `src`, cut from
