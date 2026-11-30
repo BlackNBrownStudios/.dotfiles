@@ -25,12 +25,13 @@ setup() {
 args=" \$* "
 echo "\$*" >> "$SANDBOX/kubectl.log"
 case "\$args" in
-  *" auth can-i "*) [ -e "$SANDBOX/noperm" ] && echo no || echo yes ;;
-  *" get nodes "*) cat "$NODES" ;;
+  *" auth can-i "*) [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
+  *" get nodes "*) if [ -e "$SANDBOX/stale.json" ]; then cat "$SANDBOX/stale.json"; else cat "$NODES"; fi ;;
   *" taint node "*)
     set -- \${args##* taint node }
     node=\$1 spec=\$2
     if [[ "\$spec" == *- ]]; then
+      jq -e --arg n "\$node" --arg k "\${spec%%:*}" '.items[] | select(.metadata.name == \$n) | .spec.taints[]? | select(.key == \$k)' "$NODES" >/dev/null || { echo "error: taint \"\${spec%%:*}\" not found" >&2; exit 1; }
       key=\${spec%%:*}
       jq --arg n "\$node" --arg k "\$key" '(.items[] | select(.metadata.name == \$n) | .spec.taints) |= map(select(.key != \$k))' "$NODES" > "$NODES.new"
     else
@@ -140,12 +141,45 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_output --partial "ci.nowhere.ENABLED is not a setting"
 }
 
-@test "a malformed override stops apply with the reader's own words and taints nothing" {
-  printf 'ci.ms-a2.ENABLED|maybe|1700000000||hand\n' > "$SETTINGS_OVERRIDES"
+@test "a malformed override is said and fails the run, but the other nodes are still reconciled" {
+  "$CN" off tuf-b550 --for 4h
+  printf 'ci.ms-a2.ENABLED|maybe|1700000000||hand\n' >> "$SETTINGS_OVERRIDES"
+  SETTINGS_NOW=$((SETTINGS_NOW + 5 * 3600)) run --separate-stderr "$CN" apply
+  assert_failure
+  [[ "$stderr" == *"ci.ms-a2.ENABLED"* ]]
+  assert_equal "$(off_nodes)" ""
+  run "$CN" list
+  assert_line --regexp '^ms-a2 +unreadable'
+}
+
+@test "an API that cannot be asked fails loudly instead of skipping" {
+  touch "$SANDBOX/apidown"
   run "$CN" apply
   assert_failure
-  assert_output --partial "ci.ms-a2.ENABLED"
+  assert_output --partial "cannot ask home-k3s whether this login may patch nodes"
+}
+
+@test "a taint a racing apply already lifted is not an error when this one lifts it" {
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  # this run read the nodes while ms-a2 still carried ci-off; the other run lifts it before the patch
+  cp "$NODES" "$SANDBOX/stale.json"
+  "$REPO_ROOT/.local/bin/settings" end ci.ms-a2.ENABLED
+  run "$CN" apply
+  assert_success
   assert_equal "$(off_nodes)" ""
+  run --separate-stderr "$CN" apply
+  assert_success
+  assert_output "ci-node: ms-a2 takes CI again"
+}
+
+@test "on refuses a yes window that sits over a standing no, which would return" {
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED yes --for 1h
+  run "$CN" on ms-a2
+  assert_failure
+  assert_output --partial "a standing no sits under it"
 }
 
 @test "the registry carries a row per CI node, each yes by default" {

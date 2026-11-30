@@ -264,7 +264,7 @@ impl Row for Machine {
             "idle" => (self.slots > 0 || self.booked.is_some()) && self.busy == 0,
             NO_DATA => self.state == NO_DATA,
             "cloud" => self.place == "cloud",
-            // A node state (`NotReady`, `quarantined`, `cordoned`), alone or joined.
+            // A node state (`NotReady`, `quarantined`, `off for CI`, `cordoned`), alone or joined.
             _ => self.state.split(", ").any(|p| p == s),
         }
     }

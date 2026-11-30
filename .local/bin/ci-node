@@ -46,13 +46,23 @@ in_force() {
     printf '%s' "$v"
 }
 
-# can_patch -> exit 0 when kubectl is here and this login may change nodes
+# can_patch -> exit 0 when this login may change nodes, 1 when kubectl is missing or the API answers a
+# definite no (the skip: a host that is not the workstation), dying when the call itself fails (an
+# expired login, an unreachable API), so the workstation's timer goes red rather than skipping for good.
 can_patch() {
-    command -v kubectl >/dev/null 2>&1 && [[ "$(k auth can-i patch nodes 2>/dev/null)" == yes ]]
+    local out
+    command -v kubectl >/dev/null 2>&1 || return 1
+    # can-i exits 1 for a "no" and says so; any other failure has no yes/no on stdout
+    out=$(k auth can-i patch nodes 2>&1) || true
+    case "$out" in
+        yes) return 0 ;;
+        no*) return 1 ;;
+        *) die "cannot ask $CI_NODE_CONTEXT whether this login may patch nodes: ${out:-no answer}" ;;
+    esac
 }
 
 cmd_list() {
-    local n k_ taints="" nodejson="" domain="" off
+    local n k_ v taints="" nodejson="" domain="" off
     if command -v kubectl >/dev/null 2>&1 && nodejson=$(k get nodes -o json 2>/dev/null); then
         domain=$(jq -r '[.items[].spec.taints[]?.key | select(endswith("/ci"))][0] // "" | sub("/ci$"; "")' <<<"$nodejson")
     fi
@@ -64,12 +74,20 @@ cmd_list() {
             off=$(jq -r --arg n "$n" --arg t "$domain/ci-off" '[.items[] | select(.metadata.name == $n) | .spec.taints[]? | select(.key == $t)] | length' <<<"$nodejson")
             [[ "$off" -gt 0 ]] && taints="ci-off" || taints="-"
         fi
-        printf '%-18s %-8s %-9s %s\n' "$n" "$(settings_get "$k_" 2>/dev/null)" "$(settings_source "$k_")" "$taints"
+        v=$( (in_force "$k_") 2>/dev/null) || v=unreadable
+        printf '%-18s %-8s %-9s %s\n' "$n" "$v" "$(settings_source "$k_")" "$taints"
     done < <(nodes)
 }
 
+# lift NODE KEY -> the taint off; one another apply already lifted (a race with the timer) is lifted
+lift() {
+    local err
+    err=$(k taint node "$1" "$2:NoSchedule-" 2>&1 >/dev/null) && return 0
+    [[ "$err" == *"not found"* ]] || die "could not lift the taint on $1: $err"
+}
+
 cmd_apply() {
-    local nodejson domain n want have changed=0
+    local nodejson domain n want have changed=0 bad=0
     if ! can_patch; then
         echo "ci-node: skipped, this account cannot patch nodes on $CI_NODE_CONTEXT (the workstation applies)"
         return 0
@@ -78,7 +96,8 @@ cmd_apply() {
     domain=$(jq -r '[.items[].spec.taints[]?.key | select(endswith("/ci"))][0] // "" | sub("/ci$"; "")' <<<"$nodejson")
     [[ -n "$domain" ]] || die "no node carries a <domain>/ci taint, so there is no CI node to switch"
     while IFS= read -r n; do
-        want=$(in_force "$(key "$n")")
+        # one unreadable row is said and counted; the other nodes are still reconciled
+        if ! want=$(in_force "$(key "$n")"); then bad=1; continue; fi
         # a node that has no ci taint is no CI node (it left the inventory): its row can only say so
         if ! jq -e --arg n "$n" --arg t "$domain/ci" '.items[] | select(.metadata.name == $n) | .spec.taints[]? | select(.key == $t)' <<<"$nodejson" >/dev/null; then
             echo "ci-node: $n has no $domain/ci taint, so it is no CI node here; its ci.$n.ENABLED row is stale" >&2
@@ -86,26 +105,34 @@ cmd_apply() {
         fi
         have=$(jq -r --arg n "$n" --arg t "$domain/ci-off" '[.items[] | select(.metadata.name == $n) | .spec.taints[]? | select(.key == $t)] | length' <<<"$nodejson")
         if [[ "$want" == no && "$have" -eq 0 ]]; then
-            k taint node "$n" "$domain/ci-off=true:NoSchedule" >/dev/null || die "could not taint $n"
+            k taint node "$n" "$domain/ci-off=true:NoSchedule" --overwrite >/dev/null || die "could not taint $n"
             echo "ci-node: $n is off for CI (running jobs finish, no new one lands)"; changed=1
         elif [[ "$want" == yes && "$have" -gt 0 ]]; then
-            k taint node "$n" "$domain/ci-off:NoSchedule-" >/dev/null || die "could not lift the taint on $n"
+            lift "$n" "$domain/ci-off"
             echo "ci-node: $n takes CI again"; changed=1
         fi
     done < <(nodes)
+    [[ "$bad" -eq 0 ]] || exit 1
     [[ "$changed" -eq 1 ]] || echo "ci-node: every node matches its setting"
 }
 
 # set_to NODE yes|no [SET-ARGS]: the setting to that value. Back to yes ends the override instead of
 # leaving a standing `yes` that equals the default (stale in 14 days, by the settings-stale watch).
 set_to() {
-    local n=$1 want=$2 k_ src; shift 2
+    local n=$1 want=$2 k_ src sched; shift 2
     k_=$(key "$n")
     src=$(settings_source "$k_")
     if [[ "$want" == yes ]]; then
         case "$src" in
             override) "$SETTINGS_BIN" end "$k_" >/dev/null || die "could not end the $k_ override" ;;
-            window*) [[ "$(settings_get "$k_")" == yes ]] || die "$k_ is held at no by a window (settings lists it; settings end $k_ @<from>)" ;;
+            window*)
+                [[ "$(settings_get "$k_")" == yes ]] || die "$k_ is held at no by a window (settings lists it; settings end $k_ @<from>)"
+                # a yes window over a standing no ends and the node goes off again: say so, change nothing
+                # (settings --json exits 1 for an unrelated malformed row, so its status is not read)
+                sched=$("$SETTINGS_BIN" --json 2>/dev/null || true)
+                if jq -e --arg k "$k_" '.schedule[] | select(.key == $k and .until == null and .value == "no")' <<<"$sched" >/dev/null; then
+                    die "$k_ is yes only until its window ends: a standing no sits under it (settings end $k_ drops the standing one)"
+                fi ;;
         esac
     else
         "$SETTINGS_BIN" set "$k_" no "$@" >/dev/null || die "could not set $k_"
