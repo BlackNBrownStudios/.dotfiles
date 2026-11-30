@@ -23,6 +23,10 @@ use crate::release_graph::pr_ref;
 use crate::session_actions::{argv, Runner};
 use crate::text::{cap, headline, TITLE_MAX};
 
+mod sessions;
+use sessions::session_name;
+pub use sessions::{sessions, Health};
+
 /// A queue item's priorities, as `agent-queue` takes them. A board row's are `tasks::PRIORITIES`.
 pub const PRIORITIES: [&str; 4] = ["urgent", "high", "normal", "low"];
 
@@ -1383,65 +1387,11 @@ pub struct Queue {
     pub sessions: Option<HashMap<String, Health>>,
 }
 
-/// A running item's own session in fleet-sessions' state: its bucket, idle minutes and why.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Health {
-    pub bucket: String,
-    pub idle_min: Option<i64>,
-    pub reason: String,
-}
-
-impl Health {
-    /// `STALLED 42m idle: PR #2487 CI red`, the state cell's hover.
-    pub fn line(&self) -> String {
-        let idle = self
-            .idle_min
-            .map_or(String::new(), |m| format!(" {m}m idle"));
-        format!("{}{idle}: {}", self.bucket, self.reason)
-    }
-}
-
 /// How long a running item may have no session in the fleet state before its row says so: an
 /// item started since the last fleet pass, or before its window registered, has none yet.
 /// Provisional (2026-11-13): fleet-state.timer writes every minute, and the one sessionless
 /// running item that day was 8 minutes old; revisit when a live row reads `no session` wrongly.
 pub const NO_SESSION_GRACE_MIN: i64 = 10;
-
-/// Each item slug's own session (`item.is` is `own`, its `slug` and every `also` slug) in the
-/// fleet state document at `path`. None when the document is missing, unreadable, older than
-/// `FLEET_STATE_STALE_SECS` at `now` (epoch seconds), names a silent worker, or holds no own
-/// session at all, so no row reads `no session` for want of a full read. Of two own sessions on
-/// one slug, one that is not STALLED wins: the item is being worked.
-pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Health>> {
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let at = doc["generated_epoch"].as_i64()?;
-    let silent = doc["silent"].as_array().is_some_and(|a| !a.is_empty());
-    if now - at > crate::home::FLEET_STATE_STALE_SECS || silent {
-        return None;
-    }
-    let mut out: HashMap<String, Health> = HashMap::new();
-    for s in doc["sessions"].as_array()? {
-        if s["item"]["is"].as_str() != Some("own") {
-            continue;
-        }
-        let also = s["item"]["also"].as_array().into_iter().flatten();
-        let slugs = std::iter::once(&s["item"]["slug"]).chain(also);
-        let h = Health {
-            bucket: s["bucket"].as_str().unwrap_or_default().to_string(),
-            idle_min: s["idle_min"].as_i64(),
-            reason: s["reason"].as_str().unwrap_or_default().to_string(),
-        };
-        for slug in slugs.filter_map(Value::as_str).filter(|s| !s.is_empty()) {
-            match out.get(slug) {
-                Some(old) if old.bucket != "STALLED" || h.bucket == "STALLED" => {}
-                _ => {
-                    out.insert(slug.to_string(), h.clone());
-                }
-            }
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
 
 /// What `Queue::read` prefixes a failed `agent-queue list` with.
 pub(crate) const LIST_FAILED: &str = "agent-queue list";
@@ -1657,6 +1607,14 @@ impl Queue {
 }
 
 impl QueueRow<'_> {
+    /// Its own session in the fleet state, when one was read.
+    fn own(&self) -> Option<&Health> {
+        match self.session {
+            Seen::Own(h) => Some(h),
+            _ => None,
+        }
+    }
+
     /// The state cell: the item's state, or what is stuck about a running or review row
     /// (`Stuck`).
     pub fn state_word(&self) -> &'static str {
@@ -1751,8 +1709,8 @@ impl QueueRow<'_> {
 impl crate::table::Row for QueueRow<'_> {
     /// The title leads; `#` is the start order, so a sort on it reads what starts next.
     const COLUMNS: &'static [&'static str] = &[
-        "#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr",
-        "row", "kind", "size", "pts", "acct", "mode", "plan",
+        "#", "title", "project", "priority", "state", "hold", "from", "session", "in", "wait",
+        "run", "pr", "ci", "row", "kind", "size", "pts", "acct", "mode", "plan",
     ];
     /// `active` first, the view the table opens on: every item not done. Then the states in the
     /// table's own order, done, and `all`.
@@ -1795,6 +1753,17 @@ impl crate::table::Row for QueueRow<'_> {
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),
+            "ci" => text(
+                self.own()
+                    .and_then(|h| h.ci.as_deref())
+                    .map(str::to_lowercase)
+                    .as_deref(),
+            ),
+            "session" => text(
+                self.own()
+                    .map(|h| session_name(&h.target))
+                    .filter(|t| !t.is_empty()),
+            ),
             "plan" => text(i.plan_label.as_deref()),
             "title" => Val::Text(i.title()),
             _ => Val::None,
@@ -1839,6 +1808,9 @@ impl crate::table::Row for QueueRow<'_> {
                 .filter(|p| !p.is_empty())
                 .map(|p| Link::to(Kind::Project, p)),
             "row" => self.item.board_row().map(|(_, id)| Link::to(Kind::Row, id)),
+            "session" => self
+                .own()
+                .map(|_| Link::to(Kind::Session, self.item.slug.clone())),
             _ => None,
         }
     }
@@ -3386,6 +3358,8 @@ mod tests {
             bucket: bucket.into(),
             idle_min: Some(42),
             reason: "PR #7 CI red".into(),
+            target: "lab/x-agent-3:1".into(),
+            ci: Some("FAILURE".into()),
         };
         Queue {
             items: parse(&items),
@@ -3395,6 +3369,24 @@ mod tests {
             ])),
             ..Queue::default()
         }
+    }
+
+    #[test]
+    fn a_row_with_its_own_session_shows_the_window_and_its_ci_and_links_the_session() {
+        use crate::table::{Row, Val};
+        let q = stuck_queue();
+        let rows = q.rows(at("2026-11-06T12:00:00Z"));
+        let row = |slug: &str| rows.iter().find(|r| r.item.slug == slug).unwrap();
+        assert_eq!(row("ok").val("session"), Val::Text("x-agent-3".into()));
+        assert_eq!(row("ok").val("ci"), Val::Text("failure".into()));
+        assert_eq!(
+            row("ok").link("session"),
+            Some(Link::to(Kind::Session, "ok".to_string()))
+        );
+        // NEGATIVE CONTROL: a row the fleet state has no session for shows and links none.
+        assert_eq!(row("gone").val("session"), Val::None);
+        assert_eq!(row("gone").val("ci"), Val::None);
+        assert_eq!(row("gone").link("session"), None);
     }
 
     #[test]
@@ -3549,50 +3541,6 @@ mod tests {
             .iter()
             .filter(|r| r.item.state == State::Running)
             .all(|r| r.state_word() == "running" && r.state_why().is_none()));
-    }
-
-    #[test]
-    fn sessions_reads_each_items_own_session_from_a_fresh_fleet_state() {
-        let dir = std::env::temp_dir().join(format!("hub-queue-sessions-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("state.json");
-        let doc = |at: i64| {
-            serde_json::json!({"generated_epoch": at, "sessions": [
-                {"bucket": "STALLED", "idle_min": 61, "reason": "idle", "item": {"slug": "a", "is": "own"}},
-                {"bucket": "DONE", "idle_min": 5, "reason": "done", "item": {"slug": "b", "is": "moved"}},
-                {"bucket": "CHAT", "item": null},
-                {"bucket": "STALLED", "idle_min": 30, "reason": "idle", "item": {"slug": "c", "is": "own"}},
-                {"bucket": "WORKING", "idle_min": 1, "reason": "busy", "item": {"slug": "d", "is": "own", "also": ["c"]}},
-            ]})
-            .to_string()
-        };
-        std::fs::write(&path, doc(1000)).unwrap();
-        let m = sessions(&path, 1100).expect("fresh");
-        assert_eq!(
-            m.len(),
-            3,
-            "only own sessions join, `also` slugs too: {m:?}"
-        );
-        assert_eq!(m["a"].bucket, "STALLED");
-        assert_eq!(m["a"].idle_min, Some(61));
-        assert_eq!(m["c"].bucket, "WORKING", "the session working it wins");
-        // NEGATIVE CONTROLS: a silent worker, or no own session at all, reads as not read.
-        let silent = serde_json::json!({"generated_epoch": 1000, "silent": [{"host": "mini", "why": "ssh"}],
-            "sessions": [{"bucket": "WORKING", "item": {"slug": "a", "is": "own"}}]});
-        std::fs::write(&path, silent.to_string()).unwrap();
-        assert_eq!(sessions(&path, 1100), None);
-        std::fs::write(&path, r#"{"generated_epoch": 1000, "sessions": []}"#).unwrap();
-        assert_eq!(sessions(&path, 1100), None);
-        std::fs::write(&path, doc(1000)).unwrap();
-        // NEGATIVE CONTROLS: stale, missing and unparseable read as not read.
-        assert_eq!(
-            sessions(&path, 1000 + crate::home::FLEET_STATE_STALE_SECS + 1),
-            None
-        );
-        assert_eq!(sessions(&dir.join("none.json"), 1100), None);
-        std::fs::write(&path, "{").unwrap();
-        assert_eq!(sessions(&path, 1100), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
