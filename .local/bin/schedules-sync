@@ -129,7 +129,7 @@ matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads 
 exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
 ledger that changed, so a rule edit and a ledger from before `class` are both backfilled by the next
 pass. A job record carries its run's class, kept once its run leaves the 30-day run ledger.
-Runner kind and cost are ar-6127's.
+Each job of a record also carries `kind`, `billed_min` and `cost_usd` from the same file's [[kind]] and [rate].
 
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
 kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter

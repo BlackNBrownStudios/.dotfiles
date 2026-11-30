@@ -2233,3 +2233,64 @@ PY
   assert_success
   assert_output ok
 }
+
+KINDS='[rate]
+home = 0.002
+hosted-linux = 0.008
+[[kind]]
+kind = "home"
+label = "self-hosted"
+[[kind]]
+kind = "hosted-linux"
+label = "ubuntu-*"'
+
+@test "class: a job record prices each job, its minutes rounded up, and a rate edit reprices the rows on disk (negative control)" {
+  rules "$RULES
+$KINDS"
+  class_pass
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.jobs[] | [.kind, .billed_min, .cost_usd]' "$JOBS"
+  assert_output '["home",28,0.056]'
+  rules "${RULES}
+${KINDS/0.002/0.01}"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -c '.jobs[] | [.kind, .billed_min, .cost_usd]' "$JOBS"
+  assert_output '["home",28,0.28]'
+  rules "$RULES"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -c '.jobs[] | [.kind, .cost_usd]' "$JOBS"
+  assert_output '["unknown",null]'
+}
+
+@test "class: kind and cost of a hosted job, a skipped one, one with no end, a Forgejo one and one no rule names" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def job(labels, start="2025-11-06T10:00:00Z", end="2025-11-06T10:01:01Z"):
+    return {"labels": labels, "started_at": start, "completed_at": end}
+rec = lambda forge, *jobs: {"forge": forge, "jobs": list(jobs)}
+c = m.RunClasses(sys.argv[2])
+cases = [
+    ("github", job(["ubuntu-24.04"]), ("hosted-linux", 2, 0.016)),
+    ("github", job(["windows-latest"]), ("hosted-windows", 2, 0.032)),
+    ("github", job(["macos-14"]), ("hosted-macos", 2, 0.16)),
+    ("github", job(["self-hosted", "linux", "light"]), ("home", 2, 0)),
+    ("github", job(["unity", "unity-gate"]), ("home", 2, 0)),
+    ("github", job(["ubuntu-24.04"], start=None, end=None), ("hosted-linux", 0, 0)),
+    ("github", job(["ubuntu-24.04"], end=None), ("hosted-linux", None, None)),
+    ("forgejo", job([], end=None), ("forgejo", None, None)),
+    ("github", job(["some-other"]), ("unknown", 2, None)),
+]
+for forge, j, want in cases:
+    r = rec(forge, j)
+    c.price(r)
+    got = (r["jobs"][0]["kind"], r["jobs"][0]["billed_min"], r["jobs"][0]["cost_usd"])
+    assert got == want, (j, got, want)
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}

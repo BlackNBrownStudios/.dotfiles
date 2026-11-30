@@ -80,3 +80,39 @@ event = ["pull_request", "pull_request_target", "push", "workflow_run"]
 
 # a dispatched run no rule above names (a one-off playground or harness run) stays unclassed until
 # someone gives its workflow a rule
+
+# ---- runner kind and cost (ar-1952) ----
+# A job takes the kind of the first [[kind]] rule it matches (forge, label: any one of the job's
+# labels, runner: the runner's name; globs as above), else `unknown`. The job's cost_usd is its billed
+# minutes (each job rounded up to a whole minute, as GitHub bills) times its kind's rate below. A rate
+# is an edit here: the next pass reprices every record on disk.
+
+# USD a minute. Hosted rates are GitHub's published pay-as-you-go prices for the standard runners
+# (Linux 2 core, Windows 2 core, macOS). Home and Forgejo runners are 0: no per-minute charge, and
+# what a home runner costs in power and hardware is not a per-minute price (an open ask, ar-6804).
+[rate]
+hosted-linux = 0.008
+hosted-windows = 0.016
+hosted-macos = 0.08
+home = 0
+forgejo = 0
+
+[[kind]]
+kind = "home"
+label = ["self-hosted", "unity", "arc-*"]
+
+[[kind]]
+kind = "forgejo"
+forge = "forgejo"
+
+[[kind]]
+kind = "hosted-macos"
+label = "macos-*"
+
+[[kind]]
+kind = "hosted-windows"
+label = "windows-*"
+
+[[kind]]
+kind = "hosted-linux"
+label = ["ubuntu-*"]
