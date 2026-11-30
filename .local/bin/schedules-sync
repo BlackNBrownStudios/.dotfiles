@@ -75,7 +75,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           created_at order, one object per run attempt: forge, repo, run_id,
                           attempt (the key), created_at, source (exporter, github, forgejo or forgejo-tasks), complete,
                           fetched_at, jobs (id, name, conclusion, runner_name, labels,
-                          created_at, started_at, completed_at, url, steps). A run missing here,
+                          created_at, started_at, completed_at, url, steps, kind, billed_min, cost_usd). A run missing here,
                           or with complete false, has no full job detail yet. ci-cost.py and the
                           hub's run detail read jobs here, never from actions/jobs
   schedules-sync pending <repo> [--day YYYY-MM-DD]
@@ -129,7 +129,7 @@ matches, decided in .local/lib/ci-run-classes.py and nowhere else. A pass reads 
 exits 2, writing nothing, on a bad one; it then brings every row on disk to their answer, rewriting a
 ledger that changed, so a rule edit and a ledger from before `class` are both backfilled by the next
 pass. A job record carries its run's class, kept once its run leaves the 30-day run ledger.
-Runner kind and cost are ar-6127's.
+Each job of a record also carries `kind`, `billed_min` and `cost_usd` from the same file's [[kind]] and [rate].
 
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
 kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter
