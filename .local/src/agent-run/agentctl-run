@@ -44,6 +44,7 @@ SELF_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$SELF_DIR/lib/calls.sh"
 . "$SELF_DIR/lib/budget.sh"
 . "$SELF_DIR/lib/sandbox.sh"
+. "$SELF_DIR/lib/harness.sh"
 
 role="${ROLE:-${AGENTCTL_ROLE:-}}"
 # MODEL is the conf key (it arrives as environment on a supervised runner);

@@ -269,7 +269,7 @@ _test_pick_otherdir() {
 
 # _test_pick_path_named <changed> <text>: status 0 when the text names a changed shared basename as
 # `<parent>/<name>`, other than as the tail of a longer path that is a tracked file which did not
-# change. fleet_dispatch/common.bash reads .local/src/notes-cli/src/projects.rs, so a change to
+# change. fleet_dispatch/common.bash reads .local/src/notes-cli/src/projects/shape.rs, so a change to
 # hub-core's or agent-web's src/projects.rs picked every fleet_dispatch*.bats file (ar-3036).
 _test_pick_path_named() {
   local tok c f other

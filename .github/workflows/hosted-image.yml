@@ -1,7 +1,7 @@
 name: hosted test image
 # Keeps one copy of this week's lean and editors test images in the Actions cache on main, the copies
-# every hosted fast shard restores (tests.yml `fast`, the shards past vars.CI_POOL_SHARDS; a shard
-# restores editors when its files run bun or nvim, tests/editors.txt, else lean). A pull request's run
+# every hosted fast shard restores (tests.yml `fast`, the shards vars.CI_POOL_SHARDS leaves off the pool;
+# a shard restores editors when its files run bun or nvim, tests/editors.txt, else lean). A pull request's run
 # can restore only its own branch's caches and main's, and tests.yml's main runs rarely reach their
 # shards, so with no main copy every hosted shard built the image cold and each PR saved its own
 # 193 MB copy, over the repo's 10 GB cache (2026-11-30: 22 of 22 hosted shards missed, 26 caches).
