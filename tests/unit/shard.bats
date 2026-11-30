@@ -96,6 +96,46 @@ whole() {
   ! whole '[{"tier":"unit","shard":"1/1"}]' || fail "a missing tier passed"
 }
 
+# runners <matrix json>: the runner of each shard in order, space separated
+runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
+
+@test "--matrix names each shard's runner: all pool when SHARD_POOL_MAX is unset or empty, the first N pool and the rest hosted when set, all hosted for a fork" {
+  export SHARD_SECONDS=100
+  for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
+  fixture integ/x.bats tx
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  # unit 400 s is 3 shards (max 3), integ 1: four shards in all.
+  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(runners "$output")" "pool pool pool pool"
+  SHARD_POOL_MAX= run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "pool pool pool pool"
+  SHARD_POOL_MAX=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "pool pool hosted hosted"
+  assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 3')"
+  # N past the matrix is all pool; 0 is all hosted.
+  SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "pool pool pool pool"
+  SHARD_POOL_MAX=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  # A fork: every shard hosted, whatever N says, and with N unset.
+  SHARD_FORK=1 SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  SHARD_FORK=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  # Not a number: refused, never read as 0 (all hosted) or unset (all pool).
+  for bad in two -1 1.5; do
+    SHARD_POOL_MAX=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+    assert_failure 2
+  done
+  # Every shard names a runner, "pool" or "hosted"; negative control: one with no field fails the check.
+  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<"$output" >/dev/null || fail "a shard has no runner"
+  ! jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<'[{"tier":"unit","shard":"1/1"}]' >/dev/null || fail "a shard with no runner passed"
+}
+
 @test "--matrix fails without SHARD_SECONDS, on a bad <tier>=<max> and on an unknown tier" {
   printf 'unit/a.bats\n' > "$BATS_TEST_TMPDIR/list"
   fixture unit/a.bats ta
