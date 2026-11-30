@@ -962,6 +962,23 @@ b = m.bounded
 m.bounded = lambda cmd, *a, **k: None if "show" in cmd else b(cmd, *a, **k)'
   assert_line --partial '["o/r#1","unscorable","git show failed"]'
   refute_output --partial '"tp"'
+  # A finding unscorable on its own reads still shields the lines it flagged: the c 10 and c 12 fixes
+  # are no miss of code-review, though its c 10 finding was not scored.
+  run -0 rf_label '
+def lost(*a, **k):
+    raise m.Unknown("git ran out of time")
+m.label_finding = lost'
+  assert_line --partial '"fn",null]'
+  run -0 jq -c '[.[] | select(.[1] == "fn")] | length' <<<"$output"
+  assert_output 1
+  # Flagged lines that cannot be read leave the reviewer's misses unknown, so its findings are not scored either.
+  run -0 rf_label '
+def lost(*a, **k):
+    raise m.Unknown("git ran out of time")
+m.flagged_text = lost'
+  refute_output --partial '"fn"'
+  refute_output --partial '"tp"'
+  assert_line --partial '["o/r#3","unscorable","misses unread: flagged lines: git ran out of time"]'
   # The hook's deadline, long past by the time a label run imports the module, is not label's: it has its own.
   run -0 rf_label 'm._DEADLINE = time.monotonic() - 1'
   assert_line --partial '["o/r#1","tp",null]'

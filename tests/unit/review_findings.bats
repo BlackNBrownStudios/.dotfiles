@@ -218,9 +218,14 @@ m.cmd_record(['--hook'])"
   assert_output 'kb-reviewer'
 }
 
-@test "label: a PR store body that is not a list of objects is no PRs, never a crash" {
-  printf '#!/usr/bin/env bash\necho "$PR_BODY"\n' > "$SANDBOX/bin/schedules-sync"
+@test "label: a PR store body that is not a list of objects is no PRs, and a failed read is no store, never a crash" {
+  printf '#!/usr/bin/env bash\necho "$PR_BODY"\nexit "${PR_RC:-0}"\n' > "$SANDBOX/bin/schedules-sync"
   chmod +x "$SANDBOX/bin/schedules-sync"
   PR_BODY='{"a":1}' run -0 rf_py 'assert m.pr_store("o/r") == []'
   PR_BODY='[1, "x", {"number": 2}]' run -0 rf_py 'assert m.pr_store("o/r") == [{"number": 2}]'
+  # A stale store exits 1 and still prints its rows: they count.
+  PR_BODY='[{"number": 2}]' PR_RC=1 run -0 rf_py 'assert m.pr_store("o/r") == [{"number": 2}]'
+  # A failed run that printed nothing, or text that is no JSON, is an unread store, never an empty one.
+  PR_BODY='' PR_RC=2 run -0 rf_py 'assert m.pr_store("o/r") is None'
+  PR_BODY='not json' run -0 rf_py 'assert m.pr_store("o/r") is None'
 }

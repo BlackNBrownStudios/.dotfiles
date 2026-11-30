@@ -571,7 +571,8 @@ def pr_store(repo):
     """Every PR of `repo` in the PR store (schedules-sync prs, its one reader), or None when it
     cannot run or runs out of time: no PR would leave every finding pending or unscorable for want of one."""
     # A store over 30 minutes old exits 1 and still prints; a finding waits out far longer than that.
-    t = _DEADLINE - time.monotonic()
+    # One store may take CALL_TIMEOUT, never the whole budget: it reads a local file (0.1 s, 2026-11-30).
+    t = call_timeout()
     if t <= 0:
         return None
     try:
@@ -579,10 +580,13 @@ def pr_store(repo):
                            timeout=t)
     except (OSError, subprocess.SubprocessError):
         return None
+    # A failed run that printed nothing, or printed what is no JSON, is unread, never an empty store.
+    if r.returncode != 0 and not r.stdout.strip():
+        return None
     try:
         rows = json.loads(r.stdout or "[]")
     except ValueError:
-        return []
+        return None
     # A malformed body (not a list, or a row that is not an object) is no PRs, never a crash.
     return [p for p in rows if isinstance(p, dict)] if isinstance(rows, list) else []
 
@@ -594,7 +598,7 @@ def label(now):
     _DEADLINE = time.monotonic() + LABEL_S
     rows = read_record()
     reviews = [r for r in rows if r.get("kind") == "review"]
-    stores, repos, units, pr_of, labelled, of_rid, flagged = {}, {}, {}, {}, [], {}, {}
+    stores, repos, units, pr_of, labelled, of_rid, flagged, unread = {}, {}, {}, {}, [], {}, {}, {}
     for r in reviews:
         if r.get("repo") and r["repo"] not in stores:
             stores[r["repo"]] = pr_store(r["repo"])
@@ -625,11 +629,16 @@ def label(now):
         elif repo is None:
             row = finding_row(f, "unscorable", unscorable="no clone of the repo")
         else:
+            # The lines a finding flagged shield them from its reviewer's misses whatever its own
+            # verdict; flagged lines that cannot be read leave that reviewer's misses on the PR unknown.
+            if merged(p):
+                key = (f["reviewer"], root, p["merge_sha"])
+                try:
+                    flagged.setdefault(key, {}).setdefault(f.get("file"), set()).update(flagged_text(repo, f))
+                except Unknown as e:
+                    unread.setdefault(key, str(e))
             try:
                 row, by = label_finding(f, p, repo, unit(root, p)["commits"] if merged(p) else [], now)
-                if merged(p):
-                    seen = flagged.setdefault((f["reviewer"], root, p["merge_sha"]), {})
-                    seen.setdefault(f.get("file"), set()).update(flagged_text(repo, f))
             except Unknown as e:
                 row, by = finding_row(f, "unscorable", unscorable=str(e)), None
         of_rid.setdefault(f.get("rid"), []).append(len(labelled))
@@ -643,8 +652,11 @@ def label(now):
         repo = repo_of(root)
         if not merged(p) or repo is None:
             continue
+        key = (r["reviewer"], root, p["merge_sha"])
         try:
-            labelled += label_misses(r, p, repo, unit(root, p), flagged.get((r["reviewer"], root, p["merge_sha"]), {}))
+            if key in unread:
+                raise Unknown(f"flagged lines: {unread[key]}")
+            labelled += label_misses(r, p, repo, unit(root, p), flagged.get(key, {}))
         except Unknown as e:
             # Its misses unknown, the review's findings are not scored either: a recall over the
             # findings alone would be too high.

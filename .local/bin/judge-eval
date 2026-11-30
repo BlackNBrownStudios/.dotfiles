@@ -57,6 +57,7 @@ set -uo pipefail
 : "${JUDGE_EVAL_INGEST_CMD:=notes log --json --days 7}"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 # The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
+# One executable path, quoted where it runs: an override with arguments goes in a wrapper script.
 : "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
 # Seconds before a review-findings label run that ignored its own budget is killed.
 REVIEW_LABEL_KILL_S=60
