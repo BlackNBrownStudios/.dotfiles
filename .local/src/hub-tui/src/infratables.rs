@@ -621,7 +621,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                     .join(", ")
             } else if q.needs.is_empty() {
                 "-".into()
-            } else if q.hosted() {
+            } else if q.hosted {
                 "GitHub".into()
             } else {
                 "nobody".into()

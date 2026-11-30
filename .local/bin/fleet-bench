@@ -265,7 +265,7 @@ set -uo pipefail
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/board-keys.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/sentinel-watch.sh
 . "${BENCH_LIB_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib}/sentinel-watch.sh" ||   # watch_severity, watch_is_stale: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
@@ -5416,7 +5416,7 @@ board_upsert() {
   local board closed human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
-  board=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list) || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
+  board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
@@ -5930,7 +5930,7 @@ row_open() { awk -F'\t' -v p="${2,,}" 'index(tolower($3), p) == 1 { f = 1 } END 
 # add lands (ar-6265). Closing a twin is the only write.
 triage_twins() {
   local key route sheet have agent kpi
-  agent=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list 2>/dev/null </dev/null) || return 0
+  agent=$(board_key_rows "$KPI_BOARD" 2>/dev/null </dev/null) || return 0
   while IFS=$'\t' read -r key _ _ route _; do
     [ -n "$key" ] || continue
     case "$route" in human:?*) ;; *) continue ;; esac
@@ -6089,7 +6089,7 @@ triage_promote() {
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
     "$JQ_LIB"'[.[] | select(tagged("red") and (tagged("watch") | not) and (tagged("alert") | not) and (.queued // "" | startswith($d)))] | length' <<<"$items")
-  board=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list) || { echo 0; return 0; }
+  board=$(board_key_rows "$KPI_BOARD") || { echo 0; return 0; }
   local spent=''
   while IFS=$'\t' read -r key _ _ route cause tags; do
     triage_queues "$key" "$route" || continue
@@ -6749,7 +6749,7 @@ triage_retire() {
   t=$(now)
   # The board is read before the queue: a row dispatch starts between the two reads then shows its
   # item, so row_in_hand never reads a just-started row as one no item holds.
-  board=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent list) || { say "retire: $KPI_BOARD agent board unreadable"; return 0; }
+  board=$(board_key_rows "$KPI_BOARD") || { say "retire: $KPI_BOARD agent board unreadable"; return 0; }
   board=$(sed 's/^/--agent\t/' <<<"$board")
   # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
   # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
@@ -6953,7 +6953,7 @@ cmd_health() {
 
 FINDING_METRICS='cc:host_load1|cc:host_cores|cc:host_cpu_busy_ratio|cc:pool_waiting|cc:pool_busy|cc:pool_slots|cc:pool_oldest_wait_seconds|cc:pool_done_24h'
 # Only throughput reads cc:pool_done_24h (findings fetches it with the rest and ignores it): it names every pool
-# that ran a job in 24h, github-hosted included, which has no slot row, so an idle hosted pool keeps its line (ar-5963).
+# that ran a job in 24h, one whose jobs ran only on GitHub's runners included, which has no slot row, so it keeps its line (ar-5963).
 # A rule whose series is missing cannot fire, so its absence must not read as healthy. cc:pool_oldest_wait_seconds
 # is left out: it is only there while something waits.
 FINDING_REQUIRED='["cc:host_load1","cc:host_cores","cc:host_cpu_busy_ratio","cc:pool_waiting","cc:pool_busy","cc:pool_slots"]'
