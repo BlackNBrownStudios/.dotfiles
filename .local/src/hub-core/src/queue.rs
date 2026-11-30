@@ -1709,8 +1709,8 @@ impl QueueRow<'_> {
 impl crate::table::Row for QueueRow<'_> {
     /// The title leads; `#` is the start order, so a sort on it reads what starts next.
     const COLUMNS: &'static [&'static str] = &[
-        "#", "title", "project", "priority", "state", "hold", "from", "session", "in", "wait",
-        "run", "pr", "ci", "row", "kind", "size", "pts", "acct", "mode", "plan",
+        "#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr",
+        "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci",
     ];
     /// `active` first, the view the table opens on: every item not done. Then the states in the
     /// table's own order, done, and `all`.

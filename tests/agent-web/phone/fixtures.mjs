@@ -82,7 +82,7 @@ export const pageRows = (section) => {
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
 // The Queue tab: one search bar (facets only) over a section per state (hub_core::queue::Section),
 // each its own table with every column, its own sort and page size. Finished work is Log's.
-const QUEUE_COLS = ["#", "title", "project", "priority", "state", "hold", "from", "session", "in", "wait", "run", "pr", "ci", "row", "kind", "size", "pts", "acct", "mode", "plan"];
+const QUEUE_COLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
 const QUEUE_BAR = table(637, [], [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], from: ["human", "board"], kind: ["fix", "feat"], acct: ["main", "bnb"] });
 QUEUE_BAR.states = [];
 const qTitle = (i) => (i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`);

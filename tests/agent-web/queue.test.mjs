@@ -108,7 +108,7 @@ test("a stale or ageless snapshot is red, a failed read says why, and no data ye
 
 // hub_core::queue's COLUMNS, title first. The server sends them all with every section; the page
 // draws the ones its section labels (queue.js Q_COLS).
-const QCOLS = ["#", "title", "project", "priority", "state", "hold", "from", "session", "in", "wait", "run", "pr", "ci", "row", "kind", "size", "pts", "acct", "mode", "plan"];
+const QCOLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for one section: its own sort and page, no
 // chips, no facets (the bar holds them).
@@ -194,7 +194,7 @@ test("the Queue is a section per state, worst first, each with only its own colu
   const sec = (id) => { const from = h.indexOf(`id="sec-${id}"`), to = h.indexOf("<h2", from + 1); return h.slice(from, to < 0 ? undefined : to); };
   const heads = (id) => [...sec(id).matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]);
   assert.deepEqual(heads("needs"), ["title", "project", "waited", "pr"]);
-  assert.deepEqual(heads("running"), ["title", "project", "session", "run", "pr", "ci"]);
+  assert.deepEqual(heads("running"), ["title", "project", "run", "pr", "session", "ci"]);
   assert.match(sec("running"), /<td>dotfiles-agent-4<\/td>/, "a running row names its own session");
   assert.match(sec("running"), /<td class="bad">fail<\/td>/, "a failed CI reads red");
   // NEGATIVE CONTROL: a row with no session or CI draws a dash in each, never a blank hue.

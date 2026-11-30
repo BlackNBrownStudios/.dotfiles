@@ -337,9 +337,9 @@ fn state(r: &QueueRow, p: Palette) -> Cell {
 
 /// hub-core `QueueRow::COLUMNS` in capitals, the web table's columns: the sort mark is an index
 /// into that list. The title leads; `#` is the start order of the ready items.
-const HEADER: [&str; 18] = [
+const HEADER: [&str; 20] = [
     "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN", "PR", "ROW",
-    "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN",
+    "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI",
 ];
 
 fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
@@ -381,7 +381,20 @@ fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
         or_dash(i.account.as_deref()).into(),
         or_dash(Some(&i.mode)).into(),
         or_dash(i.plan_label.as_deref()).into(),
+        or_dash(r.val("session").shown().as_deref()).into(),
+        ci(r.val("ci").shown(), p),
     ]
+}
+
+/// The CI cell: fleet-sessions' word for the row's own session's PR, as the web's Q_CI_HUE draws
+/// it: red on a failure, amber on jobs that never started.
+fn ci(word: Option<String>, p: Palette) -> Cell {
+    match word.as_deref() {
+        None => "-".into(),
+        Some("fail") => cell("fail", p.bad()),
+        Some("nostart") => cell("nostart", p.warn()),
+        Some(w) => w.to_string().into(),
+    }
 }
 
 /// One `label  value` line of the detail.
@@ -560,13 +573,16 @@ fn detail(
 }
 
 /// The table's lines (header first), one per drawn row, columns dropped by priority to fit `w`:
-/// PLAN, MODE, ACCT, PTS, SIZE and KIND go first, then WAIT, ROW, FROM, RUN, PR and IN; STATE, TITLE,
+/// PLAN, MODE, ACCT, PTS, SIZE and KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, PR and IN;
+/// STATE, TITLE,
 /// `#`, PROJECT, PRIORITY and HOLD stay longest.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
     Table {
         header: HEADER.to_vec(),
         rows: rows.iter().map(|r| row(r, p)).collect(),
-        keep: vec![4, 0, 2, 3, 5, 7, 10, 9, 6, 11, 8, 12, 13, 14, 15, 16, 17],
+        keep: vec![
+            4, 0, 2, 3, 5, 7, 10, 19, 18, 9, 6, 11, 8, 12, 13, 14, 15, 16, 17,
+        ],
         flex: Some(1),
         flexmin: 20,
         flexkeep: true,
@@ -1055,11 +1071,12 @@ pub(crate) mod tests {
                 .map(String::from)
                 .collect()
         };
+        // Every column fits at 190; at 160 MODE and PLAN, last to keep, give way to SESSION and CI.
         assert_eq!(
-            heads(160),
+            heads(190),
             [
                 "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
-                "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN"
+                "PR", "ROW", "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI"
             ]
         );
         let wide = text(&q, &all(), 160);
