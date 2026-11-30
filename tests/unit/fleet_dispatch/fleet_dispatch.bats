@@ -1482,6 +1482,16 @@ game low: fleet, #low, beta, 4d old"
   : > "$NOTES_FIXTURE/board.rows"
   run cmd_candidates
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-5,gm-6,ap-1,ap-2'
+  # A child aimed at a later release is out of the feed's rows and still holds its parent: the
+  # feed's open_of reads every release (ar-1836 ran empty twice under ar-5600, tagged #v0.3.1).
+  rm "$NOTES_FIXTURE/board.rows"
+  echo v2.0.0 > "$NOTES_FIXTURE/later.version"
+  sed -i '/^gm-6\t/s/#of\/gm-5/#of\/gm-5 #v2.0.0/' "$NOTES_FIXTURE/rows.game.agent"
+  run bash -c 'notes board --json | jq -r "[.rows[].id] | index(\"gm-6\")"'
+  assert_output null
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-6,ap-1,ap-2'
 }
 
 @test "size: a row's #size/ tag is its size: the judge reads it as given and picks trust it over the judge" {

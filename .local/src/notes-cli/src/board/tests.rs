@@ -452,6 +452,35 @@ fn agent_rows_emit_project_tab_text_from_the_agent_sheet_only() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A child aimed at a later release is not one of the feed's rows, yet it holds its parent open,
+/// so `open_of` reads it: dispatch ran ar-1836 empty twice while ar-5600 sat in #v0.3.1.
+#[test]
+fn open_parents_reads_every_release_and_leaves_closed_rows_and_epic_checks_out() {
+    let dir = sheet(
+        "openof",
+        "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] human leaf #of/dm-9 <!-- id:dm-8 -->\n",
+    );
+    write_agent_sheet(
+        &dir,
+        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
+             - [ ] fix(a): the parent <!-- id:dm-1 -->\n\
+             - [ ] fix(a): its later child #of/dm-1 #v0.3.1 <!-- id:dm-2 -->\n\
+             - [x] fix(a): a closed child #of/dm-3 <!-- id:dm-4 pr:1 -->\n\
+             - [ ] check(epics): verify dm-5 #of/dm-5 <!-- id:dm-6 -->\n",
+    );
+    let today = chrono::Local::now().date_naive();
+    let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    assert!(
+        rows.iter().all(|r| r.id.as_deref() != Some("dm-2")),
+        "the later child is out of the open release's rows"
+    );
+    let mut got = open_parents(&dir);
+    got.sort();
+    // NEGATIVE CONTROL: the closed child's dm-3 and the verify's dm-5 are no open parents.
+    assert_eq!(got, ["dm-1", "dm-9"], "{got:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // `session-preflight.sh` splits this positionally on the tab. Two fields, no prefix: a
 // third column or a marker breaks turn-1 injection inside a hook that cannot report it.
 #[test]

@@ -274,7 +274,9 @@ gates_reread() {
 # load_extras -- fill the caller's `local -A DET PLN PAR RNK RLD GAT` from one board read, by "<project>\t<lane>\t<id>":
 # DET the row's "<planned 0|1>\t<details json>", PLN 1 when the row is tagged #plan, RNK its feed `rank`
 # (RANK_JQ's `frank`), RLD its feed `release_due` (the project's Target: day the rank read, RANK_JQ's why), GAT its gate tags (load_gates); PAR by id alone (a child may sit on another
-# project's board), 1 for a parent: an open row names it in `#of/`.
+# project's board), 1 for a parent: an open row names it in `#of/`, in any release (the feed's `open_of`; its
+# `rows` hold the open release alone, so a parent whose children were aimed later read as a leaf and ran
+# empty, ar-1836 twice on 2026-11-30).
 load_extras() {
   local board p l i r t g d rd
   load_gates
@@ -293,7 +295,7 @@ load_extras() {
   sigs_load "${ds[@]+"${ds[@]}"}"
   while read -r i; do
     [ -n "$i" ] && PAR[$i]=1
-  done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing") | .tags[]? | select(startswith("of/")) | .[3:]' <<<"$board")
+  done < <(jq -r '.open_of | keys[]' <<<"$board")
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
