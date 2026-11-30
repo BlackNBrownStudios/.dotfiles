@@ -7,7 +7,7 @@
 //! | reading                     | what the page shows                                           |
 //! |-----------------------------|---------------------------------------------------------------|
 //! | the file parses             | the repo's rows, worst first, and the gate false-red line     |
-//! | `generated_at` over 36 h    | a stale line: the score stopped (`STALE_SECS`)                |
+//! | `generated_at` over 36 h    | a stale line: the score stopped (`FLAKE_STALE_SECS`)                |
 //! | no file                     | a missing line, a warning (a node that holds no fleet lease)  |
 //! | the file does not parse     | the parse error, red, with no rows                            |
 //!
@@ -29,7 +29,7 @@ use crate::table::{Row, Val};
 
 /// A `flake.json` older than this has stopped being refreshed: the score runs after every
 /// `schedules-sync`, about every 10 minutes, so 36 h is a day and a half of misses.
-pub const STALE_SECS: i64 = 36 * 3600;
+pub const FLAKE_STALE_SECS: i64 = 36 * 3600;
 
 /// One case of the table.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
@@ -299,12 +299,12 @@ impl File {
     /// Why a reader should not trust the file's age: the score stopped.
     pub fn stale(&self, now: i64) -> Option<String> {
         let age = now - self.generated_at;
-        (age > STALE_SECS).then(|| {
+        (age > FLAKE_STALE_SECS).then(|| {
             format!(
                 "flake.json is {} h old (over {} h): the score runs after each schedules-sync, \
                  so it has stopped (docs/operations/test-ledger.md, Troubleshooting)",
                 age / 3600,
-                STALE_SECS / 3600
+                FLAKE_STALE_SECS / 3600
             )
         })
     }

@@ -63,7 +63,7 @@ pub fn false_red_problems(f: &File) -> Vec<String> {
     out
 }
 
-/// Why `flake.json` cannot be trusted: absent, unparseable, or not refreshed for `STALE_SECS`.
+/// Why `flake.json` cannot be trusted: absent, unparseable, or not refreshed for `FLAKE_STALE_SECS`.
 pub fn stale_problems(r: &Reading, now: i64) -> Vec<String> {
     if let Some(e) = &r.error {
         return vec![e.clone()];

@@ -21,7 +21,7 @@
 //! The Flake table is the page repo's cases from `flake.json` (`hub_core::flake_read`): verdict,
 //! fails/runs, 95% bound, flips, cause and patterns, worst first, under a footer with the gate's
 //! false-red line. Its keys carry an `f` (`fq`, `fs`, `fsort`, `fdir`, `fpg`). A file older than
-//! `flake_read::STALE_SECS` or one that does not parse shows its line above the table; no file
+//! `flake_read::FLAKE_STALE_SECS` or one that does not parse shows its line above the table; no file
 //! draws nothing. The file is 16 MB, so it is parsed once per change (`flake_read::read`), and its
 //! change wakes the section as the ledger's does (`Paths::is_ledger_file`).
 
