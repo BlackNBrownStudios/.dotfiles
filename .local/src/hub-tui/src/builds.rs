@@ -8,7 +8,7 @@
 use hub_core::builds::{self, Builds, Run, RunKey, Scope, KEEP_DAYS};
 use hub_core::quarantine;
 use hub_core::releases::Level;
-use hub_core::run_detail::RunDetail;
+use hub_core::run_detail::{JobRow, RunDetail};
 use hub_core::run_page::Page;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -240,8 +240,38 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         return out;
     }
     let longest = d.jobs.iter().filter_map(|j| j.took).max();
-    let rows: Vec<Vec<Cell>> = d
-        .jobs
+    let table = job_table(&d.jobs, p, w);
+    let mut it = table.into_iter();
+    if let Some(h) = it.next() {
+        out.push(indent(h));
+    }
+    for (j, line) in d.jobs.iter().zip(it) {
+        out.push(indent(line));
+        let failed = !matches!(j.conclusion.as_str(), "" | "success" | "skipped");
+        if !j.steps_text.is_empty() && (failed || (j.took.is_some() && j.took == longest)) {
+            out.push(Line::styled(
+                format!("    > steps: {}", j.steps_text),
+                p.dim(),
+            ));
+        }
+    }
+    if d.attempts.len() > 1 {
+        let a: Vec<String> = d.attempts.iter().map(u32::to_string).collect();
+        out.push(Line::styled(
+            format!("  attempts {}", a.join(", ")),
+            p.dim(),
+        ));
+    }
+    if let Some(page) = &d.page {
+        page_artifacts(&mut out, page, p, w);
+        page_chain(&mut out, page, p, w);
+    }
+    out
+}
+
+/// The jobs as a fitted table: header first, then one line per job.
+fn job_table(jobs: &[JobRow], p: Palette, w: usize) -> Vec<Line<'static>> {
+    let rows: Vec<Vec<Cell>> = jobs
         .iter()
         .map(|j| {
             let name = match j.conclusion.as_str() {
@@ -272,7 +302,7 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         .iter()
         .map(|&(j, cap)| widest(j, cap) + 2)
         .sum();
-    let table = Table {
+    Table {
         header: JOB_HEADER.to_vec(),
         rows,
         keep: vec![0, 3, 2, 4, 1, 5],
@@ -287,33 +317,7 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         ],
         ..Default::default()
     }
-    .fit(w, p.head());
-    let mut it = table.into_iter();
-    if let Some(h) = it.next() {
-        out.push(indent(h));
-    }
-    for (j, line) in d.jobs.iter().zip(it) {
-        out.push(indent(line));
-        let failed = !matches!(j.conclusion.as_str(), "" | "success" | "skipped");
-        if !j.steps_text.is_empty() && (failed || (j.took.is_some() && j.took == longest)) {
-            out.push(Line::styled(
-                format!("    > steps: {}", j.steps_text),
-                p.dim(),
-            ));
-        }
-    }
-    if d.attempts.len() > 1 {
-        let a: Vec<String> = d.attempts.iter().map(u32::to_string).collect();
-        out.push(Line::styled(
-            format!("  attempts {}", a.join(", ")),
-            p.dim(),
-        ));
-    }
-    if let Some(page) = &d.page {
-        page_artifacts(&mut out, page, p, w);
-        page_chain(&mut out, page, p, w);
-    }
-    out
+    .fit(w, p.head())
 }
 
 /// One line of a section, clipped to the pane so a long subject or message never wraps.
