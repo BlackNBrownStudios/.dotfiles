@@ -6,6 +6,7 @@
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
+#   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue and agent-ask run
@@ -193,6 +194,12 @@ apply_merge_drivers() {
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
   # this still merges by that union line until it updates.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('sessions/*/*-wind-down.md merge=note')
+  # A lesson file merge=lesson (ar-6684): every session appends a bullet to its project's file, so two
+  # hosts' appends clash at the end of it, and settle_closes settles queue items only, so the sync
+  # stopped on the conflict (CONFLICT file, a page) until a person resolved it. The union driver would
+  # bring back a bullet `lessons supersede`, `archive` or `compact` removed on the other host. Set
+  # here, as the lines above are, so no peer waits on another's tracked .gitattributes.
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=lesson')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
     grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   done
@@ -204,6 +211,8 @@ apply_merge_drivers() {
     { g config merge.item.driver "$me merge-item %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   [ "$(g config --get merge.note.driver)" = "$me merge-note %O %A %B %P" ] ||
     { g config merge.note.driver "$me merge-note %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+  [ "$(g config --get merge.lesson.driver)" = "$me merge-lesson %O %A %B %P" ] ||
+    { g config merge.lesson.driver "$me merge-lesson %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   [ "$(g config --get merge.lease.driver)" = "$me merge-lease %O %A %B %P" ] ||
     { g config merge.lease.driver "$me merge-lease %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   want="$me merge-derived %O %A %B %P"
@@ -365,6 +374,45 @@ cmd_merge_note() {
   return "$rc"
 }
 
+# cmd_merge_lesson <base> <ours> <theirs> <path>: the driver for a lessons file, leaving the result in
+# <ours>. A clean text merge stands. Otherwise, by line: this side's file, less each line the other side
+# removed from the base (a bullet `lessons supersede`, `archive` or `compact` moved out), then each line
+# the other side added, in its order, that neither the base nor this side already holds as many copies
+# of (a heading or an `<!-- archived` mark gets a blank line before it). Two hosts' appended bullets both
+# stay, a removed bullet stays removed from either side, and a bullet both sides edited in place stays as
+# two copies: a duplicate, never a loss. Blank lines are not counted. Hosts append bullets all day, and
+# two appends at the end of one file always clash; the union merge keeps a removed bullet that the
+# other side touched beside (ar-6684).
+cmd_merge_lesson() {
+  [ $# -eq 4 ] || die "merge-lesson needs <base> <ours> <theirs> <path>"
+  local tmp
+  tmp=$(mktemp) || return 1
+  if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
+    { awk 'function live(l) { return l ~ /[^[:space:]]/ }
+           f == 1 { if (live($0)) cb[$0]++; next }
+           f == 2 { o[++no] = $0; if (live($0)) co[$0]++; next }
+           { t[++nt] = $0; if (live($0)) ct[$0]++ }
+           END {
+             for (k in cb) { d = cb[k] - ct[k]; if (d > co[k]) d = co[k]; if (d > 0) del[k] = d }
+             for (i = 1; i <= no; i++) {
+               k = o[i]
+               if (live(k) && del[k] > 0) { del[k]--; continue }
+               print k
+             }
+             for (k in ct) { m = cb[k] > co[k] ? cb[k] : co[k]; if (ct[k] > m) add[k] = ct[k] - m }
+             for (i = 1; i <= nt; i++) {
+               k = t[i]
+               if (live(k) && add[k] > 0) { add[k]--; if (k ~ /^(<!--|#)/) print ""; print k }
+             }
+           }' f=1 "$1" f=2 "$2" f=3 "$3"
+    } > "$tmp.out" && mv -f "$tmp.out" "$tmp" || { rm -f "$tmp" "$tmp.out"; return 1; }
+  fi
+  cat "$tmp" > "$2"
+  local rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
 # cmd_merge_lease <base> <ours> <theirs> <path>: the driver for singleton state, leaving the result in
 # <ours>. The lease holder regenerates it every pass, so its copy wins whole: on the holder this side's
 # stands, on a machine another holds it on the other side's does (the holder's, or on its way back from
@@ -386,19 +434,27 @@ cmd_merge_lease() {
 remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null 2>&1 && echo "$r"; done; }
 
 # settle_closes <ref> <merge-tree output> <message>: a merge of HEAD and <ref> whose every conflict is
-# a queue item one side closed (queue/done/) and the other moved to another open state, as a rename/
-# rename no merge driver sees: a worker's session closed its item before the dispatcher's running move
-# reached it (razer-laptop, 2026-11-21, canary-flee-3be2; ar-268 and ar-1801 on 11-20, ar-3439). The
-# close wins whole, the rule merge-item applies to two closes. Prints the merge commit; rc 1, and
-# nothing written but objects, when any conflict is another kind.
+# either:
+# - a queue item one side closed (queue/done/) and the other moved to another open state, as a rename/
+#   rename no merge driver sees: a worker's session closed its item before the dispatcher's running move
+#   reached it (razer-laptop, 2026-11-21, canary-flee-3be2; ar-268 and ar-1801 on 11-20, ar-3439). The
+#   close wins whole, the rule merge-item applies to two closes.
+# - a queue item one side moved to another state (open or closed) and the other edited in place when
+#   git's rename detector missed the move (short body, <50% similarity), leaving a modify/delete
+#   conflict on the old path (ar-4101). The two copies go through merge-item with the moved one as
+#   ours, so its keep_ours fallback keeps the header that matches the new path and the edit goes to lost/.
+# Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
+# content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
-  local ref="$1" tree p side base at idx t rc=0 paths=() keep=()
-  declare -A done_at=()
+  local ref="$1" tree p q side other base at idx t rc=0 paths=() keep=() mb="" in_head in_ref
+  local tmp blob mode mlist=()
+  declare -A done_at=() in_paths=() move_from=()
   tree=$(head -n 1 <<<"$2")
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
   [ "${#paths[@]}" -gt 0 ] || return 1
   for p in "${paths[@]}"; do
     [[ "$p" =~ ^queue/(queued|running|waiting|review|done/[^/]+)/[^/]+\.md$ ]] || return 1
+    in_paths[$p]=1
     [[ "$p" = queue/done/* ]] || continue
     for side in HEAD "$ref"; do
       g cat-file -e "$side:$p" 2>/dev/null || continue
@@ -407,10 +463,29 @@ settle_closes() {
       done_at[${p##*/}]="$side $p"
     done
   done
-  for p in "${paths[@]}"; do [ -n "${done_at[${p##*/}]:-}" ] || return 1; done
+  for p in "${paths[@]}"; do
+    [ -z "${done_at[${p##*/}]:-}" ] || continue
+    # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
+    [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
+    g cat-file -e "$mb:$p" 2>/dev/null || return 1
+    in_head=0; g cat-file -e "HEAD:$p" 2>/dev/null && in_head=1
+    in_ref=0; g cat-file -e "$ref:$p" 2>/dev/null && in_ref=1
+    [ "$in_head" != "$in_ref" ] || return 1
+    if [ "$in_head" = 1 ]; then side=HEAD; other="$ref"; else side="$ref"; other=HEAD; fi
+    base=${p##*/}
+    mapfile -t mlist < <(g ls-tree -r --name-only "$other" -- queue/ |
+      awk -F/ -v b="$base" '$NF == b && /^queue\/(queued|running|waiting|review|done\/[^/]+)\/[^/]+\.md$/')
+    [ "${#mlist[@]}" -eq 1 ] || return 1
+    q=${mlist[0]}
+    [ -z "${in_paths[$q]:-}" ] || return 1
+    ! g cat-file -e "$side:$q" 2>/dev/null || return 1
+    # A copy the base already had is an older record of the slug, not this move.
+    ! g cat-file -e "$mb:$q" 2>/dev/null || return 1
+    move_from[$p]="$side $other $q"
+  done
   # A name only: read-tree writes the index, and an empty file is not one.
   idx=$(mktemp) && rm -f "$idx" || return 1
-  # Every copy of the item goes, then the closed one comes back from the side that closed it.
+  # Every copy of the item goes, then the closed or merged-moved one comes back.
   GIT_INDEX_FILE=$idx g read-tree "$tree" &&
     GIT_INDEX_FILE=$idx g update-index --force-remove -- "${paths[@]}" || rc=1
   for base in "${!done_at[@]}"; do
@@ -419,10 +494,27 @@ settle_closes() {
     keep+=("$base")
     g ls-tree "$side" -- "$p" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
   done
+  for p in "${!move_from[@]}"; do
+    [ "$rc" = 0 ] || break
+    read -r side other q <<<"${move_from[$p]}"
+    tmp=$(mktemp -d) || { rc=1; break; }
+    g cat-file -p "$mb:$p" > "$tmp/base" 2>/dev/null || : > "$tmp/base"
+    g cat-file -p "$other:$q" > "$tmp/ours" 2>/dev/null || rc=1
+    g cat-file -p "$side:$p" > "$tmp/theirs" 2>/dev/null || rc=1
+    [ "$rc" = 0 ] && cmd_merge_item "$tmp/base" "$tmp/ours" "$tmp/theirs" "$q" >/dev/null || rc=1
+    [ "$rc" = 0 ] && blob=$(g hash-object -w -- "$tmp/ours") || rc=1
+    rm -rf "$tmp"
+    [ "$rc" = 0 ] || break
+    mode=$(g ls-tree "$other" -- "$q" | awk '{print $1; exit}')
+    keep+=("${p##*/}")
+    printf '%s blob %s\t%s\n' "${mode:-100644}" "$blob" "$q" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
+  done
   [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
-  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, the close kept for ${keep[*]}"
+  local how="the close kept for"
+  [ "${#move_from[@]}" -eq 0 ] || how=settled
+  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}"
 }
 
 # open_twins <tree> -> the paths in <tree> of an item open (queued, running, waiting, review) that
@@ -860,6 +952,7 @@ case "${1:-}" in
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
+  merge-lesson) shift; cmd_merge_lesson "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;
   -h | --help) usage ;;
   *) cmd_sync "$@" ;;

@@ -33,6 +33,30 @@
 # head, and its concurrency group cancels the older run still queued, so PR #2870 (Checks SUCCESS
 # @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499). CI_JQ reads it as $ENV.
 export PR_CI_NO_VERDICT="${PR_CI_NO_VERDICT-^Drop closed gates\$}"
+# PR_CI_REGATE: an ERE over a red job's failure annotations that marks the red as the merge gate's own
+# re-gate, which the merge gate runs and no fix of the branch's can; empty: off. unity-core-playground's
+# Checks fails its Merge gate line with "re-gate: main changed <files> that <classes> depend on" (gate-line.py
+# STALE) when main moved under a green gate, and train.py conduct re-gates such a stale green. Of the last 40
+# playground heads fleet-dispatch gave a fix-ci try, 21 were red on that line alone (#3227 spent 7, 2026-11-29, ar-6427).
+export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
+# pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
+# annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
+# re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
+# annotation beside it (a fetch error, "a Checks job ended failure" for a red sibling) is a code red (1); a
+# job whose annotations gh cannot read returns 2, no verdict. <owner/repo> may be gh's {owner}/{repo}, for a
+# caller inside the checkout.
+pr_ci_regate() {
+  local id msgs
+  [ -n "$PR_CI_REGATE" ] && [ "${2:--}" != - ] || return 1
+  for id in ${2//,/ }; do
+    [ "$id" != - ] || return 1
+    # Every page, read as one list: a job's notices can push its failures past the first page.
+    msgs=$(set -o pipefail; gh api "repos/$1/check-runs/$id/annotations?per_page=100" --paginate 2>/dev/null | jq -rs '
+      [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]
+      | if length > 0 and all(test($ENV.PR_CI_REGATE)) then "regate" else "other" end') || return 2
+    [ "$msgs" = regate ] || return 1
+  done
+}
 # shellcheck disable=SC2034  # read by the scripts that source it
 CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
   def run_of: (.detailsUrl // "") | ((capture("/actions/runs/(?<r>[0-9]+)") | .r | tonumber) // null);

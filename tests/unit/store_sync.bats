@@ -19,8 +19,10 @@ setup() {
   git init -q --bare -b master "$BACKUP"
   local seed="$SANDBOX/seed"
   git init -q -b master "$seed"
-  mkdir -p "$seed/queue" "$seed/bench" "$seed/daylog" "$seed/anchors" "$seed/shepherd" "$seed/dispatch"
+  mkdir -p "$seed/lessons/_archive" "$seed/queue" "$seed/bench" "$seed/daylog" "$seed/anchors" "$seed/shepherd" "$seed/dispatch"
   printf 'due 0\n' > "$seed/shepherd/.due"
+  printf '# P Lessons\n\n- **2026-11-01** base\n' > "$seed/lessons/p.md"
+  cp "$seed/lessons/p.md" "$seed/lessons/_archive/p-evidence.md"
   printf '{"could_start":0}\n' > "$seed/dispatch/headroom.json"
   printf '0\n' > "$seed/bench/findings.last"
   printf 'id: 0\n' > "$seed/shepherd/0bb7fbc0"
@@ -1333,6 +1335,47 @@ close_run() {
   assert_line 'note: closed on e'
 }
 
+@test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {
+  peer a; peer b
+  for f in lessons/p.md lessons/_archive/p-evidence.md; do
+    echo '- **2026-11-29** from a' >> "$SANDBOX/a/$f"
+    echo '- **2026-11-29** from b' >> "$SANDBOX/b/$f"
+  done
+  on a
+  run on b
+  assert_success
+  [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
+  for f in lessons/p.md lessons/_archive/p-evidence.md; do
+    run show "$ORIGIN" "$f"
+    assert_line '- **2026-11-01** base'
+    assert_line '- **2026-11-29** from a'
+    assert_line '- **2026-11-29** from b'
+    refute_output --partial '<<<<<<<'
+  done
+  run cat "$SANDBOX/b/.git/info/attributes"
+  assert_line 'lessons/**/*.md merge=lesson'
+}
+
+@test "a lesson one host moved out stays out when another appended beside it, from either side (ar-6684)" {
+  # Union would keep the moved bullet, which the appending host's side still held beside its append.
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "m$1$2"; peer "n$1$2"
+    on "m$1$2" >/dev/null; on "n$1$2" >/dev/null
+    mover="$SANDBOX/m$1$2"; appender="$SANDBOX/n$1$2"
+    printf '# P Lessons\n\n<!-- archived 2026-11-29 by lessons supersede: replaced by: x -->\n' > "$mover/lessons/p.md"
+    echo '- **2026-11-29** appended' >> "$appender/lessons/p.md"
+    # the one that syncs second is this side's merge: both directions are tried
+    if [ "$1" = a ]; then on "m$1$2" >/dev/null; run on "n$1$2"; else on "n$1$2" >/dev/null; run on "m$1$2"; fi
+    assert_success
+    run show "$ORIGIN" lessons/p.md
+    assert_line '- **2026-11-29** appended'
+    assert_line '<!-- archived 2026-11-29 by lessons supersede: replaced by: x -->'
+    refute_line '- **2026-11-01** base'
+    refute_output --partial '<<<<<<<'
+  done
+}
+
 @test "a clone set up with the old close driver moves to the item driver" {
   peer a
   printf 'queue/done/*/*.md merge=close\n' > "$SANDBOX/a/.git/info/attributes"
@@ -1514,4 +1557,93 @@ empty_object() {
   assert_line 'dispatch/log.md'
   refute_line 'dispatch/.wake'
   refute_line 'dispatch/.kick'
+}
+
+@test "a short-bodied queue item moved on the fleet home while a worker edits its queued copy merges at the new path, whichever syncs first (ar-4101)" {
+  # Short body (<50% similarity once run headers are added) causes git merge-tree to miss the rename
+  # and report a modify/delete conflict on queue/queued/<slug>.md.
+  short_queued() {
+    mkdir -p "$SANDBOX/$1/queue/queued"
+    printf 'slug: %s\nproject: p\nagent: claude\n---\ntitle\n' "$2" > "$SANDBOX/$1/queue/queued/$2.md"
+    on "$1" --now >/dev/null
+  }
+  start_short() {
+    mkdir -p "$SANDBOX/$1/queue/running"
+    sed 's/^---$/host: home\nstarted: 2026-11-20T01:00:00Z\naccount: a\nmodel: m\nlane_run: r1\n---/' \
+      "$SANDBOX/$1/queue/queued/$2.md" > "$SANDBOX/$1/queue/running/$2.md"
+    rm "$SANDBOX/$1/queue/queued/$2.md"
+  }
+  edit_queued() {
+    sed -i 's/^---$/open_pr: o#1\nsessions: s1\n---/' "$SANDBOX/$1/queue/queued/$2.md"
+  }
+
+  # Fleet home pushes the move first, then worker syncs its queued edit.
+  peer a; short_queued a m1; peer b
+  start_short a m1; edit_queued b m1
+  on a --now
+  run on b --now
+  assert_success
+  assert_output --partial COMPLETE
+  run show "$ORIGIN" queue/running/m1.md
+  assert_line 'host: home'
+  assert_line 'open_pr: o#1'
+  assert_line 'sessions: s1'
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
+  assert_output ''
+  [ ! -e "$SANDBOX/b/queue/queued/m1.md" ]
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  [ ! -d "$SANDBOX/b/.sync/lost" ] || [ -z "$(ls -A "$SANDBOX/b/.sync/lost")" ]
+
+  # Worker pushes its queued edit first, then fleet home syncs its move.
+  peer c; short_queued c m2; peer d
+  start_short c m2; edit_queued d m2
+  on d --now
+  run on c --now
+  assert_success
+  assert_output --partial COMPLETE
+  run show "$ORIGIN" queue/running/m2.md
+  assert_line 'host: home'
+  assert_line 'open_pr: o#1'
+  assert_line 'sessions: s1'
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
+  assert_output ''
+
+  # Fleet home closes the item while worker edits its queued copy.
+  peer e; short_queued e m3; peer f
+  mkdir -p "$SANDBOX/e/queue/done/2026-11-24"
+  sed 's/^---$/status: ok\nfinished: 2026-11-24T01:00:00Z\n---/' \
+    "$SANDBOX/e/queue/queued/m3.md" > "$SANDBOX/e/queue/done/2026-11-24/m3.md"
+  rm "$SANDBOX/e/queue/queued/m3.md"
+  edit_queued f m3
+  on e --now
+  run on f --now
+  assert_success
+  run show "$ORIGIN" queue/done/2026-11-24/m3.md
+  assert_line 'status: ok'
+  assert_line 'open_pr: o#1'
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
+  assert_output ''
+
+  # Both sides set one header key differently: the moved copy stands whole at the new path and the
+  # worker's edit is kept in lost/, never a queued header under running/.
+  peer i; short_queued i m5; peer j
+  start_short i m5; sed -i 's/^---$/sessions: s0\n---/' "$SANDBOX/i/queue/running/m5.md"
+  edit_queued j m5
+  on i --now
+  run on j --now
+  assert_success
+  run show "$ORIGIN" queue/running/m5.md
+  assert_line 'host: home'
+  assert_line 'sessions: s0'
+  run ls "$SANDBOX/j/.sync/lost"
+  assert_output --partial 'queue__running__m5.md.lost-'
+
+  # Negative control: a genuine delete (not a move) while another side edits still conflicts.
+  peer g; short_queued g m4; peer h
+  rm "$SANDBOX/g/queue/queued/m4.md"
+  edit_queued h m4
+  on g --now
+  run on h --now
+  assert_failure
+  assert_output --partial 'conflicts in queue/queued/m4.md'
 }
