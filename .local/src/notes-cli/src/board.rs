@@ -110,9 +110,14 @@ fn link_for(name: &str, vault: &std::path::Path, sheet: Option<&std::path::Path>
 /// The lane names a DIRECTORY, so this is one parser pointed at one of two sheets rather
 /// than one sheet split by a tag. A board can no longer hide a row from the human's own
 /// list, which is what a filtered human lane did.
+/// Tasks only: an epic is a deliverable, listed by `notes ptask <p> epics` and the web's epics chip.
 fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)> {
     let w = project_tasks::current_rows_for_dir(&lane.dir(dir))?;
-    Some((w.version, w.rows.into_iter().map(|r| r.text).collect()))
+    let rows = w.rows.into_iter().map(|r| r.text);
+    Some((
+        w.version,
+        rows.filter(|t| !crate::epics::is_epic(t)).collect(),
+    ))
 }
 
 /// The one line the human board gives a project's playtest.md: how many checks wait, linked
@@ -683,8 +688,8 @@ impl FeedProject {
     }
 }
 
-/// The board's one count: every open row (open or doing) on the human, agent and playtest
-/// sheets of every profile, never a Focus or closed row. Home's Board card and the waybar
+/// The board's one count: every open task (open or doing) on the human, agent and playtest
+/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from, so none counts
 /// for itself. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
@@ -721,7 +726,10 @@ impl Totals {
         {
             t.sprint += s;
         }
-        for r in rows.iter().filter(|r| r.state != "done") {
+        for r in rows
+            .iter()
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+        {
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => t.agent += 1,
