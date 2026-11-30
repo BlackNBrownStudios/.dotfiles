@@ -765,7 +765,7 @@ pub(super) fn file_via(
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
     let linked = pass.linked().is_some();
-    let (joined, dup_id) = dup_target(&how.how, as_is, linked, &dest.base, &line);
+    let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
     let (new_dest, written) = match dup_id.as_deref() {
         Some(id) => join_row(&dest.base, &dest.path, id, &details)?,
         None => match build_rows(p, log, &dest, &line, how, details, &pass)? {
@@ -783,7 +783,6 @@ pub(super) fn file_via(
         new_dest,
         written,
         dup_id,
-        joined: joined.is_some(),
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
@@ -877,25 +876,20 @@ fn resolve_dest(
     })
 }
 
-/// The row a filing joins instead of writing rows: `(joined, dup_id)`. `--dup` names it; a
-/// model-written filing (not as written, not a standing link's rows) that twins an open row of
-/// `base` joins that one, and `joined` says so.
+/// The row a filing joins instead of writing rows: the one `--dup` names, else the open row of
+/// `base` a model-written filing (not as written, not a standing link's rows) twins.
 pub(super) fn dup_target(
     how: &How,
     as_is: bool,
     linked: bool,
     base: &str,
     line: &sheet::InboxLine,
-) -> (Option<String>, Option<String>) {
-    let joined = match how {
+) -> Option<String> {
+    match how {
+        How::Dup(id) => Some(id.clone()),
         How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
         _ => None,
-    };
-    let dup_id = match how {
-        How::Dup(id) => Some(id.clone()),
-        _ => joined.clone(),
-    };
-    (joined, dup_id)
+    }
 }
 
 /// What [`build_rows`] decided.
@@ -919,7 +913,7 @@ fn build_rows(
     dest: &Dest,
     line: &sheet::InboxLine,
     how: &Filing,
-    details: Vec<String>,
+    mut details: Vec<String>,
     pass: &Pass,
 ) -> Result<Step> {
     let How::Rows {
@@ -937,7 +931,7 @@ fn build_rows(
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
-    let details: Vec<String> = details.into_iter().chain(extra.iter().cloned()).collect();
+    details.extend(extra.iter().cloned());
     let block = rows_block(dest, &texts, to, cur, &details, how.want.is_some())?;
     if let Pass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
@@ -990,13 +984,11 @@ fn rows_block(
 
 /// `block` with each open row tagged [`WANT_TAG`] when a human's want files it on the agent board.
 pub(super) fn stamp_wants(block: Vec<String>, want: bool, lane: Lane) -> Vec<String> {
-    if !want || lane != Lane::Agent {
-        return block;
-    }
+    let stamp = want && lane == Lane::Agent;
     block
         .into_iter()
         .map(|l| {
-            if md::is_open_task(&l) {
+            if stamp && md::is_open_task(&l) {
                 md::add_tag(&l, WANT_TAG)
             } else {
                 l
@@ -1010,8 +1002,6 @@ struct Filed {
     new_dest: String,
     written: Vec<String>,
     dup_id: Option<String>,
-    /// The row was a model-written twin's, not `--dup`'s.
-    joined: bool,
 }
 
 /// The writes: the destination first, its ids, then the inbox sheet when it is another one, so a
@@ -1069,7 +1059,8 @@ fn report_filing(
     record_filed(&mut ev, dup_id, &filed.written);
     crate::ingest::record(p, &ev);
     println!("filed {}", line.text);
-    if filed.joined {
+    // A row joined without `--dup` was a model-written twin's.
+    if dup_id.is_some() && !matches!(how.how, How::Dup(_)) {
         // The row the line joined, for a caller (the triager) whose later line repeats this one.
         println!("  twin of open row {}", dup_id.unwrap_or_default());
     }

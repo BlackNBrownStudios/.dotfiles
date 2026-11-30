@@ -11,21 +11,16 @@ fn inbox_line(text: &str, details: &[&str]) -> sheet::InboxLine {
     }
 }
 
-fn rows(texts: &[&str]) -> How {
-    How::Rows {
-        texts: texts.iter().map(|t| t.to_string()).collect(),
-        to: None,
-        details: Vec::new(),
-    }
+/// A `How::Rows` of these texts, from the parent's [`rows`] filing.
+fn as_rows(texts: &[&str]) -> How {
+    rows(texts).how
 }
 
 fn filing(how: How, lane: Lane) -> Filing {
     Filing {
-        project: None,
         lane,
-        want: None,
-        why: None,
         how,
+        ..rows(&[])
     }
 }
 
@@ -42,17 +37,22 @@ fn filing_details_keep_the_words_unless_filed_as_written() {
     );
     // As written: no `was:` line, the line's own details still come.
     assert_eq!(filing_details(&line, true), vec!["see PR 9".to_string()]);
-    assert!(files_as_written(&rows(&[])));
-    assert!(!files_as_written(&rows(&["fix(ci): x"])));
+    assert!(files_as_written(&as_rows(&[])));
+    assert!(!files_as_written(&as_rows(&["fix(ci): x"])));
     assert!(!files_as_written(&How::Dup("ar-1".into())));
 }
 
 #[test]
 fn an_agent_word_sends_rows_to_the_agent_lane_but_not_a_dup() {
     let line = "#agent fix(ci): the gate is slow";
-    assert!(dest_lane(&filing(rows(&[]), Lane::Human), line) == Lane::Agent);
+    assert!(dest_lane(&filing(as_rows(&[]), Lane::Human), line) == Lane::Agent);
     // NEGATIVE CONTROLS: no `#agent` word keeps the named lane; a dup stays where it was aimed.
-    assert!(dest_lane(&filing(rows(&[]), Lane::Human), "fix(ci): the gate is slow") == Lane::Human);
+    assert!(
+        dest_lane(
+            &filing(as_rows(&[]), Lane::Human),
+            "fix(ci): the gate is slow"
+        ) == Lane::Human
+    );
     assert!(dest_lane(&filing(How::Dup("ar-1".into()), Lane::Human), line) == Lane::Human);
 }
 
@@ -62,28 +62,19 @@ fn dup_target_takes_a_dup_id_or_a_model_rows_twin() {
     let dup = How::Dup("ar-42".into());
     assert_eq!(
         dup_target(&dup, false, false, SIBLINGS, &line),
-        (None, Some("ar-42".to_string()))
+        Some("ar-42".to_string())
     );
-    let twin = rows(&[NOTES_ROW]);
+    let twin = as_rows(&[NOTES_ROW]);
     assert_eq!(
         dup_target(&twin, false, false, SIBLINGS, &line),
-        (Some("ar-5776".to_string()), Some("ar-5776".to_string()))
+        Some("ar-5776".to_string())
     );
     // NEGATIVE CONTROLS: a standing link's rows and a line filed as written never join a twin,
     // and a text that twins nothing writes its row.
-    assert_eq!(
-        dup_target(&twin, false, true, SIBLINGS, &line),
-        (None, None)
-    );
-    assert_eq!(
-        dup_target(&twin, true, false, SIBLINGS, &line),
-        (None, None)
-    );
-    let fresh = rows(&["feat(hub): a brand new tab for gardening"]);
-    assert_eq!(
-        dup_target(&fresh, false, false, SIBLINGS, &line),
-        (None, None)
-    );
+    assert_eq!(dup_target(&twin, false, true, SIBLINGS, &line), None);
+    assert_eq!(dup_target(&twin, true, false, SIBLINGS, &line), None);
+    let fresh = as_rows(&["feat(hub): a brand new tab for gardening"]);
+    assert_eq!(dup_target(&fresh, false, false, SIBLINGS, &line), None);
 }
 
 #[test]
