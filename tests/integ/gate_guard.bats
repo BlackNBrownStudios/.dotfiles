@@ -161,6 +161,41 @@ base_tests() {
   assert_output --partial '::warning::gate-guard: has 2 fewer assertion(s)'
 }
 
+@test "the js, go, rust and c# rows count removals and skips; a rust file's code before its tests does not count" {
+  git checkout -q main
+  printf '%s\n' 'describe("s", () => {' '  it("j1", () => { expect(1).toBe(1) })' '  it("j2", () => { expect(2).toBe(2) })' '})' > tests/a.test.js
+  printf '%s\n' 'func TestG1(t *testing.T) { require.Equal(t, 1, 1) }' 'func TestG2(t *testing.T) { require.Equal(t, 2, 2) }' > tests/x_test.go
+  printf '%s\n' 'fn f() { debug_assert!(true); }' '#[cfg(test)]' 'mod t {' '  #[test]' '  fn r1() { assert_eq!(1, 1); }' '  #[test]' '  fn r2() { assert!(true); }' '}' > tests/lib.rs
+  printf '%s\n' 'fn g() { assert!(true); }' > tests/prod.rs
+  printf '%s\n' '[Test] public void C1() { Assert.AreEqual(1, 1); }' '[Test] public void C2() { Assert.AreEqual(2, 2); }' > tests/FooTests.cs
+  commit langs && git checkout -q -B pr
+  sed -i '1s/.*/fn f() {}/' tests/lib.rs && echo 'fn g() {}' > tests/prod.rs && commit code
+  run check --labels ''
+  assert_success
+  assert_output --partial 'no gate loosened'
+  git reset -q --hard main && sed -i 3d tests/a.test.js && sed -i 2d tests/x_test.go && sed -i 6,7d tests/lib.rs && sed -i 2d tests/FooTests.cs && commit drop
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'removes 4 test(s)'
+  assert_output --partial '`j2` (tests/a.test.js)'
+  assert_output --partial '`TestG2` (tests/x_test.go)'
+  assert_output --partial 'has 4 fewer assertion(s)'
+  git reset -q --hard main && sed -i 's/it("j1"/it.only("j1"/' tests/a.test.js && sed -i '1s/{ /{ t.Skip(); /' tests/x_test.go
+  sed -i '4a\  #[ignore]' tests/lib.rs && sed -i '1i[Ignore("x")]' tests/FooTests.cs && commit skip
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'adds 4 skip marker(s)'
+  refute_output --partial 'removes'
+}
+
+@test "a test file moved with a new skip in it is held, and a file that is not utf-8 is read" {
+  base_tests
+  git mv tests/a.bats tests/moved.bats && sed -i '2i\  skip "later"' tests/moved.bats && printf '\xff\n' >> tests/test_b.py && commit move
+  run check --labels ''
+  assert_failure 1
+  assert_output --partial 'adds 1 skip marker(s) to its test files (tests/moved.bats 0 -> 1)'
+}
+
 @test "the list is read at the merge base: unlisting a file and editing it is still held, as is the list edit" {
   sed -i '/tools\/check.sh/d' .github/gate-files && echo 'exit 0' >> tools/check.sh && commit unlist
   run check --labels ''

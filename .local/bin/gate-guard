@@ -15,7 +15,8 @@
 - edits the list itself or the repo's gate-guard caller (gate-guard.yml in either workflow dir);
 - weakens the tests it touches (TEST_KINDS names the files): fewer tests, a skip/xfail/ignore marker
   added to a file the base had, or fewer assertions. Each count is a total over every test file the PR
-  touches, so moving, splitting or renaming a test is no change.
+  touches, so moving, splitting or renaming a test is no change. Only line comments are read as
+  comments: a test inside a block comment still counts.
 
 By default it only reports: each change is a ::warning:: and the check passes, so no PR waits on a
 label (the human turned the hold off on 2026-11-29, after about 15 relabel asks in a week). With
@@ -53,16 +54,17 @@ LOOSE = re.compile(r"^\s*continue-on-error:\s*(true|\$\{\{)")
 SHOWN = 5  # reasons printed per ratchet file; a new baseline adds hundreds
 
 
-TestKind = namedtuple("TestKind", "path comment test skip asserts")
+TestKind = namedtuple("TestKind", "path comment test skip asserts start")
 
 
-def _kind(path, comment, test, skip, asserts):
-    return TestKind(re.compile(path), comment, re.compile(test), re.compile(skip), re.compile(asserts))
+def _kind(path, comment, test, skip, asserts, start=None):
+    return TestKind(*(re.compile(x) if x and i != 1 else x for i, x in enumerate((path, comment, test, skip, asserts, start))))
 
 
 # The test files whose content is read, one a row: (path, comment prefix, a test's line with its name
-# as `name` where the language gives one on that line, a skip marker, an assertion). A line starting
-# with the comment prefix counts for nothing, so commenting a test out removes it.
+# as `name` where the language gives one on that line, a skip or focus marker, an assertion, and
+# optionally the line counting starts at, for a language whose tests share a file with its code). A
+# line starting with the comment prefix counts for nothing, so commenting a test out removes it.
 TEST_KINDS = (
     _kind(r"\.bats$", "#", r"^\s*@test\s+([\"'])(?P<name>.*?)\1",
           r"(?:^|[;{]|\|\||&&|\bthen|\bdo|\belse)\s*skip\b(?!-)", r"^\s*(?:!\s*)?(?:assert\w*|refute\w*|\[\[?\s)"),
@@ -70,18 +72,19 @@ TEST_KINDS = (
           r"@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip\w*|expectedFailure))\b|\bpytest\.(?:skip|xfail)\s*\(|\.skipTest\s*\(",
           r"^\s*assert\b|\.assert\w+\s*\(|\bpytest\.raises\s*\("),
     _kind(r"(?:^|/)(?:[^/]+\.(?:test|spec)|__tests__/[^/]+)\.[cm]?[jt]sx?$", "//",
-          r"(?<![.\w$])x?(?:it|test)(?:\.(?:only|skip|todo|fixme|concurrent|each\s*\(.*?\)))?\s*\(\s*([\"'`])(?P<name>.*?)\1",
-          r"\b(?:it|test|describe)\.(?:skip|todo|fixme)\b|\bx(?:it|test|describe)\s*\(", r"\bexpect\s*\(|\bassert(?:\.\w+)?\s*\("),
+          r"(?<![.\w$])[xf]?(?:it|test)(?:\.(?:only|skip|todo|fixme|concurrent|each\s*\(.*?\)))?\s*\(\s*([\"'`])(?P<name>.*?)\1",
+          r"\b(?:it|test|describe)\.(?:skip|todo|fixme|only)\b|\b[xf](?:it|test|describe)\s*\(", r"\bexpect\s*\(|\bassert(?:\.\w+)?\s*\("),
     _kind(r"_test\.go$", "//", r"^func\s+(?P<name>Test\w*)\s*\(", r"\.Skip(?:f|Now)?\s*\(",
           r"\b(?:assert|require)\.\w+\s*\(|\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\s*\("),
-    _kind(r"\.rs$", "//", r"#\[(?:\w+::)*test\b", r"#\[ignore\b", r"\b(?:debug_)?assert(?:_eq|_ne)?!\s*\("),
+    _kind(r"\.rs$", "//", r"#\[(?:\w+::)*test(?:_case)?\b", r"#\[(?:cfg_attr\([^\]]*)?\bignore\b",
+          r"\b(?:debug_)?assert(?:_eq|_ne)?!\s*\(", r"#\[cfg\(test\)\]|#\[(?:\w+::)*test(?:_case)?\b"),
     _kind(r"(?:^|/)[^/]*Tests?\.cs$", "//", r"\[\s*(?:Test|UnityTest|TestCase|Theory|Fact)\b",
-          r"\[\s*Ignore\b|\bAssert\.(?:Ignore|Inconclusive)\s*\(", r"\b(?:Assert|LogAssert|CollectionAssert|StringAssert)\.\w+\s*\("),
+          r"\[\s*Ignore\b|\bAssert\.(?:Ignore|Inconclusive)\s*\(", r"\b(?:Assert|LogAssert|CollectionAssert|StringAssert)\.(?!Ignore\b|Inconclusive\b)\w+\s*\("),
 )
 
 
 def run_git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise RuntimeError("git %s: %s" % (" ".join(args), r.stderr.strip()))
     return r.stdout
@@ -89,7 +92,7 @@ def run_git(*args):
 
 def show(rev, path):
     """The file at rev, or None when rev has no such file."""
-    r = subprocess.run(["git", "show", "%s:%s" % (rev, path)], capture_output=True, text=True)
+    r = subprocess.run(["git", "show", "%s:%s" % (rev, path)], capture_output=True, text=True, errors="replace")
     return r.stdout if r.returncode == 0 else None
 
 
@@ -210,13 +213,16 @@ def holds(mb, head, rules):
 
 def test_shape(kind, text):
     """(test names, skip markers, assertions) of one test file; a test with no name on its line is ''."""
-    names, skips, asserts = [], 0, 0
+    names, skips, asserts, on = [], 0, 0, kind.start is None
     for line in (text or "").splitlines():
-        if line.lstrip().startswith(kind.comment):
+        on = on or bool(kind.start.search(line))
+        if not on or line.lstrip().startswith(kind.comment):
             continue
         m = kind.test.search(line)
         if m:
             names.append(m.groupdict().get("name") or "")
+            if m.groupdict().get("name") is not None:
+                line = line[:m.start("name")] + line[m.end("name"):]  # a test's title is no skip or assertion
         skips += len(kind.skip.findall(line))
         asserts += len(kind.asserts.findall(line))
     return names, skips, asserts
@@ -224,14 +230,16 @@ def test_shape(kind, text):
 
 def weakened(mb, head, changes):
     """Reasons the PR's test files lost tests, gained skips or lost assertions, each a total over every
-    test file it touches. A skip counts only in a file the base had: a new file's skip weakens no test."""
+    test file it touches. A new file's skip counts only when the PR also deletes a test file, since
+    --no-renames makes a moved file a delete and an add: otherwise it weakens no test."""
     rows, none = [], ([], 0, 0)
     for status, path in changes:
         kind = next((k for k in TEST_KINDS if k.path.search(path)), None)
         if kind:
             before = test_shape(kind, show(mb, path)) if status != "A" else none
             after = test_shape(kind, show(head, path)) if status != "D" else none
-            rows.append((path, status, before, after))
+            if before[0] or after[0]:
+                rows.append((path, status, before, after))
     out = []
     lost = sum(len(b[0]) - len(a[0]) for _, _, b, a in rows)
     if lost > 0:
@@ -239,7 +247,8 @@ def weakened(mb, head, changes):
         gone = ["`%s` (%s)" % (n[:80], p) for p, _, b, a in rows for n in (Counter(b[0]) - Counter(a[0])) if n and n not in gained]
         fell = ["%s %d -> %d" % (p, len(b[0]), len(a[0])) for p, _, b, a in rows if len(a[0]) < len(b[0])]
         out.append("removes %d test(s) from its test files (%s)%s" % (lost, ", ".join(fell[:SHOWN]), ": " + ", ".join(gone[:SHOWN]) if gone else ""))
-    kept = [(p, b[1], a[1] if s not in ("A", "D") else 0) for p, s, b, a in rows if s != "A"]
+    moved = any(s == "D" for _, s, _, _ in rows)
+    kept = [(p, b[1], a[1]) for p, s, b, a in rows if s != "A" or moved]
     added = sum(n - o for _, o, n in kept)
     if added > 0:
         rose = ["%s %d -> %d" % (p, o, n) for p, o, n in kept if n > o]
