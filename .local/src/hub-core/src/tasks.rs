@@ -316,7 +316,7 @@ impl crate::table::Row for Row {
         "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
     ];
     const STATES: &'static [&'static str] = &[
-        "all",
+        "open",
         "in progress",
         "held",
         "epics",
@@ -363,11 +363,12 @@ impl crate::table::Row for Row {
         }
     }
 
-    /// Every chip but `epics` lists tasks: an epic is a deliverable, listed on its own chip with
-    /// what hangs under it. A held row is not work that can start, so it lists on `held`. An
-    /// `id:=` term still finds either on the default chip (`PIN`).
+    /// The default chip is the open work, so every count on it (the row total, each dropdown)
+    /// means open: a closed row lists on `done`, an epic is a deliverable on `epics` with what
+    /// hangs under it, and a held row is not work that can start, so it lists on `held`. An
+    /// `id:=` term still finds any of them on the default chip (`PIN`).
     fn in_default(&self) -> bool {
-        !self.is_epic() && !self.held()
+        self.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {

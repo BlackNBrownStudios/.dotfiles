@@ -697,14 +697,14 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     assert!(f.rows[2].link("rows").is_none());
     let rows = f.board_rows(None);
-    // The count and the link select the same rows: the link is the tag filter.
+    // The count and the link select the same rows: the link's tag filter, open on the default chip.
     let linked = |i: usize| -> Children {
         let q = f.rows[i].link("rows").unwrap().href();
         let q = q.split_once("?q=").unwrap().1.to_string();
-        let hit = View::new::<Row>(&q, "", "", "").apply(&rows);
+        let hit = |s: &str| View::new::<Row>(&q, s, "", "").apply(&rows).len();
         Children {
-            open: hit.iter().filter(|r| r.state != "done").count(),
-            done: hit.iter().filter(|r| r.state == "done").count(),
+            open: hit(""),
+            done: hit("done"),
         }
     };
     assert_eq!(
@@ -720,8 +720,8 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
             .filter_map(|r| r.id.clone())
             .collect()
     };
-    // NEGATIVE CONTROL: the default chip held both epics before this chip.
-    assert_eq!(on(""), ["ucp-2", "ucp-3", "ucp-1", "ucp-4", "ucp-6"]);
+    // NEGATIVE CONTROL: the default chip held both epics, and the closed ucp-6 (now on `done`: `linked`).
+    assert_eq!(on(""), ["ucp-2", "ucp-3", "ucp-1", "ucp-4"]);
     assert_eq!(on("epics"), ["ucp-1", "ucp-5", "ucp-7"]);
     assert_eq!(on("in progress"), ["ucp-2"]);
     // A row link to an open epic (`links::Kind::Row`, `id:=<id>`) opens it on the default chip.
@@ -748,7 +748,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
         (chips[0].name, chips[0].n),
-        ("all", 1),
+        ("open", 1),
         "the default chip counts what it lists"
     );
     // NEGATIVE CONTROL: only a positive exact id term pins; a prefix, another column or an

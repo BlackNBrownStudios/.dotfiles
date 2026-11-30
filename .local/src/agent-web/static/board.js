@@ -212,7 +212,10 @@ function bBody() {
   const focus = one ? [] : bst.feed.focus || [];
   const fbadge = focus.length ? `<a class="btn sm" href="${hrefTo("tab", "daily")}">Daily: ${focus.map((c) => `${esc(c.profile)} ${c.open}`).join(", ")} open</a>` : "";
   const tiers = bst.feed.tiers ? `; ${esc(bst.feed.tiers)}` : "";
-  return `<div class="muted qstats">${t.shown} of ${t.total} rows${tiers}${waiting ? `, ${waiting} still waiting in the inboxes` : ""} ${fbadge}` +
+  // The rows under the chip in force, named by it: "of total" would count the closed rows and
+  // epics the default chip (hub-core tasks.rs `in_default`) leaves out.
+  const chip = t.state || (t.states[0] || {}).name || "";
+  return `<div class="muted qstats">${t.shown} ${esc(chip)} row${t.shown === 1 ? "" : "s"}${tiers}${waiting ? `, ${waiting} still waiting in the inboxes` : ""} ${fbadge}` +
     ` <button class="btn sm" id="b-refresh">Refresh</button></div>` +
     (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
     (bst.feed.errors || []).map((e) => `<div class="panel down">no forecast or queue state: ${esc(e)}</div>`).join("") +

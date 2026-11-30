@@ -484,6 +484,15 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
     ]
 }
 
+/// The chip a view is on: its state word, or the default chip's name when it has none.
+fn chip_name(state: &str) -> &str {
+    if state.is_empty() {
+        <Row as hub_core::table::Row>::STATES[0]
+    } else {
+        state
+    }
+}
+
 /// The page, and the line the selected row is on (the app keeps it in view).
 pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>, Option<usize>) {
     let all = scoped(f, v);
@@ -496,9 +505,16 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
                 } else {
                     "ALL PROJECTS"
                 },
-                format!("  {} of {} rows", rows.len(), all.len())
-                    + &f.agent_tiers(scope(v))
-                        .map_or(String::new(), |t| format!("; {t}")),
+                // The rows under the chip in force, named by it: `of all` would count the closed
+                // rows and epics the default chip leaves out.
+                format!(
+                    "  {} {} row{}",
+                    rows.len(),
+                    chip_name(&v.table.view.state),
+                    if rows.len() == 1 { "" } else { "s" }
+                ) + &f
+                    .agent_tiers(scope(v))
+                    .map_or(String::new(), |t| format!("; {t}")),
                 p,
             ),
             w,
@@ -764,20 +780,28 @@ pub(crate) mod tests {
     #[test]
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
-        let mut v = TaskView::default();
+        let v = TaskView::default();
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  5 of 5 rows; Today 1 | Epics 0 | Epic backlog 0"),
+            s.contains("ALL PROJECTS  4 open rows; Today 1 | Epics 0 | Epic backlog 0"),
             "{s}"
         );
         assert!(
-            s.contains("all 5  in progress 0  held 0  epics 0  filed today 0  urgent 1"),
+            s.contains("open 4  in progress 0  held 0  epics 0  filed today 0  urgent 1"),
             "{s}"
         );
-        // Each section is named once, over its first row, then the closed rows with day and PR.
-        assert!(at("NOW (1)") < at("NEXT UP (1)") && at("BACKLOG (1)") < at("DONE 11-03 (1)"));
-        assert!(s.contains("11-03  pr 63"), "{s}");
+        // Each section is named once, over its first row. The default chip is the open rows, so
+        // every count above means open; the closed rows, with day and PR, are on `done`.
+        assert!(at("NOW (1)") < at("NEXT UP (1)") && at("NEXT UP (1)") < at("BACKLOG (1)"));
+        assert!(!s.contains("DONE 11-03") && s.contains("done 1"), "{s}");
+        let mut on_done = TaskView::default();
+        on_done.table.view.state = "done".into();
+        let d = text(&f, &on_done, 120);
+        assert!(
+            d.contains("1 done row;") && d.contains("DONE 11-03 (1)") && d.contains("11-03  pr 63"),
+            "{d}"
+        );
         assert!(at("FOCUS  bnb 1 open, in the daily note") < at("PRIORITY"));
         assert!(
             at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("LANE"),
@@ -796,16 +820,15 @@ pub(crate) mod tests {
                 "sweep the logs",
                 "water the beds",
                 "jump feels late",
-                "ship the title"
             ]
         );
         let (_, line) = page(&f, &v, Palette { no_color: true }, 120);
         // heading, chips, status, focus count, blank, table header, then the first row.
         assert_eq!(line, Some(6));
         // A closed row is read-only here.
-        v.table.sel = 4;
-        assert_eq!(v.key(key('s'), Some(&f), 10), Ask::Done);
-        assert!(matches!(&v.said, Some(Err(e)) if e.contains("closed row")));
+        on_done.table.sel = 0;
+        assert_eq!(on_done.key(key('s'), Some(&f), 10), Ask::Done);
+        assert!(matches!(&on_done.said, Some(Err(e)) if e.contains("closed row")));
         let one = TaskView {
             project: Some(("bnb".into(), "demo".into())),
             ..Default::default()
@@ -827,15 +850,19 @@ pub(crate) mod tests {
         assert_eq!(enter(&mut v, &f), Ask::Done);
         assert_eq!(shown(&f, &v).len(), 1);
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
-        assert_eq!(shown(&f, &v).len(), 5, "Esc clears the view");
+        assert_eq!(
+            shown(&f, &v).len(),
+            4,
+            "Esc clears the view to the open rows"
+        );
 
         v.key(key('/'), Some(&f), 10);
         typed(&mut v, &f, "lane:agent");
         enter(&mut v, &f);
         assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
         assert!(
-            text(&f, &v, 120).contains("2 of 5 rows"),
-            "the open and the closed agent row"
+            text(&f, &v, 120).contains("  1 open row;"),
+            "the open agent row only: the closed one is on done"
         );
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
 
@@ -1131,9 +1158,9 @@ pub(crate) mod tests {
             project: Some(("bnb".into(), "demo".into())),
             ..Default::default()
         };
-        assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
+        assert_eq!(shown(&f, &v).len(), 3, "only bnb/demo's open rows");
         let s = text(&f, &v, 60);
-        assert!(s.contains("ROWS  4 of 4 rows; Today 1 | Epics 0"), "{s}");
+        assert!(s.contains("ROWS  3 open rows; Today 1 | Epics 0"), "{s}");
         let mut windowed = f.clone();
         windowed.sprints = vec![tasks::SprintLine {
             profile: "bnb".into(),
