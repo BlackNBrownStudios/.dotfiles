@@ -111,7 +111,7 @@ pub struct Briefing {
     pub at: i64,
     pub since: i64,
     /// The agent briefing's headline: needs, and yesterday's merges and spend.
-    pub headline: String,
+    pub headline: crate::display::Shown,
     /// The overview's headline: needs, and what yesterday landed.
     pub overview: String,
     pub needs: Vec<String>,
@@ -361,7 +361,7 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         .collect();
     if rows.len() > DECISIONS_SHOWN {
         lines.push(format!(
-            "{} more decisions on Home: run hub needs, or open the Home tab.",
+            "{} more decisions: hub needs --json lists them under decisions.",
             rows.len() - DECISIONS_SHOWN
         ));
     }
@@ -858,7 +858,7 @@ fn as_of(i: &Inputs, n: usize, d: usize) -> String {
     };
     let decided = match d {
         0 => String::new(),
-        d => format!(", {d} of them daily decisions"),
+        d => format!(", plus {d} daily decisions"),
     };
     format!("As of {}: {needs}{decided}.", day_clock(i.now))
 }
@@ -970,17 +970,20 @@ fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
 }
 
 pub fn build(i: &Inputs) -> Briefing {
-    let n = i.home.waiting().count;
-    let d = i.home.needs.iter().filter(|r| r.is_decision()).count();
-    let waits: Vec<Need> = i
+    // Home lists the day's decisions apart from Needs you (`Home.decisions`); the count is what
+    // needs the human now, as Home's, and the decisions are named after it.
+    let rows: Vec<Need> = i
         .home
         .needs
         .iter()
-        .filter(|r| !r.is_decision())
+        .chain(&i.home.decisions)
         .cloned()
         .collect();
+    let d = rows.iter().filter(|r| r.is_decision()).count();
+    let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
+    let n = waits.len();
     let needs = needs(&waits, i.now);
-    let decisions = decisions(&i.home.needs, i.now);
+    let decisions = decisions(&rows, i.now);
     let areas = vec![
         infra(i),
         sessions(i),
@@ -993,7 +996,7 @@ pub fn build(i: &Inputs) -> Briefing {
     Briefing {
         at: i.now,
         since: i.since,
-        headline: headline(i, n, d),
+        headline: crate::display::Shown::note(&headline(i, n, d)),
         overview: match summary {
             Some(s) => format!("{} {s}", as_of(i, n, d)),
             None => as_of(i, n, d),
@@ -1073,7 +1076,7 @@ impl Briefing {
     /// The file `agentctl-briefing` writes as `agents.md`: what the briefing was before the
     /// split. Headline, Needs you, Areas, then Details.
     pub fn agents_markdown(&self) -> String {
-        let mut s = self.top("Agent briefing", &self.headline, "Details");
+        let mut s = self.top("Agent briefing", self.headline.full(), "Details");
         s += &self.needs_md();
         s += &self.decisions_md();
         s += "\n## Areas\n\n";

@@ -722,6 +722,18 @@ load 'common'
   [ -n "$(qitem running p)" ] || fail "p is running even when its footer never showed"
 }
 
+@test "start --item with a map that states no ready for claude says so, waits on no pane, and still starts the item" {
+  project game beta "$SANDBOX/repos/game"
+  stub claude-acct '[ "$1" = trust ] && echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
+  agent-queue add --project game --slug a "do a"
+  run cmd_start --item a
+  assert_success
+  assert_output --partial "start: claude's ready is unknown, so its pane is not waited on: it states no ready (ready in $HOME/.config/agentctl/harnesses.json)"
+  assert_not_called 'claude-acct trust'
+  [ -n "$(qitem running a)" ] || fail "a is not running"
+}
+
 @test "start --item refuses an item that is not queued, and a failed launch leaves it queued" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug a "do a"
@@ -936,6 +948,33 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
   assert_output --partial 'not a list of project names'
+}
+
+@test "an allowlisted harness may start from a worktree of its item's repo, so a resume passes the cwd check; another repo, a nested one or a stray GIT_DIR does not" {
+  harness_ready
+  harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
+  harness_sandboxed paid
+  canary_item fix-menu c-1
+  local repo="$SANDBOX/repos/game" other="$SANDBOX/other-repo"
+  git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git init -q "$other" && git -C "$other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git init -q "$repo/nested"
+  git -C "$repo" worktree add -q "$SANDBOX/game-wt" -b wt-branch
+  # Negative controls first: another repo, a repo nested in the item's, and an unrelated one under an inherited GIT_DIR.
+  local bad
+  for bad in "$other" "$repo/nested"; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$bad"
+    assert_failure 2
+    assert_output --partial "paid runs only in game's own repo, not $bad"
+  done
+  GIT_DIR="$repo/.git" run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$other"
+  assert_failure 2
+  assert_output --partial "paid runs only in game's own repo, not $other"
+  assert_not_called 'opencode run'
+  # A worktree of the item's own repo passes the check and starts.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm --cwd "$SANDBOX/game-wt"
+  assert_success
+  assert_called "OPENCODE_CONFIG_DIR=$(printf '%q' "$SANDBOX/oc-public")"
 }
 
 @test "an allowlisted harness starts only as opencode with a config_dir, in its item's own repo, so no private rule or repo reaches its run" {

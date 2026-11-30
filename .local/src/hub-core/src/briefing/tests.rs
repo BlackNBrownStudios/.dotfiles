@@ -115,6 +115,7 @@ fn an_all_green_state_renders_every_area_ok_with_no_detail_lines() {
     assert!(details.contains("### Runners since "), "{md}");
     assert!(b
         .headline
+        .text()
         .contains("nothing needs you. Yesterday 410 PRs in 3 repos, $810 spent (7-day avg $800)."));
 }
 
@@ -475,10 +476,10 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         "{:?}",
         b.decisions
     );
-    // The one count still counts every row, and says how many are the day's decisions.
+    // The count is what needs the human now, as Home's; the day's decisions are named after it.
     assert!(
         b.overview.starts_with(&format!(
-            "As of {}: 5 things need you, 3 of them daily decisions.",
+            "As of {}: 2 things need you, plus 3 daily decisions.",
             day_clock(i.now)
         )),
         "{}",
@@ -509,7 +510,7 @@ fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     let lines = decisions(&rows, NOW);
     assert_eq!(lines.len(), DECISIONS_SHOWN + 2, "{lines:?}");
     assert!(
-        lines[DECISIONS_SHOWN].starts_with("3 more decisions on Home"),
+        lines[DECISIONS_SHOWN].starts_with("3 more decisions: hub needs --json"),
         "{lines:?}"
     );
     assert!(lines.last().unwrap().starts_with("Reply once"));
@@ -556,7 +557,11 @@ fn the_headline_counts_home_rows_not_folded_lines() {
     let b = build(&i);
     // Nine asks fold to one line, but Home lists nine; the routed nightly is not a need.
     assert_eq!(b.needs.len(), 1);
-    assert!(b.headline.contains("9 things need you"), "{}", b.headline);
+    assert!(
+        b.headline.text().contains("9 things need you"),
+        "{}",
+        b.headline
+    );
     assert_eq!(i.home.waiting().count, 9);
 }
 
@@ -988,7 +993,7 @@ fn overnight_names_failed_product_work_and_a_red_product_watch() {
     let mut i = green();
     let mut bad = item("orb-fix", "orbit:orb-1", "normal");
     bad.project = "orbit".into();
-    bad.title = "fix(orb): login (orb-1)".into();
+    bad.title = crate::display::Shown::name("fix(orb): login (orb-1)");
     bad.status = Some("failed".into());
     let mut fleet = bad.clone();
     fleet.project = "agent-runtime".into();
@@ -1003,7 +1008,7 @@ fn overnight_names_failed_product_work_and_a_red_product_watch() {
     i.releases = Some(vec![r]);
     let o = build(&i).overnight;
     assert_eq!(o.len(), 2, "{o:?}");
-    assert_eq!(o[0], "orbit: fix(orb): login failed.");
+    assert_eq!(o[0], "orbit: login failed.");
     assert!(
         o[1].starts_with("orbit: watch orb-api-health is tripped for 2h"),
         "{o:?}"
@@ -1189,7 +1194,7 @@ fn overnight_folds_a_flood_of_one_kind_after_three() {
             .map(|k| {
                 let mut it = item(&format!("orb-{k}"), &format!("orbit:orb-{k}"), "normal");
                 it.project = "orbit".into();
-                it.title = format!("fix(orb): step {k} (orb-{k})");
+                it.title = crate::display::Shown::name(&format!("fix(orb): step {k} (orb-{k})"));
                 it.status = Some("failed".into());
                 it
             })

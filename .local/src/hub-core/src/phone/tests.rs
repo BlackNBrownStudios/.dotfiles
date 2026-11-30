@@ -815,7 +815,7 @@ fn no_state_file_is_an_error_not_nothing_needed() {
 fn card(name: &str, window: Option<(u32, u32)>, running: usize, waiting: usize) -> Card {
     let r = crate::home::Running {
         slug: "s".into(),
-        title: "t".into(),
+        title: crate::display::Shown::name("t"),
         project: name.into(),
         started: None,
         target: None,

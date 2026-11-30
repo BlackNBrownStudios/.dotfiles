@@ -10,7 +10,7 @@ Decisions (taste, a private fact, an approval, anything external) are a differen
 | --- | --- |
 | Anything on the mac-mini: commands, builds, installs, sudo (no password), the desktop, clicking dialogs, signing in, approving a 2FA prompt, typing a password that is in rbw, reading an account page | `agent-machine` skill; its Gates list is the only exception |
 | Anything on razer, asus and hp-victus | ssh; the global CLAUDE.md "Prefer skills" section |
-| A GitHub PR in the human's own repos: open, merge, re-run a workflow, comment, add any label except `gate-change` | `gh`, the `gh-workflows` skill, under the landing rule and its carve-outs (global CLAUDE.md, "Land changes": ask first for another's repo or another session's dirty files) and critical-work review (`~/.config/agent-ask/policy.md`: a PR touching a gate merges only on a second agent's pass) |
+| A GitHub PR in the human's own repos: open, merge (except one that changes `.github/workflows`, `workflow-merge`), re-run a workflow, comment, add any label except `gate-change` | `gh`, the `gh-workflows` skill, under the landing rule and its carve-outs (global CLAUDE.md, "Land changes": ask first for another's repo or another session's dirty files) and critical-work review (`~/.config/agent-ask/policy.md`: a PR touching a gate merges only on a second agent's pass) |
 | Forgejo, the same way: re-run an Actions run, merge a PR as a squash or a merge commit, repo and runner admin | the Forgejo API with the token `forgejo-token` prints (`forgejo-ops` skill), never a `write:package` token |
 | DNS, tunnels, zones | `cloudflare-ops`, the `cloudflare` rbw folder |
 | A cluster, a deploy, a restart | `k8s-ops` from the workstation, which holds the cluster login |
@@ -27,8 +27,10 @@ Decisions (taste, a private fact, an approval, anything external) are a differen
 | `sudo-workstation` | `sudo` or `su` on the workstation | `.claude/settings.json` `permissions.deny` |
 | `gate-label` | apply (or re-apply) the `gate-change` label on a PR that loosens a gate, in a repo whose gate-guard caller passes `--hold` (none since 2026-11-29) | `.local/bin/gate-guard` counts only the human's labeling event; skip-guard refuses an agent |
 | `pay` | pay anything: a card, a top-up, a paid plan, a store fee | the Gates of `agent-machine`, `store-console`, `vendor-accounts` |
+| `workflow-merge` | merge a GitHub PR that changes `.github/workflows` (the human's word, 2026-11-30, row ar-6313) | `agent-land` `workflow_gate` stops before the checks and parks the item in review with `pr_owner: human` |
 | `release-button` | a public store release button (submit for review, release, start rollout, publish) | `store-console` Gates |
 | `rotate-credential` | revoke or rotate a credential something already uses; change an account's own login, password, 2FA or billing | `agent-machine` and `vendor-accounts` Gates |
+| `github-lock` | add, rotate or delete a GitHub deploy key, ruleset or environment, such as a mirror deploy key (home-config `scripts/forgejo/mirror-deploy-key.sh`); this key also takes a rotation of one, ahead of `rotate-credential` | `.claude/hooks/release-guard.py`, which denies the `gh api` and `curl` writes to `keys`, `rulesets` and `environments` and `gh repo deploy-key add/delete` |
 | `outside-credential` | a login at a service we do not run, when no credential in rbw, SOPS or `env` fits (say where you looked) | global CLAUDE.md, Auth-State Safety |
 | `local-auth-state` | edit local login state: credential files, keyrings, browser sessions, `~/.config/gh` | global CLAUDE.md, Auth-State Safety; `permissions.deny` |
 | `macos-privacy` | the macOS privacy grant and its consent prompts on the mini | `agent-machine` Gates |

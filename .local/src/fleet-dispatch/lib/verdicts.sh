@@ -298,7 +298,7 @@ skip_exits() {
        | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $gone
     | $ssf[0] as $ss
     | ($kinds | to_entries | map(select(.value.enabled == false and .key != "epic") | {key, value: true}) | from_entries) as $off
-    | ([.rows[]? | select(.state == "open" or .state == "doing") | .tags[]? | select(startswith("of/")) | {key: .[3:], value: true}] | from_entries) as $parents
+    | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
         and (bench_keyed | not))
     | $by["\(.project)\t\(.id)"] as $d
@@ -482,7 +482,7 @@ ask_stale_skips() {
     $agesf[0] as $ages
     | ($v | map(select(.lane == "agent" and .verdict == "skip" and usable($prules)))
        | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
-    | ([.rows[]? | select(.state == "open" or .state == "doing") | .tags[]? | select(startswith("of/")) | {key: .[3:], value: true}] | from_entries) as $parents
+    | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not)
         and (.type // "") != "epic" and ($parents[.id] | not) and "\(.type)(\(.area))" != "check(epics)" and (bench_keyed | not))
     | $by["\(.project)\t\(.id)"] as $d | select($d != null)
@@ -575,6 +575,7 @@ cmd_suggest() {
       | . + {held: (.area != "" and $d.tier != 3 and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null),
              size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
+        (if triage_queued then "fleet-bench triage queues it" else empty end),
         (if (.gated | not) and (.size | IN("L", "XL")) then "size/l: too big for a pick" else empty end),
         (if ((.gated | not) and .verdict == "skip") or .verdict == "failed" then "judge: \(.verdict)\(if .reason != "" then ", \(.reason)" else "" end)" else empty end),
         (if .held then "area held by a queue item" else empty end)]})
@@ -605,8 +606,8 @@ candidates_write() {
 # (judged_keys skips errors); with no other, the error shows.
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
-  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
-    | in_force($tries) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
+  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
+    | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

@@ -582,8 +582,10 @@ fn briefing(args: Vec<String>) -> i32 {
 /// `hub cards --json`: the document agent-web serves at `/widget.json` (`hub_core::widget_doc`),
 /// over the reads `--once` makes for Home, so a card is the same on every surface. Taps carry
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
-/// `--figures` adds a `figures` object, the cards' whole numbers (`widget_doc::figures`), for the
-/// readers that keep numbers and drop text (mqtt2prom, so the waybar chips).
+/// `--figures` adds a `figures` object, the cards' whole numbers (`widget_doc::figures`), for a
+/// reader that keeps numbers and drops text (`hub-figure`). Every read here runs cold, 28s to 58s
+/// at load 45, so a reader that ticks takes agent-web's `/widget.json?figures=true`, the same
+/// document over its kept reads (agent-mqtt-publish's summary/cards, ar-6913).
 fn cards(args: Vec<String>) -> i32 {
     let figures = args.iter().any(|a| a == "--figures");
     if !args.iter().any(|a| a == "--json") || args.iter().any(|a| a != "--json" && a != "--figures")
@@ -605,12 +607,10 @@ fn cards(args: Vec<String>) -> i32 {
     a.read_home_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
-    let doc = hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
-    let mut out = serde_json::to_value(&doc).unwrap_or_default();
-    if figures {
-        out["figures"] = serde_json::json!(hub_core::widget_doc::figures(&cards));
-    }
-    println!("{out}");
+    let mut doc =
+        hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
+    doc.figures = figures.then(|| hub_core::widget_doc::figures(&cards));
+    println!("{}", serde_json::to_string(&doc).unwrap_or_default());
     0
 }
 

@@ -1,5 +1,5 @@
 // One home per figure (docs/dashboards.md rules 2 and 8): a waybar chip, agent-mqtt-publish, a tmux
-// script under .local/src/tmux and the CLIs that page or summarise figures (day-log, fleet-bench and its board-links.sh, canary-lanes.sh and gates.sh,
+// script under .local/src/tmux and the CLIs that page or summarise figures (day-log, fleet-bench and its board-links.sh, canary-lanes.sh, gates.sh, prio-defaults.sh and upsert-rows.sh,
 // fleet-shepherd, agent-ask) lay out what hub-core counted (`hub <verb> --json`, the publisher's
 // summary/cards `figures`), never a count of their own. This sweep fails when one of them counts
 // records: jq `group_by`, `add`, a `select(...) | length` or `[...] | length`, a shell
@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 const root = new URL("../../", import.meta.url);
 const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
-const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/bin/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/core.sh", ".local/src/fleet-shepherd/lib/pass.sh", ".local/src/fleet-shepherd/lib/samples.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/agent-ask/lib/core.sh", ".local/src/agent-ask/lib/deliver.sh", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/view.sh"];
+const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/bin/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/chain-plans.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/core.sh", ".local/src/fleet-shepherd/lib/pass.sh", ".local/src/fleet-shepherd/lib/samples.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/agent-ask/lib/core.sh", ".local/src/agent-ask/lib/deliver.sh", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/view.sh"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/agent/README.md`;
 
 const SITE =

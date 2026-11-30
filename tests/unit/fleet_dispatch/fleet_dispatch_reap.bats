@@ -314,6 +314,50 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
+@test "a board whose daily cap refused a plan takes none of that project's plans before the next local day (ar-4900)" {
+  plan_reconcile_fixture
+  approved_plan second gone-too
+  stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: queued 0 of 2 items from x.md; the board'"'"'s daily cap refused x-p2" >&2; exit 6 ;; esac; exit 0'
+  run reconcile_plans
+  assert_success
+  # the first refusal ends the project's day: the second plan is not tried, nothing is said or marked filed
+  assert_equal "$(adds)" 1
+  refute_output --partial 'could not file the phases of'
+  grep -q "left orphan.md and game's other plans for tomorrow: its board's daily cap is spent (agent-queue: queued 0 of 2" "$FLEET_DISPATCH_DIR/log.md"
+  grep -qxF "game"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-capped"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a capped plan is marked filed"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  # a mark from an earlier day holds nothing: the plan is tried again, and the file keeps only today's line
+  printf 'game\t2026-01-01\n' > "$FLEET_DISPATCH_DIR/plans-capped"
+  run reconcile_plans
+  assert_equal "$(adds)" 2
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-capped")" "game"$'\t'"$(date +%F)"
+}
+
+@test "a loose row's phase the daily cap refused stays written, and its project is left for the day (ar-4900)" {
+  loose_plan '- [x] P1 one' ''
+  sed -i '/^epic:/d' "$SANDBOX/orphan.md"
+  stub agent-queue 'case "$*" in
+"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"$HOME/.claude/plans/orphan.md\",\"row\":\"ar-90\",\"task\":\"Phase 1 of the plan x\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "agent-queue: queued 0 of 1 items from x.md; the board'"'"'s daily cap refused x-p2" >&2; exit 6 ;;
+esac; exit 0'
+  loose_row ar-90 '' 'feat(x): the row the item works'
+  loose_row ar-92 '' 'fix(x): the item found this'
+  printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this #size/s"}' > "$NOTES_FIXTURE/log.jsonl"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
+  grep -qxF "game"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-capped"
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a capped loose phase is marked filed"
+  refute_output --partial 'filing them left for next pass'
+  # the same day: no add, and the written phase is not appended twice
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
+}
+
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
   stub agent-ask 'echo other-session'
   stub agent-queue 'true'
@@ -1778,6 +1822,59 @@ esac'
   assert_not_called 'gh pr list'
 }
 
+# fj_branch_item -- branch_item's `tk` on a Forgejo-canonical checkout; fj_list <PR json>... sets what its API lists (page 1).
+fj_branch_item() {
+  branch_item OPEN
+  mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+case "$url" in */pulls\?state=all*) cat "$NOTES_FIXTURE/fj.list" ;; *) exit 22 ;; esac'
+  : > "$NOTES_FIXTURE/calls.log"
+}
+fj_list() { printf '[%s]' "$(IFS=,; echo "$*")" > "$NOTES_FIXTURE/fj.list"; }
+# fj_pr_json <number> <merged> <state> <head ref> <sha> -- one PR of Forgejo's list
+fj_pr_json() {
+  jq -cn --argjson n "$1" --argjson m "$2" --arg st "$3" --arg r "$4" --arg s "$5" \
+    '{number: $n, merged: $m, state: $st, head: {ref: $r, sha: $s}, base: {repo: {full_name: "o/game"}}}'
+}
+
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+  assert_not_called 'gh pr list'
+  grep -q 'git.example.test/api/v1/repos/o/game/pulls?state=all' "$NOTES_FIXTURE/fj.urls" || fail "the forge's PR list was not read"
+}
+
+@test "reap: branch_pr finds no PR (none, closed only, an older head) and says so by failing, never a PR called null#null (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 4 false open work 0123456789abcdef0123456789abcdef01234567)"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  fj_list
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  stub gh 'echo "[]"'
+  rm -rf "$SANDBOX/repos/game/.forgejo"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+}
+
+@test "reap: a Forgejo PR whose branch was deleted after the merge reads head.ref as refs/pull/N/head and still matches by its head sha (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 7 true closed refs/pull/7/head "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+}
+
 @test "reap: a green PR parked in review whose validate item is live gets no lander; that item's session lands it (ar-1689)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
@@ -1794,6 +1891,22 @@ esac'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=human >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow_gate)
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
 }
 
 @test "a task that merely names an .md file outside plans/ makes no plan a candidate; a backslash in a title survives; a plan with no Phases section is left alone (P3 review)" {

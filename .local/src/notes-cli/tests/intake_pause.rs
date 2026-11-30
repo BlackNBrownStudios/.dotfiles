@@ -1,0 +1,156 @@
+//! `notes projects --intake`: a paused board takes no new agent row but the person's own words,
+//! and one flip reopens it. Run as the real binary against a throwaway HOME.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+struct Home(PathBuf);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Home {
+    /// A HOME holding one profile with one project, `demo`.
+    fn new() -> Home {
+        let root = std::env::temp_dir().join(format!("intake-pause-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let proj = root.join("notes/projects/current/demo");
+        fs::create_dir_all(proj.join("agent")).unwrap();
+        fs::write(
+            root.join("notes/projects/index.md"),
+            "## Current\n- [[projects/current/demo/summary|demo]]\n",
+        )
+        .unwrap();
+        fs::write(proj.join("summary.md"), "# demo\n").unwrap();
+        fs::write(
+            proj.join("README.md"),
+            "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("agent/README.md"),
+            "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("config.toml"),
+            format!(
+                "[profile.personal]\nroot = \"{}\"\n",
+                root.join("notes").display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("map.json"),
+            r#"{"trackers": {"demo": {"type": "app", "code": "dm"}}}"#,
+        )
+        .unwrap();
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let stub = bin.join("project-stage-check");
+        fs::write(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        Home(root)
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
+        c.args(args)
+            .env("HOME", &self.0)
+            .env("NOTES_CONFIG", self.0.join("config.toml"))
+            .env("NOTES_PROFILE", "personal")
+            .env("PROJECT_MAP_FILE", self.0.join("map.json"))
+            .env(
+                "NOTES_PRIORITY_REASONS",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../.config/inbox-triage/rules/priority-reasons.tsv"
+                ),
+            )
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    self.0.join("bin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .env_remove("AGENT_QUEUE_ITEM")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("AGENTCTL_NAME");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        c.output().unwrap()
+    }
+
+    fn add(&self, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
+        let mut args = vec!["ptask", "demo", "--agent", "add"];
+        args.extend_from_slice(flags);
+        args.push(text);
+        self.run(&args, env)
+    }
+
+    fn intake(&self) -> String {
+        let o = self.run(&["projects", "--intake", "demo"], &[]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    fn board(&self) -> String {
+        fs::read_to_string(self.0.join("notes/projects/current/demo/agent/README.md")).unwrap()
+    }
+
+    fn sheet(&self) -> String {
+        fs::read_to_string(self.0.join("notes/projects/current/demo/README.md")).unwrap()
+    }
+}
+
+fn ok(o: &Output) {
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "fleet-bench")];
+const ROW: &str = "fix(a1): the export stalls #size/s";
+
+#[test]
+fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
+    let h = Home::new();
+    assert_eq!(h.intake(), "open");
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
+    assert_eq!(h.intake(), "paused");
+    assert!(h.sheet().contains("#intake/paused"), "{}", h.sheet());
+    // The daily cap is nowhere near: the pause alone holds the row, names itself, writes nothing.
+    let o = h.add(&MACHINE, &[], ROW);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(
+        err.contains("paused for intake") && err.contains("--set open"),
+        "{err}"
+    );
+    assert!(!h.board().contains("export stalls"), "{}", h.board());
+    // The person's own words still pass.
+    ok(&h.add(
+        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789")],
+        &["--want", "human"],
+        "feat(w1): a json flag the person asked for #high #size/s",
+    ));
+    // NEGATIVE CONTROL: reopened, the same row from the same writer goes in under the cap.
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "open"], &[]));
+    assert_eq!(h.intake(), "open");
+    assert!(!h.sheet().contains("#intake/paused"), "{}", h.sheet());
+    ok(&h.add(&MACHINE, &[], ROW));
+    assert!(h.board().contains("export stalls"), "{}", h.board());
+    assert!(h.board().contains("json flag"), "{}", h.board());
+    let bad = h.run(&["projects", "--intake", "demo", "--set", "stopped"], &[]);
+    assert!(!bad.status.success());
+}

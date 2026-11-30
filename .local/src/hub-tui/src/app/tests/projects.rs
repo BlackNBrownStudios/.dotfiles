@@ -87,7 +87,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     assert_eq!(a.pv.inner, "rows", "Right steps Overview, Sprint, Rows");
     let s = screen(&mut a, 140, 30);
     assert!(
-        at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "ROWS  1 of 4 rows"),
+        at_line(&s, "Projects > demo  bnb, alpha") < at_line(&s, "ROWS  1 row on mine"),
         "a project's rows open on mine, demo's one human task: {s}"
     );
     assert!(!s.contains("water the beds"), "only demo's rows:\n{s}");
@@ -880,7 +880,7 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     a.handle(Msg::Log(gen + 9, Ok("stale".into())));
     assert!(!screen(&mut a, 110, 40).contains("stale"));
     let opened = |title: &str| hub_core::run_detail::RunDetail {
-        title: title.into(),
+        title: hub_core::display::Shown::name(title),
         header: "end to end 46m | complete".into(),
         coverage: "complete".into(),
         ..Default::default()
@@ -892,7 +892,7 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     ));
     let s = screen(&mut a, 80, 40);
     assert!(
-        s.contains("#3 Tests  red  2m  $0.20") && !s.contains("#9 stale"),
+        s.contains("#3 Tests red 2m $0.20") && !s.contains("#9 stale"),
         "{s}"
     );
     assert!(

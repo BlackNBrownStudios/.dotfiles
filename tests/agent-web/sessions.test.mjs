@@ -88,7 +88,8 @@ test("the table is the server's rows in its order, with the overview tiles and t
   assert.ok(order.every((i) => i >= 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.match(html, /<button class="tile t-ok" data-ts="ended today" title="ended today"><span class="tl">ENDED TODAY<\/span><span class="tv">1<\/span>/);
-  assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone, and live is the opening view, not a tile");
+  assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone");
+  assert.match(html, /<button class="tile on[^"]*" data-ts=""[^>]*><span class="tl">LIVE<\/span>/, "live, the opening view, is the lit first tile");
   assert.match(html, /<button class="tile" data-ts="all"/, "the ended rows are one tile away, under all");
   assert.ok(html.indexOf("stiles") < html.indexOf("tqbar"), "the overview row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
@@ -404,8 +405,8 @@ test("Log's ranked sessions list the week worst first, and an open row shows its
   assert.doesNotMatch(boxes["log-ranked"].innerHTML, /by friction/, "no prose head: the summary is the title");
   assert.match(boxes["log-ranked"].innerHTML, /Loading\./, "nothing is read until the section opens");
   run(`ost.rows = __d.rows; ost.open = __d.rows[0].session_id; ost.cards[ost.open] = __d.card;`, { card: "fix the gate (6f296b73)\n  Time      work 2h05", rows: [
-    { session_id: "6f296b73-b7a5", project: "dotfiles", title: "fix the gate\nmore", friction: 11, why: "9 nudges", cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
-    { session_id: "aa11bb22-cc", project: "hub", title: "t", friction: 1, why: "1 denied", cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
+    { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: "9 nudges", cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
+    { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: "1 denied", cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
   ] });
   ctx.renderLogRanked();
   const html = boxes["log-ranked"].innerHTML;
@@ -436,7 +437,7 @@ test("Log's Rundowns draw the page the server sent under its pager, every card s
   run('st.tab = "log"; st.views.log = "rdpg=2"');
   ctx.renderLogRundowns();
   assert.match(boxes["log-rundowns"].innerHTML, /Loading/, "the first render, before any data, says Loading");
-  const rundowns = Array.from({ length: 3 }, (_, i) => ({ file: `r${per + i}.md`, title: `rundown-${per + i}`, stamp: "2026-11-12 12:00 UTC", body: "a long sum-up" }));
+  const rundowns = Array.from({ length: 3 }, (_, i) => ({ file: `r${per + i}.md`, title: { role: "title", text: `rundown-${per + i}` }, stamp: "2026-11-12 12:00 UTC", body: "a long sum-up" }));
   const fetch0 = ctx.fetch, asked = [];
   ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ rundowns, rundowns_table: { shown: per + 3, pager: { page: 2, pages: 2, per } }, stats: null, ledger: { due: [] } }) }; };
   await run("refreshShepherd()");

@@ -283,8 +283,8 @@ repo() {
 # research-pick files it as itself (a direct filer, not dream, whose rows went to the outbox) and
 # tagged #interrupt, so the sprint takes it into its window.
 # NEGATIVE CONTROL: the same add at --priority low without the tag, as the pick was filed before,
-# waits for the next window. It names a fault (#why/minor-fault), since a direct filer's #low row
-# that names none goes to the outbox for triage to judge. The CI rust job builds notes and sets NOTES_BIN.
+# waits for the next window. It runs as inbox-triage, whose rows are already judged: any other direct
+# filer's #low row that names no fault goes to the outbox for triage to judge. The CI rust job builds notes and sets NOTES_BIN.
 @test "end to end on the real notes: under a locked sprint the pick's row joins it as #interrupt; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
@@ -318,9 +318,9 @@ repo() {
   [[ "$r" == *'#interrupt'* ]] || fail "no #interrupt: $r"
   [[ "$r" != *'#low'* ]] || fail "the research row is #low: $r"
 
-  # negative control: the old add, #low and untagged, from the same direct filer
-  AGENTCTL_NAME=research-pick AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' run agent-queue add --project hot --priority low \
-    --from research:cold --tags research --slug research-old --title "research(old)" -- "a review filed the old way #why/minor-fault"
+  # negative control: the old add, #low and untagged, from a direct filer whose rows are not judged again
+  AGENTCTL_NAME=inbox-triage AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' run agent-queue add --project hot --priority low \
+    --from research:cold --tags research --slug research-old --title "research(old)" -- "a review filed the old way"
   assert_failure 5
   id="$(sed -n 's/^held research-old -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
   r="$(row "$id")"

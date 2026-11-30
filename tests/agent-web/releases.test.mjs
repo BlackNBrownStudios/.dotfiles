@@ -77,7 +77,7 @@ const unread = {
   pinned_text: "-", live_text: "?", telemetry: [], drift_since: null, deploys: { source: "o/r", error: null, prev: null, last: null, history: [] },
 };
 const binks = {
-  project: "binks", live_text: "v1 prod", status: "drift", status_text: "drift", level: "bad", checks: { says: "Partial outage: chat", level: "bad" }, channels_text: "1 drift, 1 not read", unread: 1,
+  project: "binks", live_text: "v1 prod", status: "drift", status_text: "drift", level: "bad", checks: { says: { role: "note", text: "Partial outage: chat" }, level: "bad" }, channels_text: "1 drift, 1 not read", unread: 1,
   last_deploy_text: "11-06 15:00 fail", deploy_level: "warn", channels: [drift, unread], lead: 1, others_text: "beta 1 not read",
   stage: "alpha", stage_text: "alpha: no alpha target deployed", stage_level: "warn", coverage_text: "prev 1/1, deployed 1/2 (1 none declared)",
   builds: [
@@ -160,7 +160,7 @@ test("an app is one row: its stage in its own column, what is deployed, its chan
   assert.match(b, /placeholder="search, or stage:alpha channel:prod status:drift"/);
   assert.equal(b.match(/<tr class="jr"/g).length, 1, "one row per app, not one per channel");
   assert.doesNotMatch(b, /binks-prod/, "channels wait for the app's page");
-  show(data({ rows: [{ ...binks, stage: "", stage_level: "ok", checks: { says: "no check", level: "ok" }, released_text: "none declared", last_deploy_text: "not recorded", deploy_level: "" }] }));
+  show(data({ rows: [{ ...binks, stage: "", stage_level: "ok", checks: { says: { role: "note", text: "no check" }, level: "ok" }, released_text: "none declared", last_deploy_text: "not recorded", deploy_level: "" }] }));
   assert.match(box.innerHTML, /<td class="muted">no check<\/td>/, "an app Gatus does not check is dimmed, never up");
   assert.match(box.innerHTML, /<td>binks<\/td><td class="muted" title="alpha: no alpha target deployed">-<\/td>/, "no stage, a dash; no link, plain text");
   assert.match(box.innerHTML, /<td class="muted">none declared<\/td><td class="muted">not recorded<\/td>/);
@@ -513,12 +513,12 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
 
 test("Flow reads /api/releases/lanes only while it shows, draws CI and Release lanes whose segments open their records, and a pick re-reads", async () => {
   const T = 1_800_000_000;
-  const seg = (a, key, link) => ({ a, b: a + 120, key, title: `${key} run`, link, n: 1 });
+  const seg = (a, key, link) => ({ a, b: a + 120, key, title: { role: "note", text: `${key} run` }, link, n: 1 });
   lanes = {
     project: "unity-core-playground", window: "7d", clipped: "", keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
     keys: [["red", "failed"], ["green", "passed"], ["tag", "tagged"], ["reached", "reached the channel"]],
     ci: [{ label: "Checks", sub: "2 runs, 1 red", segs: [seg(T - 3600, "green", "#infra/runs/unity-core-playground%2F1"), seg(T - 1800, "red", "#infra/runs/unity-core-playground%2F2")] }],
-    release: [{ label: "dodginballs-steam-development", sub: "alpha", segs: [{ a: T - 600, b: T - 600, key: "reached", title: "v0.5.0-dodginballs7 reached", link: "#releases/apps/dodginballs", n: 1 }] }],
+    release: [{ label: "dodginballs-steam-development", sub: "alpha", segs: [{ a: T - 600, b: T - 600, key: "reached", title: { role: "note", text: "v0.5.0-dodginballs7 reached" }, link: "#releases/apps/dodginballs", n: 1 }] }],
     ci_empty: "", release_empty: "", errors: [],
   };
   body = data();
@@ -595,10 +595,10 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
     channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
     workflows: ["Release builds", "iOS release"],
     cuts: [
-      { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
-      { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
+      { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], wall_text: "14m", wall_vs_text: "+2m", wait_text: "40s", times: [{ took_text: "12m", wait_text: "10s", attempts: 2, vs_text: "+2m" }, { took_text: "3m", wait_text: "10s", attempts: 1, vs_text: "-" }], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
+      { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], wall_text: "12m", wall_vs_text: "-", wait_text: "10s", times: [{ took_text: "10m", wait_text: "10s", attempts: 1, vs_text: "-" }, { took_text: "-", wait_text: "10s", attempts: 0, vs_text: "-" }], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
     ],
-    prs_text: "#12", rows_text: "ar-7", note: "",
+    prs_text: "#12", rows_text: "ar-7", note: { role: "note", text: "" },
   } };
   await page(data(PAGE), "binks/2");
   run("rlst.page = st.page");
@@ -617,19 +617,21 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.match(b, /<tr class="sel"><td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/, "the cut on show is picked in the cuts table");
   assert.match(b, /<td class="bad">red<\/td><td class="">green<\/td>/);
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
+  assert.match(b, /Timings against the older cut/);
+  assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td><td class="n">12m <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/td><td class="n">3m<\/td>/, "a slower cut shows its change in red, a re-run says so");
   relpage = {};
 });
 
 test("a version's page draws its status, the rows bar and table, then each app's pipeline", async () => {
   const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: "11-19", stages: [], channels: [], channels_note: "the app declares no channel",
     workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: "11-19", state: "red", level: "bad", results: [], reached_text: "", prs_text: "", href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
-    prs_text: "", rows_text: "", app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: "" };
+    prs_text: "", rows_text: "", app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
   verpage = { errors: [], page: {
     project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: "v0.5.3-dodginballs5 11-19", opened_text: "2026-11-18", due_text: "2026-11-19",
     bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: "", errors: ["notes: slow"], project_href: "#projects/ucp",
     rows: [
-      { id: "ucp-3", title: "wip", priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#queue/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
-      { id: "ucp-1", title: "ship menu", priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
+      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#queue/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
+      { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
     ],
     apps: [
       { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: "", fixing: "", href: "", page: null },

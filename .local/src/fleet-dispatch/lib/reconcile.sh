@@ -297,13 +297,20 @@ settle_answered_gates() {
 # drop names its copy ("on the <sheet> sheet as <id>", file_row), and both are read by id (`notes board
 # --json --id`), which finds a row in any version: the open board lists only the open release's rows,
 # so a copy aimed past it (its body kept a #vX tag) was never found and the gate stayed dead (ar-4825).
-# A row dropped before its drop named the copy is found by the open board's text. A dead gate with no
-# such row, or whose copy has closed (whatever its marker), stays for dead_holds and a person. Why:
-# on 2026-11-22 ucp-2693 and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as
-# ucp-2983 and ucp-2988, and queue-starved paged (ar-3172).
+# A drop that moved the work by hand names where it went in a list after "moved:" ("dropped: moved:
+# agent rows ucp-4026, ucp-4027", a split; an id later in free text is not one): the gate follows each
+# open or in-progress row it names, so the row waits on each part. A named copy of either kind is
+# followed in any lane and while doing, since that is where its work is; a row that is itself one of
+# the named parts follows none, so split siblings never wait on each other. A row dropped before its
+# drop named the copy is found by the open board's text.
+# A dead gate with no such row, or whose copies have all closed (whatever their marker), or that moved
+# to a file ("moved: improvements.md"), stays for dead_holds and a person. Why: on 2026-11-22 ucp-2693
+# and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
+# queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
+# four agent rows waited on the dropped originals (ar-5747).
 follow_moved_gates() {
-  local board prof p lane id t g old to dead_json copy_json
-  local -a lf ids=()
+  local board prof p lane id t g old to c dead_json copy_json
+  local -a lf adds ids=()
   local -A COPY=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
@@ -314,8 +321,13 @@ follow_moved_gates() {
   [ ${#ids[@]} -gt 0 ] || return 0
   dead_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
   ids=()
-  while IFS=$'\t' read -r old to; do COPY[$old]=$to; ids+=(--id "$to"); done < <(jq -r '.rows[]? | select(.id != null) | .id as $i
-    | (.marker // "") | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | [$i, .c] | @tsv' <<<"$dead_json")
+  while IFS=$'\t' read -r old to; do
+    COPY[$old]=$to
+    for c in $to; do ids+=(--id "$c"); done
+  done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
+    | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
+       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
+    | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
   # A read that fails moves nothing this pass, as the open board's does: an empty read would look like a closed copy.
   copy_json='{}'
   [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
@@ -323,17 +335,20 @@ follow_moved_gates() {
     for g in $t; do
       [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       old=${g#after/}
-      to=$(jq -r --arg c "${COPY[$old]:-}" --arg self "$id" 'first(.rows[]?
-        | select(.id == $c and .id != $self and .lane == "human" and .state == "open")) | .id' <<<"$copy_json")
+      to=$(jq -r --arg c "${COPY[$old]:-}" --arg self "$id" '($c | split(" ")) as $cs | [.rows[]?
+        | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
+        | unique | join(" ")' <<<"$copy_json")
       [ -n "$to" ] || [ -n "${COPY[$old]:-}" ] || to=$(jq -r --arg m "(agent row $old)" --arg self "$id" 'first(.rows[]?
         | select(.lane == "human" and .state == "open" and .id != null and .id != $self
             and ((.raw // "") | contains($m)))) | .id' <<<"$board")
       [ -n "$to" ] || continue
-      lf=(); [ "$lane" != agent ] || lf=(--agent)
-      if np "$prof" ptask "$p" "${lf[@]}" tag --remove "$g" --add "after/$to" "$id" </dev/null >/dev/null 2>&1; then
-        logline "moved $p row $id from #$g to #after/$to: row $old went there"
+      lf=() adds=()
+      [ "$lane" != agent ] || lf=(--agent)
+      for c in $to; do adds+=(--add "after/$c"); done
+      if np "$prof" ptask "$p" "${lf[@]}" tag --remove "$g" "${adds[@]}" "$id" </dev/null >/dev/null 2>&1; then
+        logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old went there"
       else
-        say "follow_moved_gates: could not retag $p row $id from #$g to #after/$to"
+        say "follow_moved_gates: could not retag $p row $id from #$g to #after/${to// / #after/}"
       fi
     done
   done < <(jq -r '.rows[]? | select(.state == "open" and (.lane | IN("agent", "human")) and .id != null)
@@ -382,14 +397,18 @@ repose_ask() {
 
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose
+  local orphans c plan project out rc board rows open loose today p
+  local -A capped=()
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
+  today=$(date +%F)
+  while IFS= read -r p; do capped[$p]=1; done < <(plans_capped_today "$today")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
+    [ -z "${capped[$project]-}" ] || continue
     loose=$(jq -c '.loose[]?' <<<"$c")
     if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
     plan_carried "$plan" "$rows" && continue
@@ -407,6 +426,8 @@ reconcile_plans() {
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
+    elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
+      plan_cap_mark "$project" "$today" "$plan" "$out"
     elif plan_fix_row "$plan" "$project" "$out"; then
       mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
     else
@@ -433,9 +454,24 @@ plan_file_loose() {
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
     mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
+  elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
+    plan_cap_mark "$project" "$(date +%F)" "$plan" "$out"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"
   fi
+}
+
+# plan_cap_mark <project> <day> <plan> <add output> -- the board's daily cap refused <plan>'s phases (a plan meets
+# no intake gate, so its exit 6 is the cap), so no plan of <project> is tried again before <day> ends: the cap
+# counts the local day and never frees inside it, and a retry each pass was one refused add a plan every 12
+# minutes (ar-4900). PLANS_CAPPED keeps only <day>'s lines. It sets the caller's `local -A capped` (reconcile_plans,
+# the only caller of it and of plan_file_loose), so a later plan of <project> in the same pass is skipped too.
+plan_cap_mark() {
+  capped[$1]=1
+  mkdir -p "$DIR"
+  { [ ! -s "$PLANS_CAPPED" ] || awk -F'\t' -v d="$2" '$2 == d' "$PLANS_CAPPED"; printf '%s\t%s\n' "$1" "$2"; } >"$PLANS_CAPPED.tmp" &&
+    mv "$PLANS_CAPPED.tmp" "$PLANS_CAPPED"
+  logline "left $(basename "$3") and $1's other plans for tomorrow: its board's daily cap is spent (${4##*$'\n'})"
 }
 
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases

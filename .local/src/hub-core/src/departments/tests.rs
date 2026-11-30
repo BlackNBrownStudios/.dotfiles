@@ -46,12 +46,12 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
         [
             (
                 "dept:legal".into(),
-                "Legal: 2".into(),
+                crate::display::Shown::note("Legal: 2"),
                 vec!["no privacyUrl".to_string(), "no terms".into()]
             ),
             (
                 "dept:marketing".into(),
-                "Marketing: 1".into(),
+                crate::display::Shown::note("Marketing: 1"),
                 vec!["post waited 9 days".to_string()]
             ),
         ],
@@ -85,7 +85,7 @@ fn a_departments_tab_count_is_its_needs_that_are_not_ok_and_overview_adds_them_t
     let mut page = crate::page::Page {
         need_groups: vec![crate::page::NeedGroup {
             kind: "verify".into(),
-            says: String::new(),
+            says: crate::display::Shown::default(),
             items: vec!["a".into(), "b".into(), "c".into()],
         }],
         ..Default::default()

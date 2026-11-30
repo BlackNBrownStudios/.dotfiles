@@ -42,18 +42,18 @@ item_write_ok() {
 
 take_lock() {
   [[ "$LOCK_WAIT" =~ ^[1-9][0-9]*$ ]] || die "AGENT_QUEUE_LOCK_WAIT is whole seconds, not '$LOCK_WAIT'"
-  local gate end=$((SECONDS + LOCK_WAIT))
+  local gate stage=gate
   exec {gate}> "$AQ_DIR/.gate" 8> "$AQ_DIR/.lock" || die "cannot open the queue lock in $AQ_DIR"
-  flock -w "$LOCK_WAIT" "$gate" && flock "$@" -w "$((end - SECONDS > 1 ? end - SECONDS : 1))" 8 || {
+  flock -w "$LOCK_WAIT" "$gate" && stage=lock && flock "$@" -w "$LOCK_WAIT" 8 || {
     exec {gate}>&- 8>&-
-    lock_miss "${1:-}"
+    lock_miss "$stage" "${1:-}"
     echo "agent-queue: the queue is locked by another writer (who held it: $AQ_LOCK_MISS_LOG)" >&2
     exit "$LOCK_BUSY"
   }
   exec {gate}>&-
 }
 
-# lock_miss [-s]: one JSON line naming this taker, its caller, the kernel's locks on .gate and
+# lock_miss <gate|lock> [-s]: one JSON line naming this taker, the wait that timed out (stage), its caller, the kernel's locks on .gate and
 # .lock (holds or waits, READ or WRITE, and the pid the kernel files each lock under) and every process with either open: the holder, the
 # waiters, and any child a holder started, since fd 8 is inherited. Called with both fds closed,
 # so the line never lists the taker itself. Best effort: it never changes the exit. Why: 108
@@ -84,10 +84,10 @@ lock_miss() {
         printf 'proc\t%s\t%s\t%s\n' "$f" "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" | cut -c1-300)"
       done
     done
-  } 2>/dev/null | jq -Rnc --arg ts "$(date -u -Is)" --arg mode "$([ "$1" = -s ] && echo shared || echo exclusive)" \
-    --argjson wait "$LOCK_WAIT" --arg cmd "$(tr '\0' ' ' < /proc/$$/cmdline | cut -c1-300)" \
+  } 2>/dev/null | jq -Rnc --arg ts "$(date -u -Is)" --arg mode "$([ "${2-}" = -s ] && echo shared || echo exclusive)" \
+    --arg stage "$1" --argjson wait "$LOCK_WAIT" --arg cmd "$(tr '\0' ' ' < /proc/$$/cmdline | cut -c1-300)" \
     --arg caller "$(tr '\0' ' ' < /proc/$PPID/cmdline | cut -c1-300)" \
-    '[inputs | split("\t")] | {ts: $ts, mode: $mode, wait: $wait, cmd: $cmd, caller: $caller,
+    '[inputs | split("\t")] | {ts: $ts, mode: $mode, stage: $stage, wait: $wait, cmd: $cmd, caller: $caller,
       locks: map(select(.[0] == "lock") | .[1]),
       procs: map(select(.[0] == "proc") | {file: .[1], pid: (.[2] | tonumber), cmd: .[3]})}' \
     >> "$AQ_LOCK_MISS_LOG" 2>/dev/null || true
@@ -343,20 +343,24 @@ items_json() {
   } | jq -Rsc "$ITEM_JQ | $filter"
 }
 
-# item_json <file> -> that item as one JSON object. One item asks the store for its own `after:` items
-# instead of reading the whole queue's index.
+# item_json <file> [<var>] -> that item as one JSON object, on stdout or, given a var, into it. One item
+# asks the store for its own `after:` items instead of reading the whole queue's index, once the lock is let
+# go, as a listing reads done/. A caller under the shared lock that wants the object in a variable passes
+# the var: in a $(...) the unlock is the subshell's, and the caller held the lock through every hold the
+# item derives and whatever it did with the answer (show --points held it through notes board, ar-5532).
 item_json() {
-  local f m slug fin st a tags project mode phases w d s fs afin="" recs
+  local f m slug fin st a tags project mode phases w d s fs afin="" recs out
   IFS=$'\x1f' read -r f m slug fin st a tags project mode phases w _ < <(printf '0\t%s\n' "$1" | header_rows)
+  recs="$(item_recs "$1")"
+  unlock_read
+  [ -n "$recs" ] || return 1 # no slug header: item_recs named it on stderr, and an empty answer is not an item
   for s in $a; do
     d="$(latest_done "$s")"; [ -n "$d" ] || continue
     fs="$(fm_get "$d" finished)"; [[ "$fs" < "$afin" ]] || afin="$fs"
   done
-  recs="$(item_recs "$1")"
-  unlock_read
-  [ -n "$recs" ] || return 1 # no slug header: item_recs named it on stderr, and an empty answer is not an item
-  { item_side "$1" "$a" "$tags" "$w" "$project" "$mode" "$phases" "$afin"; printf '\x1d%s' "$recs"; } |
-    jq -Rsc "$ITEM_JQ | .[]"
+  out="$({ item_side "$1" "$a" "$tags" "$w" "$project" "$mode" "$phases" "$afin"; printf '\x1d%s' "$recs"; } |
+    jq -Rsc "$ITEM_JQ | .[]")" || return
+  if [ -n "${2-}" ]; then printf -v "$2" '%s' "$out"; else printf '%s\n' "$out"; fi
 }
 
 # class_cfg [--mix] -> AQ_CLASSES on one line: a class list, a window_days of whole days (default 7)

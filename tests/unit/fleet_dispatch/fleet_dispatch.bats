@@ -606,6 +606,36 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .verdict' <<<"$output")" skip
 }
 
+@test "picks, t3_ready and suggest leave a triage red on KPI_BOARD to triage_promote; one on any other board still picks (ar-6096)" {
+  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gr-1 "- [ ] check(watch): game-gate-budget tripped since 2026-11-16, expected: x $T <!-- id:gr-1 -->"
+  row game agent gr-3 "- [ ] check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gr-3 -->"
+  row game agent gr-5 "- [ ] check(alert): game Disk firing since 2026-11-25 $T <!-- id:gr-5 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'; board_row game agent gr-5 '[]' '[]'
+  # 2026-11-30: the judge read the owned red as a dispatch, and the fill queued it with no cause tag
+  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch
+  export KPI_BOARD=game
+  run picks "$(all_open)" 5
+  assert_success
+  assert_output ''
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_output ''
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  # negative control: on a board triage does not file on, the fill is the row's only promoter
+  export KPI_BOARD=agent-runtime
+  run picks "$(all_open)" 5
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
+}
+
 @test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule is held on the agent board" {
   exits_fixture
   # the reason names no open row (zz-404 is not on the board), or the row is not clear: plan
@@ -1452,6 +1482,22 @@ game low: fleet, #low, beta, 4d old"
   : > "$NOTES_FIXTURE/board.rows"
   run cmd_candidates
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-5,gm-6,ap-1,ap-2'
+  # A child aimed at a later release is out of the feed's rows and still holds its parent: the
+  # feed's open_of reads every release (ar-1836 ran empty twice under ar-5600, tagged #v0.3.1).
+  rm "$NOTES_FIXTURE/board.rows"
+  echo v2.0.0 > "$NOTES_FIXTURE/later.version"
+  sed -i '/^gm-6\t/s/#of\/gm-5/#of\/gm-5 #v2.0.0/' "$NOTES_FIXTURE/rows.game.agent"
+  run bash -c 'notes board --json | jq -r "[.rows[].id] | index(\"gm-6\")"'
+  assert_output null
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-6,ap-1,ap-2'
+  # A feed with no open_of (a notes built before it) knows no parent: no row starts, and it says so.
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run cmd_candidates
+  assert_success
+  assert_output --partial 'has no open_of'
+  refute_output --partial '"key":'
 }
 
 @test "size: a row's #size/ tag is its size: the judge reads it as given and picks trust it over the judge" {

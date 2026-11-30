@@ -403,9 +403,9 @@ impl Verdict {
                 "High"
             };
             let what = match (i.kind.as_str(), i.area.as_str()) {
-                ("", _) => i.title.clone(),
-                (k, "") => format!("{k}: {}", i.title),
-                (k, a) => format!("{k}({a}): {}", i.title),
+                ("", _) => i.title.full().to_string(),
+                (k, "") => format!("{k}: {}", i.title.full()),
+                (k, a) => format!("{k}({a}): {}", i.title.full()),
             };
             return Some(format!("{p} item waiting {}: {what}", dur_min(i.ready_min)));
         }
@@ -566,7 +566,7 @@ mod tests {
                     priority: p.to_string(),
                     kind: "fix".into(),
                     area: "waybar".into(),
-                    title: t.to_string(),
+                    title: crate::display::Shown::name(t),
                     ready_min: Some(*m),
                     ..BarItem::default()
                 })

@@ -1,0 +1,439 @@
+"""claude-recall, the `stats` command: slash commands, skills, subagents, intents and repeated prompts, counted per session.
+
+A part of claude-recall (entry: .local/src/claude-recall/claude-recall, which keeps `main` and the argument parser); a part imports only the parts listed before it in the entry's usage text.
+"""
+
+import functools
+import json
+import os
+import re
+import shutil
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .base import (
+    BOLD,
+    c,
+    days_ago,
+    DIM,
+    first_ts,
+    _flatten,
+    HOME,
+    iter_files,
+    parse_line,
+    result_text,
+    ROOTS,
+    session_meta_project,
+    window_bound,
+)
+from .commands import bash_heads
+from .classify import BODY_RE, CMD_RE, fleet_typed, harness_prefixes, hook_module, stats_repo, user_origin, user_text
+
+
+# The four signals beyond a Skill call and a typed command that a skill was used: its body was
+# loaded, its SKILL.md was read, a file under its directory was run, or a Bash command ran a
+# CLI of its name (fleet-dispatch, work-update). An argument is not a mention: a grep for a
+# name or a worktree named after it is work on the skill, not use of it. skill-drift reads
+# all six; they are off by default, since the tool-call scan is the slow part of a stats run.
+USE_KINDS = ("body", "read", "script", "mention")
+
+
+DEFAULT_KINDS = ("slash", "skill", "agent", "intent", "prompt")
+
+
+# bypass: a Bash call that ran (no hook denied it) matching a hand-typed form some skill's
+# metadata.replaces names, keyed by that skill (hand_methods.py owns the rows and the match).
+# Not a use: skill-drift reads it beside the use kinds for BYPASSED and RETIRE.
+# denied: the same match on a call a PreToolUse hook refused, yielded with bypass; a deny row
+# that holds reads bypass 0 and denied N, so N is demand the skill still has (not RETIRE).
+STATS_KINDS = DEFAULT_KINDS + USE_KINDS + ("bypass", "denied")
+
+
+# How a tool_result reads when a PreToolUse hook denied the call, so it never ran.
+DENIED = "PreToolUse:Bash hook error:"
+
+
+SKILL_PATH_RE = re.compile(r"skills/([\w.@+-]+(?:/[\w.@+-]+)*)")
+
+
+def skill_names():
+    """The deployed skills, one directory each in CLAUDE_SKILLS (skill-drift's variable)."""
+    root = Path(os.environ.get("CLAUDE_SKILLS") or Path.home() / ".claude" / "skills")
+    try:
+        return {d.name for d in root.iterdir() if (d / "SKILL.md").exists()}
+    except OSError:
+        return set()
+
+
+def skill_of_path(path, names):
+    """(kind, skill) for a path under a skills/ dir: read for its SKILL.md, script for any other
+    file. Only the deployed layout (skills/<name>/) counts: the source tree nests skills under a
+    category (skills/ops/<name>/), and a call there is authoring the skill, not using it."""
+    segs = path.split("/")
+    hit = segs[0]
+    if (names and hit not in names) or hit == "SKILL.md":
+        return None
+    return ("read" if segs[-1] == "SKILL.md" else "script"), hit
+
+
+@functools.lru_cache(maxsize=None)
+def cli_names(names):
+    """The skills that ship a CLI of their name on PATH. A mention of any other name is a word
+    (scope, release, loop), never a command run."""
+    return frozenset(n for n in names if shutil.which(n))
+
+
+# A call that touches more skills than this is corpus work (an audit loop, a grep over the
+# names, skill-drift itself), not the use of any one of them, so it counts for none.
+CORPUS_CALL_SKILLS = 2
+
+
+def tool_use_events(name, inp, names):
+    """The read/script/mention signals of one Read or Bash call, one per skill and kind."""
+    out = set()
+    if name == "Read":
+        m = SKILL_PATH_RE.search(str(inp.get("file_path") or ""))
+        hit = m and skill_of_path(m.group(1), names)
+        if hit and hit[0] == "read":
+            out.add(hit)
+    elif name == "Bash":
+        cmd = str(inp.get("command") or "")
+        for m in SKILL_PATH_RE.finditer(cmd):
+            hit = skill_of_path(m.group(1), names)
+            if hit:
+                out.add(hit)
+        out.update(("mention", x) for x in bash_heads(cmd) & cli_names(names))
+    return out if len({k for _, k in out}) <= CORPUS_CALL_SKILLS else set()
+
+
+# Masks applied before a prompt becomes a counting key, so "fix PR #712" and "fix PR #713"
+# are one workflow. Order matters: URLs and paths hold digits the later masks would split.
+PROMPT_MASKS = [
+    (re.compile(r"https?://\S+"), " url "),
+    # An inline /command is counted by the skill it triggers, not as part of a prompt.
+    (re.compile(r"(?<![\w/])/[a-z][\w:-]*"), " "),
+    (re.compile(r"(?:~|\.{1,2})?(?:/[\w.@~+-]+){2,}/?"), " path "),
+    (re.compile(r"\b[0-9a-f]{7,40}\b"), " sha "),
+    (re.compile(r"\d+"), " n "),
+    (re.compile(r"[^\w\s]+|_+"), " "),
+]
+
+
+def letters(w):
+    return "".join(sorted(w))
+
+
+# Courtesy and assent words carry no workflow, and the human types them fast, so they are
+# matched by sorted letters: thanks, thansk and tahnks are all one filler.
+FILLERS = {letters(w) for w in (
+    "ok", "okay", "k", "thanks", "thank", "thx", "ty", "you", "please", "pls", "plz",
+    "yes", "yeah", "yep", "cool", "great", "nice", "sure", "go", "ahead", "now", "and", "then")}
+
+
+def prompt_words(text):
+    t = text.lower()
+    for rx, rep in PROMPT_MASKS:
+        t = rx.sub(rep, t)
+    return t.split()
+
+
+def normalize_prompt(text, words=8):
+    return " ".join([w for w in prompt_words(text) if letters(w) not in FILLERS][:words])
+
+
+def intents_path():
+    env = os.environ.get("CLAUDE_RECALL_INTENTS")
+    if env:
+        return Path(env)
+    xdg = os.environ.get("XDG_CONFIG_HOME") or str(HOME / ".config")
+    return Path(xdg) / "claude-recall" / "intents.tsv"
+
+
+def load_intents():
+    """[(name, {skills}, [phrase, ...])] from intents.tsv; a phrase is a list of words,
+    each matched by sorted letters (typo-tolerant), or as a prefix when it ends in *."""
+    out = []
+    try:
+        lines = intents_path().read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        name, skills, phrases = (x.strip() for x in parts)
+        out.append((name, {x for x in skills.split(",") if x and x != "-"},
+                    [p.lower().split() for p in phrases.split("|") if p.strip()]))
+    return out
+
+
+def word_matches(pat, word):
+    if pat.endswith("*"):
+        return word.startswith(pat[:-1])
+    return letters(pat) == letters(word)
+
+
+def match_intents(intents, text):
+    words = prompt_words(text)
+    hits = []
+    for name, _skills, phrases in intents:
+        for ph in phrases:
+            n = len(ph)
+            if any(all(word_matches(ph[j], words[i + j]) for j in range(n))
+                   for i in range(len(words) - n + 1)):
+                hits.append(name)
+                break
+    return hits
+
+
+def cluster_key(norm):
+    """Letters of each word sorted, so a transposition typo counts with its word. Only the
+    grouping uses this; the row shows the commonest spelling."""
+    return " ".join(letters(w) for w in norm.split())
+
+
+def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
+    """Yield (kind, key, origin, day, example) for one transcript. The USE_KINDS are yielded
+    only when kinds names them; names is skill_names(). hand is (module, rules) for bypass."""
+    # A subagent transcript contributes its Skill and Agent calls but no prompts or slash
+    # commands: its user records are the parent's dispatch prompt, not anything typed. Its
+    # skill bodies, reads and runs count, since a subagent can use a skill.
+    sub = "subagents" in path.parts
+    tools = {"read", "script", "mention"} & set(kinds)
+    body = "body" in kinds
+    bypass = hand if {"bypass", "denied"} & set(kinds) and hand and hand[1] else None
+    # A bypass is a hand form that RAN: a call a PreToolUse hook refused (hand_methods.py's own
+    # deny included) is recorded too, so each match waits here for its tool_result and is
+    # dropped when that result is a hook denial. A deny row then reads zero once it holds.
+    pending = {}
+    session_auto = None
+    for line in path.open(errors="replace"):
+        # Cheap substring gates before json.loads: tool results and api records are most
+        # of the bytes and none of the signal.
+        if '"type":"assistant"' in line:
+            if not ('"name":"Skill"' in line or '"name":"Agent"' in line or '"name":"Task"' in line
+                    or (tools and ('"name":"Read"' in line or '"name":"Bash"' in line)
+                        and ("skills/" in line or ("mention" in tools and '"name":"Bash"' in line)))
+                    or (bypass and '"name":"Bash"' in line)):
+                continue
+        elif '"type":"user"' in line:
+            if '"tool_use_id"' in line:
+                if pending and DENIED in line:
+                    for b in ((parse_line(line) or {}).get("message") or {}).get("content") or []:
+                        if (isinstance(b, dict) and b.get("is_error")
+                                and result_text(b).lstrip().startswith(DENIED)):
+                            for ev in pending.pop(b.get("tool_use_id"), ()):
+                                yield ("denied",) + ev[1:]
+                continue
+            if sub and not (body and "Base directory for this skill" in line):
+                continue
+        else:
+            continue
+        rec = parse_line(line)
+        if not rec:
+            continue
+        stamp = str(rec.get("timestamp") or "")
+        ts = stamp[:10]
+        if session_auto is None and rec.get("entrypoint"):
+            session_auto = rec["entrypoint"] == "sdk-cli"
+        if stamp[:19] < since:
+            continue
+        rtype = rec.get("type")
+        if rtype == "assistant":
+            origin = "auto" if (session_auto or rec.get("entrypoint") == "sdk-cli") else "interactive"
+            for b in (rec.get("message") or {}).get("content") or []:
+                if not isinstance(b, dict) or b.get("type") != "tool_use":
+                    continue
+                inp = b.get("input") or {}
+                if b.get("name") == "Skill" and inp.get("skill"):
+                    yield "skill", str(inp["skill"]).lstrip("/"), origin, ts, ""
+                elif b.get("name") in ("Agent", "Task"):
+                    yield "agent", str(inp.get("subagent_type") or "general-purpose"), origin, ts, ""
+                else:
+                    if tools:
+                        for kind, key in tool_use_events(b.get("name"), inp, names):
+                            if kind in tools:
+                                yield kind, key, origin, ts, ""
+                    if bypass and b.get("name") == "Bash":
+                        cmd = str(inp.get("command") or "")
+                        for skill in dict.fromkeys(r["skill"] for r in
+                                                   bypass[0].matches(cmd, rec.get("cwd"), bypass[1])):
+                            pending.setdefault(b.get("id") or id(b), []).append(
+                                ("bypass", skill, origin, ts, cmd))
+        elif rtype == "user":
+            text = user_text(rec)
+            if not text:
+                continue
+            origin = user_origin(rec)
+            m = BODY_RE.match(text)
+            if m:
+                if body:
+                    yield "body", m.group(1).rstrip("/").rsplit("/", 1)[-1], origin, ts, ""
+                continue
+            if sub:
+                continue
+            m = CMD_RE.search(text)
+            if m:
+                yield "slash", m.group(1), origin, ts, ""
+                continue
+            # The first line only, and only when it opens with a letter or digit: what the
+            # human types is one paragraph, and what follows a newline (or opens with a box
+            # rule, a bullet, a cowsay border) is pasted output that would match everything.
+            s = text.strip().split("\n", 1)[0].strip()
+            if (origin != "interactive" or not s[:1].isalnum()
+                    or s.startswith(harness_prefixes()) or fleet_typed(text)):
+                continue
+            yield "prompt", None, origin, ts, s
+    for events in pending.values():
+        yield from events
+
+
+def cmd_stats(a):
+    """Count slash commands, skills, subagents and repeated prompts. SESSIONS is the
+    headline: a /loop that re-fires a command 200 times in one session is one session."""
+    kinds = set(a.kind.split(",")) if a.kind else set(DEFAULT_KINDS)
+    bad = kinds - set(STATS_KINDS)
+    if bad:
+        print(f"claude-recall stats: unknown kind {','.join(sorted(bad))} "
+              f"(one of {','.join(STATS_KINDS)})", file=sys.stderr)
+        return 2
+    since, since_epoch = window_bound(a.since or days_ago(a.days))
+
+    intents = load_intents() if "intent" in kinds else []
+    if "intent" in kinds and not intents:
+        print(f"claude-recall stats: no intents in {intents_path()}", file=sys.stderr)
+    covers = {name: skills for name, skills, _ in intents}
+    names = frozenset(skill_names()) if kinds & set(USE_KINDS) else frozenset()
+    hand = None
+    if {"bypass", "denied"} & kinds:
+        mod = hook_module("hand_methods")  # owns metadata.replaces
+        hand = (mod, mod.load_rules())
+    agg = {}
+    used = {}  # session -> skills and slash commands it ran, for intent coverage
+    # skill -> the sessions that used it by any counted use kind, so one session that calls a
+    # skill and reads its SKILL.md is one session, not two (skill-drift --overrides reads it)
+    skill_sessions = {}
+
+    def add(kind, key, shown, bucket, session, origin, example):
+        row = agg.setdefault((kind, key, bucket), {
+            "calls": 0, "sessions": set(), "interactive": set(), "auto": set(),
+            "example": _flatten(example, 100), "shown": {}})
+        row["calls"] += 1
+        row["shown"][shown] = row["shown"].get(shown, 0) + 1
+        row["sessions"].add(session)
+        row[origin].add(session)
+        if kind in ("skill", "slash") + USE_KINDS:
+            skill_sessions.setdefault(key, set()).add(session)
+
+    # covered_from: the time from which every transcript root with a file has transcripts, so a
+    # caller can tell a quiet window from a corpus that does not cover it (skill-drift
+    # --overrides refuses then). Per root, since one account reaching back does not cover
+    # another that was wiped. A file last written before the window holds only older events, so
+    # its mtime is an upper bound on the root's reach; with none, the root's first event read.
+    older, read = {}, {}
+    for path in iter_files():
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        root = next((r for r in ROOTS if path.is_relative_to(r)), None)
+        if mtime < since_epoch:
+            older[root] = min(older.get(root, mtime), mtime)
+            continue
+        read.setdefault(root, []).append(path)
+        session = path.parent.parent.name if "subagents" in path.parts else path.stem
+        project = None
+        try:
+            for kind, key, origin, day, example in stats_events(path, since, kinds, names, hand):
+                if kind in ("skill", "slash"):
+                    used.setdefault(session, set()).add(key)
+                if a.origin != "all" and origin != a.origin:
+                    continue
+                if project is None:
+                    project = stats_repo(session_meta_project(path))
+                if a.project and a.project not in project:
+                    continue
+                if a.by == "week":
+                    y, w, _ = datetime.strptime(day, "%Y-%m-%d").isocalendar()
+                    bucket = f"{y}-W{w:02d}"
+                elif a.by == "project":
+                    bucket = project
+                else:
+                    bucket = ""
+                if kind != "prompt":
+                    if kind in kinds:
+                        add(kind, key, key, bucket, session, origin, example)
+                    continue
+                for name in match_intents(intents, example):
+                    add("intent", name, name, bucket, session, origin, example)
+                if "prompt" in kinds:
+                    shown = normalize_prompt(example)
+                    if len(shown.split()) >= a.min_words:
+                        add("prompt", cluster_key(shown), shown, bucket, session, origin, example)
+        except OSError:
+            continue
+
+    rows = [{
+        "kind": k, "key": max(r["shown"], key=r["shown"].get), "bucket": b,
+        "calls": r["calls"], "sessions": len(r["sessions"]),
+        "interactive_sessions": len(r["interactive"]),
+        "auto_sessions": len(r["auto"]), "example": r["example"],
+        # intent only: the sessions where a skill that covers it actually ran. A low share
+        # means the task gets described in words and the skill never fires.
+        **({"covered_sessions": sum(1 for x in r["sessions"] if used.get(x, set()) & covers[key]),
+            "covered_by": sorted(covers[key])} if k == "intent" else {}),
+        # bypass only: the sessions that also used the skill (any counted use kind). The rest
+        # did its work by hand with the skill never loaded.
+        **({"covered_sessions": sum(1 for x in r["sessions"]
+                                    if key in used.get(x, set()) or x in skill_sessions.get(key, ()))}
+           if k in ("bypass", "denied") else {}),
+    } for (k, key, b), r in agg.items() if len(r["sessions"]) >= a.min]
+    rows.sort(key=lambda r: (STATS_KINDS.index(r["kind"]), r["bucket"],
+                             -r["sessions"], -r["calls"], r["key"]))
+    if a.top:
+        seen, kept = {}, []
+        for r in rows:
+            g = (r["kind"], r["bucket"])
+            seen[g] = seen.get(g, 0) + 1
+            if seen[g] <= a.top:
+                kept.append(r)
+        rows = kept
+
+    reach = [datetime.fromtimestamp(older[r], timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+             if r in older else min(filter(None, map(first_ts, read[r])), default=None)
+             for r in set(older) | set(read)]
+    covered_from = None if not reach or None in reach else max(reach)
+
+    if a.json:
+        print(json.dumps({"since": since, "covered_from": covered_from, "origin": a.origin, "by": a.by or "",
+                          "rows": rows,
+                          "skill_sessions": {k: len(v) for k, v in sorted(skill_sessions.items())}},
+                         ensure_ascii=False))
+        return 0
+    if not rows:
+        print(f"nothing counted since {since}")
+        return 0
+    last = None
+    for r in rows:
+        g = (r["kind"], r["bucket"])
+        if g != last:
+            head = r["kind"] + (f"  {r['bucket']}" if r["bucket"] else "")
+            print(c(BOLD, f"\n{head}") + c(DIM, "   sessions  calls  inter  auto"))
+            last = g
+        key = r["key"]
+        if r["kind"] == "prompt":
+            key = f"{key}  {c(DIM, '| ' + r['example'])}"
+        elif r["kind"] == "intent":
+            by = ",".join(r["covered_by"]) or "no skill"
+            cov = f"skill ran in {r['covered_sessions']}/{r['sessions']} ({by})"
+            key = f"{key}  {c(DIM, cov)}"
+        elif r["kind"] in ("bypass", "denied"):
+            cov = f"skill used in {r['covered_sessions']}/{r['sessions']} | {r['example']}"
+            key = f"{key}  {c(DIM, cov)}"
+        print(f"  {r['sessions']:>8} {r['calls']:>6} {r['interactive_sessions']:>6} "
+              f"{r['auto_sessions']:>5}  {key}")
+    print(c(DIM, f"\nsince {since}, origin {a.origin}"))
+    return 0

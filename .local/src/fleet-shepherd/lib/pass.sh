@@ -13,16 +13,13 @@ publish() {
   proof_outcome "$NAME" "$1" "$2" 2>/dev/null || true
 }
 
-# pass_entry <id> -> the registry file of the live claude holding session <id>; exit 1 when none.
+# pass_entry <id> -> the registry file of the live claude holding session <id>, in any account; exit 1 when
+# none. Which sessions run is live-sessions.sh's rule (live_session_rows), sourced by the entry point.
 pass_entry() {
-  local f pid
-  for f in "$HOME/.claude/sessions"/*.json; do
-    grep -qF "\"$1\"" "$f" 2>/dev/null && [ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null)" = "$1" ] || continue
-    pid="$(jq -r '.pid // empty' "$f")"
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
-    echo "$f"
-    return 0
-  done
+  local f sid
+  while IFS=$'\t' read -r f _ sid; do
+    [ "$sid" = "$1" ] && { echo "$f"; return 0; }
+  done < <(live_session_rows)
   return 1
 }
 
@@ -327,7 +324,7 @@ lean_flags() {
 # BatchMode ssh, and a hub pane holds whatever the last client to attach brought (an ssh attach with
 # no forwarding unset it, so 2026-11-27's passes skipped every razer-laptop nudge as unreachable, ar-5878).
 launch_pass() {
-  local id="$1" n acct v cmd pane skill model
+  local id="$1" n acct v cmd pane skill model ready
   skill="$(pass_skill)" || return 1
   n="$(printf '%s\n' "$2" | grep -c .)"
   acct="$(pass_account)"
@@ -393,8 +390,10 @@ launch_pass() {
   write_lease runner "$id"
   one_pass "$pane"
   tag_pane $(( $(date +%s) + FLEET_SHEPHERD_LEASE_MIN * 60 )) "$pane"
-  claude-acct trust "$SERVER" "$pane" "bypass permissions on" >/dev/null 2>&1 ||
-    echo "$NAME: claude did not show bypass mode; look at the pane: $ATTACH" >&2
+  ready=$(launch_ready "${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}" claude bypassPermissions) ||
+    { echo "$NAME: the pass pane is not waited on, claude's ready is unknown: $ready" >&2; return 0; }
+  [ -z "$ready" ] || claude-acct trust "$SERVER" "$pane" "$ready" >/dev/null 2>&1 ||
+    echo "$NAME: claude did not show \"$ready\"; look at the pane: $ATTACH" >&2
 }
 
 # sweeping -> "<id>\t<status>\t<minutes>" for the lease holder or the last pass when it is mid-sweep:

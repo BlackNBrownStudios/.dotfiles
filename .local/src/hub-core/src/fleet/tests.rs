@@ -377,7 +377,7 @@ fn each_lanes_score_cell_and_title_are_judge_evals_score_7d_as_written() {
     let (_, _, scores) = judges(json).unwrap();
     let cell = |a: &str| {
         let s = &scores[a];
-        (s.text.as_str(), s.title.as_str())
+        (s.text.as_str(), s.title.text())
     };
     assert_eq!(
         cell("inbox-triage"),

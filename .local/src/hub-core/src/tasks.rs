@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::session_actions::Runner;
 use crate::table::Val;
 
@@ -128,9 +129,11 @@ pub struct Row {
     /// The id its `#of/<id>` names.
     pub parent: Option<String>,
     /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
-    pub title: String,
+    #[serde(skip_deserializing)]
+    pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].
-    pub summary: String,
+    #[serde(skip_deserializing)]
+    pub summary: Shown,
     /// The title of the epic `parent` names, when that row is on the board; set by [`feed`].
     pub epic: Option<String>,
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
@@ -355,7 +358,7 @@ impl crate::table::Row for Row {
             "since" => some(self.since.as_deref()),
             "when" => Val::word(&self.when()),
             "text" => text(&self.text),
-            "title" => text(&self.title),
+            "title" => text(self.title.full()),
             "type" => some(self.r#type.as_deref()),
             "area" => some(self.area.as_deref()),
             "epic" => some(self.epic.as_deref()),
@@ -844,7 +847,8 @@ impl Feed {
     /// window cuts).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
-            (r.title, r.summary) = row_title(home, &r.text);
+            let (title, summary) = row_title(home, &r.text);
+            (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
         }
         let by: std::collections::HashMap<(String, String), String> = self
             .rows
@@ -853,7 +857,7 @@ impl Feed {
             .filter_map(|r| {
                 Some((
                     (r.project.clone()?.to_lowercase(), r.id.clone()?),
-                    r.title.clone(),
+                    r.title.full().to_string(),
                 ))
             })
             .collect();
@@ -966,7 +970,8 @@ fn row_title(home: &str, text: &str) -> (String, String) {
             crate::plans::legacy(line).map_or_else(Vec::new, |(.., w)| crate::text::clean(w).ids);
         let summary = match ids.is_empty() {
             true => label,
-            false => format!("{label} ({})", ids.join(", ")),
+            // After a comma, not in brackets: the sub this goes into drops a bracket of ids.
+            false => format!("{label}, {}", ids.join(", ")),
         };
         return (words, summary);
     }
@@ -1340,5 +1345,6 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
     runner.run(&argv(w)?)
 }
 
+pub mod count;
 #[cfg(test)]
 mod tests;
