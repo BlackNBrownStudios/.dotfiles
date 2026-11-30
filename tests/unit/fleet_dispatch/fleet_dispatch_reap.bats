@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: parked sessions, the plans a gone session leaves, the verify items of landed epics, and the end-to-end board join.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 64 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 68 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -167,7 +167,7 @@ real_epic_board() {
   run reconcile_plans
   assert_success
   grep -q "notes ptask game --agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"1"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
   rm "$FLEET_DISPATCH_DIR/plans-filed"
   # with a board, agent-queue files each phase as its row (agent_queue.bats) and exits 5: filed once, then never again
   stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
@@ -318,7 +318,7 @@ esac; exit 0'
   run reconcile_plans
   run reconcile_plans
   assert_equal "$(adds)" 2
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"3,4" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"3,4"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
   # a record written before ar-4900 names the plan alone: it covers whatever is open
   printf '%s\n' "$HOME/.claude-x/plans/orphan.md" > "$FLEET_DISPATCH_DIR/plans-filed"
   printf -- '- [ ] five\n' >> "$SANDBOX/orphan.md"
@@ -333,8 +333,50 @@ esac; exit 0'
   assert_success
   refute_output --partial 'could not file the phases of'
   grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_DIR/log.md"
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"0"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
   run reconcile_plans
+  assert_equal "$(adds)" 1
+}
+
+@test "reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a day, newest plan first; one past what is left waits whole (ar-7060)" {
+  plan_reconcile_fixture
+  approved_plan big gone-big '- [ ] one\n- [ ] two\n- [ ] three'
+  approved_plan old gone-old '- [x] one\n- [ ] two'
+  # newest first: big (3 phases), orphan (2), old (1)
+  jq -c 'if (.plan | endswith("/big.md")) then .epoch += 20 elif (.plan | endswith("/old.md")) then .epoch -= 20 else . end' \
+    "$PLAN_LEDGER" > "$PLAN_LEDGER.new" && mv "$PLAN_LEDGER.new" "$PLAN_LEDGER"
+  DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
+  assert_success
+  # big spends 3 of 4; orphan's 2 would pass it and waits whole; old's 1 still fits behind it
+  assert_equal "$(adds)" 2
+  grep -q -- "--plan $SANDBOX/big.md " "$NOTES_FIXTURE/aq-adds"
+  grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
+  run grep -c -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
+  assert_output 0
+  grep -q 'plans left for another day: 1 (2 phases); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today' "$FLEET_DISPATCH_DIR/log.md"
+  # the same day, the next pass: the budget is spent, nothing filed and nothing said again
+  DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
+  assert_equal "$(adds)" 2
+  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
+  # yesterday's filings spend nothing of today: orphan goes, and a record written before ar-7060 (no day) counts nothing
+  sed -i "s/\t$(date +%F)\$/\t2000-01-01/" "$FLEET_DISPATCH_DIR/plans-filed"
+  printf '%s\t1\n' "$SANDBOX/elsewhere.md" >> "$FLEET_DISPATCH_DIR/plans-filed"
+  DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
+  assert_equal "$(adds)" 3
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+}
+
+@test "reconcile_plans files nothing when DISPATCH_PLAN_RECONCILE_DAY is 0 or not a count (ar-7060)" {
+  plan_reconcile_fixture
+  DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  DISPATCH_PLAN_RECONCILE_DAY=lots run reconcile_plans
+  assert_success
+  assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
+  assert_equal "$(adds)" 0
+  # NEGATIVE CONTROL: a budget that fits the plan files it
+  DISPATCH_PLAN_RECONCILE_DAY=2 run reconcile_plans
   assert_equal "$(adds)" 1
 }
 
