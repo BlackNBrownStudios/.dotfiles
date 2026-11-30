@@ -306,7 +306,11 @@ test("PARKED and CHAT have a colour of their own; a retired bucket takes CHAT's 
   assert.equal(run(`bucketColor("PARKED")`), "var(--b-parked)");
   assert.equal(run(`bucketColor("UNCLEAR")`), "var(--b-chat)");
   const css = readFileSync(new URL("app.css", dir), "utf8");
-  for (const t of ["--b-parked", "--b-chat"]) assert.equal(css.split(t + ":").length, 3, `${t} in both themes`);
+  // Defined once, from a kit token: tokens.css gives the token its dark value (look.test.mjs checks the kit side).
+  for (const t of ["--b-parked", "--b-chat"]) {
+    assert.equal(css.split(t + ":").length, 2, `${t} is set once, so it cannot drift between themes`);
+    assert.match(css, new RegExp(`${t}: [^;]*var\\(--c-other\\)`), `${t} comes from the kit's --c-other`);
+  }
 });
 
 test("under the table the last day starts shut with its lane count; the shepherd is its own inner tab, the changes and the rundowns are Log's", () => {
