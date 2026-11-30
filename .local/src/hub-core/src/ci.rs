@@ -487,27 +487,6 @@ fn unity(infra: &Infra) -> Option<Unity> {
     })
 }
 
-/// GitHub's own runners running jobs of one repo.
-#[derive(Serialize, Default, Clone, Debug, PartialEq)]
-pub struct Hosted {
-    pub repo: String,
-    pub n: u32,
-}
-
-/// GitHub's own runners running jobs now, by repo, the most first.
-fn hosted(infra: &Infra) -> Vec<Hosted> {
-    let mut out: Vec<Hosted> = infra
-        .get("hosted")
-        .iter()
-        .map(|s| Hosted {
-            repo: s.label("repo").into(),
-            n: s.value.unwrap_or(0.0).max(0.0).round() as u32,
-        })
-        .collect();
-    out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.repo.cmp(&b.repo)));
-    out
-}
-
 /// A part of the ci domain's status (`cc:component_status{domain="ci"}`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Part {
@@ -925,18 +904,6 @@ pub fn forgejo_running(infra: &Infra) -> Option<u32> {
         .filter(|s| s.label("pool") == FORGEJO_POOL)
         .collect();
     (!rows.is_empty()).then(|| rows.iter().filter_map(|s| s.value).sum::<f64>() as u32)
-}
-
-/// The `hosted` query failed: GitHub's own runners' jobs are unknown, never 0.
-pub fn hosted_unread(infra: &Infra) -> bool {
-    infra.unread.iter().any(|(q, _)| *q == "hosted")
-}
-
-/// The jobs GitHub's own runners run now, every repo's (`hosted`): the busy of their machine row
-/// (`machines::hosted_machine`). None while Prometheus or that query is unread: the query keeps
-/// only repos above 0, so an empty answer is 0 only once it was read.
-pub fn hosted_running(infra: &Infra) -> Option<u32> {
-    (infra.ok && !hosted_unread(infra)).then(|| hosted(infra).iter().map(|h| h.n).sum())
 }
 
 /// Forgejo pods running with no job: the pods the cluster runs less the jobs Forgejo says run.
@@ -1941,6 +1908,7 @@ impl Row for Queued {
 }
 
 mod hosted;
+pub use hosted::{hosted_running, hosted_unread, Hosted};
 
 #[cfg(test)]
 mod tests {
