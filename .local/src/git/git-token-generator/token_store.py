@@ -32,7 +32,7 @@ def cipher(create=False):
     return Fernet(KEY_FILE.read_bytes())
 
 
-def load():
+def load_stored():
     """The stored tokens, still encrypted, or None when there is no tokens file."""
     if not TOKENS_FILE.exists():
         return None
@@ -40,7 +40,7 @@ def load():
         return json.load(f)
 
 
-def save(stored):
+def save_stored(stored):
     """Write the stored form (tokens encrypted) to TOKENS_FILE."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     _write_private(TOKENS_FILE, json.dumps(stored, indent=2).encode())

@@ -20,7 +20,7 @@ console = Console()
 def load_tokens():
     """Load tokens from storage, still encrypted."""
     try:
-        stored = token_store.load()
+        stored = token_store.load_stored()
     except Exception as e:
         console.print(f"Error loading tokens: {e}", style="red")
         return {}
@@ -33,7 +33,7 @@ def load_tokens():
 def save_tokens(tokens):
     """Save tokens to storage."""
     try:
-        token_store.save(tokens)
+        token_store.save_stored(tokens)
         return True
     except Exception as e:
         console.print(f"Error saving tokens: {e}", style="red")

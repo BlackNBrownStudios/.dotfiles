@@ -20,7 +20,7 @@ console = Console()
 def load_tokens():
     """Load and decrypt tokens from storage."""
     try:
-        stored = token_store.load()
+        stored = token_store.load_stored()
         if stored is None:
             console.print("No tokens file found. No tokens have been generated yet.", style="yellow")
             return {}

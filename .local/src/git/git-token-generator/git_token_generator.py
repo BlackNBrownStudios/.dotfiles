@@ -45,7 +45,7 @@ class TokenManager:
         """Load and decrypt the stored tokens."""
         self.tokens = {}
         try:
-            stored = token_store.load()
+            stored = token_store.load_stored()
             if stored is not None:
                 self.tokens = token_store.decrypt(self._cipher, stored)
         except Exception as e:
@@ -62,7 +62,7 @@ class TokenManager:
             "created_at": datetime.now().isoformat(),
             "expires_at": expires_at
         })
-        token_store.save({
+        token_store.save_stored({
             plat: [{**entry, "token": token_store.encrypt(self._cipher, entry["token"])} for entry in entries]
             for plat, entries in self.tokens.items()
         })
