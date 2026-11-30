@@ -2441,6 +2441,8 @@ playtest_blame() {
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/alert-rows.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
+# shellcheck source=../src/fleet-bench/upsert-rows.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
@@ -5295,9 +5297,8 @@ upsert_why() {
 # key's row is its first open row with an id marker, and only a key whose one row has none (written
 # by hand) is named by its prefix. A twin a race left open on the key (ar-5690) is dropped as a dup
 # of that row, its children moving under it; a twin being done, or one with no id, is left and said.
-# A kept row (refreshed, unchanged or reopened) with a priority and no reason gets its priority's
-# reason (upsert_reason). Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED,
-# UPSERT_DROPPED, UPSERT_CAPPED and UPSERT_REASONED and the failed keys in UPSERT_FAILED, which upsert_report reports FAILED, so every
+# Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED, UPSERT_DROPPED and
+# UPSERT_CAPPED and the failed keys in UPSERT_FAILED, which upsert_report reports FAILED, so every
 # caller ends with upsert_report;
 # status 1 only when the board cannot be read, 2 when the upsert lock stays held (nothing is written).
 # The read of the board and the writes after it are one section under BENCH_UPSERT_LOCK: the timed
@@ -5306,12 +5307,11 @@ upsert_why() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed bare human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 reasoned=0 failed=() twins=() trip=()
-  UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_REASONED=0; UPSERT_FAILED=
+  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
+  UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
-  closed=$(upsert_closed)
-  bare=$(upsert_unreasoned)
+  closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
     [[ "$text" == *'#size/'* ]] || text+=" #size/s"
@@ -5348,9 +5348,8 @@ board_upsert() {
     if [ -n "$id" ]; then
       trip=(--detail "$(date -d "@$(now)" +%F) red again after it closed")
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text" "${trip[@]}" >/dev/null; then
+        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${trip[@]}" >/dev/null; then
           reopened=$((reopened + 1))
-          upsert_reason "$p" "$id"
         else
           say "edit failed for reopened $p ($id)"; failed+=("$p")
         fi
@@ -5368,19 +5367,16 @@ board_upsert() {
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
-    else
-      if [ "$have" != "${text,,}" ]; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text" >/dev/null; then
-          edited=$((edited + 1))
-        else
-          say "edit failed for $p"; failed+=("$p"); continue
-        fi
+    elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
+      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text$tag" >/dev/null; then
+        edited=$((edited + 1))
+      else
+        say "edit failed for $p"; failed+=("$p")
       fi
-      [ -z "$hid" ] || upsert_reason "$p" "$hid"
     fi
   done <<<"$1"
   upsert_lock_drop
-  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_REASONED=$reasoned
+  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped
   UPSERT_FAILED=$(IFS=';'; echo "${failed[*]}")
 }
 
@@ -5399,43 +5395,6 @@ upsert_lock_take() {
 }
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
 
-# upsert_closed -> "id TAB lowercased text" for each KPI_BOARD agent row of the active profile
-# (BENCH_PROFILE, else `notes config`) closed in the board feed's window (BENCH_BOARD_CMD,
-# BOARD_SHIP_DAYS), newest first. Nothing when the feed cannot be read, so board_upsert then files a
-# new row as it did before reopening existed.
-upsert_closed() {
-  bench_profile
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '[(.done // []) | .[]
-    | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")]
-    | sort_by(.closed // "") | reverse | .[] | [.id, (.text | ascii_downcase)] | @tsv' 2>/dev/null
-}
-
-# upsert_unreasoned -> "id TAB priority" of each open or closed agent row of KPI_BOARD (this profile)
-# that has a priority tag and no #why/<reason> in the board feed; nothing when the feed cannot be read.
-upsert_unreasoned() {
-  bench_profile
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '(.rows // []) + (.done // []) | .[]
-    | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")
-    | select(.untriaged == false and .prio_why == null and (.priority // "") != "") | [.id, .priority] | @tsv' 2>/dev/null
-}
-
-# upsert_reason <key> <id>, inside board_upsert: the row it kept for a red gets the reason of its own
-# priority (upsert_why) when it has a priority and no reason (bare). The add gives one, but a red that
-# is the same work keeps its row, refreshed or reopened, so a row filed before the add gave one, or
-# whose reason an edit dropped, stayed a prio_default for good (ar-6525: every fleet-bench write in the
-# day after the add's fix was an edit or a reopen). Its own priority, not the triage one, since a
-# person may have moved it. A priority with no triage reason (#urgent) is left for the pass to judge.
-upsert_reason() {
-  local pri r
-  pri=$(awk -F'\t' -v i="$2" '$1 == i { print $2; exit }' <<<"$bare")
-  [ -n "$pri" ] && r=$(upsert_why "$1" "#$pri") && [ -n "$r" ] || return 0
-  if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent tag "$2" --why "$r" >/dev/null; then
-    reasoned=$((reasoned + 1))
-  else
-    say "could not give $2 ($1) its reason $r"; failed+=("$1")
-  fi
-}
-
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
 # since fleet-dispatch's triage_pass names a failed triage by its last line (ar-5583).
@@ -5444,14 +5403,13 @@ upsert_report() {
   [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
   [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
   [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's daily cap"
-  [ "${UPSERT_REASONED:-0}" -eq 0 ] || did+=", $UPSERT_REASONED given a reason"
   did+="${2:+, $2}"
   say "$(grep -c . <<<"$1") rows due: $did"
   if [ -n "${UPSERT_FAILED:-}" ]; then
     say "board write failed for $UPSERT_FAILED"
     report_outcome FAILED "board write failed for $UPSERT_FAILED; $did"
     return 1
-  elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0} + ${UPSERT_REASONED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
+  elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
     if [ "${UPSERT_CAPPED:-0}" -eq 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
   else
     report_outcome WORKED "$did"
@@ -6814,7 +6772,7 @@ cmd_triage() {
   # A held lock fails this pass's filing (upsert_report says so) but not the human sheet, twins or red fixes after it.
   if [ -n "$filed" ]; then
     board_upsert "$(cut -f1-3 <<<"$filed")" || { [ $? = 2 ] || return 1; UPSERT_FAILED="$UPSERT_LOCK_WHY"; }
-  else UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_REASONED=0; UPSERT_FAILED=; fi
+  else UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=; fi
   h=$(triage_human "$rows")
   triage_twins "$rows" "$(cut -f1 <<<"$filed")"
   q=$(triage_promote "$rows")

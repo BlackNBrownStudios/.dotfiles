@@ -4820,15 +4820,19 @@ LIB
   watch load TRIP -25200 normal
   watch spend TRIP -25200 normal
   watch heat TRIP -25200 normal
+  watch cold TRIP -25200 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: old <!-- id:ar-91 -->'
   board_row ' ' 'check(watch): load tripped since 2026-11-01, expected: old <!-- id:ar-92 -->'
   board_row ' ' 'check(watch): heat tripped since 2026-11-01, expected: old <!-- id:ar-93 -->'
-  # ar-91 has a priority a person moved to #high and no reason, ar-92 a reason, ar-93 #urgent and no
-  # reason; ar-77 closed with #low and no reason, and a row of another profile shares nothing
+  board_row ' ' 'check(watch): cold tripped since 2026-11-01, expected: old <!-- id:ar-94 -->'
+  # ar-91: a priority a person moved to #high and no reason; ar-92: a reason; ar-93: #urgent and no
+  # reason; ar-94: a reason, refreshed, then current; ar-77: closed at #low with no reason; another
+  # profile's ar-91 shares nothing
   jq -n '{rows: [
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-91", priority: "high", untriaged: false, prio_why: null},
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-92", priority: "normal", untriaged: false, prio_why: "fault"},
-      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-93", priority: "urgent", untriaged: false, prio_why: null}],
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-93", priority: "urgent", untriaged: false, prio_why: null},
+      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-94", priority: "normal", untriaged: false, prio_why: "fault"}],
     done: [
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
        text: "check(watch): spend tripped since 2026-11-13, expected: old"},
@@ -4839,17 +4843,25 @@ LIB
   export BENCH_BOARD_CMD=board-stub
   run "$SUBJECT" triage
   assert_success
-  assert_output --partial '1 reopened, 2 given a reason'
-  # each reason is the row's own priority's (ar-6525: a refresh or reopen never gave one)
-  run grep -c -- '^ptask agent-runtime --agent tag ar-91 --why runtime-fault$' "$NLOG"
+  assert_output --partial '1 reopened'
+  # each reason is the row's own priority's, typed in the refresh (ar-6525: a refresh or reopen never gave one)
+  run grep -Ec -- '--agent edit ar-91 --text check\(watch\): drift .* #size/s #why/runtime-fault$' "$NLOG"
   assert_output 1
-  run grep -c -- '^ptask agent-runtime --agent tag ar-77 --why minor-fault$' "$NLOG"
+  run grep -Ec -- '--agent edit ar-77 --text check\(watch\): spend .* #size/s #why/minor-fault --detail ' "$NLOG"
   assert_output 1
-  # negative control: a row with a reason, or an #urgent one triage has no reason for, is not tagged
-  run grep -Ec -- '--agent tag ar-9[23]' "$NLOG"
+  # negative control: a row with a reason, or an #urgent one triage has no reason for, is refreshed bare
+  run grep -Ec -- '--agent edit ar-9[23] --text .*#why/' "$NLOG"
   assert_output 0
-  # each red kept its row: none is filed again
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -Ec -- '--agent (add|tag)' "$NLOG"
+  assert_output 0
+  # a row whose text is current but for its reason is not edited again: the reason is no change
+  run grep -c -- '--agent edit ar-94 ' "$NLOG"
+  assert_output 1
+  awk -F'\t' -v OFS='\t' 'index($4, "<!-- id:ar-94 ") { $3 = $3 " #why/fault"; sub(/ <!--/, " #why/fault <!--", $4) } 1' "$BOARD" > "$BOARD.new" && mv "$BOARD.new" "$BOARD"
+  : > "$NLOG"
+  run "$SUBJECT" triage
+  assert_success
+  run grep -c -- '--agent edit ar-94 ' "$NLOG"
   assert_output 0
 }
 
