@@ -770,10 +770,10 @@ struct Feed {
     /// with its children.
     open_of: std::collections::BTreeMap<String, usize>,
     /// With `--later` only: every open task row aimed at a release past its project's open
-    /// version ([`later_rows`]), in `rows`' shape. Absent without the flag, so no other reader
-    /// takes a later row for one of the open version's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    later: Option<Vec<FeedRow>>,
+    /// version ([`later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
+    /// flag sees the feed it always had.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    later: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,

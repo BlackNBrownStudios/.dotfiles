@@ -4,10 +4,8 @@ use super::*;
 
 /// The open task rows of one project dir aimed at a release past its open version, on both
 /// sheets, as feed rows whose `version` is the release each is aimed at. The feed's `rows` hold
-/// the open version only, so a reader that must see every open row (the priority pass) reads
-/// these beside them: a row filed into a later release otherwise surfaces untriaged the day its
-/// release opens (20 rows at the v0.5.8 roll, 2026-11-30, ar-6525). Epics are left out, as the
-/// pass never asks one.
+/// the open version only, so the priority pass reads these beside them (why: `priority_pass` in
+/// inbox-triage). Epics are left out, as the pass never asks one.
 pub(super) fn later_rows(
     profile: &str,
     project: &str,
@@ -15,28 +13,18 @@ pub(super) fn later_rows(
     today: chrono::NaiveDate,
 ) -> Vec<FeedRow> {
     let mut out = Vec::new();
-    for (lane, name) in [(Lane::Human, "human"), (Lane::Agent, "agent")] {
+    for lane in [Lane::Human, Lane::Agent] {
         let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
         let lines: Vec<&str> = content.lines().collect();
-        for (n, l) in crate::sheet::open_rows(&content) {
-            if !crate::sheet::is_later(l, cur) || crate::epics::is_epic(l) {
+        for (n, l) in crate::sheet::later_rows(&content, cur) {
+            if crate::epics::is_epic(l) {
                 continue;
             }
             let v = crate::projects::version_or_default(crate::sheet::version_of(l, cur));
-            let o = Origin {
-                profile,
-                project: Some(project),
-                lane: name,
-                version: Some(&v),
-                game: None,
-                sheet: &path,
-                sheet_row: true,
-                aim: None,
-            };
-            let row = (n, l.trim_end());
-            out.push(feed_row(&o, row, md::brief_details(&lines, n - 1), today));
+            let row = (n, l.trim_end(), md::brief_details(&lines, n - 1));
+            out.push(row_of((profile, project, lane, &v, &path), row, today));
         }
     }
     out

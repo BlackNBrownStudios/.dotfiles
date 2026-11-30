@@ -374,7 +374,7 @@ backlog_pass() {
 
 # The rows board automation may touch: none of a profile with `automation = false`.
 managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))
-  | if .later then .later |= map(select(.automation != false)) else . end'; }
+  | .later |= ((. // []) | map(select(.automation != false)))'; }
 
 # The rows the plain --backlog pass and its --report read: managed_board less each row fleet-bench
 # keys by its prefix (BOARD_KEY_ERE). A rewrite loses the prefix fleet-bench refreshes and closes
