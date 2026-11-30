@@ -3162,7 +3162,8 @@ fix_item() {
 }
 
 # Plan what-do-we-do-lucky-pinwheel P5: notes sends a direct filer's non-fault #low row to the outbox (exit 4), so
-# inbox-triage judges it by the rubric; that is no row yet, and no failed write.
+# inbox-triage judges it by the rubric; that is no row yet, and no failed write. The stub fakes the exit (notes' own
+# routing is cargo's ptask_writer judged tests), so this holds only fleet-bench's handling of it.
 @test "triage: a row notes sends to the outbox for triage to judge is said, not a failed write" {
   log_triage_setup
   lock_route

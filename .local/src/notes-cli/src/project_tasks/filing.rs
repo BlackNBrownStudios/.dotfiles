@@ -212,7 +212,7 @@ impl Writer {
     /// for (`--want`), a plan's phase or a story row, which are committed work, or one of
     /// triage's and inbox-plan's own filings, which are already judged. A `#low` that names
     /// `minor-fault` is a fault and files now; one with another reason, or none, waits to be judged
-    /// (plan what-do-we-do-lucky-pinwheel P5).
+    /// (QUEUE.md "Intake channels").
     pub(super) fn judged(&self, lane: Lane, text: &str, want: bool) -> bool {
         let Some(name) = self.name.as_deref() else {
             return false;
@@ -417,6 +417,20 @@ pub(super) fn filing_texts(
         bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
     }
     Ok(texts)
+}
+
+/// How long a keyed filer's judged row is left alone: triage may drop the line, and a filer that
+/// proposes its key on every pass would otherwise burn a judgement each time.
+const JUDGED_DAYS: i64 = 7;
+
+/// Whether a `judged` event for `key` on `board` is within [`JUDGED_DAYS`], so its outbox line
+/// is not written again.
+pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> bool {
+    key.is_some_and(|k| {
+        crate::ingest::recent(p, JUDGED_DAYS)
+            .iter()
+            .any(|e| e.action == "judged" && e.to == board && e.why.as_deref() == Some(k))
+    })
 }
 
 /// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its

@@ -486,7 +486,8 @@ pub(crate) fn add_via(
     }
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
-    let inbox = writer.inboxes() || writer.judged(lane, text, want.is_some());
+    let judged = to.is_none() && writer.judged(lane, text, want.is_some());
+    let inbox = writer.inboxes() || judged;
     if !inbox {
         refuse_epic_on_board(lane, &[text])?;
     }
@@ -544,6 +545,15 @@ pub(crate) fn add_via(
     if inbox {
         if to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
+        }
+        if judged && already_judged(p, name, writer.key.as_deref()) {
+            println!("inboxed earlier: {text}");
+            return Ok(EXIT_INBOXED);
+        }
+        if judged {
+            let mut ev = crate::ingest::Event::new("judged", "outbox", name, text);
+            ev.why = writer.key.clone();
+            crate::ingest::record(p, &ev);
         }
         return inbox_followup(p, log, name, lane, text, want, &row_details);
     }
