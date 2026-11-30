@@ -157,7 +157,7 @@ impl Cache {
             .ok_or_else(|| format!("no flow {name}"))
     }
 
-    /// The kept read the tab's views are cut from; `warm` fills it at start (3.6 to 6.7 s cold).
+    /// The kept read the tab's views are cut from; `warm::rest` fills it at start (3.6 to 6.7 s cold).
     pub async fn read(&self) -> Result<Arc<Stack>, String> {
         let read = off(|| stack::read(&stack::Paths::from_env(), &System, hub_core::jobs::now()));
         self.0.get((), read).await
