@@ -9,12 +9,19 @@
 # the last turn, the same wind-down reads the context warm.
 #
 # Fires in an attended session (a headless run has no window to close) whose item names this
-# session (a claude it runs inherits the env, not the item) and is done, with no spin-down armed,
+# session and is done, with no spin-down armed,
 # when `fleet-sessions close --self` reads now (it skips the quiet timer for its own row). Blocks
 # once per session, kept in a marker, so a finished session the human resumes is not told again;
 # the JSON-on-stdout protocol of 88-ask-filed.sh, and run_post holds 95-wind-down on the block. Any other verdict passes: the shepherd's typed close
 # stays the backstop, and the closer for sessions the human opened, whose last answer the human may
 # still be reading.
+
+# The item names this session by its id on `sessions:` or by its `session:` (<server>:<tmux session>, the
+# window it was started in): a restart in the same window can run under an id the item never claimed
+# (ar-6466, 2026-11-29: d49a6402 live, ff699889 claimed), so the hook claims the live id then. A claude
+# the session runs elsewhere inherits the env but matches neither.
+# A finished item it lets pass (review or done, not matched, or a verdict short of now) is one line in
+# $MARKS/why-<date>.log, so a session left open can be read later (ar-6680 passed and left no trace).
 
 set -uo pipefail
 
@@ -34,12 +41,35 @@ case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 MARKS="${XDG_STATE_HOME:-$HOME/.local/state}/self-close"
 [ -e "$MARKS/$SID" ] && exit 0
 
+# why <reason>: one line for a finished item this Stop lets pass.
+why() {
+  mkdir -p "$MARKS" 2>/dev/null &&
+    printf '%s %s %s %s\n' "$(date -u +%FT%TZ)" "$SID" "$item" "$1" >> "$MARKS/why-$(date +%F).log" 2>/dev/null
+  find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
+}
+
+# This pane's <server>:<tmux session>, the shape agent-queue records as `session:`; empty outside tmux.
+own=""
+if [ -n "${TMUX:-}" ]; then
+  name=$(tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{session_name}' 2>/dev/null) || name=""
+  [ -z "$name" ] || own="$(basename "${TMUX%%,*}"):$name"
+fi
+
 # Cheap gate first: close --self takes about 10 seconds, so it runs only once the item is done.
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
-jq -e --arg s "$SID" '.state == "done"
-  and ((.sessions // "") | split(" ") | index($s) != null)' <<<"$show" >/dev/null || exit 0
+IFS=$'\t' read -r state by < <(jq -r --arg s "$SID" --arg o "$own" '[.state,
+  (if ((.sessions // "") | split(" ") | index($s)) != null then "sid"
+   elif $o != "" and (.session // "") == $o then "session" else "-" end)] | @tsv' <<<"$show" 2>/dev/null)
+case "$state" in
+  done) ;;
+  review) [ "$by" = - ] || why "item is review, not done: its PR has not landed or its close has not run"; exit 0 ;;
+  *) exit 0 ;;
+esac
+[ "$by" != - ] || { why "item is done but names neither this id nor session ${own:--}"; exit 0; }
+[ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
 
-verdict=$("${FLEET_SESSIONS_BIN:-fleet-sessions}" close --self "$SID" 2>/dev/null) || exit 0
+verdict=$("${FLEET_SESSIONS_BIN:-fleet-sessions}" close --self "$SID" 2>/dev/null) ||
+  { why "close --self: $(head -n1 <<<"${verdict:-no verdict}")"; exit 0; }
 
 mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
 find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
