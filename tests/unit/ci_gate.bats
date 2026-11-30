@@ -706,4 +706,7 @@ EOF
   assert_failure
   run grep -nE 'branches: \[main\]' "$seed"
   assert_success
+  # Each merge would cancel the cold build before its save, so main never got a copy.
+  run grep -nE 'cancel-in-progress: true' "$seed"
+  assert_failure
 }

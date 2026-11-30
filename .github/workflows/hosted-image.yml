@@ -15,12 +15,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: write
+# A run is never cancelled: a cold build takes minutes and main merges faster, so cancelling would
+# starve the save. GitHub keeps one pending run in the group and drops the rest.
 concurrency:
   group: hosted-test-image
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   seed:
+    # A dispatch from another branch would save under that branch, where no PR can restore it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
