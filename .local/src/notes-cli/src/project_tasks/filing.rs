@@ -87,7 +87,7 @@ pub struct Writer {
     /// An `--origin` this process could not vouch for, named when its row goes to the outbox.
     pub(super) refused: Option<String>,
     /// A person at a terminal: no session, queue item, runner or `--origin` names the writer; a
-    /// command that files for itself (`Writer::human`) is not one. It gates who
+    /// test writer (`Writer::human`) is not one. It gates who
     /// may move or relock an open sprint's rows (`is_person`); a frozen window routes a new row by
     /// its tags alone (`window::route`), whoever writes it.
     pub(super) person: bool,
@@ -165,8 +165,8 @@ impl Writer {
         }
     }
 
-    /// A writer that always files on the sheet and is no person: a command filing for itself,
-    /// not an agent write. Tests only: no command files for itself now.
+    /// A writer that always files on the sheet and is no person: a test filing for itself,
+    /// not an agent write.
     #[cfg(test)]
     pub fn human() -> Writer {
         Writer {

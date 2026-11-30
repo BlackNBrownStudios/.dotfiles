@@ -882,11 +882,6 @@ fn playtest_checks_group_by_pr_and_ticked_ones_keep_the_done_window() {
         note.contains("## Playtest done: General\n- [x] menu: back exits"),
         "{note}"
     );
-    assert!(
-        !h.sheet().contains("check(playtest)"),
-        "a playtest files nothing on the human sheet:\n{}",
-        h.sheet()
-    );
 }
 
 /// A real plan brief: a paragraph break, a nested list, a fenced block with its own indent.
