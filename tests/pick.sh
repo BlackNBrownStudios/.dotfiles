@@ -61,8 +61,9 @@ fi
 [ -n "$changed" ] || full "no change against $base"
 
 if [ "$tier" = rust ]; then
-  # The rust gate's own files, not the bats harness: a helper change cannot reach a crate.
-  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain)|\.github/workflows/tests\.yml)$'
+  # The rust gate's own files, not the bats harness: a helper change cannot reach a crate. The
+  # cargo cache's action is one: only a full run restores and saves through all of it.
+  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain)$|\.github/workflows/tests\.yml$|\.github/actions/cargo-cache/)'
   grep -qE "$harness" <<<"$changed" && full "the change touches the rust gate"
   # A crate's inputs: its own directory, plus its lines of rust-inputs.txt (files outside it that
   # its build or tests read; unit/pick.bats checks the list against the sources).

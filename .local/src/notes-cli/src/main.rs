@@ -392,8 +392,9 @@ enum Cmd {
         #[arg(long)]
         item: Option<String>,
         /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
-        /// its oldest, in and out over 1h, 6h and 24h, done as ok and failed, dwell p50/p90 in
-        /// minutes; `fleet-bench chain` sets inbox open against the live inbox as chain_inbox_drift
+        /// its oldest, in and out over 1h, 6h and 24h, done as ok, failed and cancelled with its
+        /// lead from the add, dwell p50/p90 in minutes; `fleet-bench chain` sets inbox open against
+        /// the live inbox as chain_inbox_drift
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
         #[command(flatten)]
