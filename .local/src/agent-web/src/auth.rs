@@ -150,13 +150,17 @@ pub fn next_cookie(next: &str) -> String {
 /// Where a sign-in sends the browser after it: `raw` when it is a path on this site, else `/`.
 /// Only a path that starts with one `/` and holds URL-safe bytes passes, so `//host`, a scheme
 /// (no `:`) and a backslash never leave the site, and what passes is safe as a cookie value, a
-/// `Location` and, with `&` escaped, an HTML attribute.
+/// `Location` and, with `&` escaped, an HTML attribute. The sign-in routes themselves are refused
+/// too, so a sign-in never lands on `/oauth/callback`'s "expired" page or starts over.
 pub fn next_path(raw: Option<&str>) -> &str {
     match raw {
         Some(p)
             if p.len() <= NEXT_MAX
                 && p.starts_with('/')
                 && !p.starts_with("//")
+                && !["/login", "/oauth/", "/logout"]
+                    .iter()
+                    .any(|r| p.starts_with(r))
                 && p.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"/-._~%?=&+".contains(&b)) =>
         {
@@ -406,6 +410,9 @@ mod tests {
             Some("/a\"b"),
             Some("/a;b"),
             Some("/a b"),
+            Some("/login?next=/x"),
+            Some("/oauth/callback?state=a"),
+            Some("/logout"),
             Some(long.as_str()),
         ] {
             assert_eq!(next_path(bad), "/", "{bad:?}");

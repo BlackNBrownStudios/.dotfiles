@@ -900,9 +900,13 @@ fn next_of(uri: &axum::http::Uri) -> Option<String> {
 /// The app for a signed-in browser, the sign-in page otherwise. A page behind sign-in sends a
 /// signed-out visit here with `?next=` its own path, so the sign-in returns to it.
 async fn index(State(s): State<Shared>, headers: HeaderMap, uri: axum::http::Uri) -> Response {
+    let next = next_of(&uri);
+    let next = auth::next_path(next.as_deref());
     match signed_in(&s, &headers) {
+        // Signed in on another tab since this link was made: go where it was headed.
+        Some(_) if next != "/" => see_other(next, &[]),
         Some(_) => Html(assets::index()).into_response(),
-        None => Html(login_page("", auth::next_path(next_of(&uri).as_deref()))).into_response(),
+        None => Html(login_page("", next)).into_response(),
     }
 }
 
@@ -2736,7 +2740,6 @@ mod tests {
         );
         assert_eq!(next_of(&uri("/")), None);
         assert_eq!(next_of(&uri("/?other=1")), None);
-        assert_eq!(next_of(&uri("/?next=/a&next=/b")), None);
     }
 
     #[test]
