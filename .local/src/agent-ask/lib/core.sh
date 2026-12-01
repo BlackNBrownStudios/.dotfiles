@@ -3,9 +3,9 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ask_runner_off <id>: success when the runner switch runner.<id>.ENABLED is no (agentctl disable <id>, the
-# Settings page). Only a plain no: a malformed override row is agentctl-run's to refuse by name.
+# Settings page). A malformed override row counts as off, as agentctl-run refuses the call on one.
 ask_runner_off() {
-  [ "$(settings_runner_enabled "$1" "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$1.conf")" = no ]
+  [ "$(settings_runner_enabled "$1" "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$1.conf")" != yes ]
 }
 
 # queue_waits <id>: whether an active agent-queue item is held behind this ask (an `ask:<id>` tag).

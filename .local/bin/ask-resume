@@ -46,6 +46,15 @@ done
 
 command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PATH" >&2; exit 1; }
 
+# A switched-off runner starts no resume and marks no ask resumed: `agentctl-run` would refuse the call
+# after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone.
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/settings.sh"
+if [ "$(settings_runner_enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" != yes ]; then
+  [ "$TARGET" != "--all" ] || echo "ask-resume: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
+  exit 0
+fi
+
 # Run one resume command, headless as the ask-resume agent (its conf: build role, its own
 # budget, never the answering runner's). agentctl-run
 # scrubs the inherited transport env and applies the route, so a resume never runs on

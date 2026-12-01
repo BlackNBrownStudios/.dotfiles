@@ -14,6 +14,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  sandbox_runner_on ask-resume   # the stubbed agentctl-run below makes the switch safe
 
   # A resume runs headless through agentctl-run. Stub it, and record every invocation.
   cat > "$SANDBOX/bin/agentctl-run" <<'EOF'
@@ -129,7 +130,6 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 # follow from it (its queued delivery, `deliver`) or an answer given on one of them goes nowhere.
 
 @test "answering a gate runs its resume, once, with no separate ask-resume call" {
-  sandbox_runner_on ask-resume
   local id; id="$(gate alpha)"
   run "$AGENT_ASK" answer "$id" approve
   assert_success
@@ -148,7 +148,6 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 }
 
 @test "answering a plain question resumes nothing and still succeeds" {
-  sandbox_runner_on ask-resume
   local id; id="$("$AGENT_ASK" post --project alpha --kind question 'just wondering?')"
   run "$AGENT_ASK" answer "$id" ok
   assert_success
@@ -158,7 +157,6 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 }
 
 @test "a resume that fails does not fail the answer, and the answer is recorded" {
-  sandbox_runner_on ask-resume
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agentctl-run"
   chmod +x "$SANDBOX/bin/agentctl-run"
   local id; id="$(gate alpha)"
@@ -206,7 +204,6 @@ SH
 }
 
 @test "an answer typed into the live asker starts no prompt resume; a run: resume still runs" {
-  sandbox_runner_on ask-resume
   printf '{"session_id":"sid-1","pane":"%%1","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   local id; id="$(CLAUDE_CODE_SESSION_ID=sid-1 gate alpha)"
   "$AGENT_ASK" answer "$id" approve 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
@@ -236,7 +233,6 @@ SH
 }
 
 @test "a live session a shared blocker attached does not hold back the ended asker's resume" {
-  sandbox_runner_on ask-resume
   local id; id="$(CLAUDE_CODE_SESSION_ID=sid-1 gate alpha)"
   sed -i '/^claude_session: sid-1$/a claude_session: sid-2' "$(find "$HOME/.agent/asks" -name "$id.md")"
   printf '{"session_id":"sid-2","pane":"%%2","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
