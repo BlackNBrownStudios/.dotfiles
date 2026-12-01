@@ -357,7 +357,8 @@ pub fn page(s: Result<Settings, String>) -> Page {
         .filter_map(|i| i.until)
         .min();
     let tally = Tally {
-        total: items().count(),
+        // a locked row has no value to set, so it is not one of the settings counted
+        total: items().filter(|i| i.kind != "locked").count(),
         overridden: items().filter(|i| i.overridden).count(),
         windows: s.schedule.iter().filter(|r| r.until.is_some()).count(),
         next_end,
@@ -437,7 +438,7 @@ pub struct Event {
     /// When it was made, epoch seconds, for the sort.
     pub when: i64,
     pub at: String,
-    /// `set` or `end`.
+    /// `set`, `end` or `refused` (a set or end the who or locked rule stopped).
     pub op: String,
     pub by: String,
     /// What happened, in a line: `set 300 until Tue 22:00`, `ended the standing override`.
@@ -463,6 +464,8 @@ fn event(l: Line) -> Event {
         ("set", ..) => format!("set {}, standing", text(&l.value)),
         ("end", _, Some(f)) => format!("ended the window from {}", at(f)),
         ("end", ..) => "ended the standing override".into(),
+        ("refused", ..) if l.value.is_null() => "refused an end".into(),
+        ("refused", ..) => format!("refused a set of {}", text(&l.value)),
         (op, ..) => op.to_string(),
     };
     Event {
@@ -588,7 +591,11 @@ mod tests {
             )
         );
         assert!(lock.schedule.is_empty());
-        assert_eq!(p.tally.unreadable, 0);
+        assert_eq!(
+            (p.tally.total, p.tally.unreadable),
+            (1, 0),
+            "a locked row is not a setting counted"
+        );
         // negative control: the settable row keeps its who and its default schedule row
         assert_ne!(it[0].kind, "locked");
         assert_eq!(
@@ -702,6 +709,19 @@ mod tests {
             format!("set 3 from {} until {}", at(200), at(900))
         );
         assert_eq!(h[2].what.full(), "set 9, standing");
+    }
+
+    #[test]
+    fn a_refused_set_or_end_says_which_and_what_was_tried() {
+        let r = Fake(
+            RefCell::new(vec![]),
+            r#"[{"at":100,"op":"refused","key":"k","value":"0","from":null,"until":null,"by":"CLAUDECODE=1"},
+                {"at":200,"op":"refused","key":"k","value":null,"from":null,"until":null,"by":"CLAUDECODE=1"}]"#
+                .into(),
+        );
+        let h = history(&r, "pace.RESERVE_PCT").unwrap();
+        let what: Vec<_> = h.iter().map(|e| e.what.full()).collect();
+        assert_eq!(what, ["refused an end", "refused a set of 0"]);
     }
 
     #[test]

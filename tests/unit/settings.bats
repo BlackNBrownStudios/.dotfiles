@@ -560,6 +560,14 @@ runner_registry() {
   # a hand run with no session env is the human at a terminal
   "$ST" end $K
   assert_equal "$(settings_get $K)" "$DEFAULT"
+  # a promote makes an override the default, so it is refused the same way
+  CLAUDECODE=1 run --separate-stderr "$ST" promote $K --dry-run
+  assert_failure 1
+  [[ "$stderr" == *"$K is who: human"* ]] || fail "$stderr"
+  # a malformed row is damage, not a choice: the session may drop it, so its readers resume
+  echo "$K|nope|$SETTINGS_NOW||hand" > "$SETTINGS_OVERRIDES"
+  CLAUDECODE=1 "$ST" end $K
+  [ ! -s "$SETTINGS_OVERRIDES" ]
   # negative control: a who: any key sets from the agent session
   CLAUDECODE=1 run "$ST" set runner.ask-sweep.ENABLED no
   assert_success

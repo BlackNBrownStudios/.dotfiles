@@ -73,11 +73,12 @@ actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else ec
 log_or_warn() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
 
 # refuse_unless_allowed KEY VALUE BY -> nothing when BY may change KEY (settings_refusal); else log the
-# refusal to the history, by the agent session it came from, and die with why
+# refusal to the history, by agent-web or else the agent session it came from, and die with why
 refuse_unless_allowed() {
-    local why
+    local why who=$3
     why=$(settings_refusal "$1" "$3") && return 0
-    log_or_warn refused "$1" "$2" "" "" "$(settings_agent_session || echo "$3")"
+    [[ "$3" == agent-web ]] || who=$(settings_agent_session || echo "$3")
+    log_or_warn refused "$1" "$2" "" "" "$who"
     die "$why"
 }
 
@@ -289,7 +290,8 @@ cmd_end() {
     local key=$1 from="" by
     known "$key"
     by=$(actor)
-    refuse_unless_allowed "$key" "" "$by"
+    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
+    ! _settings_in_force "$key" > /dev/null 2>&1 || refuse_unless_allowed "$key" "" "$by"
     [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     settings_write drop_row "$key" "$from" || exit 1
     log_or_warn end "$key" "" "$from" "" "$by"
@@ -342,9 +344,12 @@ cmd_stale() {
 # merges, and its body carries the `After deploy: settings end KEY` line that drops it then.
 cmd_promote() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
-    local key=$1 dry=0 conf rel name cur val base slug branch wt repo title body url
+    local key=$1 dry=0 conf rel name cur val base slug branch wt repo title body url why
     if [[ $# -eq 2 ]]; then [[ "$2" == --dry-run ]] || usage; dry=1; fi
     known "$key"
+    # a promote makes an override the default, so who may set the key may promote it; not logged as a
+    # refused set or end, which it is not
+    why=$(settings_refusal "$key" "$(actor)") || die "$why"
     val=$(live_rows | awk -F'|' -v k="$key" '$1 == k && $4 == "" {v = $2} END {print v}')
     [[ -n "$val" ]] || die "$key has no standing override to promote (a window ends by itself; settings set $key <value> lays one)"
     conf=${_ST_CONF[$key]}
