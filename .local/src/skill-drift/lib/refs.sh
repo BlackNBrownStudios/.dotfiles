@@ -265,7 +265,7 @@ words_code_missing() {
   # A script under bin/ keeps its code beside it in src/<name>/ (an arm may be a multi-label one: a|b)).
   if [ "$(basename "$dir")" = bin ]; then dir="$path"; [ -d "$dir/../src/$first" ] && dir="$dir/../src/$first"; fi
   fn="${sub//-/_}"
-  grep -rIsqE "(^|[[:space:]|(;\"])$sub[[:space:]]*[|)]|cmd_$fn\(\)|^$sub\(\)" "$dir" || echo "no subcommand $first $sub"
+  grep -rIsqE "(^|[[:space:]|(;\"])${sub}[[:space:]]*[|)]|cmd_$fn\(\)|^$sub\(\)" "$dir" || echo "no subcommand $first $sub"
   return 0
 }
 
