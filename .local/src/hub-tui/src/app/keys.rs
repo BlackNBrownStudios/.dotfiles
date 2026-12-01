@@ -281,7 +281,7 @@ impl App {
 
     /// The Sessions tab's keys (controls.rs): j/k pick a session, a letter arms an action's
     /// confirm, and with one armed every key is the confirm's; `/ f s S` are the shared table's
-    /// and Esc clears its view; T starts a stopped timer; Enter opens the selected session's
+    /// and Esc clears its view; T reloads the runners when a timer is stopped; Enter opens the selected session's
     /// detail and goes to it. The page scrolls with PgUp/PgDn, space and g/G, and keeps
     /// the selected row in view while no detail is open.
     pub(super) fn sessions_key(&mut self, k: KeyEvent) -> bool {
