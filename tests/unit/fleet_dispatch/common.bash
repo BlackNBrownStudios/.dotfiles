@@ -116,6 +116,7 @@ setup() {
   export DISPATCH_PROC_MEMINFO="$SANDBOX/meminfo"
   printf 'MemTotal: 1000 kB\nMemAvailable: 900 kB\n' > "$DISPATCH_PROC_MEMINFO"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
+  export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
   export DISPATCH_PER_PASS=1   # one start a pass unless a test is about it; the shipped default, 0, is no cap
   printf '%s\n' 'policy' '- (fits) dispatch' '- (unclear) not clear' > "$DISPATCH_POLICY"
@@ -405,7 +406,7 @@ plan_fixture() {
 board_workers() {
   echo '{"requested": {"max_tier": 2, "only_tag": "requested"},
          "fleet": {"max_tier": 1},
-         "board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+         "board": {"max_tier": 2, "untagged": true}}' > "$DISPATCH_WORKERS"
 }
 
 # c_area <key> <feed rank>: a candidate on project game

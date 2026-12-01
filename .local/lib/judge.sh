@@ -13,14 +13,8 @@
 
 # shellcheck source=../src/agent-run/lib/calls.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib/calls.sh"
-
-# JQ_EPOCH: a jq def, an ISO time with its offset to epoch seconds; null on anything else. jq's own
-# date parsers ignore the offset.
-# shellcheck disable=SC2034 # read by agent-ask and judge-eval
-JQ_EPOCH='def epoch: if . == null or . == "" then null else
-    (.[0:19] + "Z" | fromdateiso8601? // null) as $u | if $u == null then null else
-    $u - ((.[19:] | capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")
-           | (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60)) // 0) end end;'
+# shellcheck source=fmt.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/fmt.sh"   # JQ_EPOCH, for agent-ask, judge-eval and the events below
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so judge_derive and the hard stops read one list.
@@ -177,10 +171,7 @@ judge_verdicts() {
 # Each event carries `epoch` at the top level for the caller's mark; strip it before sending.
 judge_langfuse_events() {
   jq -cn --slurpfile calls <(jq -c 'select(.session_id) | {(.id): .session_id}' "$1" 2>/dev/null) \
-    --argjson since "$2" --argjson mark "$3" '
-    def epoch: (.[0:19] + "Z" | fromdateiso8601)
-      - ((.[19:] | capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")
-          | (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60)) // 0);
+    --argjson since "$2" --argjson mark "$3" "$JQ_EPOCH"'
     ($calls | add // {}) as $sid
     | inputs | . as $v | ($v.at | epoch? // null) as $e
     | select($e != null and $e > $mark and $e >= $since and $sid[$v.judge_call] != null)

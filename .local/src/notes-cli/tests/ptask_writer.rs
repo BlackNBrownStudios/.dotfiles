@@ -840,31 +840,26 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
 }
 
 #[test]
-fn playtest_checks_group_by_pr_and_ticked_ones_keep_the_done_window() {
+fn playtest_add_is_refused_and_done_and_drop_still_close_a_check() {
     let h = Home::new("playtest");
     let pt = |verb: &[&str]| {
         let mut args = vec!["ptask", "demo", "--playtest"];
         args.extend_from_slice(verb);
         h.run(&args)
     };
+    // the lane is retired (2026-12-01): nothing adds a check, so the sheet is seeded by hand
     let file = h.0.join("notes/projects/current/demo/playtest.md");
-    ok(&pt(&[
-        "add",
-        "--pr",
-        "7",
-        "lobby: two pads join: both spawn",
-    ]));
-    ok(&pt(&["add", "--pr", "12", "arena: throw: the ball arcs"]));
-    ok(&pt(&["add", "menu: back exits: you land on the title"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    let at = |s: &str| laid.find(s).unwrap_or_else(|| panic!("no {s}:\n{laid}"));
-    assert!(
-        at("### PR 12") < at("arena")
-            && at("arena") < at("### PR 7")
-            && at("### PR 7") < at("lobby"),
-        "newest PR first:\n{laid}"
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let seeded = "# Playtest\n\n## General\n### PR 7\n- [ ] lobby: two pads join: both spawn <!-- pr:7 -->\n\n### No PR\n- [ ] menu: back exits: you land on the title\n";
+    fs::write(&file, seeded).unwrap();
+    let o = pt(&["add", "arena: throw: the ball arcs"]);
+    assert!(!o.status.success(), "add is refused");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("list, done and drop only"));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        seeded,
+        "add wrote nothing"
     );
-    assert!(at("### No PR") > at("lobby"), "no PR last:\n{laid}");
 
     // A tick is dated and stays in Done; the nightly sweep rolls off only what the window drops.
     ok(&pt(&["done", "lobby", "--unverified", "played it"]));
