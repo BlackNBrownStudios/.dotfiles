@@ -38,11 +38,11 @@ start_resume() {
   local f r
   if [ -n "${2:-}" ] && f="$(find_ask "$1")" && [ -n "$f" ] && r="$(field "$f" resume)" &&
     [ -n "$r" ] && [[ "$r" != run:* ]] && [ -z "$(field "$f" resumed_at)" ]; then
-    runner_off ask-resume || fm_set "$f" resumed_at "$(now_iso)"
+    ask_runner_off ask-resume || fm_set "$f" resumed_at "$(now_iso)"
     echo "agent-ask: $1's resume did not start: $2 has the answer and carries on with it" >&2
     return 0
   fi
-  if ! runner_off ask-resume && command -v ask-resume >/dev/null 2>&1; then
+  if ! ask_runner_off ask-resume && command -v ask-resume >/dev/null 2>&1; then
     ask-resume "$1" >&2 || true
   fi
 }
@@ -104,7 +104,7 @@ requeue_waiting() {
 # now (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 # timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 start_held() {
-  ! runner_off ask-resume || return 0
+  ! ask_runner_off ask-resume || return 0
   dispatch_wake "agent-ask answer released held items"
 }
 
@@ -456,7 +456,7 @@ cmd_reopen() {
 # why when the answer did not go in, which deliver_one records as the failed delivery's note.
 deliver_to_session() {
   local f="$1" answer="$2" row="$3" pane host send=(agent-panel) rc=0
-  ! runner_off ask-resume || return 0
+  ! ask_runner_off ask-resume || return 0
   in_dialog "$row" && { echo "its session is in a dialog, so the answer was not typed into it"; return 0; }
   # agent-panel send owns typing into a pane: it waits for the paste to be drawn before Enter
   # (Claude Code drops an Enter on the heels of a paste) and says when the Enter was not taken.

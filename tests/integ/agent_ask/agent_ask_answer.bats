@@ -408,7 +408,7 @@ relay_fixture() { # <kind> <text> <shown>
 # 2026-11-10 audit: an answer to a held ask filed a board row for work the queue already held, and the
 # item waited up to 15 minutes for the timer's dispatch pass. Now the answer is a wake (dispatch-event-wake).
 @test "answer: the human's answer to an ask queue items hold files no board row and wakes a dispatch kick; a dead-end ask files one row" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   wake="$FLEET_DISPATCH_DIR/.wake"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
@@ -437,7 +437,7 @@ relay_fixture() { # <kind> <text> <shown>
 }
 
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local a
   a="$("$AGENT_ASK" post --project demo --options 'go=run it now|later=run it later' 'held?')"
@@ -450,7 +450,7 @@ relay_fixture() { # <kind> <text> <shown>
 # ar-6242: VZtnyM's answer ran its reopen resume, which deferred to a board row held on the ask, and
 # the asker's own waiting item ar-5519 sat 11 hours unstarted until a session requeued it by hand.
 @test "answer: each waiting item the ask names goes back to the queue with the decision; a live or still-asking one stays" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local AQ="$AGENT_ASK_QUEUE_CMD" id task s

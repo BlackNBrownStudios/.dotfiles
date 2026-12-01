@@ -61,7 +61,7 @@ seed_answered() {
 }
 
 @test "post: a standing order answers a plain ask of its shape at post; a resume, a critical ask, a floor ask or an answer outside the options stays the human's" {
-  runner_on ask-judge
+  sandbox_runner_on ask-judge
   fake_judge "$(score ship_deploy "" "fine")"
   export AGENT_ASK_STANDING_FILE="$BATS_TEST_TMPDIR/standing.conf"
   printf '%s\n' 'demo/approval/start board row demo-N again after its last N runs failed?=YES' \

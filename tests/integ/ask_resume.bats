@@ -129,7 +129,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 # follow from it (its queued delivery, `deliver`) or an answer given on one of them goes nowhere.
 
 @test "answering a gate runs its resume, once, with no separate ask-resume call" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   local id; id="$(gate alpha)"
   run "$AGENT_ASK" answer "$id" approve
   assert_success
@@ -148,7 +148,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 }
 
 @test "answering a plain question resumes nothing and still succeeds" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   local id; id="$("$AGENT_ASK" post --project alpha --kind question 'just wondering?')"
   run "$AGENT_ASK" answer "$id" ok
   assert_success
@@ -158,7 +158,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 }
 
 @test "a resume that fails does not fail the answer, and the answer is recorded" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agentctl-run"
   chmod +x "$SANDBOX/bin/agentctl-run"
   local id; id="$(gate alpha)"
@@ -177,7 +177,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 # live_judge: post's judge answers a ship_deploy ask at once with `approve`.
 live_judge() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
-  runner_on ask-judge
+  sandbox_runner_on ask-judge
   cat > "$BATS_TEST_TMPDIR/judge" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'
@@ -187,7 +187,7 @@ SH
 
 @test "a judge answer at post goes to the asking session, and its prompt resume does not start" {
   bats_require_minimum_version 1.5.0
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   live_judge
   local opts=(--project alpha --options 'approve=go ahead|hold=wait' --recommend approve --resume '/captain alpha go')
   run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post "${opts[@]}" 'Cut the branch?'
@@ -206,7 +206,7 @@ SH
 }
 
 @test "an answer typed into the live asker starts no prompt resume; a run: resume still runs" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   printf '{"session_id":"sid-1","pane":"%%1","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   local id; id="$(CLAUDE_CODE_SESSION_ID=sid-1 gate alpha)"
   "$AGENT_ASK" answer "$id" approve 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
@@ -236,7 +236,7 @@ SH
 }
 
 @test "a live session a shared blocker attached does not hold back the ended asker's resume" {
-  runner_on ask-resume
+  sandbox_runner_on ask-resume
   local id; id="$(CLAUDE_CODE_SESSION_ID=sid-1 gate alpha)"
   sed -i '/^claude_session: sid-1$/a claude_session: sid-2' "$(find "$HOME/.agent/asks" -name "$id.md")"
   printf '{"session_id":"sid-2","pane":"%%2","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
