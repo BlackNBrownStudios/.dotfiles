@@ -697,8 +697,8 @@ fn new_note_puts_notes_above_focus_and_links_knowledge() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `## Morning` sits below Notes and Focus: the briefing headline and its "Needs you" items as
-/// written, the day log's first sentence, then one line for the knowledge logs
+/// `## Morning` sits below Notes and Focus: the briefing headline and its top "Needs you" items
+/// as written, the day log's first sentence, then one line for the knowledge logs
 /// the previous note did not list. Re-running it changes nothing, and `## Refs` is the one
 /// index link that reaches today's partial day log (Morning links yesterday's).
 #[test]

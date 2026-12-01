@@ -803,7 +803,8 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   # The park names its owner, so unpark --all and the pace line leave it to the human it pages.
   assert_equal "$(cat "$HOME/park.calls")" 'lab/w-agent-1:1 --why budget'
   grep -q 'budget: parked lab/w-agent-1:1 (q1 spent \$13, 1x its \$12 s budget, STALLED)' "$FLEET_SHEPHERD_DIR/log.md"
-  assert_equal "$(grep -c 'lab/w-agent-1:1 parked at its budget' "$HOME/pages")" 1
+  # The title leads with what happened, the tmux target after it (comms-lint item-id, ar-3865).
+  assert_equal "$(grep -c 'Session parked at its budget: lab/w-agent-1:1' "$HOME/pages")" 1
   grep -q 'claude-acct unpark lab/w-agent-1:1' "$HOME/pages"
   export STUB_COST='{"s-now":25}'   # resumed and spent a second budget: the next checkpoint parks again
   run checked
@@ -818,6 +819,7 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   run checked
   assert_equal "$(parks)" 2
   grep -q 'budget: lab/w-agent-1:1 (q1 spent \$80, 3x its \$25 unsized budget, WORKING) parks once its turn ends' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'Session past its budget: lab/w-agent-1:1' "$HOME/pages"
   unset STUB_PARK_BUSY
   run checked
   assert_equal "$(parks)" 3

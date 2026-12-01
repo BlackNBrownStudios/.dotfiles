@@ -1162,4 +1162,20 @@ mod tests {
             assert_ne!(watch_reason(e), "inotify full");
         }
     }
+
+    #[test]
+    fn parse_since() {
+        for (input, expected) in [
+            ("0", Some(0)),
+            ("1704067200", Some(1_704_067_200)),
+            ("-1", Some(-1)),
+            ("2024-01-01T00:00:00Z", Some(1_704_067_200)),
+            ("2024-01-01T01:00:00+01:00", Some(1_704_067_200)),
+            ("junk", None),
+            ("", None),
+            ("2024-01-01", None),
+        ] {
+            assert_eq!(super::parse_since(input), expected, "{input:?}");
+        }
+    }
 }
