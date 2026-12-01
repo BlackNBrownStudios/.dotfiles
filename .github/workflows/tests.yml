@@ -21,7 +21,7 @@ name: shell tests
 #          so a crate could stop compiling and the only symptom would be a tool quietly
 #          behaving like an older version.
 #   notes  the bats cases that need a built notes binary, beside the rust job, not behind it. On a
-#          pull request only when tests/pick.sh notes picks one of its files.
+#          pull request only when tests/pick.sh notes (run by the weights job) picks one of its files.
 #   lint   shellcheck + house rules, in the pinned image; on a pull request also shape-grow (no long
 #          function grows, no copy is added) and the gitleaks secret scan of the lines it adds.
 #
@@ -248,6 +248,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       rust: ${{ steps.jobs.outputs.rust }}
       crates: ${{ steps.jobs.outputs.crates }}
+      notes: ${{ steps.jobs.outputs.notes }}
       fail-before: ${{ steps.jobs.outputs.fail-before }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
@@ -342,15 +343,16 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
-      # The rust and fail-before jobs take a pool pod only when they have work (ar-7070). At the
+      # The rust, notes and fail-before jobs take a pod only when they have work (ar-7070). At the
       # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
       # Their picks run here, in the pod this job already holds; a job with nothing picked skips,
       # and the gate reads a job named in idle (a JSON list) as passed when it skipped. A push to
-      # main still runs every crate (no base). fail-before needs a pull request titled fix whose
+      # main still runs every crate and every notes file (no base). notes picks from the FILES of
+      # its own steps (tests/pick.sh notes). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs.
-      - name: Pick the rust crates and the fix tests
+      - name: Pick the rust crates, the notes files and the fix tests
         id: jobs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -362,6 +364,9 @@ jobs:
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -n "$crates" ] || idle+=(rust)
+          notes=$(tests/pick.sh notes $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          [ -n "$notes" ] || idle+=(notes)
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # Two steps, not a pipe: without pipefail a failed curl gave jq no input, an empty title
             # and no fallback, and the fix went unchecked with the gate green.
@@ -378,6 +383,7 @@ jobs:
           [ -n "$fix" ] || idle+=(fail-before)
           { echo "rust=$([ -z "$crates" ] || echo true)"
             echo 'crates<<EOF_CRATES'; printf '%s\n' "$crates"; echo EOF_CRATES
+            echo "notes=$([ -z "$notes" ] || echo true)"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
 
@@ -642,8 +648,8 @@ jobs:
   # The one check branch protection requires. It is green only when every gating job ran and
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
   # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job weights named idle,
-  # whose pick found nothing (rust, fail-before), so weights is in needs and must succeed for that
-  # list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # whose pick found nothing (rust, notes, fail-before), so weights is in needs and must succeed
+  # for that list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
   # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
@@ -829,10 +835,11 @@ jobs:
   # stays a hang guard and never a lever. Before ar-5836, 64 green jobs (2026-11-25/26) read p50
   # 285 s, p90 420 s, max 537 s, and slow runners cut it at 616 s: Restore cargo (the shared 921 MB
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
-  # test. So the job runs only for what tests/pick.sh notes picks, every step gated on it
-  # (tests/unit/ci_gate.bats), and the built binary has a cache of its own keyed on the sources it is
-  # built from: a run whose notes-cli, agent-core and project-map match main's restores that one file and skips
-  # the shared restore and the build. The shared key stays the rust job's (ci_gate.bats).
+  # test. So the weights job runs tests/pick.sh notes and this job skips when it picks nothing (no
+  # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
+  # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
+  # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
+  # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
   # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
@@ -842,8 +849,8 @@ jobs:
   # and tests/Makefile resolves it against the checkout.
   notes:
     name: notes bats (real notes binary)
-    needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    needs: [image, weights]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.notes == 'true' }}
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
@@ -856,19 +863,9 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      # Its line ("picked N of M files" or "full: <why>") goes on the Summary page; an empty pick
-      # leaves the job green with every later step skipped.
-      - name: Pick the notes files
-        id: pick
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: |
-          files=$(tests/pick.sh notes $BASE 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
-          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          [ -z "$files" ] || echo run=true >>"$GITHUB_OUTPUT"
-      - if: steps.pick.outputs.run == 'true' && needs.image.outputs.rust-image == ''
+      # The weights job picked (its line, "picked N of M files" or "full: <why>", is on the Summary
+      # page); with no file picked this job skips and takes no pod.
+      - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
@@ -877,54 +874,46 @@ jobs:
       # dependencies; ci_gate.bats checks that list against Cargo.toml). Only main saves it.
       - name: Restore the notes binary
         id: bin
-        if: steps.pick.outputs.run == 'true'
         uses: actions/cache/restore@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
           key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
-        if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
+        if: steps.bin.outputs.cache-hit != 'true'
         uses: ./.github/actions/cargo-cache
         with:
           key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - if: steps.pick.outputs.run == 'true'
-        uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/bats-vendor
       # The build and every run in the image; NOTES_BIN is the binary's path from the checkout's root.
       - name: Build notes
-        if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
+        if: steps.bin.outputs.cache-hit != 'true'
         env:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
       # Right after the build, so a red test still leaves the next run a binary.
       - name: Save the notes binary
-        if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Credit propose, on the real notes
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
-        if: steps.pick.outputs.run == 'true'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
