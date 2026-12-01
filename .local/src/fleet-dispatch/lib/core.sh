@@ -442,7 +442,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | exits | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | exits | drain | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
   case "${1:-}" in
     run)
@@ -485,6 +485,7 @@ main() {
     verdicts) cmd_verdicts ;;
     exits) shift; skip_exits "$@" ;;
     stale) shift; ask_stale_skips "$@" ;;
+    drain) shift; cmd_drain "$@" ;;
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
