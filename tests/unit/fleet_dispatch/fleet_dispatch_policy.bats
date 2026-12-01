@@ -151,13 +151,13 @@ J
 
 @test "policy rename: a verdict whose rule id left the policy reads unjudged and is judged again, one whose id stays keeps its verdict (ar-4831)" {
   # #3255 removed the alpha rule but kept the id (stage), so 576 rows kept their "Size M at alpha" skip. A changed rule gets a new id.
-  printf '%s\n' '- (stage-limit) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
+  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
   project game alpha "$SANDBOX/repos/game"
   row game agent 'kept' "- [ ] kept $T"
   row game agent 'stale' "- [ ] stale $T"
   mkdir -p "$FLEET_DISPATCH_DIR"
   jq -cn --arg sig "made-under-an-older-policy" --arg k kept --arg l "$(line_of game agent kept)" \
-    '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-limit", reason: "r", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+    '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "r", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   jq -cn --arg sig "made-under-an-older-policy" --arg k stale --arg l "$(line_of game agent stale)" \
     '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage", reason: "Size M at alpha", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run cmd_candidates
@@ -169,7 +169,7 @@ J
 
 @test "skip TTL: a skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one holds (ar-1282)" {
   # 2026-11-30: 56 open rows sat on cached skips, one trader skip still read "today is 11-26".
-  printf '%s\n' '- (stage-limit) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
+  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
   project game alpha "$SANDBOX/repos/game"
   row game agent 'fresh' "- [ ] fresh $T"
   row game agent 'old' "- [ ] old $T"
@@ -178,7 +178,7 @@ J
   for k in fresh old exited; do
     if [ "$k" = fresh ]; then at=$(date -d '-1 hour' '+%Y-%m-%dT%H:%M:%S%:z'); else at=$(date -d '-13 hours' '+%Y-%m-%dT%H:%M:%S%:z'); fi
     jq -cn --arg sig "$(policy_sig)" --arg k "$k" --arg l "$(line_of game agent "$k")" --arg at "$at" \
-      '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-limit", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}
+      '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}
        + (if $k == "exited" then {exit: "sheet"} else {} end)' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   done
   # a skip skip_exits stamped with `exit` holds past the TTL: it is what stops a second copy
