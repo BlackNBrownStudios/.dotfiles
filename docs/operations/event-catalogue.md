@@ -8,7 +8,7 @@ The Analytics tab of a product page (plan `can-we-add-aspsecae-hashed-cloud`, P5
  "events": [{"name": "app_banner_shown", "group": "Mobile app install banner on the web", "props": ["platform"]}]}
 ```
 
-`event-catalogue show <project>` prints one file; `event-catalogue check <project>` exits 0 when the file has an event, and is the check of the alpha stage row "An event catalogue" in `stages.md`.
+`event-catalogue show <project>` prints one file; `event-catalogue check <project>` exits 0 when the file has an event or says the product sends none (below), and is the check of the alpha stage row "An event catalogue" in `stages.md`.
 
 ## Sources
 
@@ -21,6 +21,8 @@ A source is an `analytics` row of kind `file` in `departments.tsv` (the departme
 
 A group headed "<Product> specific events" goes to that product only (squashed to lowercase letters and digits, `Alpha` is `alpha`); every other group goes to each product that names the file. Unity's six session events sit in `unity-core-playground`'s `docs/operations/online.md`, so that row, not `UsageSharing.cs`, is the source. The table gives a Props cell per row, so `session_start` carries `seconds` here although only the end event does.
 
+A product that sends no events by design (the portfolio sites) says so in its analytics doc with one line, exactly `<!-- event-catalogue: sends no events -->`, anywhere in a `.md` source. That source then gives no events and no error, and a product whose sources all say it gets a file with `"events": []` and `"sends_nothing": true`; the Analytics tab reads that flag as "sends no events". `check` passes it. A source with the marker and a `## Usage events` table is an error (the doc contradicts itself), and a source with neither the marker nor events still fails with `no events in <source>`, so an unreadable or empty source is never taken for a declaration.
+
 A product whose rows include a source that cannot be read gets no file at all, and its last good file is removed: a catalogue missing some of its events is worse than none, and `check` then fails instead of passing on a stale file. A Props or When cell holding a literal `|` shifts the table columns; none does today.
 
 To add a product: add its `analytics` file row to `departments.tsv`. To add a reader: a function in `.local/bin/event-catalogue` and a case on the file's suffix.
@@ -30,7 +32,8 @@ To add a product: add its `analytics` file row to `departments.tsv`. To add a re
 | Symptom | Cause and fix |
 |---|---|
 | `cannot read <source>` | The repo is not cloned here, the path is not on its default branch (the build fetches it first; a `fetch of <ref> failed` line above means it read the last fetch), or the path moved. The line before it names which. Check the `paths` entry in `project-map.json` and the row in `departments.tsv` |
-| `no events in <source>` | The const or the `## Usage events` heading was renamed. The reader looks for `export const AnalyticsEvents =` and the exact heading |
+| `no events in <source>` | The const or the `## Usage events` heading was renamed. The reader looks for `export const AnalyticsEvents =` and the exact heading. A product that really sends nothing adds the marker line to that doc instead |
+| `declares no events but lists some` | The doc has the marker and a Usage events table: drop one |
 | `no reader for <source>` | The row names a file that is neither `.ts` nor `.md`; point it at the doc that lists the events |
 | The files are missing or a day old | The runner `event-catalogue` (private overlay, `.config/agentctl/agents/event-catalogue.conf`) is not armed: `agentctl reload`. A hand run is `event-catalogue build` |
 | The fleet row for `event-catalogue` is FAILED | The runner declares WORKED, or FAILED with the reason (`unreadable: <products>`, or the error that stopped it), in `~/.local/state/agentctl/event-catalogue/`. Fix the source the build output names, then rerun it. A hand run declares nothing |
