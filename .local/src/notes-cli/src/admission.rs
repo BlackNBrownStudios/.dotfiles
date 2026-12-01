@@ -23,8 +23,8 @@ pub const GATE_WHY: &str = "notes-gate-why";
 pub const GATE_SPLIT: &str = "notes-gate-split";
 /// The evidence gate: a verify pass's gap under its epic.
 pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
-/// The evidence gate: a plan's phases and the names in `agent_direct_filers`.
-pub const GATE_DIRECT_FILER: &str = "notes-gate-direct-filer";
+/// The evidence gate: a hand session's own tool, a plan's phases or agent-queue's story row.
+pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 /// The daily cap: the person's `--want` on a human channel.
 pub const CAP_WANT: &str = "notes-cap-want";
 /// The daily cap: a person at a terminal.
@@ -39,8 +39,10 @@ pub const CAP_EPIC: &str = "notes-cap-epic";
 pub const CAP_DUP: &str = "notes-cap-dup";
 /// The similar-row and title checks: a person at a terminal.
 pub const SIMILAR_PERSON: &str = "notes-similar-person";
-/// The similar-row and title checks: a plan's phases and the names in `agent_direct_filers`.
-pub const SIMILAR_DIRECT_FILER: &str = "notes-similar-direct-filer";
+/// The similar-row and title checks: a hand session's own tool, a plan's phases or agent-queue's story row.
+pub const SIMILAR_HAND_TOOL: &str = "notes-similar-hand-tool";
+/// Ingest itself: fleet-bench's own red for a watch on `ingest_bypass`, which files past the outbox and the cap.
+pub const INBOX_BYPASS: &str = "notes-inbox-bypass";
 
 /// The ids of the active rows.
 #[derive(Debug, Default, PartialEq)]
@@ -153,7 +155,7 @@ mod tests {
             GATE_WHY,
             GATE_SPLIT,
             GATE_VERIFY_GAP,
-            GATE_DIRECT_FILER,
+            GATE_HAND_TOOL,
             CAP_WANT,
             CAP_PERSON,
             CAP_STORY,
@@ -161,7 +163,8 @@ mod tests {
             CAP_EPIC,
             CAP_DUP,
             SIMILAR_PERSON,
-            SIMILAR_DIRECT_FILER,
+            SIMILAR_HAND_TOOL,
+            INBOX_BYPASS,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }

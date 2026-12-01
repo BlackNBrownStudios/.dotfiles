@@ -106,15 +106,10 @@ pub const ROUTES: &[Route] = &[
                 |d| action_table::audit_action(&d),
             )
         },
-        &["profile", "target"],
-        &["account", "hours", "queue", "stage", "promise", "level"],
-    ),
-    route(
-        "POST",
-        "/api/sessions/timer/{name}/start",
-        |_| "timer.started".into(),
-        &["name"],
-        &[],
+        &["profile", "target", "line"],
+        &[
+            "account", "hours", "queue", "stage", "promise", "level", "server", "why",
+        ],
     ),
     route(
         "POST",
