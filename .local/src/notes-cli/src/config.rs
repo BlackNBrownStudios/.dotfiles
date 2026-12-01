@@ -166,42 +166,70 @@ pub fn intake_daily_cap() -> Result<u32> {
     // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
     // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
     #[cfg(test)]
-    let cap = settings_fixture_default(KEY);
+    let cap = settings_fixture_default(KEY)
+        .as_u64()
+        .expect("an int default") as u32;
     #[cfg(not(test))]
     let cap = settings_cli_int(KEY)?;
     Ok(*CAP.get_or_init(|| cap))
 }
 
-/// `settings get KEY` as a whole number; a value that cannot be read is an error, never a default.
+/// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
 #[cfg_attr(test, allow(dead_code))]
-fn settings_cli_int(key: &str) -> Result<u32> {
+fn settings_cli_get(key: &str) -> Result<String> {
     let out = std::process::Command::new("settings")
         .args(["get", key])
         .output()
         .with_context(|| {
             format!("cannot run `settings get {key}` (is ~/.local/bin/settings on PATH?)")
         })?;
-    let text = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         bail!(
             "`settings get {key}` failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    text.trim().parse().with_context(|| {
-        format!(
-            "`settings get {key}` printed {:?}, not a whole number",
-            text.trim()
-        )
-    })
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// `settings get KEY` as a whole number.
+#[cfg_attr(test, allow(dead_code))]
+fn settings_cli_int(key: &str) -> Result<u32> {
+    let text = settings_cli_get(key)?;
+    text.parse()
+        .with_context(|| format!("`settings get {key}` printed {text:?}, not a whole number"))
+}
+
+/// `intake.open`: whether any board takes a new agent row. `paused` closes them all at once (the
+/// fleet-wide form of `#intake/paused`, `gate.rs`); the Settings tab's Intake group flips it. Read
+/// once a process, as the cap is. A value that cannot be read is an error, never a default.
+pub fn intake_open() -> Result<bool> {
+    static OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    const KEY: &str = "intake.open";
+    if let Some(open) = OPEN.get() {
+        return Ok(*open);
+    }
+    #[cfg(test)]
+    let word = settings_fixture_default(KEY)
+        .as_str()
+        .expect("a word default")
+        .to_string();
+    #[cfg(not(test))]
+    let word = settings_cli_get(KEY)?;
+    let open = match word.as_str() {
+        "open" => true,
+        "paused" => false,
+        other => bail!("`settings get {KEY}` printed {other:?}, not open or paused"),
+    };
+    Ok(*OPEN.get_or_init(|| open))
 }
 
 #[cfg(test)]
 const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
 
-/// The `default` of `key`'s row in the fixture registry, an int setting.
+/// The `default` of `key`'s row in the fixture registry.
 #[cfg(test)]
-fn settings_fixture_default(key: &str) -> u32 {
+fn settings_fixture_default(key: &str) -> serde_json::Value {
     let doc: serde_json::Value =
         serde_json::from_str(SETTINGS_FIXTURE).expect("the fixture parses");
     let rows = doc["settings"]
@@ -211,7 +239,7 @@ fn settings_fixture_default(key: &str) -> u32 {
         .iter()
         .find(|r| r["key"] == key)
         .expect("the fixture has the key");
-    row["default"].as_u64().expect("an int default") as u32
+    row["default"].clone()
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
