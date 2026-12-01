@@ -544,83 +544,16 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
         .find(|g| **g == group)
         .copied()
         .unwrap_or(GROUPS[0]);
-    // A day with nothing to show still carries the switches, so the way back stays on the page.
-    let none = |why: String| DayView {
-        day: day.to_string(),
-        why: Some(why),
-        group: group.to_string(),
-        cuts: &GROUPS,
-        has_live: live.is_some(),
-        ..DayView::default()
+    let d = match pick_day(all, live, day, group) {
+        Ok(d) => d,
+        Err(empty) => return *empty,
     };
-    let d =
-        if day == LIVE {
-            match live {
-                Some(d) => d,
-                None => {
-                    return none(
-                        "the last 24h: no session rows (agent-usage fleet-cost by_session)".into(),
-                    )
-                }
-            }
-        } else if day.is_empty() {
-            match live.or_else(|| all.iter().rev().find(|d| !d.sessions.is_empty())) {
-                Some(d) => d,
-                None => return DayView {
-                    why: Some(
-                        "no snapshot keeps session rows yet (agent-usage fleet-cost by_session)"
-                            .into(),
-                    ),
-                    ..DayView::default()
-                },
-            }
-        } else {
-            match all.iter().find(|d| d.date == day && !d.sessions.is_empty()) {
-                Some(d) => d,
-                None => {
-                    return none(format!(
-                        "{day}: no session rows (no snapshot, or one from before they were kept)"
-                    ))
-                }
-            }
-        };
     let everyone: Vec<&Sess> = d.sessions.iter().collect();
-    let members: Vec<&Sess> = if group == "sessions" || in_group.is_empty() {
-        vec![]
-    } else {
-        everyone
-            .iter()
-            .filter(|s| cut(s, group) == in_group)
-            .copied()
-            .collect()
-    };
+    let members = members_of(&everyone, group, in_group);
     // A group no row is in (a stale link) is no group: the groups show.
     let opened = !members.is_empty();
     let label = if d.date == LIVE { "last 24h" } else { &d.date };
     let sum: f64 = everyone.iter().map(|s| s.usd).sum();
-    let gap = d.usd - sum;
-    let outside = if gap >= 0.5 {
-        format!(
-            "+{} not in a session row{}",
-            usd_est(gap),
-            if d.date == LIVE {
-                " (helper calls and the gateway)"
-            } else {
-                ""
-            }
-        )
-    } else {
-        String::new()
-    };
-    let mut groups: Vec<Tot> = vec![];
-    if group != "sessions" && !opened {
-        let mut by: HashMap<String, Vec<&Sess>> = HashMap::new();
-        for s in &everyone {
-            by.entry(cut(s, group)).or_default().push(s);
-        }
-        groups = by.iter().map(|(k, v)| tot(k, v, d.usd)).collect();
-        groups.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.name.cmp(&b.name)));
-    }
     let mut view = DayView {
         day: d.date.clone(),
         head: format!(
@@ -640,8 +573,8 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
         },
         total: Some(tot("total", &everyone, d.usd)),
         open: opened.then(|| tot(in_group, &members, d.usd)),
-        outside,
-        groups,
+        outside: outside_note(d, sum),
+        groups: group_totals(&everyone, group, opened, d.usd),
         ..DayView::default()
     };
     if group != "sessions" && !opened {
@@ -649,6 +582,111 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
     }
     // The chart's 30 days, which the opened session's bars cover too.
     let newest = all.last().map_or(d.date.as_str(), |x| x.date.as_str());
+    let shown: &[&Sess] = if opened { &members } else { &everyone };
+    let rows = session_rows(all, newest, shown, d.usd);
+    show_rows(&mut view, &rows, sort, dir);
+    view.series = opened_series(all, d, sid, newest);
+    view
+}
+
+/// Puts the session table's first `SESSION_ROWS` rows under the `sort` and `dir` the table's own
+/// controls name into `view`, with the count past them and what the shown rows add up to.
+fn show_rows(view: &mut DayView, rows: &[SessRow], sort: &str, dir: &str) {
+    let (kept, table) = View::new::<SessRow>("", "", sort, dir).summary(rows);
+    view.more = kept.len().saturating_sub(SESSION_ROWS);
+    view.shown_usd = usd_est(kept.iter().map(|r| r.cost).sum());
+    view.rows = kept.into_iter().take(SESSION_ROWS).cloned().collect();
+    view.table = Some(table);
+}
+
+/// The day `day` names (`LIVE`, the newest snapshot with rows when empty, else that date) as the
+/// view with its reason when there is none. A day with nothing to show still carries the
+/// switches, so the way back stays on the page.
+fn pick_day<'d>(
+    all: &'d [Day],
+    live: Option<&'d Day>,
+    day: &str,
+    group: &str,
+) -> Result<&'d Day, Box<DayView>> {
+    let none = |why: String| {
+        Box::new(DayView {
+            day: day.to_string(),
+            why: Some(why),
+            group: group.to_string(),
+            cuts: &GROUPS,
+            has_live: live.is_some(),
+            ..DayView::default()
+        })
+    };
+    if day == LIVE {
+        live.ok_or_else(|| {
+            none("the last 24h: no session rows (agent-usage fleet-cost by_session)".into())
+        })
+    } else if day.is_empty() {
+        let newest = live.or_else(|| all.iter().rev().find(|d| !d.sessions.is_empty()));
+        newest.ok_or_else(|| {
+            Box::new(DayView {
+                why: Some(
+                    "no snapshot keeps session rows yet (agent-usage fleet-cost by_session)".into(),
+                ),
+                ..DayView::default()
+            })
+        })
+    } else {
+        let dated = all.iter().find(|d| d.date == day && !d.sessions.is_empty());
+        dated.ok_or_else(|| {
+            none(format!(
+                "{day}: no session rows (no snapshot, or one from before they were kept)"
+            ))
+        })
+    }
+}
+
+/// The rows of the opened group `in_group` of cut `group`; none under the `sessions` cut or with
+/// no group opened.
+fn members_of<'s>(everyone: &[&'s Sess], group: &str, in_group: &str) -> Vec<&'s Sess> {
+    if group == "sessions" || in_group.is_empty() {
+        return vec![];
+    }
+    let rows = everyone.iter().filter(|s| cut(s, group) == in_group);
+    rows.copied().collect()
+}
+
+/// What day `d` spent outside any session row, given the rows' sum; empty under half a dollar.
+fn outside_note(d: &Day, sum: f64) -> String {
+    let gap = d.usd - sum;
+    if gap < 0.5 {
+        return String::new();
+    }
+    format!(
+        "+{} not in a session row{}",
+        usd_est(gap),
+        if d.date == LIVE {
+            " (helper calls and the gateway)"
+        } else {
+            ""
+        }
+    )
+}
+
+/// One row per value of cut `group`, costliest first; none under the `sessions` cut or with a
+/// group opened.
+fn group_totals(everyone: &[&Sess], group: &str, opened: bool, day_usd: f64) -> Vec<Tot> {
+    if group == "sessions" || opened {
+        return vec![];
+    }
+    let mut by: HashMap<String, Vec<&Sess>> = HashMap::new();
+    for s in everyone {
+        by.entry(cut(s, group)).or_default().push(s);
+    }
+    let mut groups: Vec<Tot> = by.iter().map(|(k, v)| tot(k, v, day_usd)).collect();
+    groups.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.name.cmp(&b.name)));
+    groups
+}
+
+/// The session table's rows for `shown`, costliest first under no sort, whatever order the file
+/// kept; each row's `days` counts the chart days that session appears on.
+fn session_rows(all: &[Day], newest: &str, shown: &[&Sess], day_usd: f64) -> Vec<SessRow> {
     let since = day_number(newest) - CHART_DAYS as i64;
     let mut seen: HashMap<&str, u64> = HashMap::new();
     for x in all.iter().filter(|x| day_number(&x.date) > since) {
@@ -656,9 +694,7 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
             *seen.entry(s.sid.as_str()).or_default() += 1;
         }
     }
-    let shown: &[&Sess] = if opened { &members } else { &everyone };
-    // Costliest first under no sort, whatever order the file kept.
-    let mut all_rows: Vec<SessRow> = shown
+    let mut rows: Vec<SessRow> = shown
         .iter()
         .map(|s| SessRow {
             sid: s.sid.clone(),
@@ -667,50 +703,46 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
             project: s.project.clone(),
             harness: s.harness.clone(),
             cost: s.usd,
-            share: pct(s.usd, d.usd),
+            share: pct(s.usd, day_usd),
             est: est_pct(s.usd, s.measured),
             days: seen.get(s.sid.as_str()).copied().unwrap_or(1),
         })
         .collect();
-    all_rows.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.sid.cmp(&b.sid)));
-    let v = View::new::<SessRow>("", "", sort, dir);
-    let (kept, table) = v.summary(&all_rows);
-    view.more = kept.len().saturating_sub(SESSION_ROWS);
-    view.shown_usd = usd_est(kept.iter().map(|r| r.cost).sum());
-    view.rows = kept.into_iter().take(SESSION_ROWS).cloned().collect();
-    view.table = Some(table);
-    // The opened session is named as the picked day's row names it, else as its newest day does.
-    view.series = d
+    rows.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.sid.cmp(&b.sid)));
+    rows
+}
+
+/// The opened session `sid`: named as the picked day `d`'s row names it, else as its newest day
+/// does, with one bar per chart day.
+fn opened_series(all: &[Day], d: &Day, sid: &str, newest: &str) -> Option<Series> {
+    let s = d
         .sessions
         .iter()
         .chain(all.iter().rev().flat_map(|x| x.sessions.iter()))
-        .find(|s| !sid.is_empty() && s.sid == sid)
-        .map(|s| {
-            let mut bars = chart(&[], newest);
-            let mut total = 0.0;
-            for b in &mut bars {
-                let hit = all
-                    .iter()
-                    .find(|x| x.date == b.key)
-                    .and_then(|x| x.sessions.iter().find(|y| y.sid == sid));
-                if let Some(h) = hit {
-                    total += h.usd;
-                    b.usd = Some(h.usd);
-                    b.measured = h.measured;
-                    b.estimated = (h.usd - h.measured).max(0.0);
-                    b.tip = format!("{}: {}", b.key, usd_est(h.usd));
-                } else {
-                    b.tip = format!("{}: nothing", b.key);
-                }
-            }
-            Series {
-                sid: sid.to_string(),
-                session: name(s),
-                total: usd_est(total),
-                bars,
-            }
-        });
-    view
+        .find(|s| !sid.is_empty() && s.sid == sid)?;
+    let mut bars = chart(&[], newest);
+    let mut total = 0.0;
+    for b in &mut bars {
+        let hit = all
+            .iter()
+            .find(|x| x.date == b.key)
+            .and_then(|x| x.sessions.iter().find(|y| y.sid == sid));
+        if let Some(h) = hit {
+            total += h.usd;
+            b.usd = Some(h.usd);
+            b.measured = h.measured;
+            b.estimated = (h.usd - h.measured).max(0.0);
+            b.tip = format!("{}: {}", b.key, usd_est(h.usd));
+        } else {
+            b.tip = format!("{}: nothing", b.key);
+        }
+    }
+    Some(Series {
+        sid: sid.to_string(),
+        session: name(s),
+        total: usd_est(total),
+        bars,
+    })
 }
 
 /// A session's name in the table: its title, else its queue item, else its agent, else its id.
