@@ -254,7 +254,8 @@ async function alActRun(name, target) {
   alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
   alst.render();
   try {
-    const r = await actionRun(name, params);
+    // The page asked already (alActButton), so a row that asks posts its confirm.
+    const r = await actRun(name, ACTION_ASKS[actionDef(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
     alAct.msg[key] = { ok: true, text: r?.output || `${actionDef(name)?.label || name}: done.` };
     if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
   } catch (e) { alAct.msg[key] = { ok: false, text: e.message }; }

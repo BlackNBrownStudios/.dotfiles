@@ -88,6 +88,7 @@ setup() {
   load "$tests_dir/vendor/bats-assert/load"
   load "$tests_dir/helpers/sandbox"
   sandbox_init basic
+  agent_conf_seed
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   sandbox_worlds
   export DISPATCH_PROFILES=bnb

@@ -212,16 +212,16 @@ pub fn available(s: &Session) -> Vec<Action> {
 pub struct Step {
     pub argv: Vec<String>,
     pub check: bool,
-    /// Exit codes that are an answer and not a failure: their stdout is the output
-    /// (`watch-companion-loop recheck` prints each state and exits 1 while one is red).
-    pub answers: &'static [i32],
+    /// Exit codes that are an answer and not a failure ([`Runner::run_ok`]): `watch-companion-loop
+    /// recheck` prints each state and exits 1 while one is red.
+    pub ok: &'static [i32],
 }
 
 fn step(argv: &[&str]) -> Step {
     Step {
         argv: argv.iter().map(|s| s.to_string()).collect(),
         check: true,
-        answers: &[],
+        ok: &[],
     }
 }
 
@@ -361,9 +361,10 @@ pub fn argv(args: &[&str]) -> Vec<String> {
 pub trait Runner {
     fn run(&self, argv: &[String]) -> Result<String, String>;
 
-    /// As `run`, but an exit code in `answers` is a success too, its stdout the output.
-    fn answer(&self, argv: &[String], answers: &[i32]) -> Result<String, String> {
-        let _ = answers;
+    /// `run`, where each exit code in `ok` is an answer too: `agent-queue add` exits 5
+    /// (AQ_EX_HELD) on an add it held, printing `held <slug> -> <row>`.
+    fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
+        let _ = ok;
         self.run(argv)
     }
 
@@ -392,10 +393,10 @@ impl Runner for System {
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {
-        self.answer(argv, &[])
+        self.run_ok(argv, &[])
     }
 
-    fn answer(&self, argv: &[String], answers: &[i32]) -> Result<String, String> {
+    fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let out = Command::new(cmd)
             .args(args)
@@ -405,7 +406,7 @@ impl Runner for System {
             .env_remove("AGENT_QUEUE_ITEM")
             .output()
             .map_err(|e| format!("{cmd}: {e}"))?;
-        if out.status.success() || out.status.code().is_some_and(|c| answers.contains(&c)) {
+        if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -439,7 +440,7 @@ impl Runner for System {
 pub fn execute(steps: &[Step], runner: &dyn Runner) -> Result<String, String> {
     let mut said = Vec::new();
     for s in steps {
-        match runner.answer(&s.argv, s.answers) {
+        match runner.run_ok(&s.argv, s.ok) {
             Ok(out) if !out.trim().is_empty() => said.push(out.trim().to_string()),
             Ok(_) => {}
             Err(e) if s.check => return Err(e),

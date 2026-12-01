@@ -321,7 +321,7 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   // Recheck asks nothing: one click posts it.
   press({ "data-act": "recheck", "data-at": "disk" });
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk", confirm: false }]);
+  assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk" }]);
 
   // Run a pass asks once: the first click only asks.
   press({ "data-act": "sentinel-run", "data-at": "" });

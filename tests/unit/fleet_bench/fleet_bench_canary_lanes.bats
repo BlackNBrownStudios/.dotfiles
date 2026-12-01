@@ -26,6 +26,9 @@ STUB
   assert_line "canary-greet-$week"
   assert_line --partial 'Run `fleet-bench canary start greet` here'
   assert_line --partial "fleet-dispatch canary-close canary-greet-$week"
+  # ar-5878: a score that recorded no row is not the one score, so the brief allows its re-run
+  assert_line --partial 'a run that ends without recording one did not score, so run it again'
+  refute_output --partial 'Its result is final'
   refute_output --partial "agent-queue move canary-greet-$week done"
   refute_output --partial '/one-shot'
   run "$SUBJECT_TRIAGE" canary queue
