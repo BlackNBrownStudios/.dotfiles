@@ -272,6 +272,8 @@ function settingsBody(d) {
 const settingsFocus = () => {
   const a = document.activeElement;
   if (a?.dataset?.lf) return [`[data-lf="${a.dataset.lf}"]`];
+  // A project's switch keeps its key and field; a toggle's data-pv flips with the write.
+  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]`];
   return a?.dataset?.sk ? [`[data-sk="${a.dataset.sk}"][data-sf="${a.dataset.sf}"]`] : null;
 };
 

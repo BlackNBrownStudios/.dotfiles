@@ -281,6 +281,9 @@ test("the Projects tab draws each project's switches: dispatch is one button tha
   click({ pp: "personal/demo", pf: "dispatch", pv: "off" });
   await tick(); await tick();
   assert.deepEqual(asked.find(([u]) => u === "/api/settings/project"), ["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]);
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"]'], "the switch keeps focus through its repaint, whichever way it now points");
+  doc.activeElement = null;
   asked = [];
   fire("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
   await tick(); await tick();

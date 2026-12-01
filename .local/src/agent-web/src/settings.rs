@@ -2,9 +2,9 @@
 //! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! per key, when a row opens. The Projects group's switches (intake, inbox, dispatch, share) are
+//! per key, when a row opens. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
 //! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
-//! one through `projects::set_switch`, the one writer. The Apps group is `hub_core::app_flags`: the
+//! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
 //! rolls out.
 
