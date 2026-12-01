@@ -174,8 +174,6 @@ function settingsProjects(g) {
 
 // ---- Intake: every gate on new agent rows ----
 
-// The registry groups the Intake section draws: the daily cap (intake) and the queue cap (queue).
-const INTAKE_GROUPS = new Set(["intake", "queue"]);
 const INTAKE_KEY = "intake.open";
 const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
 
@@ -213,7 +211,7 @@ function settingsIntakeProjects(d, ik) {
 
 function settingsIntake(d) {
   const ik = d.intake || { error: null, rows: [], admitted: 0, refused: 0 };
-  const items = d.groups.filter((g) => INTAKE_GROUPS.has(g.id)).flatMap((g) => g.items);
+  const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
   const fleet = items.find((i) => i.key === INTAKE_KEY);
   const caps = items.filter((i) => i !== fleet).map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
   const sev = fleet?.value_text === "paused" ? "bad" : "";
@@ -264,7 +262,7 @@ function appsBody(d) {
 }
 
 function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => !INTAKE_GROUPS.has(g.id)).map((g) =>
+  return settingsTally(d) + d.groups.filter((g) => g.inner !== "intake").map((g) =>
     secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("");
 }
 

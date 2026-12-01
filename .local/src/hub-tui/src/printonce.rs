@@ -90,7 +90,7 @@ fn once_reports(a: &mut App, section: Option<&str>) {
         &hub_core::session_actions::System,
         &today,
     ));
-    a.reports_inner = section.map_or("today", |q| reportstab::inner_of(q, &today));
+    a.on.reports = section.map_or("today", |q| reportstab::inner_of(q, &today));
     a.tab = Tab::Reports;
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
         (Some(Tab::Infra), Some("jobs")) => once_jobs(a, w, out),
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
         (Some(Tab::Stack), _) => print_stack(a, owned, w, out),
-        (Some(Tab::Settings), _) => settingstab::print(a.p, w, out),
+        (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),
         (Some(Tab::Schedules), _) => once_schedules(a, w, out),
         _ => return None,
     };
