@@ -962,7 +962,7 @@ exits: sheet 1'
   skip_exits
   grep -qF -- '(agent row gs-1) --detail goal: split it --detail done: the store ships --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log" ||
     fail "gs-1 not on the sheet with its plan lines: $(grep 'gs-1' "$NOTES_FIXTURE/calls.log")"
-  grep -qE 'drop gs-1 --why .*still size L' "$NOTES_FIXTURE/calls.log" || fail "gs-1 not dropped with its why"
+  grep -qE 'drop gs-1 --why .*still too big' "$NOTES_FIXTURE/calls.log" || fail "gs-1 not dropped with its why"
   # NEGATIVE CONTROL: the parent files nothing and is not dropped
   run grep -E 'gs-8' "$NOTES_FIXTURE/calls.log"
   assert_failure
