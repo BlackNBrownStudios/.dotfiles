@@ -2,9 +2,10 @@ name: fleet-agent image
 
 # Builds the fleet-agent image (containers/fleet-agent) and proves it is a worker: fleet-agent up
 # starts it on throwaway volumes, then probe_hosts' own readiness probe runs in it over ssh
-# (tests/fleet-agent-smoke.sh). A PR runs it only for the image and the smoke's own inputs (the first
-# list); a push to main also runs it for the tools the image installs (fleet-dispatch, agent-web and the
-# rest), so a break there shows on main and never reaches :latest, and costs no PR run (ar-7176). The image
+# (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (fleet-node install ->
+# installation_scripts) and what the smoke drives (fleet-node, claude-acct, fleet-hosts.sh); a push to main also
+# runs it for the tools the image only carries (fleet-dispatch, agent-web, agent-panel, skill-deploy, wt), so a
+# break there shows on main and never reaches :latest, and costs no PR run (ar-7176). The image
 # snapshots the whole tree, so the daily `schedule` run republishes :latest with every other change main
 # took that day. Only main runs push, tagged with the commit sha and latest.
 on:
@@ -13,7 +14,10 @@ on:
       - containers/fleet-agent/**
       - .local/bin/fleet-agent
       - .local/bin/fleet-node
+      - .local/bin/claude-acct
+      - .local/src/claude-acct/**
       - .local/lib/fleet-hosts.sh
+      - .local/src/installation_scripts/**
       - .stow-local-ignore
       - tests/fleet-agent-smoke.sh
       - .github/workflows/fleet-agent.yml

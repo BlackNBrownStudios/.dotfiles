@@ -294,25 +294,28 @@ front_faults() {
   assert_output 0
 }
 
-# fa_pr_paths <wf>: the pull_request trigger's path lines, one a line
-fa_pr_paths() { awk '/^  pull_request:/{p=1;next} /^  [a-z_]+:/{p=0} p && /^      - /{sub(/^      - /,""); print}' "$1"; }
+# fa_paths <wf> <trigger>: that trigger's path lines, one a line
+fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
 
-@test "fleet-agent.yml's PR trigger lists only the image and the smoke's inputs (ar-7176)" {
-  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
-  run fa_pr_paths "$fa"
-  assert_output --partial "containers/fleet-agent/**"
-  assert_output --partial "tests/fleet-agent-smoke.sh"
-  assert_output --partial ".github/workflows/fleet-agent.yml"
-  refute_output --partial "fleet-dispatch"
-  refute_output --partial "agent-web"
-  refute_output --partial "agent-panel"
-  # The push trigger still runs for the tools the image installs.
-  run awk '/^  push:/{p=1;next} /^  [a-z_]+:/{p=0} p' "$fa"
-  assert_output --partial ".local/src/fleet-dispatch/**"
+@test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
+  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
+  run fa_paths "$fa" pull_request
+  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
+    assert_line -- "$p"
+  done
+  # The tools the image only carries run on main's push, not on a PR.
+  for p in .local/src/fleet-dispatch/** .local/src/agent-web/** .local/src/agent-panel/** .local/bin/skill-deploy .local/bin/wt; do
+    refute_line -- "$p"
+  done
+  # Every PR path is also a push path, so a merge that changes one still runs the smoke.
+  run bash -c 'comm -23 <(sort <<<"$1") <(sort <<<"$2")' _ "$(fa_paths "$fa" pull_request)" "$(fa_paths "$fa" push)"
+  assert_output ""
+  run fa_paths "$fa" push
+  assert_line -- ".local/src/fleet-dispatch/**"
   # Negative control: a PR list that regrew a hot path is caught by the same read.
-  sed "0,/      - .local\/bin\/fleet-node/s||      - .local/bin/fleet-node\n      - .local/src/agent-web/**|" "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
-  run fa_pr_paths "$BATS_TEST_TMPDIR/grown.yml"
-  assert_output --partial "agent-web"
+  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
+  run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
+  assert_line -- ".local/src/agent-web/**"
 }
 
 # job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
