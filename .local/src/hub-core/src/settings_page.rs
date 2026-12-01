@@ -147,6 +147,13 @@ pub struct ProjectRow {
     pub focus_until: String,
 }
 
+impl ProjectRow {
+    /// `profile/name`, as a table names the project.
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.profile, self.name)
+    }
+}
+
 /// The Projects inner tab: a per-project switch table. Its own `error`, so a failed stats read leaves
 /// the registry settings drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

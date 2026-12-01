@@ -129,7 +129,7 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .iter()
                 .map(|r| {
                     vec![
-                        cell(format!("{}/{}", r.profile, r.name), p.head()),
+                        cell(r.label(), p.head()),
                         r.dispatch.to_string().into(),
                         r.share.map_or("-".into(), |n| format!("{n}%")).into(),
                         if r.prio == "focus" {
@@ -146,8 +146,8 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
         .fit(w, p.head()),
     );
     out.push(Line::raw(""));
-    out.push(heading(
-        "Set these in agent-web's Settings, or with `notes projects`.".into(),
+    out.extend(hint(
+        "Set these in agent-web's Settings, or with `notes projects`.",
         p,
         w,
     ));
@@ -164,15 +164,15 @@ fn intake(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         }
         None => out.extend(groups(page, true, p, w)),
     }
-    match &page.projects.error {
-        Some(why) => out.push(failed(&format!("Projects: {why}"), p, w)),
-        None => out.extend(intake_projects(page, p, w)),
-    }
+    out.extend(intake_projects(page, p, w));
     out
 }
 
 /// One row per project with its intake paused, its inbox off or a row admitted or refused today.
 fn intake_projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if let Some(why) = &page.projects.error {
+        return vec![failed(&format!("Projects: {why}"), p, w)];
+    }
     let all = &page.projects.rows;
     let count = |r: &ProjectRow| {
         page.intake
@@ -200,7 +200,7 @@ fn intake_projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .map(|r| {
                     let (a, n) = count(r);
                     vec![
-                        cell(format!("{}/{}", r.profile, r.name), p.head()),
+                        cell(r.label(), p.head()),
                         r.intake.to_string().into(),
                         r.inbox.to_string().into(),
                         a.to_string().into(),
@@ -215,11 +215,7 @@ fn intake_projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         .fit(w, p.head()),
     );
     out.push(Line::raw(""));
-    out.push(heading(
-        "Open or close intake and set a project's intake and inbox in agent-web's Settings, or with `settings` and `notes projects`.".into(),
-        p,
-        w,
-    ));
+    out.extend(hint("Open or close intake and set a project's intake and inbox in agent-web's Settings, or with `settings` and `notes projects`.", p, w));
     out
 }
 
@@ -250,11 +246,7 @@ pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
     let mut out = vec![innertabs::strip(tab(), on, &[], p, w)];
     if on == "apps" {
         // Apps reads Forgejo and the cluster, which only agent-web does.
-        out.push(heading(
-            "Apps (each app's Forgejo repo and cluster deploy) is drawn in agent-web's Settings only.".into(),
-            p,
-            w,
-        ));
+        out.extend(hint("Apps (each app's Forgejo repo and cluster deploy) is drawn in agent-web's Settings only.", p, w));
         return out;
     }
     let Some(read) = read else {
@@ -278,9 +270,8 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     }
     let mut out = vec![tally(page, p, w), Line::raw("")];
     out.extend(groups(page, false, p, w));
-    out.push(heading(
-        "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`."
-            .into(),
+    out.extend(hint(
+        "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`.",
         p,
         w,
     ));
@@ -330,6 +321,15 @@ fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
     }
     out.push(Line::raw(""));
     out
+}
+
+/// Where a part is changed or drawn instead: dim, wrapped to `w` so a narrow terminal keeps it all.
+fn hint(text: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    wrap(&words, " ", w.max(20))
+        .into_iter()
+        .map(|l| clip_line(Line::styled(l, p.dim()), w))
+        .collect()
 }
 
 fn heading(text: String, p: Palette, w: usize) -> Line<'static> {
@@ -512,11 +512,7 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
     holds_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
-    out.push(heading(
-        "Change these in agent-web's Settings, or with agentctl pause, machine-mode and agent-hold.".into(),
-        p,
-        w,
-    ));
+    out.extend(hint("Change these in agent-web's Settings, or with agentctl pause, machine-mode and agent-hold.", p, w));
     out
 }
 
@@ -533,9 +529,8 @@ fn watches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     )];
     watches_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
-    out.push(heading(
-        "Change these in agent-web's Settings, or with watch-companion-loop pause and quarantine."
-            .into(),
+    out.extend(hint(
+        "Change these in agent-web's Settings, or with watch-companion-loop pause and quarantine.",
         p,
         w,
     ));
