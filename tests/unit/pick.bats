@@ -210,6 +210,30 @@ setup() {
   [ "$n" -gt 0 ]
 }
 
+# The ui job runs its whole tier when this picks any file, and skips when it picks none (plan ar-7120 P5).
+@test "ui: main runs the whole tier; a docs-only change picks none; the image, the suite setup or what agent-panel builds from picks all" {
+  local all n c
+  all=$(cd "$BATS_TEST_DIRNAME/.." && printf '%s\n' ui/*.bats)
+  n=$(wc -l <<<"$all")
+  run --separate-stderr "$SUBJECT" ui
+  assert_success
+  [ "$output" = "$all" ]
+  PICK_CHANGED=.claude/skills/ops/board-cleanup/SKILL.md run --separate-stderr "$SUBJECT" ui HEAD
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"ui: picked 0 of $n files for 1 changed"* ]] || fail "stderr: $stderr"
+  for c in tests/Dockerfile tests/docker.sh .github/actions/test-image/action.yml tests/ui/setup_suite.bash .local/src/agent-panel/src/main.rs .local/src/agent-core/src/agent.rs .local/src/tmux/panel-lib.sh .github/workflows/tests.yml; do
+    PICK_CHANGED=$c run --separate-stderr "$SUBJECT" ui HEAD
+    assert_success
+    [ "$output" = "$all" ] || fail "$c did not pick the whole tier"
+  done
+  # A script a ui file drives picks that file, not the whole tier.
+  PICK_CHANGED=.local/bin/fleet-shepherd run --separate-stderr "$SUBJECT" ui HEAD
+  assert_success
+  [ -n "$output" ] || fail "fleet-shepherd picked no ui file"
+  [ "$output" != "$all" ] || fail "fleet-shepherd picked the whole ui tier"
+}
+
 # The notes job's files, the FILES of its steps in tests.yml (ar-5836).
 @test "notes: main runs the whole job; a docs-only change runs none; the notes binary or the image runs all" {
   local all n c f

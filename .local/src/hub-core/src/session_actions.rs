@@ -212,12 +212,16 @@ pub fn available(s: &Session) -> Vec<Action> {
 pub struct Step {
     pub argv: Vec<String>,
     pub check: bool,
+    /// Exit codes that are an answer and not a failure ([`Runner::run_ok`]): `watch-companion-loop
+    /// recheck` prints each state and exits 1 while one is red.
+    pub ok: &'static [i32],
 }
 
 fn step(argv: &[&str]) -> Step {
     Step {
         argv: argv.iter().map(|s| s.to_string()).collect(),
         check: true,
+        ok: &[],
     }
 }
 
@@ -436,7 +440,7 @@ impl Runner for System {
 pub fn execute(steps: &[Step], runner: &dyn Runner) -> Result<String, String> {
     let mut said = Vec::new();
     for s in steps {
-        match runner.run(&s.argv) {
+        match runner.run_ok(&s.argv, s.ok) {
             Ok(out) if !out.trim().is_empty() => said.push(out.trim().to_string()),
             Ok(_) => {}
             Err(e) if s.check => return Err(e),
