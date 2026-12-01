@@ -93,7 +93,7 @@ def hook_mode(name):
     return v if v in ("report", "off") else "deny"
 
 
-def report(name, text):
+def log_would_deny(name, text):
     """One line in hook-report.jsonl beside the overrides: what hook `name` would have denied in report
     mode, kept under its name (a deny is counted from the transcript, which a report never reaches)."""
     path = os.environ.get("SETTINGS_HOOK_REPORT") or os.path.join(os.path.dirname(_store()["overrides"]), "hook-report.jsonl")
@@ -110,7 +110,7 @@ def gate(name, reason):
     """reason to deny with, or None when hook `name` is in report (logged) or off mode."""
     mode = hook_mode(name)
     if mode == "report":
-        report(name, reason)
+        log_would_deny(name, reason)
     return reason if mode == "deny" else None
 
 

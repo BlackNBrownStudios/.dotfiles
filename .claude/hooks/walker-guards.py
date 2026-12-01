@@ -8,7 +8,7 @@ and forge-guard's walker is loaded once and shared. Every guard that refuses is 
 ran as separate hooks. A guard that raises is skipped, the others still run: each one fails open on
 its own, as before. block-poll's Read deny is its own hook (settings.json), since this runs on Bash. Each guard's
 hook.<name>.MODE (deny, report or off) is read here: off skips it, report logs what it would have denied
-(hooklib.report) and lets the call through; a locked row (the safety guards) is always deny.
+(hooklib.log_would_deny) and lets the call through; a locked row (the safety guards) is always deny.
 """
 import sys
 

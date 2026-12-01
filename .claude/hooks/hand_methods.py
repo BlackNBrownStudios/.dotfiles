@@ -18,7 +18,7 @@ A row that names a `setting` in place of a `mode` takes its mode from the regist
 hook.<setting>.MODE (deny, report or off), so the Settings page and `settings set` flip every row of
 that setting at once, with a window, and no skill edit or PR: the shell-test-harness rows are the
 `test-suite` setting. The guard as a whole is hook.hand-methods.MODE. Report logs the denial it
-would have made under the setting's name (hooklib.report).
+would have made under the setting's name (hooklib.log_would_deny).
 
 Readers: this guard (a `deny` row is refused, naming `use` and the skill), claude-recall's
 `bypass` stats kind (every matching call, deny or report, counted per skill), and skill-drift's
@@ -235,7 +235,7 @@ def decide(data):
         name = r.get("setting")
         mode = hooklib.hook_mode(name) if name else r["mode"]
         if mode == "report" and name:
-            hooklib.report(name, reason(r))
+            hooklib.log_would_deny(name, reason(r))
         # gate: hook-hand-methods
         if mode == "deny":
             return reason(r)
