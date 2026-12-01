@@ -194,10 +194,8 @@ strict='' required='' required_names='[]'
 # instead of landing behind. Near: a file only counts when a hunk of the base and a hunk of the head sit
 # within HUNK_NEAR lines of each other (hunks_near), since a hot file (fleet-dispatch, agent-queue) that
 # every PR edits somewhere put each head in the re-check loop for a move far from its own lines
-# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups). Five lines, not 40: from
-# 2026-11-27 to 12-01 every merged-up re-check of a green head that went red had the base's hunk 0 or 1
-# lines from the head's (5 of 212 within 5 lines), and the 185 at 6 to 40 lines caught none while they
-# cost about 84 runner-hours a day (ar-7178).
+# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups). Five lines, not 40: the
+# evidence is in ~/.local/src/docs/ci.md, Gate correctness (ar-7178).
 HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-5}
 case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 
