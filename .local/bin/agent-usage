@@ -64,7 +64,7 @@ PROJECTS_ROOT="$HOME/.claude/projects"
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/live-sessions.sh"   # live_session_files: export check
 # Kept short on purpose: every caller has a working fallback, and no one should wait on
 # a Prometheus that is unreachable because we are off-LAN.
-PROM_TIMEOUT="${PROM_TIMEOUT:-3}"
+PROM_TIMEOUT="${PROM_TIMEOUT:-3}" # mechanism: a guard on an unreachable Prometheus
 TAB="$(printf '\t')"
 
 command -v jq >/dev/null 2>&1 || { echo "agent-usage: jq is required" >&2; exit 1; }

@@ -334,7 +334,7 @@ bottleneck_section() {
 # bottleneck_bound <name>: that bound in KPI_THRESHOLDS, nothing when it is unset or not a number.
 bottleneck_bound() {
   local v
-  v=$(sed -n "s/^$1=//p" "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
+  v=$(kpi_lines | sed -n "s/^$1=//p" | tail -1)
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"
 }
 

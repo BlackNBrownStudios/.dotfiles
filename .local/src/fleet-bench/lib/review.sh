@@ -336,7 +336,7 @@ prs_json() {
   fi
   branches=$($BENCH_BRANCHES_CMD | jq -sc .) || return 1
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc 'map(select(.pr or .open_pr) | {slug, state, refs: "\(.pr // "") \(.open_pr // "")"})') || return 1
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   jq -cn --argjson t "$t" --slurpfile p <(printf '%s' "$prs") --slurpfile i <(printf '%s' "$items") --slurpfile br <(printf '%s' "$branches") --argjson lim "$lim" --argjson offr "$offr" '
     def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
     $p[0] as $prs | $i[0] as $items

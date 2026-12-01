@@ -269,6 +269,7 @@ agent-land	gh_pr_files	.local/src/agent-land/lib/forge.sh
 agent-land	pr_statuses	.local/src/agent-land/lib/forge.sh
 agent-land	pr_post_status	.local/src/agent-land/lib/forge.sh
 agent-land	pr_open_naming	.local/src/agent-land/lib/forge.sh
+agent-land	fj_open_prs	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs	.local/src/agent-land/lib/forge.sh
 agent-land	pr_checks_read	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs_read	.local/src/agent-land/lib/forge.sh

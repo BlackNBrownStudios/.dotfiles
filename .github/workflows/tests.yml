@@ -560,7 +560,9 @@ jobs:
   # (use-actions-summary, its default), so a read token is enough and it runs on fork PRs too.
   # The old report job ran 14-20 s and the check 4-5 s (runs 45704325971, 46083821831): 5 min is a
   # hang guard.
-  # On main (not a pull request, not another branch's dispatch) whose fast shards ran, red or green,
+  # On main (not a pull request, not another branch's dispatch) whose fast shards ran, green, red or
+  # cancelled (a shard past its timeout reads cancelled and uploads no JUnit, but the other shards'
+  # times still count, so a cold cache is seeded from the first main run),
   # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
   # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
   # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
@@ -580,7 +582,7 @@ jobs:
     # run only when a tier ran.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
-      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.fast.result == 'success' || needs.fast.result == 'failure') }}
+      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
       FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result == 'success' }}
     steps:
       - uses: actions/checkout@v4

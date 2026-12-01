@@ -110,7 +110,7 @@ kpi_tokens() {
 # done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
 parity_kpi() {
   local min=10 rt; rt=$(run_type_jq) || { echo '{}'; return 0; }
-  [ -r "$KPI_THRESHOLDS" ] && min=$(sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' "$KPI_THRESHOLDS" | tail -1)
+  [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
   models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" "$rt"'
     def share($r): [$r[] | .done] | add as $d | if ($d // 0) == 0 then null else 1 - (([$r[] | .landed] | add) / $d) end;
     (.models | map(select(.run_type == run_type_default))) as $c | share($c) as $cr
@@ -131,7 +131,7 @@ kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kp
 # counted-now rows.
 kpi_json() {
   local lim='{}' cm=${3:-}
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   jq -n --argjson t "$1" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) \
      --argjson pit "$(kv_json <<<"$2")" --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
@@ -1073,7 +1073,7 @@ cmd_churn() {
 cmd_startup() {
   local lim='{}' json
   case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench startup [--json|--check]"; return 2 ;; esac
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   json=$(jq -nc --argjson t "$(now)" --argjson lim "$lim" --slurpfile r <(startup_rows) "$JQ_LIB$STARTUP_JQ"'
     def p50(f): map(f | numbers) | median | if . == null then null else round end;
     def p50by(s): [s] | group_by(.key) | map({key: .[0].key, value: p50(.value)}) | from_entries;

@@ -812,7 +812,7 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
         ],
     ));
     assert_eq!(
-        urgent_findings(&all, today),
+        urgent_findings(&all, today, 5, 3),
         [
             "aged 2 urgent (1 older than 3d)",
             "epic 1 urgent (1 older than 3d)",

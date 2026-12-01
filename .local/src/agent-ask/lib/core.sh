@@ -2,6 +2,12 @@
 # agent-ask lib/core.sh: Shared ask-store helpers: loading and finding asks, the queue waits and holders, field and line drops, the human floor and cancel checks, session lookups (alive, cwd, branch, transcript, live row), named-option parsing, close_ask and is_parked, and usage.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# ask_runner_off <id>: success when the runner switch runner.<id>.ENABLED is no (agentctl disable <id>, the
+# Settings page). A malformed override row counts as off, as agentctl-run refuses the call on one.
+ask_runner_off() {
+  [ "$(settings_runner_enabled "$1" "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$1.conf")" != yes ]
+}
+
 # queue_waits <id>: whether an active agent-queue item is held behind this ask (an `ask:<id>` tag).
 # Such an ask gates queued work, so a session reply never cancels it and no closer expires it: on
 # 2026-11-07 a reply cancelled KZhaE0 under upwork-p2..p5 and the item would have waited for good.

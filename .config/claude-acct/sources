@@ -47,7 +47,9 @@
 # by hand too, so each keeps 30% back like codex; max_live=2 and alert=off while they are a trial (provisional, low
 # confidence, revisit when the first agy canaries show a run's window use). Logged in on the workstation only.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
-# ties a harness to its source with `source`. Edited by hand; claude-acct is the only reader.
+# ties a harness to its source with `source`. Each cap token (reserve, max_live, rpm, rpd, run_usd, alert, priority) is
+# the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it
+# (claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).
 codex      codex         ~/.codex/sessions                        reserve=15 max_live=6 alert=off priority=low host=cachyos-x8664-main
 codex-core codex         ~/.codex/sessions                        reserve=5 priority=must host=cachyos-x8664-main
 core       litellm-team  ~/.local/state/agentctl/lazer-eval.key   reserve=10

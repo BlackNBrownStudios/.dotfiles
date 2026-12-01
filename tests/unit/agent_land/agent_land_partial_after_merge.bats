@@ -404,11 +404,55 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line 'item: ship done with pr:o/r#42'
 }
 
+@test "an open Forgejo PR whose body names the item refuses a full GitHub landing; a failed Forgejo search refuses too" {
+  # NEGATIVE CONTROL: before ar-646 the split search read GitHub only, so public #4351 closed ar-7141 while
+  # Forgejo .dotfiles-private#103, naming it, stayed open; its settings rows never merged and the shepherd
+  # exited 1 on every run (2026-12-01).
+  forgejo
+  printf '%s' '[{"number":103,"repository":{"full_name":"o/p"},"body":"Rows.\r\nItem: ship\r\n"},{"number":7,"repository":{"full_name":"o/p"},"body":"Item: ship-two"}]' >"$NOTES_FIXTURE/fj.search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'o/p#103 is open and names ship, which a full landing would close: land #42 --partial (agent-land 42 --item ship --partial), then o/p#103 with the full flags (agent-land 103 --repo o/p --item ship)'
+  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=1$' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+  rm "$NOTES_FIXTURE/fj.search.json"
+  touch "$NOTES_FIXTURE/fj.search.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+  rm "$NOTES_FIXTURE/fj.search.fail"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
+}
+
+@test "a GitHub owner with no Forgejo user has no Forgejo PRs, so the split search passes it" {
+  # NEGATIVE CONTROL: before this, Forgejo's 400 "user does not exist" for a GitHub org with no Forgejo
+  # namesake refused every landing of that org. Another 400 still refuses.
+  forgejo
+  touch "$NOTES_FIXTURE/fj.search.bad400"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
+  rm "$NOTES_FIXTURE/fj.search.bad400"
+  touch "$NOTES_FIXTURE/fj.search.noowner"
+  : >"$LOG"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
+  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=1$' "$LOG"
+  assert_output 1
+}
+
 @test "a failed split search refuses the full landing with nothing touched" {
   touch "$NOTES_FIXTURE/search.fail"
   run "$LAND" 42 --item ship
   assert_failure 2
-  assert_output --partial 'split: gh search prs for open PRs naming ship failed, nothing touched: gh: API rate limit exceeded (HTTP 403); re-run'
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: gh: API rate limit exceeded (HTTP 403); re-run'
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
   assert_failure
 }

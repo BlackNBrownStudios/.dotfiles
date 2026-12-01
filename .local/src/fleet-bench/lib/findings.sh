@@ -79,7 +79,7 @@ cmd_health() {
 
 finding_limits() {
   local file='{}'
-  [ -r "$KPI_THRESHOLDS" ] && file=$(grep -E '^finding_[a-z_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
   jq -cn --argjson d "$FINDING_DEFAULTS" --argjson f "$file" '$d + ($f | with_entries(select(.value != null)))'
 }
 
@@ -102,9 +102,14 @@ finding_facts() {
        live: ($p | group_by(.project) | map({key: .[0].project, value: {avg_24h: avg_live(86400), avg_2h: avg_live(7200)}}) | from_entries)}'
 }
 
+# A pool whose own cc:pool_slots is 0 is switched off (a scale set at maxRunners 0, Unity off 2026-11-29): no job in it
+# can start, so its starved row is a report that says so, with the pool's own slots, never the fleet slots read as
+# demand (ar-7201: 0/580) and never the human's after the hour (finding_stamp).
+FINDING_JQ='def pool_off($n): "pool off, \($n) jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity";'
+
 # finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows.
 finding_rows() {
-  jq -c --argjson l "$(finding_limits)" --argjson required "$FINDING_REQUIRED" "$JQ_LIB"'
+  jq -c --argjson l "$(finding_limits)" --argjson required "$FINDING_REQUIRED" "$JQ_LIB$FINDING_JQ"'
     def pct: . * 100 | round;
     def row($rule; $scope; $class; $numbers; $window; $source; $conclusion; $cost):
       {rule: $rule, scope: $scope, decision_class: $class, evidence: {numbers: $numbers, window: $window, source: $source},
@@ -133,14 +138,14 @@ finding_rows() {
             | ($ms == null and $a["cc:pool_match_unread"] != null) as $unread
             # No labels read: the fleet slots taken against capacity. A kind runs fewer jobs than slots it
             # holds when another kind fills them, so its own cc:pool_busy would read labels (ar-3729).
-            | (if $ms != null and $mu != null then {u: $mu, s: $ms} else $fu end) as $k
+            | (($a["cc:pool_slots"][$pool]) == 0) as $off | (if $off then {u: (($a["cc:pool_busy"][$pool]) // 0), s: 0} elif $ms != null and $mu != null then {u: $mu, s: $ms} else $fu end) as $k
             # The fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
             # bind: capacity when the slots that fit are full, labels when slots sit free, none can
             # take the job, or the jobs carry no pool label (pool "other": pinned to one host, say), so
             # more sessions add no demand to it. admission when the slots that fit are full but most runners
             # with the labels are parked or offline: on 2026-11-18 a playground gate waited 4h41m on 3
             # admitted of about 13 Unity runners, read as demand, and nobody looked at the hosts (ar-3132).
-            | (if $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $k.u != null and $k.s != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
+            | (if $off then "off" elif $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $k.u != null and $k.s != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
                then "labels"
                elif $ms != null and $mr != null and $mr > 0 and ($ms / $mr) < $l.finding_pool_admitted_share then "admission"
                else "capacity" end) as $bind
@@ -148,12 +153,12 @@ finding_rows() {
             # with those all busy, no label or admission is wrong.
             | ($pool == "other" and $ms != null and $ms > 0 and $mu >= $ms
                and (($want // "") | split(" | ") | length > 0 and all(.[]; test("(^|,)host-")))) as $pinned
-            | row("starved"; "pool:\($pool)"; "shepherd"; {waiting: $n, busy: $k.u, slots: $k.s, oldest_s: $w}
+            | row("starved"; "pool:\($pool)"; (if $off then "report" else "shepherd" end); {waiting: $n, busy: $k.u, slots: $k.s, oldest_s: $w}
                 + (if $ms != null then {fleet_taken: $fu.u, fleet_units: $fu.s, labels: $want, runners: $mr} elif $unread then {match_unread: 1} else {} end); "now"; "cc:pool_*";
-                "oldest job waited \($w | dur) with \($k.u | units)/\($k.s | units) slots busy"
+                (if $off then pool_off($n) else "oldest job waited \($w | dur) with \($k.u | units)/\($k.s | units) slots busy"
                 + (if $unread then " (the slots matching its labels unread)" else "" end)
                 + (if $ms != null then " among those matching its labels (\($want // "?")), \($fu.u | units)/\($fu.s | units) in the fleet" else "" end) + ": "
-                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end);
+                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end) end);
                 "\($n) jobs waiting") + {repos: $repos, bind: $bind} ),
           ( ($a["cc:host_load1"] // {}) | to_entries[] | .key as $h | .value as $v | ($a["cc:host_cores"][$h]) as $n
             | select($n != null and $n > 0)
@@ -184,7 +189,7 @@ finding_stamp() {
      | map(max_by(.epoch) | {key: "\(.rule)/\(.scope)", value: .}) | from_entries) as $last
     | ($last["\(.rule)/\(.scope)"].episode // $t) as $ep
     | . + {epoch: $t, at: ($t | iso), episode: $ep, fact: "\(.rule) \(.scope) @\($ep)"}
-    | if (.rule == "starved" or .rule == "host-overload") and $t - $ep >= $l.finding_human_after_min * 60
+    | if (.rule == "starved" or .rule == "host-overload") and .bind != "off" and $t - $ep >= $l.finding_human_after_min * 60
       then .decision_class = "human" else . end'
 }
 

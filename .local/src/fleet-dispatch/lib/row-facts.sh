@@ -517,7 +517,7 @@ judged_keys() {
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
-  local judged table prof name sheet _v stage repo lane key text rank worker tier line today nobody active poff recs
+  local judged table prof name sheet _v stage rollup_only repo lane key text rank worker tier line today nobody active poff recs
   local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
@@ -536,8 +536,7 @@ cmd_candidates() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       ! floor_pass || floor_project "$name" || continue
-      stage=$(stage_of "$sheet")
-      dispatchable "$stage" || continue
+      stage=$(stage_of "$sheet"); rollup_only=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
       repo=$(repo_dir "$name")
@@ -557,6 +556,7 @@ cmd_candidates() {
         while IFS=$'\t' read -r key text; do
           [ -n "$key" ] || continue
           case "$text" in '- [ ]'*) ;; *) continue ;; esac
+          [ -z "$rollup_only" ] || stage_rollup_row "$text" || continue
           plan=${PLN["$name"$'\t'"$lane"$'\t'"$key"]:-0}
           [ "$plan" = 0 ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_off_set "$name" "$key" "$text"; off=$OFF kind=$KIND
@@ -646,7 +646,7 @@ floor_row() {
 all_open() { VERDICTS=/dev/null cmd_candidates; }
 
 # cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
-# DISPATCH_PROFILES at stage dev or later (dispatchable), with a repo, and not off (off_project); none
+# DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row dispatches, so triage files no other draft row for a worker), with a repo, and not off (off_project); none
 # when no untagged worker reads the agent lane. inbox-triage's lane rule reads it, so a line for one
 # of them is filed where the worker reads.
 cmd_covered() {

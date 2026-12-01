@@ -18,16 +18,17 @@ answer_picks() {
 }
 
 # precedents <before>: the human's disagreements decided before an ISO time, newest first, capped
-# by PRECEDENTS in ask-judge.conf, one line each: an ask they answered with another option than
+# by the setting runner.ask-judge.PRECEDENTS, one line each: an ask they answered with another option than
 # the recommendation, or a live answer they overrode. Only earlier ones count, so a re-judged ask
 # never reads its own answer. Computed from the ask files, never stored.
 cmd_precedents() {
   local before="${1:-}"; [ -n "$before" ] || { echo "usage: agent-ask precedents <before>" >&2; return 2; }
-  local asks
+  local asks cap
+  cap="$(settings_require runner.ask-judge.PRECEDENTS)" || return 1
   asks="$(judge_ask_docs "$ASKS_ROOT" | jq -c 'select(.status == "answered"
     and (.options // "") != "" and (.recommend // "") != "" and (.kind // "") != "approval")')"
   [ -n "$asks" ] || return 0
-  jq -sr --argjson picks "$(answer_picks "$asks")" --arg before "$before" --argjson cap "$(judge_conf PRECEDENTS 30)" "$JQ_EPOCH"'
+  jq -sr --argjson picks "$(answer_picks "$asks")" --arg before "$before" --argjson cap "$cap" "$JQ_EPOCH"'
     def note($o): . as $a | ($a.options | split("|") | index($o)) as $i
       | (($a.option_notes // "") | split("|")[$i // 99] // "") as $n | if $n == "" then $o else "\($o) (\($n))" end;
     map((.judge_override // "") as $over
@@ -57,22 +58,32 @@ cmd_judge() {
   # A pending ask is scored every time: a verdict made under an older policy must not pin it.
   # An answered one keeps the verdict judge-eval scores it on.
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
-  # shellcheck disable=SC2086 # a word list
-  drop_field "$f" $VERDICT_FIELDS
   if [ "$(field "$f" kind)" = approval ]; then
+    # shellcheck disable=SC2086 # a word list
+    drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
     return 0
   fi
   # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
   local policy floor; policy="$(judge_conf PROMPT "")"
   if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+    # shellcheck disable=SC2086 # a word list
+    drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
     return 0
   fi
+  # A switched-off judge (runner.ask-judge.ENABLED not yes) makes no call: the verdict the ask already
+  # has stands, and nothing is dropped. The two rules above need no call and apply either way.
+  if ask_runner_off ask-judge; then
+    echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2
+    return "$EX_BUDGET"   # 75, as agentctl-run exits for an off runner
+  fi
+  # shellcheck disable=SC2086 # a word list
+  drop_field "$f" $VERDICT_FIELDS
   local prompt precedents older out wd rc verdict call rule answer cid settled said_in="${AGENT_ASK_SAID:-}"
   # An ask once judged with what the human already said is judged with it on every pass, in one call.
   [ -n "$said_in" ] || [ -z "$(field "$f" judge_human_said)" ] || said_in="$(human_said "$f")"
-  precedents="$(cmd_precedents "$(field "$f" created)" 2>/dev/null)"
+  precedents="$(cmd_precedents "$(field "$f" created)")" || { judge_record "$f" error "" "the precedents could not be read (runner.ask-judge.PRECEDENTS)" ""; return 1; }
   # What can settle the ask with no human (policy, Settled already): the older asks still waiting,
   # one of which may be this same question.
   older="$(older_asks "$f")"
@@ -111,12 +122,12 @@ Return the verdict in the structured output."
   # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$cid" $AGENT_ASK_JUDGE_CMD -p "$prompt" 2>"$wd/err")
   rc=$?
-  # A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep
-  # asks again. It is not an error for judge_errors to count.
+  # A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep asks
+  # again, and is not an error for judge_errors to count.
   if [ "$rc" = "$EX_BUDGET" ]; then
+    rm -rf -- "$wd"
     drop_field "$f" judge judge_reason judged_at
     queue_changed
-    rm -rf -- "$wd"
     echo "agent-ask: judge stopped at its budget for $id" >&2; return "$rc"
   fi
   if [ "$rc" != 0 ]; then

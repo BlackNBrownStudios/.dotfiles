@@ -12,8 +12,10 @@
 # The compositor is not asked (a systemd unit has no Hyprland socket), so this runs anywhere /proc does.
 # Only processes of this user whose profile is under the Playwright root match, so the human's own browser never does.
 
+# shellcheck source=../../../lib/settings.sh
+declare -F settings_get >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/settings.sh"   # settings_get: session.AGENT_BROWSER_CAP, and fleet-sessions' session.FLEET_IDLE_* below
 : "${AGENT_BROWSER_IDLE_MIN:=60}"   # provisional, 2026-11-30: the human's ask is 1h idle; revisit if a window closes mid-task
-: "${AGENT_BROWSER_CAP:=4}"         # provisional, 2026-11-30: the human's ask is at most 4 windows
+: "${AGENT_BROWSER_CAP:=$(settings_get session.AGENT_BROWSER_CAP)}"   # session.AGENT_BROWSER_CAP in the settings registry (the human's ask, 2026-11-30: at most 4 windows); the env wins
 : "${AGENT_BROWSER_CAP_GRACE_MIN:=10}"   # provisional, 2026-11-30: the cap spares a browser used this recently, so a busy fleet loses no live one
 : "${AGENT_BROWSER_ROOT:=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}}"
 : "${AGENT_BROWSER_PROC:=/proc}"
