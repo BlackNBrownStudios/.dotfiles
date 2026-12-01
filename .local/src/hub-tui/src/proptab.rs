@@ -54,7 +54,7 @@ impl ProposalsView {
         let shown = self.shown(rows);
         if shown.is_empty() {
             let why = if rows.is_empty() {
-                "nothing to show"
+                "nothing proposed"
             } else {
                 "no proposal matches (/ query, f state, x clears)"
             };
@@ -83,7 +83,7 @@ impl ProposalsView {
             cap: vec![(0, 18), (1, 18)],
             mark: self.table.mark::<Proposal>(),
         }
-        .fit(w + 200, p.head());
+        .fit(w, p.head());
         self.table.style(&mut out, p);
         out
     }
