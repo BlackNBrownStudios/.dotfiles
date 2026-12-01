@@ -565,7 +565,6 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     .unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-
     assert_eq!(
         (proj.open, proj.agent_open, proj.playtest_open),
         (2, 1, 1),
@@ -765,51 +764,6 @@ fn each_row_carries_its_sheet_section_rank_due_and_parent() {
         "due tomorrow and #urgent rank ahead of a plain #low"
     );
     assert_eq!(child.rank, crate::rank::of(&child.raw, today).key());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// A `doing` row is running only with `run:` in its marker; without it a queue item holds the row
-// and nothing works it. The totals split `doing` that way, and the agent board's split rides
-// beside them so a bar can read running, queued and waiting apart.
-#[test]
-fn doing_rows_split_into_running_and_queued() {
-    let dir = sheet(
-        "feedrunning",
-        "# demo\nVersion: v0.3.0\n\n## Tasks\n\
-             - [/] human held by an item #low <!-- id:dm-1 -->\n",
-    );
-    write_agent_sheet(
-        &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [/] running now #high <!-- id:dm-2 run:1109 -->\n\
-             - [/] running too #high <!-- id:dm-3 run:1110 -->\n\
-             - [/] item queued #low <!-- id:dm-4 -->\n\
-             - [ ] waiting #low <!-- id:dm-5 run:1109 -->\n\
-             - [ ] waiting too #low <!-- id:dm-6 -->\n",
-    );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
-    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let running: Vec<Option<&str>> = rows
-        .iter()
-        .filter(|r| r.running)
-        .map(|r| r.id.as_deref())
-        .collect();
-    assert_eq!(
-        running,
-        [Some("dm-2"), Some("dm-3")],
-        "an open row with a stale run: is not running"
-    );
-    let t = Totals::of(&rows, std::slice::from_ref(&proj));
-    assert_eq!(
-        (t.doing, t.running, t.queued),
-        (4, 2, 2),
-        "running and queued split doing"
-    );
-    assert_eq!(
-        (t.agent, t.agent_running, t.agent_queued),
-        (5, 2, 1),
-        "the agent board: 2 running, 1 queued, 2 open rows waiting"
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

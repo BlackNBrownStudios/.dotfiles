@@ -676,6 +676,21 @@ pub struct Projects {
     pub board_7d: Option<crate::board_flow::BoardFlow>,
 }
 
+impl Projects {
+    /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
+    /// the rows a session runs, the doing rows no session has started and the open rows still
+    /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
+    /// the board never counts. All `None` when the feed failed.
+    pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
+        self.board_open = totals.map(|t| t.agent);
+        self.board_running = totals.map(|t| t.agent_running);
+        self.board_queued = totals.map(|t| t.agent_queued);
+        self.board_waiting =
+            totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
+        self.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
+    }
+}
+
 /// What an ETA reads when the net rate is at or below zero: rows are filed as fast as they close.
 pub const NEVER: &str = "never at this rate";
 
@@ -1138,12 +1153,7 @@ pub fn build(
             .then_with(|| a.name.cmp(&b.name))
     });
     out.cards = cards;
-    let totals = feed.and_then(|f| f.totals);
-    out.board_open = totals.map(|t| t.agent);
-    out.board_running = totals.map(|t| t.agent_running);
-    out.board_queued = totals.map(|t| t.agent_queued);
-    out.board_waiting = totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
-    out.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
+    out.set_board(feed.and_then(|f| f.totals));
     out
 }
 
