@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# fleet-bench rules --changed: every rule line a merged PR added or removed, read from GitHub.
-# A gh stub serves the merged-PR list and each PR's diff (an excerpt of dotfiles #1179, the PR that
-# added "never explain ... unless asked"), and two sandbox clones stand in for the config repos.
+# fleet-bench rules --changed: every rule line a merged PR added or removed. Which PRs merged is the PR
+# store's (the schedules-sync stub); GitHub's files and diffs come from a gh stub, the private repo's diffs
+# from a Forgejo curl stub (an excerpt of dotfiles #1179, the PR that added "never explain ... unless asked"),
+# and two sandbox clones stand in for the config repos.
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -9,34 +10,54 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
-  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
+  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"
+  # The public repo lands on GitHub; the private one on Forgejo (git.example.test), with the GitHub
+  # mirror as a second remote, as ~/.dotfiles-private does.
   pub="$SANDBOX/pub" priv="$SANDBOX/priv"
   git init -q "$pub" && git -C "$pub" remote add origin https://github.com/o/.dotfiles.git
-  git init -q "$priv" && git -C "$priv" remote add origin git@github.com:o/.dotfiles-private.git
+  git init -q "$priv" && git -C "$priv" remote add origin https://git.example.test/o/.dotfiles-private.git
+  git -C "$priv" remote add github https://github.com/o/.dotfiles-private.git
   export BENCH_CANARY_CONFIG_REPOS="$pub:$priv" GH_FIX="$SANDBOX/gh"
+  export SO_FORGEJO_HOSTS=git.example.test FORGEJO_TOKEN=tok SO_CURL="$SANDBOX/bin/fj-curl"
   mkdir -p "$GH_FIX"
-  # gh pr list -R <slug> ... prints $GH_FIX/<repo>.json; gh pr diff <n> -R <slug> prints $GH_FIX/<n>.diff.
-  gh_script <<'EOF'
+  # The PR store: each repo's merged PRs, under the key of the forge it lands on.
+  ss_answer prs.o_.dotfiles.out '[
+    {"number": 1100, "title": "docs(rules): merged before the window", "state": "MERGED", "merged_at": "2026-11-05T23:00:00Z"},
+    {"number": 1180, "title": "fix(x): a script only", "state": "MERGED", "merged_at": "2026-11-06T19:00:00Z"},
+    {"number": 1179, "title": "docs(skills): comms-standard covers answers in chat", "state": "MERGED", "merged_at": "2026-11-06T18:00:00Z"}]'
+  ss_answer prs.git.example.test_o_.dotfiles-private.out '[
+    {"number": 507, "title": "docs(rules): answer system questions from its instruments", "state": "MERGED", "merged_at": "2026-11-06T17:29:17Z"}]'
+  # GitHub: `gh api graphql` answers each pN alias from $GH_FIX/<N>.files (a JSON array of paths;
+  # $GH_FIX/<N>.total overrides the count), `gh pr diff <n>` prints $GH_FIX/<n>.diff.
+  printf '["%s", "%s"]\n' .claude/skills/messaging/comms-standard/SKILL.md .local/bin/usage-cleanup > "$GH_FIX/1179.files"
+  printf '["%s"]\n' .local/bin/x > "$GH_FIX/1180.files"
+  printf '["%s"]\n' CLAUDE.md > "$GH_FIX/1100.files"
+  gh_script <<'EOF2'
 echo "$*" >> "$GH_FIX/calls"
-slug=""; prev=""; for a in "$@"; do [ "$prev" = -R ] && slug="$a"; prev="$a"; done
 case "$1 $2" in
-  "pr list") cat "$GH_FIX/${slug##*/}.json" ;;
+  "api graphql")
+    [ ! -e "$GH_FIX/graphql.bad" ] || { echo "rate limit exceeded"; exit 0; }
+    [ ! -e "$GH_FIX/graphql.null" ] || { echo '{"data":{"repository":{"p1179":null}},"errors":[{"message":"x"}]}'; exit 0; }
+    q=""; for a in "$@"; do case "$a" in query=*) q="${a#query=}" ;; esac; done
+    for n in $(grep -o 'p[0-9]*: pullRequest' <<<"$q" | tr -dc '0-9\n'); do
+      jq -n --arg n "$n" --argjson f "$(cat "$GH_FIX/$n.files")" --argjson t "$(cat "$GH_FIX/$n.total" 2>/dev/null || echo null)" \
+        '{("p" + $n): {number: ($n | tonumber), files: {totalCount: ($t // ($f | length)), nodes: [$f[] | {path: .}]}}}'
+    done | jq -s '{data: {repository: add}}' ;;
   "pr diff") cat "$GH_FIX/$3.diff" ;;
   *) exit 9 ;;
 esac
-EOF
-  cat > "$GH_FIX/.dotfiles.json" <<'EOF'
-[{"number": 1179, "title": "docs(skills): comms-standard covers answers in chat", "mergedAt": "2026-11-06T18:00:00Z",
-  "files": [{"path": ".claude/skills/messaging/comms-standard/SKILL.md"}, {"path": ".local/bin/usage-cleanup"}]},
- {"number": 1180, "title": "fix(x): a script only", "mergedAt": "2026-11-06T19:00:00Z",
-  "files": [{"path": ".local/bin/x"}]},
- {"number": 1100, "title": "docs(rules): merged before the window", "mergedAt": "2026-11-05T23:00:00Z",
-  "files": [{"path": "CLAUDE.md"}]}]
-EOF
-  cat > "$GH_FIX/.dotfiles-private.json" <<'EOF'
-[{"number": 507, "title": "docs(rules): answer system questions from its instruments", "mergedAt": "2026-11-06T17:29:17Z",
-  "files": [{"path": ".claude/CLAUDE.md"}, {"path": ".config/opencode/AGENTS.md"}]}]
-EOF
+EOF2
+  # Forgejo: curl answers .../pulls/<n>.diff from $GH_FIX/<n>.diff, else Forgejo's 404.
+  cat > "$SO_CURL" <<'EOF2'
+#!/usr/bin/env bash
+cat > /dev/null
+url=${*: -1}
+printf '%s\n' "$url" >> "$GH_FIX/curl.log"
+n=${url##*/pulls/}; n=${n%.diff}
+[ -f "$GH_FIX/$n.diff" ] && [[ "$url" == https://git.example.test/api/v1/repos/o/.dotfiles-private/pulls/*.diff ]] || { echo 'Not Found'; exit 22; }
+cat "$GH_FIX/$n.diff"
+EOF2
+  chmod +x "$SO_CURL"
   cat > "$GH_FIX/1179.diff" <<'EOF'
 diff --git a/.claude/skills/messaging/comms-standard/SKILL.md b/.claude/skills/messaging/comms-standard/SKILL.md
 index 1111111..2222222 100644
@@ -94,19 +115,35 @@ EOF
   assert_output 0
 }
 
-@test "rules --changed takes epoch seconds and passes the window to GitHub's search" {
+@test "rules --changed takes epoch seconds and reads each repo's merged PRs from the store under its forge's key" {
   run "$SUBJECT" rules --changed "$(date -u -d 2026-11-06T00:00:00Z +%s)"
   assert_success
-  run grep -c -- '--search merged:>=2026-11-06T00:00:00Z' "$GH_FIX/calls"
-  assert_output 2
+  run grep -cx 'schedules-sync prs o/.dotfiles --state merged --since 2026-11-06T00:00:00Z' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  run grep -cx 'schedules-sync prs git.example.test/o/.dotfiles-private --state merged --since 2026-11-06T00:00:00Z' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # each store is refreshed before it is read, so a merge since the last pass is in the window
+  run grep -x -A1 'schedules-sync sync-prs --wait o/.dotfiles' "$SS_FIXTURE/calls.log"
+  assert_line --index 1 'schedules-sync prs o/.dotfiles --state merged --since 2026-11-06T00:00:00Z'
+  # negative control: the private repo's GitHub mirror holds no PRs, so it is never asked, and gh never lists PRs
+  run grep -c 'prs o/.dotfiles-private' "$SS_FIXTURE/calls.log"
+  assert_output 0
+  run grep -c '^pr list' "$GH_FIX/calls"
+  assert_output 0
 }
 
-@test "rules --changed fails, never lists nothing, when GitHub cannot be read" {
-  rm "$GH_FIX/.dotfiles-private.json"
-  gh_script 'exit 1'
+@test "rules --changed fails, never lists nothing, when the PR store cannot answer" {
+  ss_answer prs.rc 1
   run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
   assert_failure
-  assert_output --partial "gh pr list failed for o/.dotfiles"
+  assert_output --partial "the PR store cannot answer for o/.dotfiles"
+}
+
+@test "rules --changed fails, never lists nothing, when a Forgejo diff cannot be read" {
+  rm "$GH_FIX/507.diff"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_failure
+  assert_output --partial "the diff of git.example.test/o/.dotfiles-private#507 could not be read"
 }
 
 @test "rules --changed rejects a time it cannot read" {
@@ -116,9 +153,10 @@ EOF
 }
 
 @test "a PR with 100 files is read whole, and a rename into a nested standards file is listed" {
-  # gh lists only a PR's first 100 files, so this one's file list shows no rule file at all.
-  jq '. + [{number: 1181, title: "chore: a sweep", mergedAt: "2026-11-06T20:00:00Z",
-            files: [range(100) | {path: "x/\(.)"}]}]' "$GH_FIX/.dotfiles.json" > "$GH_FIX/j" && mv "$GH_FIX/j" "$GH_FIX/.dotfiles.json"
+  # GitHub lists only a PR's first 100 files, so this one's file list shows no rule file at all.
+  ss_answer prs.o_.dotfiles.out "$(jq -c '. + [{number: 1181, title: "chore: a sweep", state: "MERGED", merged_at: "2026-11-06T20:00:00Z"}]' "$SS_FIXTURE/ss.prs.o_.dotfiles.out")"
+  jq -n '[range(100) | "x/\(.)"]' > "$GH_FIX/1181.files"
+  echo 140 > "$GH_FIX/1181.total"
   cat > "$GH_FIX/1181.diff" <<'DIFF'
 diff --git a/docs/notes.md b/docs/agent/standards.md
 similarity index 90%
@@ -132,15 +170,42 @@ DIFF
   assert_output --partial $'1181\tchore: a sweep\tdocs/agent/standards.md\t+\t1. A rule moved into the standards file.'
 }
 
-@test "rules --changed fails when a repo merged as many PRs as one list reads" {
-  RULES_CHANGED_MAX_PRS=3 run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
-  assert_failure
-  assert_output --partial "3 PRs merged in o/.dotfiles since 2026-11-06T00:00:00Z, the most one list reads"
+@test "the files of a day's merged PRs are read in one GraphQL call per RULES_CHANGED_BATCH" {
+  RULES_CHANGED_BATCH=1 run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_success
+  run grep -c '^api graphql' "$GH_FIX/calls"
+  assert_output 2
+  RULES_CHANGED_BATCH=50
+  : > "$GH_FIX/calls"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  run grep -c '^api graphql' "$GH_FIX/calls"
+  assert_output 1
 }
 
-@test "rules --changed fails when GitHub answers with something that is not JSON" {
-  echo "rate limit exceeded" > "$GH_FIX/.dotfiles.json"
+@test "rules --changed fails when GitHub answers the file read with something that is not JSON" {
+  : > "$GH_FIX/graphql.bad"
   run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
   assert_failure
-  assert_output --partial "gh pr list for o/.dotfiles did not return JSON"
+  assert_output --partial "the files of o/.dotfiles's merged PRs are not JSON"
+}
+
+@test "rules --changed fails when GitHub leaves a PR out of the file read, never drops it unseen" {
+  : > "$GH_FIX/graphql.null"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_failure
+  assert_output --partial "GitHub left one out"
+}
+
+@test "a Forgejo repo with no merge in the window needs no token" {
+  ss_answer prs.git.example.test_o_.dotfiles-private.out '[]'
+  unset FORGEJO_TOKEN
+  export SO_FORGEJO_ENTRY=no-such-entry PATH="$SANDBOX/bin:/usr/bin:/bin"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_success
+  refute_output --partial "dotfiles-private"
+  # negative control: with its merge back, the same missing token fails the run
+  ss_answer prs.git.example.test_o_.dotfiles-private.out "$(jq -nc '[{number: 507, title: "t", state: "MERGED", merged_at: "2026-11-06T12:00:00Z"}]')"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_failure
+  assert_output --partial "git.example.test/o/.dotfiles-private unread"
 }

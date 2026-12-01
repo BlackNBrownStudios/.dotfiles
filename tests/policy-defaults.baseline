@@ -300,7 +300,6 @@
 .local/src/fleet-bench/fleet-bench REDS_DAYS
 .local/src/fleet-bench/fleet-bench REDS_ETA_SAMPLES
 .local/src/fleet-bench/fleet-bench RULES_CHANGED_GH_TIMEOUT
-.local/src/fleet-bench/fleet-bench RULES_CHANGED_MAX_PRS
 .local/src/fleet-bench/fleet-bench RULES_LESSON_SEEN
 .local/src/fleet-bench/fleet-bench RULES_MEASURE_TIMEOUT
 .local/src/fleet-bench/fleet-bench TRIAGE_ASK_HOLD_SEC

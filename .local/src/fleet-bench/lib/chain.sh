@@ -288,7 +288,7 @@ chain_prio() {
   if pd=$(prio_defaults) && [ -n "$pd" ]; then jq -r '"prio_default=\(.total)"' <<<"$pd"; else echo "prio_default=?"; fi
 }
 
-# chain_local <now> -> doctor_fail, estimated_token_share and copy_stock_over, read from local files, and dup_pairs, counted now
+# chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
   local t=$1 dups night
   # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
@@ -299,7 +299,10 @@ chain_local() {
   if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
   night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
+  if [ -z "$night" ] || [ ! -r "${night}stock.txt" ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
+  echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"
+  # a night from before shape-grow printed the count has no line, so it reads ?, never 0
+  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "${night}stock.txt"
 }
 
 # chain_routes -> routes_unresolved

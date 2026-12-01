@@ -90,8 +90,8 @@ fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
-# item file's row goes through it, so a `--from board:` item added by hand marks and closes its row
-# like a `row:` one.
+# item file's row goes through it, so a promoted item (`from: board:`, a promote's add by dispatch or
+# by the human's `fleet-dispatch start`/`promote`) marks and closes its row like a `row:` one.
 item_row() {
   local row
   row="$(fm_get "$1" row)"
