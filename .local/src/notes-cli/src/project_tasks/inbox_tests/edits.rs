@@ -573,20 +573,22 @@ fn an_origin_counts_only_from_the_runner_or_the_script_it_names() {
         .name
         .is_none());
     assert!(w(s("q1"), None, Some("plan"), zsh, true).name.is_none());
+}
+
+#[test]
+fn a_hand_session_checks_its_own_add_and_its_tool_does_not_and_a_person_neither() {
+    let argv = |a: &str| a.split(' ').map(str::to_string).collect::<Vec<_>>();
+    let w =
+        |o, parent: &str, plan| Writer::of(None, Some("c1".into()), None, o, &argv(parent), plan);
+    let zsh = "/bin/zsh -c notes";
     // A hand session (no queue item or runner) checks its own add, whatever --origin it
     // types; its own tool (agent-queue's story row) files without the check, and any other
     // script it runs is that script's row, which waits for ingest.
-    let hand = w(None, None, Some("plan"), zsh, true);
+    let hand = w(Some("plan"), zsh, true);
     assert!(!hand.inboxes() && hand.self_checks());
-    let story = w(
-        None,
-        None,
-        Some("agent-queue"),
-        "bash /b/agent-queue",
-        false,
-    );
+    let story = w(Some("agent-queue"), "bash /b/agent-queue", false);
     assert!(!story.inboxes() && !story.self_checks());
-    assert!(w(None, None, Some("agent-ask"), "bash /b/agent-ask", false).inboxes());
+    assert!(w(Some("agent-ask"), "bash /b/agent-ask", false).inboxes());
     // A person's terminal is no automated writer, whatever it passes.
     let person = |o| Writer::of(None, None, None, o, &argv(zsh), false);
     assert!(!person(Some("anything")).inboxes() && !person(Some("anything")).self_checks());
