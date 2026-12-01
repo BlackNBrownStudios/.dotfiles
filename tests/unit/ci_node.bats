@@ -25,7 +25,7 @@ setup() {
 args=" \$* "
 echo "\$*" >> "$SANDBOX/kubectl.log"
 case "\$args" in
-  *" auth can-i "*) [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
+  *" auth can-i "*) [ -e "$SANDBOX/nswarn" ] && echo "Warning: resource 'nodes' is not namespace scoped" >&2; [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
   *" get nodes "*) if [ -e "$SANDBOX/stale.json" ]; then cat "$SANDBOX/stale.json"; else cat "$NODES"; fi ;;
   *" taint node "*)
     set -- \${args##* taint node }
@@ -156,7 +156,31 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   touch "$SANDBOX/apidown"
   run "$CN" apply
   assert_failure
-  assert_output --partial "cannot ask home-k3s whether this login may patch nodes"
+  assert_output "ci-node: cannot ask home-k3s whether this login may patch nodes: Unable to connect to the server"
+}
+
+@test "an API failure after a warning is said on one line, with kubectl's words" {
+  touch "$SANDBOX/nswarn" "$SANDBOX/apidown"
+  run "$CN" apply
+  assert_failure
+  assert_output "ci-node: cannot ask home-k3s whether this login may patch nodes: Warning: resource 'nodes' is not namespace scoped Unable to connect to the server"
+}
+
+@test "a warning kubectl prints before its yes is not read as the answer" {
+  touch "$SANDBOX/nswarn"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_equal "$(off_nodes)" "ms-a2"
+}
+
+@test "a warning before a no is still a no: apply skips without an error" {
+  touch "$SANDBOX/nswarn" "$SANDBOX/noperm"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_equal "$(off_nodes)" ""
 }
 
 @test "a taint a racing apply already lifted is not an error when this one lifts it" {

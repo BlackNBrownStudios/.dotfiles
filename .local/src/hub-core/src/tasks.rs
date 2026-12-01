@@ -103,6 +103,9 @@ pub struct Row {
     /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
     /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
     pub held_until: Option<String>,
+    /// An open row nothing is working and dispatch will not take: parked by a skip rule or by
+    /// the human's `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
+    pub parked: bool,
     pub priority: String,
     pub tier: Option<u8>,
     pub worker: Option<String>,
@@ -387,7 +390,11 @@ impl crate::table::Row for Row {
         match s {
             // The agent board: what dispatch pulls from, open or started.
             "agents" => {
-                self.lane == LANES[1] && self.state != "done" && !self.is_epic() && !self.held()
+                self.lane == LANES[1]
+                    && self.state != "done"
+                    && !self.is_epic()
+                    && !self.held()
+                    && !self.parked
             }
             "epics" => self.is_epic(),
             "all" => !self.is_epic() && !self.held(),
@@ -431,11 +438,6 @@ impl crate::table::Row for Row {
     }
 
     fn rank(&self, col: &str) -> Val {
-        let at = |list: &[&str], v: &str| {
-            list.iter()
-                .position(|x| *x == v)
-                .map_or(Val::None, |i| Val::Num(i as f64))
-        };
         match col {
             // The sheet's order: the section, then the feed's rank within it.
             "section" => {
@@ -453,10 +455,12 @@ impl crate::table::Row for Row {
                 .position(|p| *p == self.priority)
                 .or((self.priority == "empty").then_some(PRIORITIES.len() - 1))
                 .map_or(Val::None, |i| Val::Num((PRIORITIES.len() - 1 - i) as f64)),
+            // A sized row ranks by the weight the feed gives its size (notes-cli reads the tag),
+            // so this keeps no size scale of its own; a row with no size ranks as none.
             "size" => self
                 .size
-                .as_deref()
-                .map_or(Val::None, |s| at(&["xs", "s", "m", "l", "xl"], s)),
+                .as_ref()
+                .map_or(Val::None, |_| Val::Num(f64::from(self.weight))),
             "version" => self
                 .release()
                 .map_or(Val::None, |v| Val::Text(release_order(v))),

@@ -51,7 +51,7 @@ setup() {
 }
 
 @test "an inventory that cannot be read is a failure, not an empty list" {
-  git -C "$HC" branch -q --unset-upstream
+  git -C "$HC" update-ref -d refs/remotes/origin/main
   run "$SCRIPT"
   assert_failure
   assert_output --partial 'has no main or master tracking a remote'

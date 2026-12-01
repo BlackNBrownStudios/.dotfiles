@@ -107,8 +107,9 @@ impl App {
         if self.settings.read.want() {
             let (tx, runner) = (self.tx.clone(), self.runner.clone());
             std::thread::spawn(move || {
-                let page = hub_core::settings_page::read(runner.as_ref());
-                let _ = tx.send(Msg::Settings(Box::new(page)));
+                let _ = tx.send(Msg::Settings(Box::new(crate::settingstab::read(
+                    runner.as_ref(),
+                ))));
             });
         }
     }

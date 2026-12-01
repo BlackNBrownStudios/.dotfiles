@@ -77,6 +77,8 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
+  { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
+  { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
 ];
 
 // The height pass: each tab, every inner tab of one (app.js INNER_TABS, read from the file so a new

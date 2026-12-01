@@ -114,8 +114,8 @@ declare -A ROW_WAS=()   # row id -> the session line it was filed from, its firs
 REWROTE=0; MOVED=0; DROPPED=0; RAISED=0; CLOSED_DONE=0; REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; VERDICT=keep; VDEST=""; VPRIO=""
 OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; HELD=0; HELD_WHY=""; CAP_ROOMS=""; declare -gA CAP_TAKEN=()   # -g: global when sourced from a function (tests/unit/inbox_triage_hold.bats)
 FLAG=""; RECORD=""; OUTBOX=""
-STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
-PAUSED="$STATE/PAUSED"
+INBOX_STATE="$(proof_state_dir)"
+PAUSED="$INBOX_STATE/PAUSED"
 SAY_PREFIX='inbox-triage'; . "$HERE/../lib/say.sh"   # say
 
 # One model answer line -> n, action, id, line, project, lane, plan (1 or empty), why, epic, own,

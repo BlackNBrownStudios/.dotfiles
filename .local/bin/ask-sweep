@@ -36,6 +36,9 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$HERE/../lib/origin-repo.sh"
 # shellcheck source=/dev/null
 . "$HERE/../lib/main-state.sh"
+# HARNESS_PREFIXES: the harness-notice table harness_text reads.
+# shellcheck source=../lib/typed-prefixes.sh
+. "$HERE/../lib/typed-prefixes.sh"
 # The registry's resolver: this tree's project-name.sh (PROJECT_NAME_LIB when the script runs
 # outside it, as fleet-dispatch and agent-queue take it).
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -111,7 +114,7 @@ human_messages() {
   for f in "$@"; do
     from="$(awk -F'\t' -v f="$f" '$1 == f { t = $2 } END { print t }' "$since" 2>/dev/null)"
     [[ "${from:-}" > "$floor" ]] || from="$floor"
-    jq -Rr --arg from "$from" --arg f "$f" '
+    jq -Rr --arg from "$from" --arg f "$f" --argjson hp "$HP" '
       fromjson? | objects
       | select(.type == "user" and (.isSidechain | not) and (.isMeta | not)
         and ((.timestamp // "") > $from))
@@ -122,8 +125,8 @@ human_messages() {
           else map(select(.type? == "text") | .text) | join(" ") end
         else . end
       | select(type == "string") | gsub("^\\s+"; "")
-      | select(startswith("<") or startswith("Base directory") or startswith("This session")
-          or contains("system-reminder") or startswith("[Request interrupted") | not)
+      | select(startswith("<") or startswith("Base directory") or contains("system-reminder")
+          or ([$hp[] as $p | startswith($p)] | any) | not)
       | select(length > 0) | "\($f)\t\($ts)\t\(.[0:800] | tojson)"' "$f" 2>/dev/null
   done
 }
@@ -148,6 +151,8 @@ sweep_board() {
   local board="$1" repos="$2" since msgs text open_rows prs prompt wd out rc line quote row tier size
   local done_is human tags asked floor; shift 2
   since="$ASK_SWEEP_DIR/since/$board"
+  HP="$(harness_prefixes_json)" || { FAULT=1; say "$board: no harness notices in $HARNESS_PREFIXES"
+    proof_why "$board: harness-prefixes table missing or empty"; return 1; }
   # Oldest first up to ASK_SWEEP_MSG_BYTES: the prompt is one argument, and Linux limits one to
   # 128 KB. What does not fit is past the watermarks this call moves, so the next run reads it.
   msgs="$(human_messages "$since" "$@" | sort -t$'\t' -k2,2 \
