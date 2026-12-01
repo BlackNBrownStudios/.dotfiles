@@ -111,21 +111,17 @@ dup_filed() {
   printf '%s\x1f%s\x1f%s\n' "${7:-$d}" "$8" "$rows"
 }
 
-# route <lines json> <board json>: the one model call for a sweep's untyped lines, each
-# {from, raw, text, details}, `from` being `outbox` or the project whose inbox holds it.
-route() {
-  local lines="$1" board="$2" names shared_repos srcs wide batch open epics systems out types unattended
+# route_ask <lines json> <board json>: the one model call for route's lines, its answer lines (the
+# block, no markers) in route's out; a --dry-run keeps them (intake_keep), so the apply writes what it
+# printed. Reads route's froms, raws, texts and epics.
+route_ask() {
+  local lines="$1" board="$2" names shared_repos srcs wide batch open systems types unattended
   types="$(row_types)" || return 1
   names="$(jq -r '[.projects[] | "\(.project) (\(.profile))"] | unique | join(", ")' <<<"$board")"
   shared_repos="$(shared_repos)"
   unattended="$(unattended_projects)"
   srcs="$(jq -c '[.[].from] | unique' <<<"$lines")"
   wide="$(jq 'any(.[]; .from == "outbox")' <<<"$lines")"
-  local -a froms=() raws=() texts=() nears=()
-  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$lines")
-  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$lines")
-  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$lines")
-  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
   batch="$(jq -r 'to_entries[] | "\(.key + 1). [\(.value.from)] \(.value.text)" + (if (.value.hint // "") != "" then " (tagged #p:\(.value.hint), which is no project; it may name one of the projects above)" else "" end) + (if (.value.near // []) != [] then " (asked before: the lines written beside it went to \(.value.near | join(" and ")))" else "" end), (.value.details[]? | "   " + .)' <<<"$lines")"
   # An outbox line can go anywhere, so with one in the batch each project shows its newest rows.
   # A project's inbox line is shown only its closest rows (below), never its whole board, which
@@ -142,7 +138,6 @@ route() {
     closest+=$'\n'
   done
   closest="$(sed '/^$/d' <<<"$closest" | cut -c1-200)"
-  epics="$(epics_open "$board")"
   # The system lists of the projects a line can go to: its own, or every one for an outbox line.
   local -a sysp=()
   mapfile -t sysp < <(jq -r --argjson src "$srcs" --argjson wide "$wide" \
@@ -156,8 +151,23 @@ route() {
   done
   ask "$ROUTE_PROMPT" "${#raws[@]}" route || return
   answered route || return 1
-  out="$OUT"
-  local n action id of dest lane plan why how epic rows cands r from raw text src ctx k near go own_plan
+  out="$(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d')"
+  [ "$DRY" = 0 ] || intake_keep "$lines" "$out"
+}
+
+# route <lines json> <board json> [replay <answer lines>]: a sweep's untyped lines, each {from, raw,
+# text, details}, `from` being `outbox` or the project whose inbox holds it, filed by the one model
+# call's answers, or by the answers given (replay: a dry run's kept ones, intake_replayed).
+route() {
+  local lines="$1" board="$2" epics out
+  local -a froms=() raws=() texts=() nears=()
+  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$lines")
+  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$lines")
+  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$lines")
+  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
+  epics="$(epics_open "$board")"
+  if [ "${3:-}" = replay ]; then out="$4"; else route_ask "$lines" "$board" || return; fi
+  local n action id of dest lane plan why how epic rows cands by r from raw text src ctx k near go own_plan
   local -a cv
   local -a args rowv asv
   # The row each filed line wrote (id, project, lane), by n, for a later line that repeats it, and
@@ -168,13 +178,13 @@ route() {
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
   local filed_board=""
   local own rw
-  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands; do
+  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
     [ -n "$raw" ] || continue
     raws[n - 1]=""   # one answer per line
     why="$(clean 100 <<<"$why")"
-    how="model: ${why:-no why}"
+    how="$by: ${why:-no why}"
     dest="$(clean 60 <<<"$dest")"
     own="$(clean 60 <<<"$own")"
     if own_words_win "$from" "$action" "$own" "$dest" "$board"; then
@@ -273,7 +283,7 @@ route() {
       *) leave "${why:-skipped}" ;;
     esac
   # A repeat of a line above (field 4, line) sorts after every other answer, so the row it joins is filed first.
-  done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$out" | sed '1d;$d' | jq -rR "$ANSWER_JQ" | LC_ALL=C sort -s -t $'\x1f' -k4,4n)
+  done < <(jq -rR "$ANSWER_JQ" <<<"$out" | LC_ALL=C sort -s -t $'\x1f' -k4,4n)
   # A left outbox line names the projects of the nearest outbox lines filed above and below it.
   # One asked again keeps what its first sweep named, since its neighbours then were the person's.
   local m up down

@@ -12,12 +12,16 @@ pt() {
   notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
 }
 
+# triage_cache <kind> <project>: the one path of a dry run's kept answers, `<kind>-<project>.jsonl` in
+# the state dir: backlog_cache, link_cache and intake_cache (lib/intake.sh) are its kinds.
+triage_cache() { printf '%s/inbox-triage/%s-%s.jsonl' "$INBOX_STATE" "$1" "$2"; }
+
 # backlog_cache <project>: the answers a plain --backlog --dry-run got, one `{lane, raw, action, id,
 # project, row, why, epic, priority}` per line, as link_cache is for --link: the next run replays each whose
 # row is still byte for byte the same, so the apply writes what the dry run printed (and a person
 # checked). A dry run asks the model about the rest; an apply leaves them as they are, since no one
 # reviewed an answer for them. The apply removes the file after.
-backlog_cache() { printf '%s/inbox-triage/backlog-%s.jsonl' "$INBOX_STATE" "$1"; }
+backlog_cache() { triage_cache backlog "$1"; }
 
 # backlog <project> <lane> <board json> <project names> <shared repos> [kept]: one lane's open rows, the
 # cached answers in <kept> replayed first, the rest in batches (or left, see answers_left).
@@ -255,15 +259,15 @@ backlog_row() {
 # answers_kept <cache> <project>: the cached --dry-run answers (one JSON object a line) whose row,
 # by lane and raw, is still among the rows on stdin (a JSON array; those of <project> count), one
 # a line. A line cut short (a run killed mid-write) is dropped alone, never the whole cache. A dry
-# run rewrites the cache to those, and appends its new answers after. The rows go in on stdin and
-# the answers as a file: either can pass the 128 KB an argument holds.
+# run (or [rewrite]: the intake apply's prune) rewrites the cache to those, and a dry run appends its new
+# answers after. The rows go in on stdin and the answers as a file: either can pass the 128 KB an argument holds.
 answers_kept() {
   local cache="$1" p="$2" kept=''
   mkdir -p "$(dirname "$cache")"
   # shellcheck disable=SC2016 # jq source, not shell
   [ -s "$cache" ] && kept="$(jq -c --arg p "$p" --rawfile c "$cache" '(map(select(.project == $p) | "\(.lane)\u0000\(.raw)") | INDEX(.)) as $live
     | $c | split("\n")[] | fromjson? | select($live["\(.lane)\u0000\(.raw)"])')"
-  [ "$DRY" = 1 ] && printf '%s' "${kept:+$kept$'\n'}" >"$cache"
+  { [ "$DRY" = 1 ] || [ "${3:-}" = rewrite ]; } && printf '%s' "${kept:+$kept$'\n'}" >"$cache"
   printf '%s' "$kept"
 }
 
