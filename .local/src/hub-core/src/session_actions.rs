@@ -357,6 +357,13 @@ pub fn argv(args: &[&str]) -> Vec<String> {
 pub trait Runner {
     fn run(&self, argv: &[String]) -> Result<String, String>;
 
+    /// `run`, where each exit code in `ok` is an answer too: `agent-queue add` exits 5
+    /// (AQ_EX_HELD) on an add it held, printing `held <slug> -> <row>`.
+    fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
+        let _ = ok;
+        self.run(argv)
+    }
+
     /// The exit code and stdout, for a command whose non-zero exit still prints its answer
     /// (`project-stage-check --json` exits 1 on a failing row). Err only when it could not run.
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
@@ -382,6 +389,10 @@ impl Runner for System {
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.run_ok(argv, &[])
+    }
+
+    fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let out = Command::new(cmd)
             .args(args)
@@ -391,7 +402,7 @@ impl Runner for System {
             .env_remove("AGENT_QUEUE_ITEM")
             .output()
             .map_err(|e| format!("{cmd}: {e}"))?;
-        if out.status.success() {
+        if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
