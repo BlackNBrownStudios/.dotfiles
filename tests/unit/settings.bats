@@ -523,6 +523,18 @@ runner_registry() {
   # negative control: a share over its bound is refused at set time
   run "$ST" set classes.bug.share 101
   assert_failure
+  # the mix needs starve_days inside window_days: a set that breaks the pair is refused, either way round
+  : > "$SETTINGS_OVERRIDES"
+  run "$ST" set classes.window_days 2
+  assert_failure
+  assert_output --partial "under classes.starve_days 3"
+  run "$ST" set classes.starve_days 9
+  assert_failure
+  assert_output --partial "over classes.window_days 7"
+  run "$ST" set classes.window_days 14
+  assert_success
+  run "$ST" set classes.starve_days 9
+  assert_success
 }
 
 @test "a prefixed conf outside the repo names its line by prefix, and promote refuses it and a json conf" {

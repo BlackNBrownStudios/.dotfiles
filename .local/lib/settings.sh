@@ -122,7 +122,7 @@ settings_conf_name() {
 # lays no override (it never creates one).
 SETTINGS_JQ_PATH='def path_of($d; $p): ($p | split(".")) as $ss | reduce range(0; $ss | length) as $i ([];
     if . == null then null else . as $q | $ss[$i] as $s | ($d | getpath($q)) as $cur
-    | if ($cur | type) == "array" then ($cur | map(.name? == $s) | index(true)) as $n | if $n == null then null else $q + [$n] end
+    | if ($cur | type) == "array" then ($cur | map(type == "object" and .name == $s) | index(true)) as $n | if $n == null then null else $q + [$n] end
       elif ($cur | type) == "object" and ($i == ($ss | length) - 1 or ($cur | has($s))) then $q + [$s] else null end end);'
 
 # settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
@@ -189,6 +189,18 @@ settings_check() {
     if [[ -n "$max" ]] && ! awk -v v="$2" -v m="$max" 'BEGIN {exit !(v + 0 <= m + 0)}'; then
         echo "$2 is over $1's max of $max (its row in $SETTINGS_REGISTRY)"; return 1
     fi
+    # class_cfg --mix refuses a file whose starve days pass its window days, which stops the mix and every
+    # project floor behind it, so the pair is checked against the other's value in force
+    local other
+    case "$1" in
+        classes.window_days) other=$(settings_get classes.starve_days 2>/dev/null) || other=
+            [[ -z "$other" ]] || awk -v v="$2" -v o="$other" 'BEGIN {exit !(v + 0 >= o + 0)}' ||
+                { echo "classes.window_days $2 is under classes.starve_days $other: the mix needs the starve days inside its window"; return 1; } ;;
+        classes.starve_days) other=$(settings_get classes.window_days 2>/dev/null) || other=
+            [[ -z "$other" ]] || awk -v v="$2" -v o="$other" 'BEGIN {exit !(v + 0 <= o + 0)}' ||
+                { echo "classes.starve_days $2 is over classes.window_days $other: the mix needs the starve days inside its window"; return 1; } ;;
+    esac
+    return 0
 }
 
 # settings_row_ok KEY VALUE FROM UNTIL -> exit 0 when a row is well formed: a namespaced key, a value
