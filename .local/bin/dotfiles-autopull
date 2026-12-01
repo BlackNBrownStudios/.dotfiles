@@ -46,12 +46,12 @@ LOG="$CACHE_DIR/autopull.log"
 # The public checkout's own copy, so a pull that changed it runs the new one.
 DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
-DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}"
-FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}"
-BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
+DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
+FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
+BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # mechanism: all builds of one pass; agent-web from clean takes minutes
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
-LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
+LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # mechanism: a --now pass waits this long for the one before it
 [ "${1:-}" = --lock-secs ] && { echo "$LOCK_SECS"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0

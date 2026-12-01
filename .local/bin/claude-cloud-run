@@ -18,7 +18,7 @@ set -uo pipefail
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 CLOUD_TIMEOUT_MIN="${CLOUD_TIMEOUT_MIN:-180}"
 # No event says a cloud session opened a PR, so this is the one poll, bounded by the timeout above.
-CLOUD_POLL_SEC="${CLOUD_POLL_SEC:-120}"
+CLOUD_POLL_SEC="${CLOUD_POLL_SEC:-120}" # mechanism: the one poll interval
 
 slug=${1:?usage: claude-cloud-run <slug> <owner/repo> <brief>}
 repo=${2:?usage: claude-cloud-run <slug> <owner/repo> <brief>}

@@ -223,7 +223,7 @@ RATE_TTL="${CLAUDE_ACCT_RATE_TTL:-3600}"
 # costs a start 5s at most, and only the spend paths ask.
 # shellcheck source=../lib/prom.sh
 . "$ACCT_BIN/../lib/prom.sh"
-PROM_TIMEOUT="${PROM_TIMEOUT:-5}"
+PROM_TIMEOUT="${PROM_TIMEOUT:-5}" # mechanism: a guard on a dead endpoint
 # shellcheck source=../lib/prom-textfile.sh
 . "$ACCT_BIN/../lib/prom-textfile.sh"
 
@@ -279,8 +279,8 @@ PROC="${CLAUDE_ACCT_PROC:-/proc}"
 REGISTRY="$MAIN_DIR/sessions"
 # A TUI dialog and a new registry entry have no event to await, so move looks at the pane and
 # the registry on this one cadence, for at most MOVE_TIMEOUT seconds each.
-MOVE_POLL="${CLAUDE_ACCT_POLL:-0.5}"
-MOVE_TIMEOUT="${CLAUDE_ACCT_MOVE_TIMEOUT:-60}"
+MOVE_POLL="${CLAUDE_ACCT_POLL:-0.5}" # mechanism: the one poll interval
+MOVE_TIMEOUT="${CLAUDE_ACCT_MOVE_TIMEOUT:-60}" # mechanism: a guard on that poll
 # Flags a resumed claude keeps from the one it replaces; the rest (a brief, --resume) are spent.
 CARRY_VALUE=(--model --permission-mode --disallowedTools)
 CARRY_BARE=(--dangerously-skip-permissions --allow-dangerously-skip-permissions)

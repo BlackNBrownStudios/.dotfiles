@@ -23,7 +23,7 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
 OUT_DIR="${EVENT_CATALOGUE_DIR:-$HOME/.agent/event-catalogue}"
-FETCH_TIMEOUT="${EVENT_CATALOGUE_FETCH_TIMEOUT:-60}"   # seconds per repo fetch; a hung remote is no reason to skip the build
+FETCH_TIMEOUT="${EVENT_CATALOGUE_FETCH_TIMEOUT:-60}"   # mechanism: seconds per repo fetch; a hung remote is no reason to skip the build
 
 die() { echo "event-catalogue: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2; }
 usage() { sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
