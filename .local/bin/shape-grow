@@ -1207,11 +1207,11 @@ def stock_main(argv):
     if name and len(dirs) > 1:
         print('shape-grow --stock: --name names one repo', file=sys.stderr)
         return 2
-    counts, long = [], []
+    counts, over_cap = [], []
     for d in dirs:
         counts += stock_counts(d, name or repo_name(d), conf, ref)
-        long.append((f'{name or repo_name(d)}_fn_over_cap', len(long_functions(d, ref))))
-    for key, n in counts + long:
+        over_cap.append((f'{name or repo_name(d)}_fn_over_cap', len(long_functions(d, ref))))
+    for key, n in counts + over_cap:
         print(f'{key}={n}')
     if not check:
         return 0
