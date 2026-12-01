@@ -940,7 +940,7 @@ own_plan_item() {
 
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
-  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0
+  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0 inbox=0
   case "${1:-}" in
     --dry-run) dry=1 ;;
     --check) dry=1 check=1 ;;
@@ -956,11 +956,13 @@ cmd_backfill_briefs() {
   tmp="$(mktemp -d)" || die "backfill-briefs: no temp dir"
   if ! { "$0" list --json --state all --since 3650d | jq -sc . >"$tmp/items" &&
     notes board --json >"$tmp/board" &&
-    jq -j -n --slurpfile i "$tmp/items" --slurpfile b "$tmp/board" '$i[0] as $items | $b[0] as $board | '"$BRIEF_JQ" >"$tmp/matches"; }; then
+    notes outbox list --json | jq -c '[.[].details[]? | select(startswith("item: ")) | ltrimstr("item: ")]' >"$tmp/outbox" &&
+    jq -j -n --slurpfile i "$tmp/items" --slurpfile b "$tmp/board" --slurpfile o "$tmp/outbox" \
+      '$i[0] as $items | $b[0] as $board | $o[0] as $outboxed | '"$BRIEF_JQ" >"$tmp/matches"; }; then
     rm -rf "$tmp"
     # The doctor's line still, so a busy lock reads as a FAIL that says so, not as no check at all.
-    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue or the board (a busy queue lock?), so not checked"; return 1; }
-    die "backfill-briefs: could not read the queue, the board, or match them"
+    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue, the board or the outbox (a busy queue lock?), so not checked"; return 1; }
+    die "backfill-briefs: could not read the queue, the board or the outbox, or match them"
   fi
   # One record is nine NUL-ended fields (BRIEF_JQ's out), read on fd 3 so no child eats the stream.
   while IFS= read -r -d '' -u 3 kind && IFS= read -r -d '' -u 3 key && IFS= read -r -d '' -u 3 prof &&
@@ -969,6 +971,7 @@ cmd_backfill_briefs() {
     case "$kind" in
     bare) bare=$((bare + 1)) ;;
     none) none=$((none + 1)) ;;
+    outbox) inbox=$((inbox + 1)) ;;
     row | prefix)
       if [ -n "$dry" ]; then
         if [ "$kind" = row ]; then echo "$key <- $slug $stamp: $(grep -c '' <<<"$brief") lines"; n=$((n + 1))
@@ -1008,6 +1011,6 @@ cmd_backfill_briefs() {
   else
     printf 'filled %s rows with a brief, stripped brief: from %s, filed %s rows for items with none; %s not written (why is above);' "$n" "$unpre" "$filed" "$failed"
   fi
-  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board"
+  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $inbox whose row waits in the outbox"
   [ "$failed" -eq 0 ]
 }

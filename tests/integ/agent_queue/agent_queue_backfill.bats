@@ -125,6 +125,24 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   ! grep -qF 'resume ask abc' "$dir/agent/README.md" || fail "an ask item got a row"
 }
 
+# An automated add's story row waits in the outbox with its `item: <slug>` line until inbox-triage files it
+# and links the item (ar-7103), so the item is not row-less: no FAIL on the doctor's line (chain-doctor_fail
+# tripped on one adopt item, ar-6518) and no second row on the board.
+@test "backfill-briefs: an open item whose row waits in the outbox gets no second row and is not counted row-less" {
+  item queued menu-art - 'feat(menu): new art' 'feat(menu): new art' 'Paint the menu.' 'Use the house palette.'
+  printf '%s\n' '# Outbox' '' '## Outbox' '' '- [ ] #agent #p:game #origin/agent-queue feat(menu): new art' \
+    '  Paint the menu.' '  item: menu-art' >"$HOME/.notes/outbox.md"
+  run "$AQ" backfill-briefs --dry-run
+  assert_output --partial 'and file 0 rows for items with none;'
+  assert_output --partial '; 1 whose row waits in the outbox'
+  refute_output --partial 'menu-art: no row'
+  run "$AQ" backfill-briefs --check
+  assert_output --partial ', 0 open items have no row'
+  "$AQ" backfill-briefs >/dev/null 2>&1 || true
+  ! grep -qF 'feat(menu): new art' "$dir/agent/README.md" || fail "a second row for an outboxed item: $(cat "$dir/agent/README.md")"
+  ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md" || fail "the outboxed item was linked to a row"
+}
+
 @test "backfill-briefs: an item that copies its row and was: lines is no brief, and a line already on the row is not written twice" {
   # gm-7, gm-8 and gm-9 are dispatch promotions: the item's body is the row and its was: line (ar-5817).
   # gm-8's item adds one line the row lacks, after a blank. gm-9's adds an older was: line the row no

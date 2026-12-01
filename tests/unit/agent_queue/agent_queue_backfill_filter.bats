@@ -18,6 +18,12 @@ stub_item() {
   jq -nc --arg s "$1" --arg f "$2" '{slug: $s, state: "queued", project: "game", queued: "2026-11-10T00:00:00Z", from: $f, tags: "", task: "body of \($s)", priority: "low"}'
 }
 
+# filter <outboxed json>: the kind and key of each record BRIEF_JQ prints for the stub items on an empty board.
+filter() {
+  jq -j -n --slurpfile i "$BATS_TEST_TMPDIR/items" --argjson board '{"rows": []}' --argjson outboxed "$1" \
+    "\$i[0] as \$items | $BRIEF_JQ" | tr '\0' '\n' | paste -d' ' - - - - - - - - - | cut -d' ' -f1,2
+}
+
 @test "backfill-briefs filter: a row-less auto:epics verify, ask: or canary item gets no story row; any other item does" {
   {
     stub_item verify-ep-3 auto:epics
@@ -26,11 +32,26 @@ stub_item() {
     stub_item docs-pass auto:docs-cleanup
     stub_item plain human
   } | jq -sc . >"$BATS_TEST_TMPDIR/items"
-  run bash -c 'jq -j -n --slurpfile i "$1" --argjson board "{\"rows\": []}" "\$i[0] as \$items | $2" | tr "\0" "\n"' _ "$BATS_TEST_TMPDIR/items" "$BRIEF_JQ"
+  run filter "[]"
   assert_success
-  assert_line 'docs-pass'
-  assert_line 'plain'
-  refute_line 'verify-ep-3'
-  refute_line 'ask-abc'
-  refute_line 'probe'
+  assert_line 'new docs-pass'
+  assert_line 'new plain'
+  refute_line --partial 'verify-ep-3'
+  refute_line --partial 'ask-abc'
+  refute_line --partial 'probe'
+}
+
+# An automated add's row goes to the outbox with an `item: <slug>` line, and inbox-triage links it when
+# it files the line: until then the item is not row-less, so --check fails on nothing and a write files
+# no copy (ar-6518: the adopt item pr-kblack0610-dotfiles-private-1488 tripped chain-doctor_fail).
+@test "backfill-briefs filter: an item whose row waits in the outbox gets no story row" {
+  {
+    stub_item adopt-pr auto:adopt
+    stub_item plain human
+  } | jq -sc . >"$BATS_TEST_TMPDIR/items"
+  run filter '["adopt-pr"]'
+  assert_success
+  assert_line 'outbox adopt-pr'
+  assert_line 'new plain'
+  refute_line 'new adopt-pr'
 }
