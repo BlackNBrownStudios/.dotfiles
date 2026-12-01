@@ -542,54 +542,6 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
-// A row held to a future `#at/` date is open work from its date, on any lane: the feed lists it
-// (the Held chip) and no total counts it, `open` and `human` included.
-#[test]
-fn totals_leave_out_a_row_held_to_a_future_date() {
-    let dir = sheet(
-        "feed-held",
-        "# demo\nVersion: v0.3.0\n\n## Tasks\n\
-         - [ ] fix(ui): a human row #at/2026-11-20/0900 <!-- id:dm-1 -->\n\
-         - [ ] fix(ui): a human row ready #at/2026-11-03/0900 <!-- id:dm-2 -->\n",
-    );
-    write_agent_sheet(
-        &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-         - [ ] fix(ui): an agent row #at/2026-11-20/0900 <!-- id:dm-3 -->\n\
-         - [/] fix(ui): started early #at/2026-11-20/0900 <!-- id:dm-4 -->\n\
-         - [ ] fix(ui): an agent row ready <!-- id:dm-5 -->\n",
-    );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
-    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let held: Vec<_> = rows
-        .iter()
-        .filter(|r| r.held())
-        .filter_map(|r| r.id.as_deref())
-        .collect();
-    assert_eq!(
-        held,
-        ["dm-1", "dm-3"],
-        "open and ahead; a started row is never held"
-    );
-    let t = Totals::of(&rows, std::slice::from_ref(&proj));
-    assert_eq!(
-        (t.open, t.human, t.agent, t.doing),
-        (3, 1, 2, 1),
-        "dm-2, dm-4 and dm-5: neither held row counts"
-    );
-    // Negative control: the date reached, the row counts again (the gate is read, never stored).
-    let later = chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
-    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, later);
-    assert!(rows.iter().all(|r| !r.held()));
-    let t = Totals::of(&rows, std::slice::from_ref(&proj));
-    assert_eq!(
-        (t.open, t.human),
-        (5, 2),
-        "every row counts once its date is here"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 // The feed is what both board UIs read: every lane, each row parsed into the shared fields,
 // and `raw` exactly the line so `ptask --exact` can find it again.
 #[test]

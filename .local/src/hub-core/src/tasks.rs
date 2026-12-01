@@ -782,6 +782,14 @@ impl Feed {
         })
     }
 
+    /// Every open row not held: a held row (its `#at/` date is ahead) is on the Held chip, not
+    /// among the places to look, until the feed stops carrying `held_until` on its date.
+    pub fn unheld_rows(&self) -> Vec<&Row> {
+        let mut rows = self.open_rows(None);
+        rows.retain(|r| !r.held());
+        rows
+    }
+
     pub fn open_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
         let mut rows: Vec<&Row> = self
             .rows

@@ -1016,12 +1016,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    // A held row (its `#at/` date is ahead) is on the Held chip, not among the places to look.
-    let open: Vec<&Row> = f
-        .open_rows(None)
-        .into_iter()
-        .filter(|r| !r.held())
-        .collect();
+    let open = f.unheld_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
