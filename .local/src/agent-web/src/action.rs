@@ -2,8 +2,8 @@
 //! params, confirm and command, so this route only names the row, hands it the request's params
 //! and answers with what it printed; an unknown name or a refused param is a 400 and writes
 //! nothing. A `do` row is a POST (audited, `audit::ROUTES`); a `view` row, a read, is a GET with
-//! its params in the query, and each method refuses the other kind. `GET /api/action` is the
-//! table as the page's buttons read it (`static/actbar.js`).
+//! its params in the query, and each method refuses the other kind. `GET /api/action` lists the
+//! rows, so a page draws a row's button and asks the confirm it words (`static/actbar.js`).
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;

@@ -283,3 +283,85 @@ test("an error body with no counts shows its error, not a blank tab", () => {
   const h = show({ rows: [], errors: ["join panicked"] });
   assert.match(h, /<div class="card err">join panicked<\/div>/);
 });
+
+// hub_core::action_table's rows as GET /api/action lists them (only what the page reads).
+const ACTION_ROWS = [
+  { name: "recheck", label: "Recheck", describe: "Probe the watch now.", confirm: "no", on: "watch" },
+  { name: "resolve", label: "Resolve", describe: "Count from the fix's merge.", confirm: "once", on: "watch" },
+  { name: "sentinel-run", label: "Run a pass", describe: "One Sentinel pass.", confirm: "once", on: "sentinel" },
+  { name: "flush", label: "Resend now", describe: "Resend the spooled pages.", confirm: "no", on: "pager" },
+];
+// A click on the element `b` carries: its data-* as attributes and dataset, as the browser builds them.
+const press = (attrs) => {
+  const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
+  for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
+  fire("click", { target: { closest: (sel) => (sel.includes("[data-act]") ? b : null), dataset: {} } });
+};
+
+test("Sentinel's and the pager's controls are the table's rows, each posted with its confirm after the asks it words", async () => {
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
+  const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170" })];
+  const page = data({ pending, firing: mine, rows: mine });
+  // Each run refreshes the page, so the read answers with the same alerts.
+  const posted = [];
+  ctx.fetch = async (url, o) => {
+    if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (o?.method === "POST" ? { output: "spend OK" } : page) };
+  };
+  let h = show(page);
+  assert.match(h, /data-act="recheck" data-at="disk"/, "each watch has its Recheck");
+  assert.match(h, /data-al-open="w:disk" data-pr="">Resolve</, "and its Resolve, which opens a form");
+  assert.match(h, /Recheck tripped<\/button>/);
+  assert.match(h, /data-act="sentinel-run" data-at=""/);
+  assert.match(h, /1 page waiting for ntfy<\/span> <button class="btn sm" data-act="flush"/);
+  assert.match(h, /Sentinel: spend/);
+
+  // Recheck asks nothing: one click posts it.
+  press({ "data-act": "recheck", "data-at": "disk" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk" }]);
+
+  // Run a pass asks once: the first click only asks.
+  press({ "data-act": "sentinel-run", "data-at": "" });
+  assert.equal(posted.length, 0);
+  h = box.innerHTML;
+  assert.match(h, /Sure\? <span class="muted">One Sentinel pass.<\/span>/);
+  press({ "data-act": "sentinel-run", "data-at": "" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted.shift(), ["/api/action/sentinel-run", { confirm: true }]);
+
+  // A firing watch's Resolve fills the fix PR it knows; the form posts the PR typed or kept.
+  run("alst.sel = alertKey(alst.data.firing[0])");
+  run("alst.render()");
+  assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610\/.dotfiles#1170"/);
+  press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610/.dotfiles#1170" });
+  assert.match(box.innerHTML, /data-al-pr value="Kblack0610\/.dotfiles#1170"/);
+  assert.equal(box.innerHTML.match(/data-al-pr /g).length, 1, "Watches draws no second form for the same watch");
+  press({ "data-act": "resolve", "data-at": "playground-nightly" });
+  press({ "data-act": "resolve", "data-at": "playground-nightly" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610/.dotfiles#1170", confirm: true }]);
+  assert.equal(run("alAct.open"), "", "a sent Resolve closes its form");
+  run("alst.sel = null; actionRows = null");
+});
+
+test("a refused action shows the server's words under its control, and Keep it drops an ask", async () => {
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  ctx.fetch = async (url, o) => (o?.method === "POST"
+    ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "watch-companion-loop: no watch named gone" }
+    : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() });
+  show(data());
+  press({ "data-act": "recheck", "data-at": "disk" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(run("alAct.msg['recheck:disk'].text"), /no watch named gone/);
+  press({ "data-act": "sentinel-run", "data-at": "" });
+  assert.equal(run("alAct.ask"), "sentinel-run:");
+  press({ "data-al-keep": "" });
+  assert.equal(run("alAct.ask"), "");
+  // With the table unread, no control is drawn.
+  run("actionRows = null");
+  assert.doesNotMatch(show(data()), /data-act=/);
+});
