@@ -53,10 +53,8 @@ LOG_PARTS.push({
   sec: "intake",
   show() {
     // A link or Back changed the view since the last read: read it again.
-    const fresh = ist.read !== st.views.log;
-    ist.read = st.views.log;
     ist.render();
-    intakeFeed.show(fresh);
+    intakeFeed.show(!ist.data || ist.moved());
   },
   onEvent: intakeFeed.onEvent,
 });

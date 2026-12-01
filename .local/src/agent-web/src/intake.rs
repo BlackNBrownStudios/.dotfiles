@@ -1,5 +1,5 @@
 //! Log's Intake table: `GET /api/log/intake`, the ingest record grouped into lines
-//! (`hub_core::intake_trace`), each with the steps it took. The read is kept per window in the
+//! (`hub_core::intake_trace`), each with the steps it took. The last read is kept in the
 //! event cache, and the URL's view narrows it here, so a keystroke re-reads nothing.
 
 use crate::cache::EventCache;

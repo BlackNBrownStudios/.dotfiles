@@ -25,7 +25,7 @@ pub const DAYS_MAX: u32 = 7;
 pub const DAYS_DEFAULT: u32 = 2;
 
 /// The phases of a line's path, in order. A line's `reached` is the last one it has a step in.
-pub const PHASES: [&str; 8] = [
+const PHASES: [&str; 8] = [
     "inbox", "triage", "gate", "row", "dispatch", "item", "session", "pr",
 ];
 
@@ -109,11 +109,6 @@ pub struct Gathered {
     pub errors: Vec<String>,
 }
 
-/// `HH:MM`-free epoch seconds of an RFC 3339 stamp; 0 when it does not parse.
-fn epoch(ts: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(ts).map_or(0, |t| t.timestamp())
-}
-
 /// The words as they read: the whitespace-separated words that are not tags.
 fn plain(text: &str) -> String {
     let words: Vec<&str> = text
@@ -145,7 +140,7 @@ fn short(id: &str) -> &str {
 const CAPTURE_FROM: [&str; 2] = ["outbox", "focus"];
 
 fn step(e: &Ev, phase: &'static str, word: impl Into<String>) -> Step {
-    let at = epoch(&e.ts);
+    let at = crate::fleet::ts(&e.ts).unwrap_or(0);
     Step {
         phase,
         at,
@@ -165,9 +160,7 @@ fn toned(mut s: Step, tone: &'static str) -> Step {
 }
 
 fn row_link(e: &Ev) -> Option<Link> {
-    e.id.as_deref()
-        .filter(|i| !i.is_empty())
-        .map(|i| Link::to(Kind::Row, i))
+    id_of(e).map(|i| Link::to(Kind::Row, i))
 }
 
 fn pr_link(pr: &str) -> Link {
@@ -214,7 +207,7 @@ fn steps_of(e: &Ev) -> Vec<Step> {
 
 /// The gate's admission, for a row an agent filed.
 fn admission(e: &Ev) -> Option<Step> {
-    (e.lane == "agent").then(|| toned(admitted(e), "ok"))
+    (e.lane == "agent").then(|| linked(toned(step(e, "gate", "admitted"), "ok"), row_link(e)))
 }
 
 fn opened(e: &Ev, id: &str) -> Step {
@@ -351,12 +344,6 @@ fn item_steps(e: &Ev) -> Option<Vec<Step>> {
     Some(vec![s])
 }
 
-fn admitted(e: &Ev) -> Step {
-    let mut s = step(e, "gate", "admitted");
-    s.link = row_link(e);
-    s
-}
-
 /// Whether the event joins its line by its words: the intake ones. A row's later events carry
 /// the row's id and its words as the row now reads, which two rows of one title would share.
 fn by_words(e: &Ev) -> bool {
@@ -417,10 +404,10 @@ fn keys(e: &Ev) -> Vec<String> {
     if by_words(e) && !e.text.trim().is_empty() {
         k.push(format!("line:{}", agent_core::lines::fold_line(&e.text)));
     }
-    if let Some(i) = e.id.as_deref().filter(|i| !i.is_empty()) {
+    if let Some(i) = id_of(e) {
         k.push(format!("row:{i}"));
     }
-    if let Some(i) = e.item.as_deref().filter(|i| !i.is_empty()) {
+    if let Some(i) = item_of(e) {
         k.push(format!("item:{i}"));
     }
     k
@@ -563,7 +550,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     let steps = collapse(evs.iter().flat_map(|(_, s)| s.iter().cloned()).collect());
     let id = evs
         .iter()
-        .find_map(|(e, _)| e.id.clone().filter(|i| !i.is_empty()))
+        .find_map(|(e, _)| id_of(e).map(str::to_string))
         .unwrap_or_else(|| clip(&agent_core::lines::fold_line(&evs[0].0.text), ID_MAX));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
