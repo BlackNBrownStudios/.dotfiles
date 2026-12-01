@@ -585,8 +585,8 @@ const INTAKE_OPEN = (o) => item({ key: "intake.open", label: "Intake", kind: "en
 const intakePage = (fleet, o = {}) => page([item()], {
   groups: [
     { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
-    { id: "intake", title: { role: "title", text: "Intake" }, items: [fleet, item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
-    { id: "queue", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.cap", label: "Queue cap", kind: "int", value_text: "30", source: "default", source_text: "default", overridden: false })] },
+    { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [fleet, item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
+    { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.cap", label: "Queue cap", kind: "int", value_text: "30", source: "default", source_text: "default", overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
   intake: { error: null, date: "2026-11-30", admitted: 14, refused: 42, rows: [{ project: "demo", admitted: 14, refused: 42 }] },

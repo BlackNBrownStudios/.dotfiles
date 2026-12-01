@@ -274,7 +274,7 @@ impl App {
             Tab::Releases => format!(
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Settings => format!("j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
+            Tab::Settings => format!("<-/-> part  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
             Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
             Tab::Stack if self.stv.open => {
                 "Esc close  J/K scroll pane  j/k move  <-/-> view  q quit".into()
@@ -591,7 +591,7 @@ impl App {
             // Every operator-tunable value and where it came from (settingstab.rs, the same read
             // agent-web draws).
             (Tab::Settings, ..) => (
-                crate::settingstab::lines(self.settings.data.as_ref(), "", self.p, w),
+                crate::settingstab::lines(self.settings.data.as_ref(), self.on.settings, self.p, w),
                 vec![],
             ),
             // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
@@ -606,7 +606,7 @@ impl App {
                 vec![],
             ),
             (Tab::Reports, ..) => (
-                reportstab::lines(self.reports.as_ref(), self.reports_inner, self.p, w),
+                reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w),
                 vec![],
             ),
             // The daily note's Focus lanes, read-only (focustab.rs).

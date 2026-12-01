@@ -965,7 +965,7 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
             &hub_core::session_actions::System,
             &today,
         ));
-        a.reports_inner = section
+        a.on.reports = section
             .as_deref()
             .map_or("today", |q| reportstab::inner_of(q, &today));
         a.tab = Tab::Reports;
@@ -1065,7 +1065,7 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
         return print_stack(&mut a, section, w, &mut out);
     }
     if tab == Some(Tab::Settings) {
-        return settingstab::print(a.p, w, &mut out);
+        return settingstab::print(section.as_deref(), a.p, w, &mut out);
     }
     if tab == Some(Tab::Schedules) {
         let paths = hub_core::fleet::Paths::from_env();
