@@ -64,3 +64,19 @@ SW
   # the file is the default and stays as it was
   assert_equal "$(jq -c '[.feat.enabled, .design.enabled]' "$DISPATCH_KINDS")" '[true,false]'
 }
+
+@test "a live workers.<name>.max_tier setting sets a worker's tier ceiling over workers.json, capped at the unattended ceiling" {
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  echo '{"fleet": {"max_tier": 1}, "board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  UNATTENDED_TIER_CEILING=3
+  assert_equal "$(workers | cut -f2,3 | paste -sd,)" "$(printf 'fleet\t1,board\t2')"
+  printf 'workers.fleet.max_tier|3|0||test\nworkers.board.max_tier|0|0||test\n' > "$SETTINGS_OVERRIDES"
+  assert_equal "$(workers | cut -f2,3 | paste -sd,)" "$(printf 'fleet\t3,board\t0')"
+  UNATTENDED_TIER_CEILING=2
+  assert_equal "$(workers | cut -f3 | paste -sd,)" "2,0"
+  # the file is the default and stays as it was
+  assert_equal "$(jq -c '[.fleet.max_tier, .board.max_tier]' "$DISPATCH_WORKERS")" '[1,2]'
+  # a malformed row stops the read, so the callers' "no workers" stop fires
+  printf 'workers.fleet.max_tier|many|0||test\n' > "$SETTINGS_OVERRIDES"
+  assert_equal "$(workers 2>/dev/null)" ''
+}
