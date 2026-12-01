@@ -300,6 +300,7 @@ fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^  
 @test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
   local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
   run fa_paths "$fa" pull_request
+  set -f # the paths are literal globs
   for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
     assert_line -- "$p"
   done
