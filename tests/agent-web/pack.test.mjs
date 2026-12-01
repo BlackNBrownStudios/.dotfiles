@@ -68,8 +68,8 @@ const COLS = ["rank", "kind", "project", "waited", "holds", "what"];
 const table = (cols) => ({ q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [],
   columns: cols.map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })) });
 const home = { proposals: [], proposals_head: "", proposals_table: table(["stream", "project", "proposal", "created", "verb"]), streams: [], health: [], errors: [], needs: [], table: table(COLS),
-  vitals: { head: "1 of 2 off target", all_ok: false, rows: [{ question: "Outcome", level: "warn", parts: ["3 of 5"] }] } };
-const card = (tab) => ({ tab, title: tab, big: "3", unit: "live", level: "ok", bar: [{ level: "ok", n: 3 }], parts: [], lists: [], counted: tab, error: null, link: `#${tab}` });
+  vitals: { head: "1 of 2 off target", all_ok: false, rows: [{ question: "Outcome", tone: "warn", parts: ["3 of 5"] }] } };
+const card = (tab) => ({ tab, title: tab, big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 3 }], parts: [], lists: [], counted: tab, error: null, link: `#${tab}` });
 const TABS = ["releases", "schedules", "projects", "queue"];
 ctx.input = { home, cards: TABS.map(card) };
 vm.runInContext("conn.open = true; st.tab = 'home'; hst.data = input.home; hst.cards = input.cards; hst.cardsErr = null", ctx);

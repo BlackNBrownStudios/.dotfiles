@@ -65,6 +65,20 @@ EOF
   run "$SUBJECT" --channel page - <<< "lusBbd (unity-core-playground): resume the Shape City session?"
   assert_failure 1
   assert_output --partial "lead-id"
+  run "$SUBJECT" --channel page - <<< "Ikr9tF: remove the clean submodule?"
+  assert_failure 1
+  assert_output --partial "lead-id"
+}
+
+# A six-letter word before a colon or paren is a label, not an ask id: every Morning block
+# opened with "Outbox:" and the briefing's Money section with "Alpaca (paper):" (ar-3865).
+@test "a six-letter word before a colon is not an ask id" {
+  run "$SUBJECT" --channel morning - <<< $'- Outbox: [[outbox]]\n- Inbox: [[status/inbox]]'
+  assert_success
+  run "$SUBJECT" --channel briefing-agents - <<< $'## Money\n\n- Alpaca (paper): flat yesterday.'
+  assert_success
+  run "$SUBJECT" --channel page - <<< "sha256: mismatch on the release asset."
+  assert_success
 }
 
 @test "a page has a length budget" {
