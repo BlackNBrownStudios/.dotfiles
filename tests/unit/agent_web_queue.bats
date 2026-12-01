@@ -103,6 +103,11 @@ setup() {
   assert_success
 }
 
+@test "agent-web ui.js paint: folds recorded on toggle, unchanged html skipped, a select in use holds: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/paint.test.mjs"
+  assert_success
+}
+
 @test "agent-web settings.js: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/settings.test.mjs"
   assert_success

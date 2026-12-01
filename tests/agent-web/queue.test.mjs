@@ -540,12 +540,14 @@ test("shut, Candidates is a heading from its counts read, made after the table's
   reply = {};
 });
 
+// What the page's one document-level toggle listener (ui.js) does before the tab's own: the fold's own state goes into the map its root was painted with.
+const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); fire("toggle", { target: { open, dataset: { k } } }); };
 test("opening Candidates reads them once; a redraw's toggle reads nothing, and shutting drops the rows", async () => {
   load();
   asked = [];
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [cand(1, { title: "a row" })], more: 0 })
     : url.startsWith("/api/queue/projects") ? [] : data;
-  const fold = (open) => fire("toggle", { target: { open, dataset: { k: "sec:candidates" } } });
+  const fold = (open) => toggle("sec:candidates", open);
   fold(true);
   await settle();
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
@@ -584,11 +586,11 @@ test("a toggle stores the fold's own state, so a click a redraw got ahead of sti
   load(data, { open: { "sec:candidates": true } });
   asked = [];
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [], more: 0 }) : data;
-  fire("toggle", { target: { open: true, dataset: { k: "sec:candidates" } } });
+  toggle("sec:candidates", true);
   await settle();
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
   // And a shut that lands after a redraw re-inserted it open still shuts it.
-  fire("toggle", { target: { open: false, dataset: { k: "sec:candidates" } } });
+  toggle("sec:candidates", false);
   assert.equal(run("qCandOpen()"), false);
   reply = {};
 });
@@ -688,7 +690,7 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   reply = (url) => url.startsWith("/api/queue/history") ? new Promise((r) => { land = r; }) : data;
   assert.match(draw(), /<details class="cfold" data-k="hist:w1"><summary>History<\/summary><\/details>/);
   assert.ok(!asked.some((u) => u.startsWith("/api/queue/history")), "a shut fold reads nothing");
-  const fold = (open) => fire("toggle", { target: { open, dataset: { k: "hist:w1" } } });
+  const fold = (open) => toggle("hist:w1", open);
   fold(true);
   assert.match(parts["q-list"].innerHTML, /data-k="hist:w1" open><summary>History<\/summary><div class="muted">Reading history\.\.\.<\/div>/);
   fold(true);
