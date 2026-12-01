@@ -544,7 +544,7 @@ file_rollup() {
       if [ "$rstage" != "$TARGET" ]; then
         if ! target_epic; then
           ok=0
-        elif notes ptask "$BOARD" --agent edit "$rid" --text "chore(stage): meet the $TARGET stage standard #of/$epic" >/dev/null; then
+        elif notes ptask "$BOARD" --agent edit "$rid" --text "chore(stage): meet the $TARGET stage standard${epic:+ #of/$epic}" >/dev/null; then
           retitled=1; printf 'row     %-10s  meet the %s stage standard, retitled from #%s\n' "$rid" "$TARGET" "$rstage"
         else
           ok=0 failed=$((failed + 1)); printf 'error   %-10s  meet the %s stage standard (ptask edit --text failed)\n' "$rid" "$TARGET"
