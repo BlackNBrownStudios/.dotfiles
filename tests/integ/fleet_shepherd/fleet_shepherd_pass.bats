@@ -955,6 +955,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   refute_output --partial 'started pass'
   run grep -c '^nudge STALLED: a' "$FLEET_SHEPHERD_DIR/.handed"
   assert_output 0
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0   # the debounce held that one run only
   run "$SH" run  # a pass with no transcript is STALLED (exit 1); this test reads its lane, not its verdict
   assert_equal "$(model_of)" claude-opus-5-5
   assert_equal "$(cut -f5- "$FLEET_SHEPHERD_DIR/passes.tsv")" "$(printf 'claude-opus-5-5\t1\t0\t1\t0\t0\tnudge STALLED')"
