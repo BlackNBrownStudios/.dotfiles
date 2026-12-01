@@ -20,8 +20,7 @@ _test_pick_names() {
   _TEST_PICK_BARE="$({ grep -E '(^|/)bin/' <<<"$1" || true; } | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } | { grep -v '\.' || true; })"
   # The words as one ERE alternation, bounded by anything but a name character: `-` counts as
   # part of the name, so agentctl is not a word of agentctl-run.
-  _TEST_PICK_WORDS="$(grep -v '^$' <<<"$1" | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } |
-    awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0} END {if (o!="") printf "(^|[^A-Za-z0-9_-])(%s)($|[^A-Za-z0-9_-])", o}')"
+  _TEST_PICK_WORDS="$(grep -v '^$' <<<"$1" | sed 's#.*/##' | sort -u | { grep -vxFf <(printf '%s\n' "$shared") || true; } | _test_pick_word_re)"
   # Each of those words with the directory its changed file sits in, `<word><TAB><dir>` (an empty
   # dir at the root), for _test_pick_otherdir.
   _TEST_PICK_PARENTS="$(grep -v '^$' <<<"$1" | awk -F/ 'NR==FNR {s[$0]; next} !($NF in s) {print $NF "\t" (NF > 1 ? $(NF-1) : "")}' \
@@ -43,6 +42,11 @@ _test_pick_names() {
   _TEST_PICK_HOP="$(grep '/' <<<"$1" | awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
     END {if (o!="") printf "(^|[^A-Za-z0-9._-])(%s)($|[^A-Za-z0-9._-])", o}')" || true
 }
+# _test_pick_word_re: the names on stdin, one a line, as one ERE alternation bounded by anything but a
+# name character; none prints nothing.
+_test_pick_word_re() {
+  awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0} END {if (o!="") printf "(^|[^A-Za-z0-9_-])(%s)($|[^A-Za-z0-9_-])", o}'
+}
 # _test_pick_aliases: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` the shared helpers
 # (tests/helpers/*.bash) define, and one ERE for a use of any of those variables, built once.
 _test_pick_aliases() {
@@ -61,14 +65,16 @@ _test_pick_aliases() {
 # names the lib's basename; the result is _TEST_PICK_EXT, built once per change list. Limits: it
 # reads the working tree, and a lib sourced through a variable or a glob is not seen.
 # When the picker can read the lib's diff (_test_pick_touched), only a sourcer whose code calls a
-# function the diff touched joins _TEST_PICK_EXT; one that does not joins _TEST_PICK_COND, whose
-# names pick a test only when the test calls a touched function itself (_test_pick_word_hit). A
+# function the diff touched joins _TEST_PICK_EXT; the name of one that does not (_TEST_PICK_COND_WORDS)
+# picks a test only when the test calls a touched function itself (_test_pick_word_hit). A
 # comment-only change adds none. #4244's one-comment change to dotfiles-repos.sh picked 132 unit
 # and 37 integ files, against 23 and 5 without it (plan ar-7120 P8).
 _TEST_PICK_LIB_RE='^\.local/(lib|src/[^/]+/lib)/[^/]+\.sh$'
+# A line that sources a file: `. <path>` or `source <path>`, after a command separator.
+_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source)[[:space:]]'
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
-  _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND="" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS=""
+  _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS=""
   local pkg l names whole="" funcs="" touched="" deps scope close hit="" miss="" f
   pkg="$(_test_pick_pkg_entries "$1")"
   [ -z "$pkg" ] || _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$pkg" "$(_test_pick_links "$pkg")" | grep -v '^$' | sort -u)"
@@ -85,22 +91,22 @@ _test_pick_expand() {
     deps="$(_test_pick_fanout "$funcs")"
     scope="$(printf '%s\n%s\n%s\n' "$funcs" "$(grep -E "$_TEST_PICK_LIB_RE" <<<"$deps")" "$(_test_pick_sourced "$funcs$deps")" | grep -v '^$' | sort -u)"
     close="$(_test_pick_close "$touched" "$scope")"
-    _TEST_PICK_CALLS="$(head -n 1 <<<"$close")"
-    # A lib whose top-level code calls a touched function runs it for every script that sources it.
-    l="$(tail -n +2 <<<"$close")"
+    _TEST_PICK_CALLS="$(sed -n 's/^N //p' <<<"$close")"
+    # A file whose top-level code calls a touched function runs it for every script that sources it.
+    l="$(sed -n 's/^F //p' <<<"$close")"
     [ -z "$l" ] || hit="$(printf '%s\n%s\n' "$l" "$(_test_pick_fanout "$l")" | grep -xFf <(printf '%s\n' "$deps") || true)"
     while read -r f; do
       [ -n "$f" ] && ! grep -qxF "$f" <<<"$hit" || continue
       # Not a pipe: grep -q stops at the first match, and under pipefail that fails the pipe.
-      if grep -qE "$_TEST_PICK_CALLS" <(uncomment <"$_TEST_PICK_REPO/$f"); then hit+=$'\n'$f; else miss+=$f$'\n'; fi
+      if _test_pick_calls < <(uncomment <"$_TEST_PICK_REPO/$f"); then hit+=$'\n'$f; else miss+=$f$'\n'; fi
     done <<<"$deps"
   fi
   [ -z "$whole" ] || hit+=$'\n'"$(_test_pick_fanout "$whole")"
   _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$hit" "$(_test_pick_links "$hit")" | grep -v '^$' | sort -u)"
   [ -n "$miss" ] || return 0
-  _TEST_PICK_COND="$(printf '%s\n%s\n' "$miss" "$(_test_pick_links "$miss")" | grep -v '^$' | { grep -vxFf <(printf '%s\n' "$_TEST_PICK_EXT") || true; } | sort -u)"
-  _TEST_PICK_COND_WORDS="$(grep -v '^$' <<<"$_TEST_PICK_COND" | sed 's#.*/##' | sort -u |
-    awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0} END {if (o!="") printf "(^|[^A-Za-z0-9_-])(%s)($|[^A-Za-z0-9_-])", o}')" || true
+  # The sourcers that call none: their names pick a test only when it calls a touched function itself.
+  _TEST_PICK_COND_WORDS="$(printf '%s\n%s\n' "$miss" "$(_test_pick_links "$miss")" | grep -v '^$' |
+    { grep -vxFf <(printf '%s\n' "$_TEST_PICK_EXT") || true; } | sed 's#.*/##' | sort -u | _test_pick_word_re)" || true
 }
 
 # _test_pick_fanout <libs>: every tracked file that sources one of <libs>, to any depth, one a line.
@@ -122,7 +128,7 @@ _test_pick_fanout() {
 _test_pick_sourced() {
   local f names
   names="$(while read -r f; do [ -f "$_TEST_PICK_REPO/$f" ] && uncomment <"$_TEST_PICK_REPO/$f"; done <<<"$1" |
-    grep -E '(^|[[:space:];&|({])(\.|source)[[:space:]]' | grep -oE '[A-Za-z0-9_.-]+\.sh' | sort -u)" || true
+    grep -E "$_TEST_PICK_SOURCE_RE" | grep -oE '[A-Za-z0-9_.-]+\.sh' | sort -u)" || true
   [ -n "$names" ] || return 0
   git -C "$_TEST_PICK_REPO" ls-files -- '*.sh' 2>/dev/null | awk -F/ 'NR == FNR { n[$0]; next } $NF in n' <(printf '%s\n' "$names") - || true
 }
@@ -134,10 +140,10 @@ _test_pick_sourcers() {
   local f
   while read -r f; do args+=(-e "$f"); done <<<"$1"
   git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null |
-    awk -F: -v names="$(tr '\n' '|' <<<"$1")" '
+    PICK_SOURCE_RE=$_TEST_PICK_SOURCE_RE awk -F: -v names="$(tr '\n' '|' <<<"$1")" '
       BEGIN { n = split(names, nm, "|") }
       { f = $1; t = substr($0, length($1 ) + length($2) + 3)
-        if (t ~ /^[[:space:]]*#/ || t !~ /(^|[[:space:];&|({])(\.|source)[[:space:]]/) next
+        if (t ~ /^[[:space:]]*#/ || t !~ ENVIRON["PICK_SOURCE_RE"]) next
         for (i = 1; i <= n; i++) {
           if (nm[i] == "") continue
           # Every occurrence, bounded by a non-name character on both sides (the line is padded).
@@ -219,46 +225,82 @@ _test_pick_touched() {
     END { if (top) exit 1; for (k in out) print k }' <(printf '%s\n' "$old") <(printf '%s\n' "$new") <(printf '%s\n' "$diff")
 }
 
+# The awk the call readers share. scan(<text>, <calls>, <built>) adds each word of the text that can
+# call a function to <calls>: a run of name characters not after a `/` or `$` (a path, a variable)
+# and not before a `/` or `=` (a path, an assignment); a word just before a `$` also goes in <built>,
+# a name built at run time (`"cmd_$v"`). prefixes(<name>, <arr>) adds each prefix of the name that
+# ends in `_` or `-` after a letter, so a touched cmd_effect is called by `"cmd_$v"`.
+_TEST_PICK_TOK_AWK='
+  function scan(s, calls, built,   t, b, a) {
+    while (match(s, /[A-Za-z0-9_:.-]+/)) {
+      t = substr(s, RSTART, RLENGTH); b = RSTART > 1 ? substr(s, RSTART - 1, 1) : ""
+      a = substr(s, RSTART + RLENGTH, 1); s = substr(s, RSTART + RLENGTH)
+      if (b == "/" || b == "$" || t !~ /^[A-Za-z_]/) continue
+      if (a != "/" && a != "=") calls[t] = 1
+      if (a == "$") built[t] = 1
+    }
+  }
+  function prefixes(n, arr,   i, c, p) {
+    for (i = 3; i < length(n); i++) {
+      c = substr(n, i, 1); p = substr(n, 1, i)
+      if ((c == "_" || c == "-") && p ~ /[A-Za-z]/) arr[p] = 1
+    }
+  }
+'
+
+# _test_pick_calls: status 0 when the text on stdin calls a function of _TEST_PICK_CALLS (one a line).
+_test_pick_calls() {
+  [ -n "$_TEST_PICK_CALLS" ] || return 1
+  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK"'
+    BEGIN { k = split(ENVIRON["PICK_CALLS"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") { T[a[i]]; prefixes(a[i], P) } }
+    { split("", c); split("", b); scan($0, c, b)
+      for (t in c) if (t in T) { hit = 1; exit }
+      for (t in b) if (t in P) { hit = 1; exit } }
+    END { exit !hit }'
+}
+
 # _test_pick_close <touched names> <files>: the names closed over calls through the function bodies
-# of <files>, since bash functions are global: a function whose body names a touched one is touched too.
-# Prints one ERE for a call of any of them, then the files whose top-level code calls one. A name
-# built at run time (`"cmd_$v"`) counts by its prefix (`cmd_$`); a file span() cannot read counts as
-# one body. A name in a path (`origin/main`), a variable (`$main`) or an assignment (`main=`) is not
-# a call. Limit: a name held whole in a variable set elsewhere, or built for eval, is not seen.
+# of <files>, since bash functions are global: a function whose body calls a touched one (scan) is
+# touched too. Prints `N <name>` for each, then `F <file>` for each file whose top-level code calls
+# one. A file span() cannot read counts as one body. Each file is read once into an index from a
+# word to the bodies that call it, walked from the touched names (a regex of every name, rebuilt
+# per round, took 16 s on #4301's 797 names). Limit: a name held whole in a variable set
+# elsewhere, or built for eval, is not seen.
 _test_pick_close() {
   local -a libs=()
   local f
   while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
   [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
-  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 awk "$_TEST_PICK_SPAN_AWK"'
-    function calls(   n, e, alt, pre, i, c, p, r, P) {
-      for (n in T) {
-        e = n; gsub(/\./, "\\.", e); alt = alt (alt == "" ? "" : "|") e
-        for (i = 3; i < length(n); i++) {
-          c = substr(n, i, 1); p = substr(n, 1, i)
-          if ((c == "_" || c == "-") && p ~ /[A-Za-z]/ && !(p in P)) { P[p]; gsub(/\./, "\\.", p); pre = pre (pre == "" ? "" : "|") p }
-        }
-      }
-      r = "(^|[^A-Za-z0-9_:./$-])(" alt ")($|[^A-Za-z0-9_:./=-])"
-      return pre == "" ? r : r "|(^|[^A-Za-z0-9_:./$-])(" pre ")\\$"
+  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK"'
+    function index_line(k, s,   c, b, t) {
+      split("", c); split("", b); scan(s, c, b)
+      for (t in c) if (!((t, k) in seen)) { seen[t, k]; idx[t] = idx[t] SUBSEP k }
+      for (t in b) if (!((t, "$", k) in seen)) { seen[t, "$", k]; pidx[t] = pidx[t] SUBSEP k }
     }
-    BEGIN { k = split(ENVIRON["PICK_TOUCHED"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") T[a[i]] }
-    { span(FILENAME, FNR, $0); whole[FILENAME] = whole[FILENAME] "\n" $0 }
-    $0 !~ /^[[:space:]]*#/ { if ((FILENAME, FNR) in sid) body[sid[FILENAME, FNR]] = body[sid[FILENAME, FNR]] "\n" $0; else top[FILENAME] = top[FILENAME] "\n" $0 }
+    function add(n) { if (!(n in T)) { T[n]; Q[++qn] = n } }
+    function names(id,   m, nm) { m = split(fname[id], nm, " "); while (m) add(nm[m--]) }
+    # A body that calls a touched name: its names are touched; a top-level one marks its file, and
+    # in a file span() cannot read, either marks the file and touches every name it defines.
+    function hitkey(k,   f, i, t) {
+      if (k in done) return
+      done[k]; t = substr(k, 1, 1) == "T"; f = t ? substr(k, 2) : ffile[k]
+      if (t || bad[f]) top[f]
+      if (!bad[f]) { if (!t) names(k); return }
+      if (f in donef) return
+      donef[f]; for (i = 1; i <= ids; i++) if (ffile[i] == f) names(i)
+    }
+    function hitlist(l,   m, ks, j) { m = split(l, ks, SUBSEP); for (j = 2; j <= m; j++) hitkey(ks[j]) }
+    BEGIN { k = split(ENVIRON["PICK_TOUCHED"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") add(a[i]) }
+    { span(FILENAME, FNR, $0) }
+    $0 !~ /^[[:space:]]*#/ { index_line(((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0) }
     END {
       finish()
-      do {
-        re = calls(); more = 0
-        for (id = 1; id <= ids; id++) {
-          k = split(fname[id], nm, " "); fresh = 0
-          for (i = 1; i <= k; i++) if (!(nm[i] in T)) fresh = 1
-          if (!fresh || (bad[ffile[id]] ? whole[ffile[id]] : body[id]) !~ re) continue
-          for (i = 1; i <= k; i++) T[nm[i]]
-          more = 1
-        }
-      } while (more)
-      print re
-      for (f in whole) if ((bad[f] ? whole[f] : top[f]) ~ re) print f
+      for (qi = 1; qi <= qn; qi++) {
+        n = Q[qi]; if (n in idx) hitlist(idx[n])
+        split("", P); prefixes(n, P); for (p in P) if (p in pidx) hitlist(pidx[p])
+      }
+      for (n in T) print "N " n
+      for (f in top) print "F " f
     }' "${libs[@]}")
 }
 
@@ -472,7 +514,7 @@ _test_pick_path_named() {
 }
 
 # _test_pick_word_hit <test text>: status 0 when the text names a changed file's basename, or names
-# a _TEST_PICK_COND script and calls a touched function itself (_test_pick_expand). A basename
+# a script of _TEST_PICK_COND_WORDS and calls a touched function itself (_test_pick_expand). A basename
 # counts where it can name the file. A shared basename (README.md, SKILL.md) is matched as
 # `<parent dir>/<name>` (_test_pick_path_named). For any other, dropped first: comments (uncomment)
 # and @test titles (prose), `stub <name>` and the fake's own quoted body (a fake stands in for it),
@@ -487,7 +529,7 @@ _test_pick_word_hit() {
   t="$(_test_pick_unstub <<<"$1" | _test_pick_unfake | uncomment | _test_pick_otherdir | _test_pick_bare | sed -E 's/^@test[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"')//
     s/(^|[[:space:];&|(])stub[[:space:]]+[^[:space:]]+/\1stub/g; s#[A-Za-z0-9._-]+[/@]#/#g')"
   [ -n "$_TEST_PICK_WORDS" ] && grep -qE "$_TEST_PICK_WORDS" <<<"$t" && return 0
-  [ -n "$_TEST_PICK_COND_WORDS" ] && grep -qE "$_TEST_PICK_COND_WORDS" <<<"$t" && grep -qE "$_TEST_PICK_CALLS" <(uncomment <<<"$1")
+  [ -n "$_TEST_PICK_COND_WORDS" ] && grep -qE "$_TEST_PICK_COND_WORDS" <<<"$t" && _test_pick_calls < <(uncomment <<<"$1")
 }
 
 test_picked() {
