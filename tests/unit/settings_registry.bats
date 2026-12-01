@@ -47,11 +47,37 @@ setup() {
   assert_failure
 }
 
+# The dispatch group: its conf is the stowed fleet-dispatch.conf (private), whose test copy is the fixture the sandbox
+# points DISPATCH_CONF at; the private repo's CI checks the real one. The four space-separated word lists have no
+# registry type, so they stay conf lines with no row.
+DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
+
+dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' '\n' <<<"$DISPATCH_CONF_ONLY") | sed 's/^DISPATCH_/dispatch./' | sort -u; }
+
+@test "every DISPATCH_ line of fleet-dispatch.conf but the word lists has a dispatch.* row, and every row a line" {
+  local conf="$DISPATCH_CONF"
+  [[ -z "${SETTINGS_PRIVATE_REPO:-}" ]] || conf="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+  [ "$(jq -r '.confs.dispatch.prefix' "$REG")" = DISPATCH_ ]
+  run diff <(dispatch_lines "$conf") <(jq -r '.settings[] | select(.conf == "dispatch") | .key' "$REG" | sort)
+  assert_success
+  # negative control: a conf line with no row is caught
+  run diff <({ cat "$conf"; echo DISPATCH_NEW_KNOB=1; } | dispatch_lines /dev/stdin) <(jq -r '.settings[] | select(.conf == "dispatch") | .key' "$REG" | sort)
+  assert_failure
+}
+
+@test "every kinds.json kind has a kinds.<kind>.enabled row and every row a kind; classes.on reads classes.json" {
+  run diff <(jq -r 'keys[] | "kinds.\(.).enabled"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" | sort) \
+    <(jq -r '.settings[] | select(.conf == "kinds") | .key' "$REG" | sort)
+  assert_success
+  [ "$(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG")" = classes.on ]
+  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json] | map(tostring) | join(" ")' "$REG")" = "true true" ]
+}
+
 # The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
 # cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
 @test "every runner row names a runner and a conf key of its type," {
   run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
-    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$")) then empty else "not a known runner key" end),
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR|FLEET_SHEPHERD_GHOST_CANCEL|INBOX_PLAN_MAX|INBOX_PLAN_REVIEW_MAX|INBOX_SWEEP_QUIET)$")) then empty else "not a known runner key" end),
         (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
         (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
       ][] | "\($r.key): \(.)"' "$REG"
@@ -88,13 +114,28 @@ setup() {
   [[ -z "$bad" ]] || fail "$bad"
 }
 
+@test "every runner row that is not a budget or ENABLED row names a line its conf has" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" k id name bad=""
+  while IFS= read -r k; do
+    id=${k#runner.}; id=${id%%.*}; name=${k##*.}
+    grep -q "^$name=" "$dir/$id.conf" 2>/dev/null || bad+="$k: $id.conf has no $name line"$'\n'
+  done < <(jq -r '.settings[] | select(.conf == "runner" and (.key | test("\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$") | not)) | .key' "$REG")
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
 @test "each row's default is of its type and inside its bounds" {
   local k why bad="" runner_confs=1
   # a runner row's default is its runner's conf line, and those confs are private: without the checkout
   # the rows are checked for shape only (above)
-  if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents"; else runner_confs=0; fi
+  if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then
+    export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+  else runner_confs=0; fi
+  # classes.on and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   while IFS= read -r k; do
-    [[ "$runner_confs" == 1 || "$k" != runner.* ]] || continue
+    # the kpi conf (the KPI thresholds file) is private too
+    [[ "$runner_confs" == 1 || ( "$k" != runner.* && "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" != kpi ) ]] || continue
     why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
   done < <(settings_keys)
   [[ -z "$bad" ]] || fail "$bad"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage file_routed: the board's daily quota (intake_daily_cap)
+# agentctl-inbox-triage file_routed: the board's daily quota (intake.daily_cap)
 # holds a line in its inbox and never sends it to improvements.md; an evidence-gate refusal with room
 # left still does (ar-6777). Sourced with notes stubbed, so it runs without a built notes; the whole
 # sweep against a real notes is tests/integ/inbox_triage/*.bats.
@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"

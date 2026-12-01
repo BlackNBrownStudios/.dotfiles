@@ -441,9 +441,6 @@ _outcome_promote() {
     proof_report "$1" STALLED
 }
 
-# _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
-# row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
-# than proof_report, so it stands: liveness fails closed.
 # _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
 # A skip this machine cannot explain (it holds the fleet lease, no pause is on, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
@@ -478,6 +475,10 @@ _skip_standing() {
         "$1" "$s" "$STATE_DIR/$1.stderr.log"
 }
 
+# _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
+# row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
+# than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is
+# no fault itself, so cmd_liveness falls through to its fire check for it on purpose.
 _outcome_standing() {
     local s
     s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
@@ -994,7 +995,8 @@ timer_seed() {
 #     (the longest cadence is weekly) and nothing has fired or started it (timer_seed: a
 #     LastTriggerUSec systemd read back from the stamp of its first arming is not a fire)
 #   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
-#     with no bad_streak file was not written by proof_report, so it counts as a streak), or
+#     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
+#     next start's proof_streak_carry records it as one pass), or
 #     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
@@ -1074,7 +1076,7 @@ cmd_liveness() {
         reported=$((reported + 1))
         case "$(cat "$f")" in
             # FAILED is delivery-loop's word for a pass that ran and failed.
-            STALLED|FAILED) _outcome_standing "$n" && { printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; } ;;
+            STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { printf '%s: PENDING but not running\n' "$n"; rc=1; }; continue ;;

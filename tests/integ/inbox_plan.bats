@@ -10,6 +10,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   PLAN="$REPO_ROOT/.local/bin/agentctl-inbox-plan"
@@ -74,7 +75,7 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
 
 @test "the daily cap: a split row the board refuses stays on the plan as a held line, and split: counts only the rows added (ar-6670)" {
   export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
-  printf 'intake_daily_cap = 1\n' | cat - "$NOTES_CONFIG" >"$NOTES_CONFIG.new" && mv "$NOTES_CONFIG.new" "$NOTES_CONFIG"
+  settings set intake.daily_cap 1 >/dev/null
   agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
   answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
   # The cap holds an unattended writer only, and the runner is one by its AGENTCTL_NAME.
@@ -325,11 +326,13 @@ hold_stubs() {
   printf '%s\n' '{"slug": "a", "mode": "plan", "tags": "requested"}' '{"slug": "b", "mode": "plan", "tags": "#area/ci"}' \
     '{"slug": "c", "mode": "oneshot", "tags": "requested"}' >"$NOTES_FIXTURE/queue.jsonl"
   sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] feat(b): two #plan #requested <!-- id:sc-2 -->\n- [ ] feat(c): three #plan #requested <!-- id:sc-3 -->\n'
-  INBOX_PLAN_REVIEW_MAX=2 run "$PLAN" --dry-run
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
+  run "$PLAN" --dry-run
   assert_success
   assert_output --partial 'would hold [scratch] sc-1 in a plan session'
   [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a dry run started a session"
-  INBOX_PLAN_REVIEW_MAX=2 run "$PLAN"
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
+  run "$PLAN"
   assert_success
   assert_output --partial 'held 1 for review, 2 waiting (cap 2)'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
@@ -345,7 +348,8 @@ hold_stubs() {
   assert_output --partial 'agent-queue list failed'
   assert_output --partial '2 waiting (queue unread)'
   [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a blind cap started a session"
-  INBOX_PLAN_REVIEW_MAX=1 DISPATCH_RC=1 run "$PLAN"
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
+  DISPATCH_RC=1 run "$PLAN"
   assert_failure 1
   assert_output --partial 'sc-1: not held'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
@@ -367,15 +371,18 @@ hold_stubs() {
   hold_stubs
   echo '{"slug": "a", "mode": "plan", "tags": "requested"}' >"$NOTES_FIXTURE/queue.jsonl"
   sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n'
-  INBOX_PLAN_REVIEW_MAX=1 run "$PLAN" --kick
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
+  run "$PLAN" --kick
   assert_success
   [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "a kick with nothing to do started the unit"
-  INBOX_PLAN_REVIEW_MAX=2 run "$PLAN" --kick
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
+  run "$PLAN" --kick
   assert_success
   grep -qx -- '--user start --no-block agentctl@inbox-plan.service' "$NOTES_FIXTURE/systemctl.log" || fail "a free slot did not start the unit"
   rm "$NOTES_FIXTURE/systemctl.log"
   sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] fix(b): two #plan <!-- id:sc-2 -->\n'
-  INBOX_PLAN_REVIEW_MAX=1 run "$PLAN" --kick
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
+  run "$PLAN" --kick
   grep -q 'agentctl@inbox-plan' "$NOTES_FIXTURE/systemctl.log" || fail "a row to plan did not start the unit"
 }
 
@@ -383,7 +390,7 @@ hold_stubs() {
   hold_stubs
   printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/notify.log"\n' >"$SANDBOX/bin/agent-notify"
   chmod +x "$SANDBOX/bin/agent-notify"
-  printf 'NAME=inbox-plan\nBUDGET_DAY_USD=5\nMAX_CALLS_HOUR=6\n' >"$AGENTCTL_CONF_DIR/inbox-plan.conf"
+  printf 'NAME=inbox-plan\nBUDGET_DAY_USD=5\nMAX_CALLS_HOUR=6\nINBOX_PLAN_MAX=3\nINBOX_PLAN_REVIEW_MAX=3\n' >"$AGENTCTL_CONF_DIR/inbox-plan.conf"
   calls="$HOME/.local/state/agentctl/calls.jsonl"
   mkdir -p "$(dirname "$calls")"
   jq -cn --arg at "$(date -Iseconds)" '{agent: "inbox-plan", at: $at, cost_usd: 6}' >"$calls"
@@ -447,7 +454,8 @@ hold_stubs() {
   hold_stubs
   sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] feat(b): two #plan #requested <!-- id:sc-2 -->\n'
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NOTES_FIXTURE/dispatch.log"\ncase "$*" in *"--row sc-1 "*) echo "fleet-dispatch: skip scratch: sc-1 waits on ask x=retry (pending)"; exit 1 ;; esac\n' >"$SANDBOX/bin/fleet-dispatch"
-  INBOX_PLAN_REVIEW_MAX=1 run "$PLAN"
+  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
+  run "$PLAN"
   assert_success
   assert_output --partial 'sc-2: held in a plan session for review'
   assert_output --partial 'held 1 for review, 0 waiting (cap 1), 1 gated'
