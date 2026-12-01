@@ -25,7 +25,7 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
-PROBE_TIMEOUT="${STORE_REVIEWS_TIMEOUT:-15}"
+PROBE_TIMEOUT="${STORE_REVIEWS_TIMEOUT:-15}" # mechanism: a guard on each external call
 # release-state's read-only app keys: reviews are app information, not sales. Formats:
 # docs/operations/release-state.md, "Store credentials". Never the release keys.
 RBW_ASC=release_state_asc

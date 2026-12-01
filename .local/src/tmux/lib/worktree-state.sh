@@ -84,7 +84,7 @@ wt_orphans_inside() {
 
 # wt_await_exit <pid>... -- wait for pids to exit. The timeout is a guard: the caller looks
 # at what is still there afterwards.
-WT_SETTLE_SECS="${WT_SETTLE_SECS:-30}"
+WT_SETTLE_SECS="${WT_SETTLE_SECS:-30}" # mechanism: a guard on an exit wait
 wt_await_exit() {
   waitpid --exited --timeout "$WT_SETTLE_SECS" "$@" >/dev/null 2>&1 || :
 }

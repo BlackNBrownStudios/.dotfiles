@@ -30,9 +30,15 @@ seed_runner_confs() {
     id=${k#runner.}; key=${id#*.}; id=${id%%.*}
     [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
   done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
-  # the kpi conf's one line (the buzz budget), the KPI thresholds file
+  # the kpi conf, the KPI thresholds file: the buzz budget, then one line of 1 for every other bar a row reads
   mkdir -p "$HOME/.config/agentctl"
   printf 'buzzes_per_day_max=15\n' >> "$HOME/.config/agentctl/kpi-thresholds"
+  while IFS= read -r k; do
+    [[ "$k" == buzzes_per_day_max ]] || printf '%s=1\n' "$k" >> "$HOME/.config/agentctl/kpi-thresholds"
+  done < <(jq -r '.settings[] | select(.conf == "kpi") | .key | split(".")[-1]' "$SETTINGS_REGISTRY")
+  # the model conf, model-lane's lanes.yaml (private): the lines its rows name, at their stock values
+  mkdir -p "$HOME/.claude/skills/model-lane"
+  printf 'mode: auto\nlanes:\n  opus: {trial_share: 3}\n  sonnet: {trial_share: 2}\nfill:\n  codex:sol: {source: codex, target: 90}\n' > "$HOME/.claude/skills/model-lane/lanes.yaml"
 }
 
 H=3600
@@ -581,6 +587,39 @@ ROWS
   assert_success
 }
 
+@test "a yaml conf row reads its default at its dot path, and settings overrides prints a group's live layer with each row's path and type" {
+  assert_equal "$(settings_default model.CODEX_FILL_TARGET)" 90
+  assert_equal "$(settings_get model.TRIAL_SHARE.sonnet)" 2
+  assert_equal "$(settings_get model.LANE_MODE)" auto
+  assert_equal "$(settings_conf_name model.CODEX_FILL_TARGET)" fill.codex:sol.target
+  run --separate-stderr "$ST" overrides model
+  assert_success
+  assert_output ''
+  printf 'model.TRIAL_SHARE.opus|5|0||t\nmodel.LANE_MODE|shadow|0||t\n' > "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" overrides model
+  assert_success
+  assert_output "$(printf 'model.LANE_MODE\tshadow\tmode\tenum\nmodel.TRIAL_SHARE.opus\t5\tlanes.opus.trial_share\tint')"
+  # a malformed row of the group stops its reader, naming the row, as a bad conf line would
+  printf 'model.CODEX_FILL_TARGET|lots|0||t\n' >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" overrides model
+  assert_failure 1
+  [[ "$stderr" == *"a model.CODEX_FILL_TARGET row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  run "$ST" overrides 'model; true'
+  assert_failure
+  # a yaml conf it cannot read is an empty default with one line naming the file, never a silent one
+  rm "$HOME/.claude/skills/model-lane/lanes.yaml"
+  run --separate-stderr settings_default model.LANE_MODE
+  assert_output ''
+  [[ "$stderr" == *"cannot read the yaml conf $HOME/.claude/skills/model-lane/lanes.yaml"* ]] || fail "$stderr"
+}
+
+@test "settings promote refuses a yaml conf row, naming the file" {
+  printf 'model.CODEX_FILL_TARGET|95|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$ST" promote model.CODEX_FILL_TARGET --dry-run
+  assert_failure
+  assert_output --partial "a yaml conf, which promote does not write yet"
+}
+
 @test "a prefixed conf outside the repo names its line by prefix" {
   assert_equal "$(settings_conf_name dispatch.TARGET_PRESENT)" DISPATCH_TARGET_PRESENT
   assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
@@ -669,6 +708,24 @@ ROWS
   assert_failure 1
   assert_output --partial "is not $SETTINGS_REGISTRY byte for byte"
   [ ! -e "$SANDBOX/wts" ]
+}
+
+@test "an opts conf reads <name>.<opt> from the opt= token on the line named <name>, an override lays over it, and promote refuses it" {
+  export CLAUDE_ACCT_SOURCES="$BATS_TEST_TMPDIR/sources"
+  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 max_live=3\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
+  assert_equal "$(settings_conf_name source.codex.reserve)" codex.reserve
+  assert_equal "$(settings_conf_file source.codex.reserve)" "$CLAUDE_ACCT_SOURCES"
+  assert_equal "$(settings_default source.codex.reserve)" 15
+  assert_equal "$(settings_default source.nim.rpm)" 40
+  # rpm= is not run_rpm=: a token matches only from its start
+  sed -i 's/ rpm=40//' "$CLAUDE_ACCT_SOURCES"
+  assert_equal "$(settings_default source.nim.rpm)" ''
+  "$ST" set source.codex.reserve 25
+  assert_equal "$(settings_get source.codex.reserve)" 25
+  assert_equal "$(settings_overrides source)" "$(printf 'source.codex.reserve\t25')"
+  run "$ST" promote source.codex.reserve
+  assert_failure 1
+  assert_output --partial "a token on a line of"
 }
 
 @test "settings promote of a runner row's own default adds the conf line and turns the row to the conf" {
@@ -808,6 +865,45 @@ ROWS
   SETTINGS_REGISTRY=$reg settings_covers hook.planted-stop
   SETTINGS_REGISTRY=$reg settings_covers runner.dream.SCHEDULE
   SETTINGS_REGISTRY=$reg run ! settings_covers runner.dream.COMMAND
+}
+
+@test "settings kpi FILE: the file's name=value lines with each live kpi override laid over its line; a locked bar, a comment and a line of no row stay as written" {
+  printf '# a comment\ncost_per_pr_max=4.0\ndup_pairs_max=0\nno_such_bar_max=3\n' > "$SANDBOX/kpi"
+  run "$ST" kpi "$SANDBOX/kpi"
+  assert_success
+  assert_output "$(printf 'cost_per_pr_max=4.0\ndup_pairs_max=0\nno_such_bar_max=3')"
+  printf 'kpi.cost_per_pr_max|9|0||t\nkpi.chain_drift_max|99|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$ST" kpi "$SANDBOX/kpi"
+  assert_success
+  assert_output "$(printf 'cost_per_pr_max=9\ndup_pairs_max=0\nno_such_bar_max=3')"
+  assert_equal "$(settings_kpi_lines "$SANDBOX/kpi" | head -1)" cost_per_pr_max=9
+  # an override that is not of its type stops the read, naming the row
+  printf 'kpi.cost_per_pr_max|banana|0||t\n' > "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" kpi "$SANDBOX/kpi"
+  assert_failure 1
+  [[ "$stderr" == *"a kpi.cost_per_pr_max row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+}
+
+@test "the ratchet bars and the checks wait cap are locked rows: no value, and a set is refused" {
+  local k
+  for k in kpi.dup_pairs_max kpi.chain_drift_max kpi.chain_inbox_drift_max kpi.worktrees_held_max kpi.worktrees_held_over_7d_max kpi.ask_wait_p90_min_max land.CHECKS_WAIT_TIMEOUT; do
+    run "$ST" set "$k" 99
+    assert_failure
+    assert_equal "$(settings_get "$k")" ''
+  done
+  run "$ST" set kpi.cost_per_pr_max 9
+  assert_success
+  assert_equal "$(settings_get kpi.cost_per_pr_max)" 9
+}
+
+@test "the session, land, queue and gh rows read their registry default when nothing overrides them" {
+  assert_equal "$(settings_get session.AWAY_AFTER_MIN)" 60
+  assert_equal "$(settings_get session.FLEET_IDLE_MIN)" 20
+  assert_equal "$(settings_get session.FLEET_IDLE_CLOSE_MIN)" 60
+  assert_equal "$(settings_get session.AGENT_BROWSER_CAP)" 4
+  assert_equal "$(settings_get land.REVIEW_SHARE)" 10
+  assert_equal "$(settings_get queue.AQ_HELD_DAYS)" 7
+  assert_equal "$(settings_get gh.BUDGET_RESERVE)" 1000
 }
 
 @test "hook_mode is deny unless a row of its own says report or off, in force now; a locked row, a missing row and a bad value are deny" {

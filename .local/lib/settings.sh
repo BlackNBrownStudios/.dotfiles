@@ -25,18 +25,18 @@ settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
 # The registry, read once per process at source time (a $(...) reader inherits it) and again only
 # when SETTINGS_REGISTRY names another file. US separates the fields: read collapses runs of a
 # whitespace IFS, so an empty field would shift the columns.
-declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _ST_WHO=() _ST_RULE=() _ST_REASON=() _ST_FILE=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=()
+declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _ST_WHO=() _ST_RULE=() _ST_REASON=() _ST_FILE=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_FORM=() _SC_PREFIX=() _ST_PATH=()
 declare -ga _ST_KEYS=() _ST_PENDING=()
 _ST_FROM="" _ST_DAYS=""
 
 _settings_load() {
     local US=$'\x1f' tag a b c d e f g h i j k out
-    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _ST_WHO=() _ST_RULE=() _ST_REASON=() _ST_FILE=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=() _ST_KEYS=() _ST_PENDING=()
+    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _ST_WHO=() _ST_RULE=() _ST_REASON=() _ST_FILE=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_FORM=() _SC_PREFIX=() _ST_PATH=() _ST_KEYS=() _ST_PENDING=()
     _ST_FROM="" _ST_DAYS=""
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
-        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(.value.json // false)\u001f\(.value.prefix | s)"),
+        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(if .value.json then "json" elif .value.yaml then "yaml" elif .value.opts then "opts" else "" end)\u001f\(.value.prefix | s)"),
         ((.pending // [])[] | "@pending\u001f\(.)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
             (if has("default") then "=\(.default | s)" else "" end), (.path | s),
@@ -47,7 +47,7 @@ _settings_load() {
             @days) _ST_DAYS=$a ;;
             @pending) _ST_PENDING+=("$a") ;;
             @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c; _SC_DIR[$a]=$d; _SC_FILE[$a]=$e
-                   [[ "$f" != true ]] || _SC_JSON[$a]=1
+                   [[ -z "$f" ]] || _SC_FORM[$a]=$f
                    _SC_PREFIX[$a]=$g ;;
             *) _ST_KEYS+=("$tag"); _ST_TYPE[$tag]=$a; _ST_MIN[$tag]=$b; _ST_MAX[$tag]=$c
                _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e
@@ -175,7 +175,8 @@ settings_conf_path() {
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
 # id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
-# DISPATCH_TARGET_PRESENT line); for a `json` conf, a dot path into the file (kinds.feat.enabled is
+# DISPATCH_TARGET_PRESENT line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
 settings_conf_name() {
@@ -202,7 +203,7 @@ SETTINGS_JQ_PATH='def path_of($d; $p): ($p | split(".")) as $ss | reduce range(0
       elif ($cur | type) == "object" and ($i == ($ss | length) - 1 or ($cur | has($s))) then $q + [$s] else null end end);'
 
 # settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
-# (quotes dropped), the value at that path of a json conf, or the registry row's own default; empty
+# (quotes dropped), the opt= token of an opts conf's line, the value at that path of a json or yaml conf, or the registry row's own default; empty
 # when there is none
 settings_default() {
     settings_has "$1" || return 0
@@ -210,12 +211,28 @@ settings_default() {
     local file name
     name=$(settings_conf_name "$1"); file=$(settings_conf_file "$1")
     [[ -n "$file" ]] || return 0
-    if [[ -n "${_SC_JSON[${_ST_CONF[$1]}]:-}" ]]; then
-        jq -j --arg p "$name" "$SETTINGS_JQ_PATH"' . as $d | path_of($d; $p) as $q | if $q == null then empty else $d | getpath($q) | if . == null then empty else tostring end end' "$file" 2>/dev/null
-    else
-        sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'"
-    fi
+    local get=' . as $d | path_of($d; $p) as $q | if $q == null then empty else $d | getpath($q) | if . == null then empty else tostring end end'
+    case "${_SC_FORM[${_ST_CONF[$1]}]:-}" in
+        json) jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" "$file" 2>/dev/null ;;
+        yaml) _settings_yaml_json "$file" | jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" 2>/dev/null ;;
+        opts) awk -v s="${name%.*}" -v o="${name##*.}=" '$1 == s { for (i = 4; i <= NF; i++) if (index($i, o) == 1) { printf "%s", substr($i, length(o) + 1); exit } }' "$file" 2>/dev/null ;;
+        *) sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'" ;;
+    esac
     return 0
+}
+
+# _settings_yaml_json FILE -> FILE, a yaml conf (model-lane's lanes.yaml), as JSON for the dot path reader; python3
+# and its yaml module, which model-lane needs too, since no yaml reader is installed for the shell. A file it cannot
+# read, or no yaml module, is one stderr line naming the file and why, so an empty default is never a silent one.
+_settings_yaml_json() {
+    python3 -I -c '
+import json, sys
+try:
+    import yaml
+    with open(sys.argv[1]) as f:
+        json.dump(yaml.safe_load(f), sys.stdout)
+except Exception as e:
+    sys.exit(f"settings: cannot read the yaml conf {sys.argv[1]}: {e}")' "$1"
 }
 
 # settings_type_ok KEY VALUE -> exit 0 when VALUE reads as KEY's type: int, float, bool (true or
@@ -411,6 +428,22 @@ settings_json_overlay() {
     done <<< "$rows"
     jq --arg s "$sets" "$SETTINGS_JQ_PATH"'reduce ($s | split("\n")[] | select(. != "") | split("\t")) as [$p, $t, $v]
         (.; path_of(.; $p) as $q | if $q == null then . else setpath($q; if $t | IN("bool", "int", "float") then $v | fromjson else $v end) end)' "$2"
+}
+
+# settings_kpi_lines FILE -> FILE's bare `name=value` lines (the kpi-thresholds bars, comments and blanks
+# dropped), each value replaced by the live override or window of its kpi.<name> row: the one reading of
+# the bars, so fleet-bench, comms-lint and skill-drift agree with the Settings page. A locked bar (a
+# ratchet) has no override, so its line is the file's. A bar with no row (buzzes_per_day_max: notify.) is
+# the file's too. Exit 1, naming the row, on a malformed override; nothing for an unreadable FILE.
+settings_kpi_lines() {
+    local ov k v map=''
+    ov=$(settings_overrides kpi) || return 1
+    while IFS=$'\t' read -r k v; do
+        [[ -z "$k" ]] || map+="${k#kpi.}=$v"$'\n'
+    done <<< "$ov"
+    awk -v ov="$map" 'BEGIN { n = split(ov, a, "\n"); for (i = 1; i <= n; i++) if ((p = index(a[i], "="))) o[substr(a[i], 1, p - 1)] = substr(a[i], p + 1) }
+        /^[a-z0-9_]+=/ { p = index($0, "="); k = substr($0, 1, p - 1); print k "=" ((k in o) ? o[k] : substr($0, p + 1)) }' "$1" 2>/dev/null
+    return 0
 }
 
 # settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line

@@ -13,7 +13,7 @@ setup() {
   export AGENTCTL_NAME=shepherd-test AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
   export FLEET_STATE_FILE="$HOME/state.json" FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   # every run may start a pass; the debounce has its own test
-  export FLEET_SHEPHERD_DEBOUNCE_MIN=0
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.config/agentctl"
   # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"

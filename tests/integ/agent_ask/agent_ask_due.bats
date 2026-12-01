@@ -248,7 +248,7 @@ FAKE
 armed() { live_post "$@" 2>/dev/null; }
 
 delay_setup() {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=30
   fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
 }
@@ -349,7 +349,7 @@ delay_setup() {
 }
 
 @test "delay: a hard stop or a malformed row in DELAY_RULES never makes a type live at post" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   local rows; for rows in 'gate@self=0' 'reversible@self=0' 'credential_or_account@repo=0' 'ship_deploy' 'ship_deploy=soon' 'ship_deploy=0' 'ship_deploy@critical=0'; do
     case "$rows" in ship_deploy*) fake_judge "$(score ship_deploy)" ;; *) fake_judge "$(score "${rows%%[@=]*}")" ;; esac
     run --separate-stderr env AGENT_ASK_DELAY_RULES="$rows" CLAUDE_CODE_SESSION_ID="sid-$rows" "$AGENT_ASK" post \
@@ -364,7 +364,7 @@ delay_setup() {
 
 # A board answers outside the asking session, so the stub below strips its variables.
 @test "delay: a human answer during the judge's call stands; the judge writes nothing over it" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   # The judge's call is where the human answers: it finds the ask by its question and answers it.
   cat > "$BATS_TEST_TMPDIR/judge" <<SH
@@ -383,9 +383,9 @@ SH
   assert_line 'answer: wait'; assert_line 'answered_by: human'
   assert_equal "$(grep -c '^status: ' "$HOME/.agent/asks/demo/$id.md")" 1
   # the same race in a sweep
-  export AGENT_ASK_NO_JUDGE=1
+  sandbox_runner_off ask-judge
   id="$(armed sid-r 'race in a sweep?')"
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   run "$AGENT_ASK" sweep demo
   assert_line --regexp "^demo	$id	yours	"
   run "$AGENT_ASK" show "$id"
@@ -394,7 +394,7 @@ SH
 
 @test "delay: a session in a dialog keeps its armed ask until the dialog closes" {
   delay_setup
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   printf '{"session_id":"sid-w","pane":"%%9","status":"waiting"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   local id; id="$(armed sid-w 'fix it in the dialog?')"; due "$id"
   "$AGENT_ASK" assume-due
@@ -409,7 +409,7 @@ SH
 }
 
 @test "delay: recommend drops the arm, and sweep arms again keeping the clock on the same answer" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=30
   fake_judge "$(score ship_deploy fix)"
   local id f; id="$(armed sid-1 'fix or wait?')"; f="$HOME/.agent/asks/demo/$id.md"
@@ -514,7 +514,7 @@ SH
 }
 
 @test "override: a nested option names one option, not two" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge "$(score ship_deploy)"
   local id; id="$(CLAUDE_CODE_SESSION_ID=sid-n "$AGENT_ASK" post --project demo \
@@ -530,6 +530,7 @@ SH
 
 @test "delay: demote counts in-window answers, agreeing or not, and precedents read an in-window override" {
   delay_setup
+  agent_conf_set ask-judge PRECEDENTS 30
   export AGENT_ASK_LIVE_BAR=5 AGENT_ASK_DEMOTE_MIN=2 AGENT_ASK_DEMOTE_PRECISION=85
   local a b; a="$(armed sid-1 'fix the flake?')"; b="$(armed sid-2 'fix this flake?')"
   "$AGENT_ASK" settle-session sid-1 answered "fix"

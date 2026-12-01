@@ -165,7 +165,7 @@ load 'common'
   row game human 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
   id=$(agent-ask post --project game --task fix-crash --options 'a=yes|b=no' 'ship it?')
-  AGENT_ASK_NO_RESUME=1 agent-ask answer "$id" a >/dev/null 2>&1
+  agent-ask answer "$id" a >/dev/null 2>&1
   run cmd_reap
   assert_success
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed

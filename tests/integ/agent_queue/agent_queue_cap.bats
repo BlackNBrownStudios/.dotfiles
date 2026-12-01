@@ -577,6 +577,21 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_equal "$(jq -c '[.held_7d, .day.held, .day.why]' <<<"$output")" '[2,1,{"cap":1}]'
 }
 
+@test "the admission window is the queue.AQ_HELD_DAYS setting: AGENT_QUEUE_HELD_DAYS wins, and one that is not a whole number above 0 stops the read" {
+  export AGENT_QUEUE_CAP=1
+  "$AQ" add --project game --slug one "one" >/dev/null
+  run "$AQ" add --project game --from auto:x --slug held "held"
+  assert_failure 5
+  printf '{"at":"%s","project":"game","slug":"old2","why":"cap"}\n' "$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)" >> "$AGENT_QUEUE_DIR/admission.jsonl"
+  run "$AQ" admission --json
+  assert_equal "$(jq .held_7d <<<"$output")" 2
+  AGENT_QUEUE_HELD_DAYS=1 run "$AQ" admission --json
+  assert_equal "$(jq .held_7d <<<"$output")" 1
+  AGENT_QUEUE_HELD_DAYS=0 run --separate-stderr "$AQ" admission --json
+  assert_failure
+  [[ "$stderr" == *"not a whole number above 0"* ]] || fail "$stderr"
+}
+
 @test "at the cap, an add of a slug already queued says so, not that admission held it" {
   export AGENT_QUEUE_CAP=1
   "$AQ" add --project game --slug one "one" >/dev/null

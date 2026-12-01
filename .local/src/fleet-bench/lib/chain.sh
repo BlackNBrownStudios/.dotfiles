@@ -62,11 +62,12 @@ lead_time_json() {
 # request_to_live_h reads its value only then (a lead time over a ledger that misses half the
 # merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge.
 lead_untrusted() {
-  local kv=$1 k v min
+  local kv=$1 k v min bars
+  bars=$(kpi_lines)
   for k in $BENCH_LEAD_TRUST; do
     v=$(sed -n "s/^$k=//p" <<<"$kv" | tail -1)
     [ "$v" != - ] || continue
-    min=$(sed -n "s/^${k}_min=//p" "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
+    min=$(sed -n "s/^${k}_min=//p" <<<"$bars" | tail -1)
     if [ -z "$min" ]; then echo "$k ${v:-?} (no min)"
     elif ! awk -v v="$v" -v m="$min" 'BEGIN { exit !(v ~ /^[0-9.]+$/ && v + 0 >= m + 0) }'; then echo "$k ${v:-?} (min $min)"; fi
   done
@@ -403,7 +404,7 @@ pipeline_json() {
     | jq -sc 'map(select(.stage == "intake" or .action == "land-failed") | {ts, action, text, why})')
   acts=null; [ -r "$BENCH_PASSES" ] && acts=$(tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES" \
     | jq -Rnc '[inputs | fromjson? | objects | select((.ts | type) == "string")]')
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   bench_profile && prof=$BENCH_PROFILE
   ev=$(ingest_flow "$t") || ev=null
   jq -cn --argjson t "$t" --arg steps "$PIPELINE_STEPS" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
@@ -516,7 +517,7 @@ pipeline_check() {
            | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
     owner) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
-    chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+    chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
       out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" 2>/dev/null | jq -er --argjson lim "$lim" '
         select(.chain.h24 | objects) | (($lim.chain_handoff_p90_max | numbers) // 60) as $b
         | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)

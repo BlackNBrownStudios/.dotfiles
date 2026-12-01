@@ -9,7 +9,13 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
+  agent_conf_set ask-judge PRECEDENTS 30
 }
+
+# judge_off: an overrides file with the judge switched off, so one command runs unjudged while the test
+# has the judge on: SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post ...
+judge_off() { printf 'runner.ask-judge.ENABLED|no|0||test\n' > "$BATS_TEST_TMPDIR/judge-off"; printf '%s' "$BATS_TEST_TMPDIR/judge-off"; }
 
 post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
 
@@ -76,6 +82,7 @@ printf '%s\n' '$1'
 SH
   chmod +x "$BATS_TEST_TMPDIR/judge"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  sandbox_runner_on ask-judge   # a fake judge models a judge that is on; a test of the off judge switches it off after
 }
 
 # the_ask [project]: the path of the one ask file a test posted.

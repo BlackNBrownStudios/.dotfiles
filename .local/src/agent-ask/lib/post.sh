@@ -268,7 +268,7 @@ cmd_post() {
   # answer, and the asker goes on. The timeout is a guard on an external model call (a stuck one
   # leaves the pending ask an error verdict, which the next assume-due pass judges once more), not
   # a wait for an event.
-  if [ -z "${AGENT_ASK_NO_JUDGE:-}" ]; then
+  if ! ask_runner_off ask-judge; then
     judge_guarded "$file" "$(timed_out_reason)"
     # A same-question ask or a knowledge route settles it before any answer of the judge's own.
     local rc=0

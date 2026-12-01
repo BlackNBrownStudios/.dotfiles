@@ -195,17 +195,19 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     Totals::of(&rows, &projects).tiers()
 }
 
-/// A board holding more urgent rows than this has no urgent left: `notes doctor` warns.
-pub(crate) const URGENT_MAX: usize = 5;
-/// An urgent row open longer than this many days is not being treated as urgent.
-pub(crate) const URGENT_MAX_AGE_DAYS: i64 = 3;
-
-/// One line per agent board (project) that holds more than [`URGENT_MAX`] open `#urgent` rows,
-/// or any older than [`URGENT_MAX_AGE_DAYS`] days by its created tag, else its `since:` marker
+/// One line per agent board (project) that holds more than `max` open `#urgent` rows (a board
+/// holding more has no urgent left), or any older than `max_age_days` days (not being treated as
+/// urgent) by its created tag, else its `since:` marker. The two bars are `kpi.urgent_per_board_max`
+/// and `kpi.stale_urgent_d_max` in the settings registry (`config::urgent_bars`), not constants here
 /// (a row with neither has no age and is not counted old). An epic is not counted: its priority
 /// is derived from its children, which are counted themselves. Ordered by project name; empty
 /// when every board is clear.
-fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
+fn urgent_findings(
+    rows: &[FeedRow],
+    today: chrono::NaiveDate,
+    max: usize,
+    max_age_days: i64,
+) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
         if r.lane != "agent"
@@ -219,7 +221,7 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
             .since
             .as_deref()
             .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-            .is_some_and(|d| (today - d).num_days() > URGENT_MAX_AGE_DAYS);
+            .is_some_and(|d| (today - d).num_days() > max_age_days);
         let e = by_board
             .entry(r.project.as_deref().unwrap_or("?"))
             .or_default();
@@ -228,15 +230,17 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
     }
     by_board
         .into_iter()
-        .filter(|(_, (n, old))| *n > URGENT_MAX || *old > 0)
-        .map(|(name, (n, old))| {
-            format!("{name} {n} urgent ({old} older than {URGENT_MAX_AGE_DAYS}d)")
-        })
+        .filter(|(_, (n, old))| *n > max || *old > 0)
+        .map(|(name, (n, old))| format!("{name} {n} urgent ({old} older than {max_age_days}d)"))
         .collect()
 }
 
 /// [`urgent_findings`] over every project of `p`, for `notes doctor`.
-pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
+pub(crate) fn agent_urgent_findings(
+    p: &config::Profile,
+    max: usize,
+    max_age_days: i64,
+) -> Vec<String> {
     let today = chrono::Local::now().date_naive();
     let mut rows = Vec::new();
     for (name, summary) in daily::discover_project_dirs(p) {
@@ -245,7 +249,7 @@ pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
         };
         rows.extend(feed_for_dir(&p.name, &name, dir, today).1);
     }
-    urgent_findings(&rows, today)
+    urgent_findings(&rows, today, max, max_age_days)
 }
 
 /// One project's rendered block, or `None` when it has no task sheet.

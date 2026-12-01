@@ -722,7 +722,7 @@ finding_hold() {
 # held_by <item json> <findings> -> "<rule> <scope>" of each firing finding that holds this item,
 # comma-joined, else nothing. A starved pool holds the items whose repo has jobs waiting in it (all
 # of them when the finding names no repos), and only when capacity or admission binds: a pool starved on labels
-# (bind "labels": slots sit free, or the jobs are pinned to one host) gains nothing from a session
+# (bind "labels": slots sit free, or the jobs are pinned to one host; bind "off": the pool has no slots at all, ar-7201) gains nothing from a session
 # not starting, since its gate asks for a different label. On 2026-11-05 a frame sweep pinned to the
 # razer laptop held 6 unity-core-playground items for 7h with the box 80% idle.
 # Admission holds as capacity does: the admitted slots are full, so another session's gate only queues behind them (ar-3132).
@@ -738,7 +738,7 @@ held_by() {
     rule=$(jq -r .rule <<<"$f"); scope=$(jq -r .scope <<<"$f")
     case "$rule:$scope" in
       starved:pool:*)
-        jq -e --arg r "$repo" '.bind != "labels" and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
+        jq -e --arg r "$repo" '(.bind | IN("labels", "off") | not) and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
     esac
     out+=("$rule $scope")
   done <<<"$2"
