@@ -141,7 +141,7 @@ def fj(host, path):
             FJ_GATED.append(path)
             raise GhError(f"forgejo {path}: the proxy in front of Forgejo refused it {t} time(s) with a"
                           ' plain-text 403 "Forbidden", not Forgejo\'s (the CrowdSec bouncer: a banned IP,'
-                          " or no decision sync for 90 s)" + no_tok)
+                          " or a stale decision sync)" + no_tok)
         time.sleep(wait)
         wait *= 2
     if p.returncode == 0:

@@ -84,7 +84,8 @@ FJ_JOB_CALLS = int(os.environ.get("SCHEDULES_FJ_JOB_CALLS", "150"))
 # A plain-text 403 "Forbidden" is the proxy's, not Forgejo's (its API errors are JSON): the CrowdSec
 # bouncer in front of it. Until 2026-11-28 it asked LAPI on every request and answered 403 when that
 # took over 5 s, in bursts of up to about 30 s; since hc-440 (home-config #1666) it keeps the decisions
-# in memory and refuses only a banned IP or, after 90 s with no sync, every request. fj() still sends
+# in memory and refuses only a banned IP or, once its sync is stale, every request (apps/crowdsec
+# README). The retry stays for a lone refusal such as 2026-11-30 08:31, whose cause is unproven. fj() sends
 # such a GET again, FJ_GATE_TRIES in all, waits doubling from FJ_GATE_WAIT seconds, the rule
 # so_forgejo_get keeps in lib/session-outcomes.sh. Once one call runs out of tries the bouncer is
 # refusing, not bursting, so FJ_GATED makes the rest of the pass try once.

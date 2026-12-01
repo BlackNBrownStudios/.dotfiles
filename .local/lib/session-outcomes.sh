@@ -760,7 +760,8 @@ so_forgejo_git_env() {
 # doubling from SO_FORGEJO_GATE_WAIT seconds. On the home cluster that proxy is the CrowdSec bouncer (home-config
 # apps/crowdsec, a Traefik forwardAuth). Until hc-440 (home-config #1666, 2026-11-28) it asked LAPI on
 # every request and answered 403 when that took over 5 s: 239 such 403s on 2026-11-12/13, in bursts of
-# 0 to 31 s (Loki). It now refuses only a banned IP, or every request after 90 s with no decision sync.
+# 0 to 31 s (Loki). It now refuses only a banned IP, or every request once its decision sync is stale (apps/crowdsec README). The retry stays for a
+# lone refusal such as 2026-11-30 08:31, whose cause is unproven.
 # A refused try's curl line is dropped; still refused, it prints nothing and stderr names the proxy.
 # Seams: SO_CURL SO_FORGEJO_GATE_WAIT.
 SO_FORGEJO_GATE_TRIES=4
@@ -779,7 +780,7 @@ so_forgejo_get() {
   done
   rm -f "$err"
   # agent-land's net_error matches "the proxy in front of Forgejo refused": reword both together.
-  printf '%s: the proxy in front of Forgejo refused %s %d times with a plain-text 403 "Forbidden", not Forgejo'"'"'s (the CrowdSec bouncer in home-config apps/crowdsec: a banned IP, or no decision sync for 90 s)\n' "${repo%%/*}" "${path%%\?*}" "$try" >&2
+  printf '%s: the proxy in front of Forgejo refused %s %d times with a plain-text 403 "Forbidden", not Forgejo'"'"'s (the CrowdSec bouncer in home-config apps/crowdsec: a banned IP, or a stale decision sync)\n' "${repo%%/*}" "${path%%\?*}" "$try" >&2
   return 1
 }
 
