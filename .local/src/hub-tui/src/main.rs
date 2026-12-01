@@ -1110,3 +1110,56 @@ fn watch_reason(e: &notify::Error) -> String {
         _ => e.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::{Error, ErrorKind};
+    use std::io;
+
+    fn io_err(kind: io::ErrorKind) -> Error {
+        Error::io(io::Error::from(kind))
+    }
+
+    #[test]
+    fn not_found_is_true_for_a_missing_path_in_either_form() {
+        assert!(not_found(&Error::path_not_found()));
+        assert!(not_found(&io_err(io::ErrorKind::NotFound)));
+    }
+
+    #[test]
+    fn not_found_is_false_for_every_other_error_kind() {
+        let others = [
+            io_err(io::ErrorKind::PermissionDenied),
+            Error::generic("boom"),
+            Error::watch_not_found(),
+            Error::invalid_config(&notify::Config::default()),
+            Error::new(ErrorKind::MaxFilesWatch),
+        ];
+        for e in &others {
+            assert!(!not_found(e), "{:?} must not read as not found", e.kind);
+        }
+    }
+
+    #[test]
+    fn watch_reason_names_a_full_inotify_table() {
+        assert_eq!(
+            watch_reason(&Error::new(ErrorKind::MaxFilesWatch)),
+            "inotify full"
+        );
+    }
+
+    #[test]
+    fn watch_reason_is_the_error_text_for_every_other_kind() {
+        let others = [
+            Error::generic("boom"),
+            Error::path_not_found(),
+            Error::watch_not_found(),
+            io_err(io::ErrorKind::PermissionDenied),
+        ];
+        for e in &others {
+            assert_eq!(watch_reason(e), e.to_string());
+            assert_ne!(watch_reason(e), "inotify full");
+        }
+    }
+}
