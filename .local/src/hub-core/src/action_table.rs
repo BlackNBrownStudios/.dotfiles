@@ -101,9 +101,8 @@ pub enum Kind {
     /// Words the human types (a why, a nudge) or a line as a tool printed it: one line, no
     /// control characters, not read as an option.
     Text,
-    /// Free text a command takes as one positional argument (a reason, a fact): [`Kind::Text`] cut
-    /// to a name's length with no word starting with `--`, so a script that globs its whole argv
-    /// (`session-snapshot`'s ` --dry-run `) reads no option in it.
+    /// One positional argument (a reason, a fact): [`Kind::Text`] cut to a name's length with no
+    /// `--` word, as `session-snapshot` globs ` --dry-run ` out of its whole argv.
     Arg,
     /// A pull request as `OWNER/REPO#N`, the form `watch-companion-loop resolve --pr` takes.
     Pr,
