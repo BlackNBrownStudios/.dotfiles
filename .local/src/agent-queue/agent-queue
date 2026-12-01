@@ -169,6 +169,10 @@ AQ_BIN="${SPLIT_BIN:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}"
 . "${PROJECT_NAME_LIB:-$AQ_BIN/../../.config/shared-hooks/project-name.sh}"
 AQ_MAP="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
 PROJECT_MAP_FILE="$AQ_MAP"
+# shellcheck source=../lib/exit-codes.sh
+. "$AQ_BIN/../lib/exit-codes.sh"
+# shellcheck source=../lib/priority.sh
+. "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -257,7 +261,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # 8>&- (memo, the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
-LOCK_BUSY=75
+LOCK_BUSY=$EX_TEMPFAIL
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
@@ -453,7 +457,7 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
 # queue moved 594 items in 24h with a dwell p50 of 7m).
 ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else tostring end
     | [splits("\\s+")] | index([$t])) == null;
-  def tier: ({"urgent":0,"high":1,"normal":2,"low":3}[.priority] // 1) as $p
+  def tier: (__PRIO_RANK__[.priority] // 1) as $p
     | if $p <= 1 or $agestep <= 0 or .state != "queued" then $p
       else ((.ready // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) as $r
         | if $r == null then $p else [[$p - (($agenow - $r) / 60 / $agestep | floor), $p] | min, 1] | max end end;
@@ -465,6 +469,7 @@ ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else
     (human_ask | not), tier, ((chain_high and .hold == null) | not)];
   (if $rowprio == null then . else map(row_prio) end)
   | if $mix == null then sort_by(bucket, .queued) else mix($mix; bucket) end'
+ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are priorities.json's, as a jq object literal
 
 # Classes of service (AQ_CLASSES, plan can-we-move-our-mellow-sphinx P3): an item is in the first class
 # whose `tags` it carries, else whose `from` it came from, else whose `projects` holds its project,

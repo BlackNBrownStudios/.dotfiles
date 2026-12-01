@@ -49,7 +49,12 @@ pub fn name_of(target: &str) -> String {
 
 /// A session the header counts as live: a parked one is in the table but not at work.
 pub fn is_live(s: &Value) -> bool {
-    s["bucket"].as_str() != Some("PARKED")
+    live_bucket(s["bucket"].as_str().unwrap_or_default())
+}
+
+/// `is_live` for a bucket name: every bucket but PARKED. The Sessions card reads it from a row.
+pub fn live_bucket(bucket: &str) -> bool {
+    bucket != "PARKED"
 }
 
 /// A session that should have a queue item and has none: the `agent_sessions_unlinked` gauge's

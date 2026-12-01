@@ -47,19 +47,25 @@ fn recent(pr: &Value, now: i64) -> bool {
 
 /// The fleet line's session counts: the Sessions card's figures (`fleet.sessions`, written since
 /// ar-4475), each "?" when it could not be read; a stored day from before has the bucket counts.
+/// Chat and other (ar-7104) show only in a record that has them: a day stored before they existed
+/// never read them, so it has no "?" for them either.
 fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
     if let Some(fig) = f.get("sessions").and_then(Value::as_object) {
+        let shown = |(key, label): &(&str, &str)| match fig.get(*key) {
+            Some(Value::Number(n)) => Some(format!("{label} {n}")),
+            None if matches!(*key, "chat" | "other") => None,
+            _ => Some(format!("{label} ?")),
+        };
         return [
             ("working", "working"),
             ("need_you", "need you"),
             ("stalled", "stalled"),
             ("ready_to_close", "ready"),
+            ("chat", "chat"),
+            ("other", "other"),
         ]
         .iter()
-        .map(|(key, label)| match fig.get(*key) {
-            Some(Value::Number(n)) => format!("{label} {n}"),
-            _ => format!("{label} ?"),
-        })
+        .filter_map(shown)
         .collect();
     }
     let mut b: Vec<(&String, i64)> = f
@@ -390,7 +396,7 @@ pub mod tests {
                 "asks": [{"id": "ggK2ey", "project": "dotfiles", "kind": "question",
                           "question": "rename the\\nbucket?", "created": "2026-11-03T12:17:46-0800"}]
             },
-            "fleet": {"sessions": {"headline": 35, "working": 27, "need_you": 8, "stalled": 0, "ready_to_close": "?"}, "holds": [], "unity_runs": 3},
+            "fleet": {"sessions": {"headline": 35, "working": 27, "need_you": 8, "stalled": 0, "ready_to_close": "?", "chat": 2}, "holds": [], "unity_runs": 3},
             "bench": {"headline": "bench 24h: 108 sessions, 218 phases ticked",
                       "sessions": [{"target": "hub/dotfiles:1", "plan": "hub-plan", "phase": "6/6",
                                     "working_h": 18.3, "waiting_h": 0.6, "prs_merged": 7,
@@ -479,7 +485,7 @@ pub mod tests {
             "{t}"
         );
         assert!(
-            t.contains("fleet working 27 need you 8 stalled 0 ready ? unity runs 3"),
+            t.contains("fleet working 27 need you 8 stalled 0 ready ? chat 2 unity runs 3"),
             "{t}"
         );
         assert!(

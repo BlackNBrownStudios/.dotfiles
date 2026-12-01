@@ -527,12 +527,16 @@ J
   assert_output --partial 'no open requested row has sat 72h unstarted'
 }
 
-@test "requested-stalled: names a project no worker covers, a dispatch hold is deliberate, and a failed read is unreadable (rc 2), never a trip (ar-6888)" {
+@test "requested-stalled: a row of an off project trips nothing (ar-7109), a dispatch hold is deliberate, and a failed read is unreadable (rc 2), never a trip (ar-6888)" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
   DISPATCH_OFF_PROJECTS=game run cmd_requested_stalled
+  assert_success
+  assert_output 'every requested row past 72h is started, queued, held on purpose or on an off project'
+  # NEGATIVE CONTROL: the project on, the same row is named
+  DISPATCH_OFF_PROJECTS='' run cmd_requested_stalled
   assert_failure 1
-  assert_output --regexp '  gm-1 \(game, [0-9]+h\): no worker takes it: no worker covers game'
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): '
   stub agent-hold 'exit 1'
   run cmd_requested_stalled
   assert_success

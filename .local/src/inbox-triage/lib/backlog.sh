@@ -92,12 +92,6 @@ backlog_batch() {
   return 0
 }
 
-# row_priority <raw>: the row's own priority tag (urgent, high, normal, low), or empty when it has none.
-row_priority() { [[ " $1 " =~ [[:space:]]#(urgent|high|normal|low)[[:space:]] ]] && echo "${BASH_REMATCH[1]}"; return 0; }
-
-# prio_rank <priority>: the rubric's order, an untagged or unknown priority lowest.
-prio_rank() { case "$1" in urgent) echo 4 ;; high) echo 3 ;; normal) echo 2 ;; low) echo 1 ;; *) echo 0 ;; esac; }
-
 # improve_words <raw>: a backlog row's words, no checkbox, tags or marker.
 improve_words() { sed -E 's/^[[:space:]]*- \[.\] //; s/[[:space:]]*<!--.*-->[[:space:]]*$//; s/(^|[[:space:]])#[A-Za-z][^[:space:]]*//g; s/^[[:space:]]+//' <<<"$1"; }
 
@@ -222,7 +216,7 @@ backlog_row() {
     raise)
       # Only up, by the rubric's order; `ptask tag` replaces the row's own priority.
       prio="$(clean 10 <<<"$prio")"
-      if [ "$(prio_rank "$prio")" -gt "$(prio_rank "$(row_priority "$raw")")" ] && [ "$prio" != low ] &&
+      if [ "$(prio_sort_rank "$prio")" -lt "$(prio_sort_rank "$(prio_text_word "$raw")")" ] && [ "$prio" != low ] &&
         pt "$p" "$lane" tag --add "$prio" "$own"; then
         RAISED=$((RAISED + 1)) VERDICT=raise VPRIO="$prio"
       else

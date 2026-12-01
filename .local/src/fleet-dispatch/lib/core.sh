@@ -13,15 +13,15 @@ dispatch_conf_load() {
   if [ "${#missing[@]}" -gt 0 ]; then
     printf 'fleet-dispatch: %s does not set %s (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default\n' \
       "$DISPATCH_CONF" "${missing[*]}" >&2
-    exit 78
+    exit "$EX_CONFIG"
   fi
   # DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless the environment or the
   # conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
   if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
     local sw
-    sw=$(dispatch_switches) || exit 78
+    sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
-      printf -v DISPATCH_OFF_PROJECTS '%s' "$(awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }' <<<"$sw")"
+      printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -31,32 +31,19 @@ dispatch_conf_load() {
   for t in $DISPATCH_PROJECT_SHARE; do
     if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
       printf 'fleet-dispatch: DISPATCH_PROJECT_SHARE has "%s", not a <project>:<percent> word\n' "$t" >&2
-      exit 78
+      exit "$EX_CONFIG"
     fi
     if [[ "$seen" == *" ${t%%:*} "* ]]; then
       printf 'fleet-dispatch: DISPATCH_PROJECT_SHARE names %s twice\n' "${t%%:*}" >&2
-      exit 78
+      exit "$EX_CONFIG"
     fi
     seen+="${t%%:*} "
   done
 }
 
-# dispatch_switches -- the project pages' tags as `notes projects --switches` prints them (`<project> <field>
-# <value>`, tab separated, sorted, a line two profiles share once; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty
-# list: the off projects would then all dispatch.
-dispatch_switches() {
-  local out cmd="${DISPATCH_SWITCHES_CMD:-notes projects --switches}"
-  # The test seam is one command (a path may hold a space); the default is the word list.
-  if [ -n "${DISPATCH_SWITCHES_CMD:-}" ]; then out=$("$DISPATCH_SWITCHES_CMD"); else out=$(notes projects --switches); fi || {
-    printf 'fleet-dispatch: %s failed, so which projects are off and how much of the starts each may take is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' "$cmd" >&2
-    return 1
-  }
-  sort -u <<<"$out"
-}
-
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
-. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, the conf's one reading (dispatch_conf_load)
+. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
@@ -75,7 +62,7 @@ dispatchable() { lab_stage_at_least "$1" dev; }
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
 off_project() {
-  [[ " $DISPATCH_OFF_PROJECTS " != *" $1 "* ]] || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
+  ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
 }
 
 repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
@@ -150,7 +137,7 @@ load_tier3_policy() {
     : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
   fi
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
-    { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit 78; }
+    { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }
 
 row_kind_set() {
@@ -340,11 +327,11 @@ note_add() {
 # its first run after an ask's answer, its was: holding the requeue before the ask, ar-7078).
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 
-# item_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
+# item_board_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-item_row() {
+item_board_row() {
   jq -r 'select((.row // "") != "") | .row as $r
     | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")' <<<"$1"
 }
@@ -480,7 +467,7 @@ main() {
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;;
-    stats) shift; cmd_stats "$@" ;;
+    stats) shift; dispatch_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;
