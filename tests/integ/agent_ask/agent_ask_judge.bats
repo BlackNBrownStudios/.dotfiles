@@ -66,6 +66,7 @@ human_hold() {
 }
 
 @test "a judge budget stop leaves the ask not judged, with no stale verdict; any other exit is an error" {
+  sandbox_runner_on ask-judge
   fake_judge "$(score ship_deploy "" "landing is standing authorization")"
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'open the PR?')"
   run "$AGENT_ASK" judge "$id"
@@ -84,6 +85,24 @@ human_hold() {
   assert_failure 1
   run "$AGENT_ASK" show "$id"
   assert_line 'judge: error'
+}
+
+# validate-settings-page-p10-94b9ecf7: a refused call (agentctl-run's EX_OFF) dropped the verdict the ask had.
+@test "a switched-off judge keeps the verdict the ask had, and a sweep acts on no verdict" {
+  fake_judge "$(score ship_deploy "" "landing is standing authorization")"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'open the PR?')"
+  run "$AGENT_ASK" judge "$id"
+  assert_success
+  printf '#!/usr/bin/env bash\nexit 75\n' > "$BATS_TEST_TMPDIR/judge"
+  run --separate-stderr "$AGENT_ASK" judge "$id"
+  assert_failure 75
+  assert_equal "$stderr" "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: take-recommend'; assert_line 'status: pending'
+  run "$AGENT_ASK" sweep demo
+  assert_line --regexp "^demo	$id	yours	"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'; assert_line 'judge: take-recommend'
 }
 
 @test "judge records its call and reason, and leaves the ask pending" {

@@ -285,9 +285,9 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   printf '{"session_id":"sid-1","pane":"lab/%%1","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
-  # The sandbox switches ask-resume off, which also skips typing into the session.
   assert_not_called "agent-panel send"
-  SETTINGS_OVERRIDES=/dev/null run "$AGENT_ASK" deliver "$a"
+  # The sandbox switches ask-resume off: that stops the model resume only, so the answer is still typed in.
+  run "$AGENT_ASK" deliver "$a"
   assert_success
   assert_called "agent-panel send --pane lab/%1 Answer to ask $a: yes"
   refute_output --partial 'did not submit'

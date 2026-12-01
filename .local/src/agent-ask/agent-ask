@@ -154,8 +154,8 @@
 # can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
 # the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
 # whose resume failed to start, and `resumed_at` empty on an answered ask is still the "your answer went nowhere" signal.
-# With runner.ask-resume.ENABLED no (agentctl disable ask-resume) an answer is recorded only: no resume,
-# no typing into the asker's session, no dispatch wake. The test sandbox switches it off, so no test
+# With runner.ask-resume.ENABLED no (agentctl disable ask-resume) an answer starts no model resume; it is
+# still typed into a live asker and still wakes dispatch for held items. The test sandbox switches it off, so no test
 # can start a real run by answering a gate.
 #
 # A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),

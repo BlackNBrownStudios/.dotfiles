@@ -51,7 +51,7 @@ command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PAT
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/settings.sh"
 if [ "$(settings_runner_enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" != yes ]; then
-  [ "$TARGET" != "--all" ] || echo "ask-resume: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
+  echo "ask-resume: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
   exit 0
 fi
 

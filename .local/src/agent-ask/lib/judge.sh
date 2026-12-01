@@ -57,6 +57,13 @@ cmd_judge() {
   # A pending ask is scored every time: a verdict made under an older policy must not pin it.
   # An answered one keeps the verdict judge-eval scores it on.
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
+  # A switched-off judge (runner.ask-judge.ENABLED not yes) is refused by agentctl-run with EX_OFF: the
+  # verdict the ask already has stands, so it is kept to put back below.
+  local kept=() k v off=""
+  if ask_runner_off ask-judge; then
+    off=1
+    for k in $VERDICT_KEYS; do v="$(field "$f" "$k")"; [ -z "$v" ] || kept+=("$k" "$v"); done
+  fi
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
   if [ "$(field "$f" kind)" = approval ]; then
@@ -111,13 +118,21 @@ Return the verdict in the structured output."
   # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$cid" $AGENT_ASK_JUDGE_CMD -p "$prompt" 2>"$wd/err")
   rc=$?
-  # A budget stop or a switched-off judge (EX_OFF, the same code) is no verdict: the ask reads not
-  # judged, stays the human's, and the next sweep asks again. It is not an error for judge_errors to count.
+  # A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep asks
+  # again. A switched-off judge (EX_OFF, the same code) keeps the verdict it had. Neither is an error
+  # for judge_errors to count.
   if [ "$rc" = "$EX_BUDGET" ]; then
+    rm -rf -- "$wd"
+    if [ -n "$off" ]; then
+      # shellcheck disable=SC2086 # a word list
+      drop_field "$f" $VERDICT_KEYS
+      [ "${#kept[@]}" -eq 0 ] || fm_set "$f" "${kept[@]}"
+      queue_changed
+      echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2; return "$rc"
+    fi
     drop_field "$f" judge judge_reason judged_at
     queue_changed
-    rm -rf -- "$wd"
-    echo "agent-ask: judge did not run for $id (at its budget, or runner.ask-judge.ENABLED is no)" >&2; return "$rc"
+    echo "agent-ask: judge stopped at its budget for $id" >&2; return "$rc"
   fi
   if [ "$rc" != 0 ]; then
     judge_record "$f" error "" "call failed (exit $rc): $(head -c 200 "$wd/err")" "$cid"
