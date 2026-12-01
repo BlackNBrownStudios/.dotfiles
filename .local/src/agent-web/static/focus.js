@@ -28,7 +28,7 @@
 // today's), kept while the outbox is open or a read's places are null; null until a read. `undo` is the note as it was
 // before the last row removed.
 // `acts` are the notes rows of the action table, null until read and empty when the read failed;
-// `menu` is the line whose actions are open, `capTo` the capture bar's choice, `did` the last
+// `menu` is the row whose actions are open ({ n: its line number, line: its text then }), `capTo` the capture bar's choice, `did` the last
 // action's answer ({ text, href }).
 const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, busy: false, undo: null, acts: null, menu: null, capTo: null, did: null };
 
@@ -280,10 +280,17 @@ async function saveEdit(base) {
 // `removed` names a removed row for Undo; `base` is the hash to write over (the page's read).
 // True when the change was written.
 const TASK = /^(\s*[-*+]\s+\[)([ xX/])(\]\s)/;
+// A write while the last one is saving is refused, and the page says so.
+function refusedBusy() {
+  if (!fcs.busy) return false;
+  fcs.err = "Still saving the last change; do that again in a moment.";
+  renderFocus();
+  return true;
+}
 async function rowEdit(change, removed, base) {
   const v = fcs.data;
   if (!v || !liveRows()) { renderFocus(); return false; }
-  if (fcs.busy) { fcs.err = "Still saving the last change; do that again in a moment."; renderFocus(); return false; }
+  if (refusedBusy()) return false;
   // A day's own target, never the `daily` alias, which names another day after midnight.
   const t = v.note.date ? "daily:" + v.note.date : v.note.target;
   const before = v.note.markdown, lines = change(before.split("\n"));
@@ -377,16 +384,15 @@ function captureBar() {
 // The open row's actions, under its lane: one form per `focus` row, a field per param but the
 // row's line, which is the line as read.
 function rowMenu(l) {
-  const n = fcs.menu;
-  if (n == null || !rowActs() || !l.lines.includes(n)) return "";
-  const line = fcs.data.note.markdown.split("\n")[n] || "";
+  const m = fcs.menu;
+  if (!m || !rowActs() || !l.lines.includes(m.n)) return "";
   const forms = actsOn("focus").map((a) => {
     const fields = a.params.filter((p) => p.name !== "target").map((p) => p.kind === "flag"
       ? `<label class="muted"><input type="checkbox" name="${esc(p.name)}"> ${esc(p.name)}</label>`
       : `<input name="${esc(p.name)}" data-free placeholder="${esc(p.name)}" aria-label="${esc(p.name)}" autocomplete="off" size="8">`).join("");
     return `<form class="tactf" data-id="act:${esc(a.name)}" data-act-name="${esc(a.name)}" title="${esc(a.describe)}">${fields}<button class="btn sm">${esc(a.label)}</button></form>`;
   }).join("");
-  return `<div class="tmenu" data-menu="${n}"><span class="muted">${esc(line.replace(TASK, "").trim())}</span>${forms}<button class="btn sm" data-f="menu-close">Close</button></div>`;
+  return `<div class="tmenu" data-menu="${m.n}"><span class="muted">${esc(m.line.replace(TASK, "").trim())}</span>${forms}<button class="btn sm" data-f="menu-close">Close</button></div>`;
 }
 
 // What an action printed, and when it is a note it made (a zettel or meeting path in the vault),
@@ -404,7 +410,7 @@ function didLine(out) {
 async function runAction(name, params) {
   const a = (fcs.acts || []).find((x) => x.name === name);
   if (!a) return false;
-  if (fcs.busy) { fcs.err = "Still saving the last change; do that again in a moment."; renderFocus(); return false; }
+  if (refusedBusy()) return false;
   if (a.confirm !== "no" && !confirm(`${a.label}: ${a.describe}?`)) return false;
   if (a.confirm === "twice" && !confirm(`Sure? ${a.label} cannot be undone here.`)) return false;
   let out = null, err = null;
@@ -442,7 +448,14 @@ $("d-note").addEventListener("click", (e) => {
   const rm = e.target.closest("[data-rm]");
   if (rm) { e.preventDefault(); removeRow(Number(rm.dataset.rm)); return; }
   const act = e.target.closest("[data-act]");
-  if (act) { e.preventDefault(); const n = Number(act.dataset.act); fcs.menu = fcs.menu === n ? null : n; renderFocus(); return; }
+  if (act) {
+    e.preventDefault();
+    const n = Number(act.dataset.act);
+    // The row is named by its line as drawn now, so a change before the click is no match.
+    fcs.menu = fcs.menu && fcs.menu.n === n ? null : { n, line: (fcs.data.note.markdown.split("\n")[n] || "").trimEnd() };
+    renderFocus();
+    return;
+  }
   const b = e.target.closest("[data-f]");
   if (!b) return;
   const f = b.dataset.f;
@@ -468,41 +481,34 @@ $("d-note").addEventListener("change", (ev) => {
   else if (b && b.name === "a" && b.closest("form.capbar")) fcs.capTo = b.value;
 });
 $("d-note").addEventListener("submit", (ev) => {
-  const cap = ev.target.closest("form.capbar"), row = ev.target.closest("form.tactf");
-  if (cap || row) { ev.preventDefault(); submitAction(cap, row); return; }
-  const form = ev.target.closest("form.tadd");
+  const form = ev.target.closest("form.tadd, form.capbar, form.tactf");
   if (!form) return;
   ev.preventDefault();
-  const input = form.elements.t;
-  const text = input.value;
-  if (!text.trim()) { input.focus(); return; }
-  // Cleared before the write so the redraw does not keep it; put back when nothing was written.
-  input.value = "";
-  addTask(form.dataset.id, text).then((ok) => {
-    if (ok) return;
-    const again = [...$("d-note").querySelectorAll("form.tadd")].find((f) => f.dataset.id === form.dataset.id);
-    if (again && !again.elements.t.value) again.elements.t.value = text;
-  });
+  if (form.classList.contains("tactf")) runRowAction(form);
+  else if (form.classList.contains("capbar")) sendLine(form, "form.capbar", (t) => runAction(form.elements.a.value, { target: t.trim() }));
+  else sendLine(form, "form.tadd", (t) => addTask(form.dataset.id, t));
 });
-// The capture bar files its line; a row's action names the row by its line as read, with the
-// form's filled fields (a ticked flag is "1"). A capture that did not run keeps its line.
-function submitAction(cap, row) {
-  if (cap) {
-    const input = cap.elements.t, text = input.value;
-    if (!text.trim()) { input.focus(); return Promise.resolve(false); }
-    input.value = "";
-    return runAction(cap.elements.a.value, { target: text.trim() }).then((ok) => {
-      const again = $("d-note").querySelector("form.capbar");
-      if (!ok && again && !again.elements.t.value) again.elements.t.value = text;
-    });
-  }
-  const n = fcs.menu, ls = fcs.data ? fcs.data.note.markdown.split("\n") : [];
-  if (n == null || !(n < ls.length)) return Promise.resolve(false);
-  const params = { target: ls[n].trimEnd() };
-  for (const el of row.querySelectorAll("input[name]")) {
+// A `+` line's or the capture bar's text goes to `send`. It is cleared before the write so the
+// redraw does not keep it, and put back when nothing was written.
+async function sendLine(form, sel, send) {
+  const input = form.elements.t, text = input.value;
+  if (!text.trim()) { input.focus(); return false; }
+  input.value = "";
+  const ok = await send(text);
+  const again = [...$("d-note").querySelectorAll(sel)].find((f) => f.dataset.id === form.dataset.id);
+  if (!ok && again && !again.elements.t.value) again.elements.t.value = text;
+  return ok;
+}
+// A row's action names the row by its line as the menu opened on it, with the form's filled
+// fields (a ticked flag is "1").
+function runRowAction(form) {
+  const m = fcs.menu;
+  if (!m) return Promise.resolve(false);
+  const params = { target: m.line };
+  for (const el of form.querySelectorAll("input[name]")) {
     if (el.type === "checkbox") { if (el.checked) params[el.name] = "1"; } else if (el.value.trim()) params[el.name] = el.value.trim();
   }
-  return runAction(row.dataset.actName, params);
+  return runAction(form.dataset.actName, params);
 }
 $("d-note").addEventListener("input", (ev) => {
   const e = fcs.edit;

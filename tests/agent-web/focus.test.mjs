@@ -440,14 +440,14 @@ test("today's note has a capture bar and a ... on each open or doing Focus row; 
 });
 
 test("a row's ... opens its actions under its lane, a field per param, and Move sends the row's whole line", async () => {
-  const h = draw(live, { acts: ACTS, menu: 8 });
+  const h = draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
   assert.match(h, /<div class="tmenu" data-menu="8"><span class="muted">fix the menu #p:demo #urgent<\/span>/);
   assert.match(h, /<form class="tactf" data-id="act:focus-move" data-act-name="focus-move"[^>]*><input name="to" data-free[^>]*><input name="tag" data-free[^>]*><label class="muted"><input type="checkbox" name="untag"> untag<\/label><button class="btn sm">Move<\/button><\/form>/);
   const asked = [];
   ctx.confirm = (q) => (asked.push(q), true);
   const sent = acting(200, { action: "focus-move", output: "moved to work - [ ] fix the menu" });
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: " work " }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: true }] };
-  await run("submitAction(null, input)");
+  await run("runRowAction(input)");
   assert.deepEqual(sent, [{ url: "/api/action/focus-move", body: { target: "- [ ] fix the menu #p:demo #urgent", to: "work", untag: "1", confirm: true } }]);
   assert.equal(asked.length, 1, "a once row asks once");
   const after = box("d-note").innerHTML;
@@ -456,7 +456,7 @@ test("a row's ... opens its actions under its lane, a field per param, and Move 
 });
 
 test("a stale row is refused by the CLI and shown, a declined confirm sends nothing, and a new zettel links to itself", async () => {
-  draw(live, { acts: ACTS, menu: 8 });
+  draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
   ctx.confirm = () => false;
   let sent = acting(200, {});
   await run(`runAction("focus-move", { target: "- [ ] fix the menu #p:demo #urgent", to: "work" })`);
@@ -465,6 +465,12 @@ test("a stale row is refused by the CLI and shown, a declined confirm sends noth
   sent = acting(400, "no open focus item matches '- [ ] fix the menu'");
   assert.equal(await run(`runAction("focus-start", { target: "- [ ] fix the menu" })`), false);
   assert.match(box("d-note").innerHTML, /<div class="panel down">Could not send to action \(HTTP 400\): .*no open focus item matches/);
+  // The menu keeps the line it opened on: a note re-read under it changes what is drawn, not what is sent.
+  draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu" } });
+  sent = acting(400, "no open focus item matches");
+  ctx.input = { dataset: { actName: "focus-start" }, querySelectorAll: () => [] };
+  await run("runRowAction(input)");
+  assert.equal(sent[0].body.target, "- [ ] fix the menu");
   draw(live, { acts: ACTS });
   sent = acting(200, { action: "zettel-create", output: "/n/zettel/20261130T1200-an-idea.md\n" });
   assert.equal(await run(`runAction("zettel-create", { target: "an idea" })`), true);

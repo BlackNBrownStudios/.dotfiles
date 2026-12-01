@@ -229,13 +229,10 @@ pub fn rm(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
 /// agent-web's row buttons). A query shaped like a row id stays words here: Focus rows carry none.
 pub(crate) fn pick(query: &str, exact: bool) -> Result<Pick> {
     if exact {
-        return Pick::new(query, true);
+        Pick::new(query, true)
+    } else {
+        Pick::words(query)
     }
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        bail!("which one? (provide a word from the task)");
-    }
-    Ok(Pick::Words(q))
 }
 
 /// Pure core of `ingest`: take the first open `## Focus` task `pick` names out of the

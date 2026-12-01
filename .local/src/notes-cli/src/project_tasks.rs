@@ -228,12 +228,17 @@ impl Pick {
             }
             return Ok(Pick::Exact(raw.to_string()));
         }
+        match Pick::words(query)? {
+            Pick::Words(q) if md::is_row_id(&q) => Ok(Pick::Id(q)),
+            p => Ok(p),
+        }
+    }
+
+    /// The query as words from the task, lowercased, refusing an empty one; a row id stays words.
+    pub(crate) fn words(query: &str) -> Result<Pick> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             bail!("which one? (provide a word from the task)");
-        }
-        if md::is_row_id(&q) {
-            return Ok(Pick::Id(q));
         }
         Ok(Pick::Words(q))
     }

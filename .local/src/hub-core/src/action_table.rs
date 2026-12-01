@@ -13,6 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 
 mod notes;
@@ -21,7 +23,8 @@ mod notes;
 pub type Args = BTreeMap<String, String>;
 
 /// The record an action sits on, so a page draws its button on that record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
     /// The Daily tab's capture bar.
@@ -32,7 +35,8 @@ pub enum Record {
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
 /// confirm when the request carries none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Confirm {
     No,
     /// One prompt saying what the action does.
@@ -42,7 +46,8 @@ pub enum Confirm {
 }
 
 /// What a param may hold, checked before the row builds anything.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A record's name as a page links it: one line, no control characters.
     Target,

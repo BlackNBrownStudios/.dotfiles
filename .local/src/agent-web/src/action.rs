@@ -38,17 +38,16 @@ async fn list() -> Json<serde_json::Value> {
 }
 
 fn described(d: &action_table::Def) -> serde_json::Value {
-    let lower = |s: String| s.to_lowercase();
     serde_json::json!({
         "name": d.name,
         "label": d.label,
         "describe": d.describe,
         "danger": d.danger,
-        "confirm": lower(format!("{:?}", d.confirm)),
-        "on": lower(format!("{:?}", d.on)),
+        "confirm": d.confirm,
+        "on": d.on,
         "params": d.params.iter().map(|p| serde_json::json!({
             "name": p.name,
-            "kind": lower(format!("{:?}", p.kind)),
+            "kind": p.kind,
             "required": p.required,
         })).collect::<Vec<_>>(),
     })

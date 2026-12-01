@@ -74,6 +74,9 @@ fn mv(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     if untag && a.contains_key("tag") {
         return Err("focus-move takes a tag or untag, not both".into());
     }
+    if !(untag || a.contains_key("to") || a.contains_key("tag")) {
+        return Err("focus-move needs a profile to move to, a tag, or untag".into());
+    }
     let mut flags = vec!["focus", "mv", "--exact"];
     if let Some(to) = a.get("to") {
         flags.extend(["--to", to.as_str()]);
@@ -83,9 +86,6 @@ fn mv(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     }
     if untag {
         flags.push("--untag");
-    }
-    if flags.len() == 3 {
-        return Err("focus-move needs a profile to move to, a tag, or untag".into());
     }
     Ok(notes(&flags, &a["target"]))
 }
