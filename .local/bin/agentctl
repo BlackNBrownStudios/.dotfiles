@@ -418,6 +418,7 @@ _outcome_file() { printf '%s/%s/last-outcome' "$STATE_DIR" "$1"; }
 _outcome_seed() {
     local f; f="$(_outcome_file "$1")"
     mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
+    proof_streak_carry "$1"
     printf 'PENDING' > "$f" 2>/dev/null || true
 }
 

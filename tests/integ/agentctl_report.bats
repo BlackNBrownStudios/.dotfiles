@@ -280,11 +280,22 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   "$AGENTCTL_BIN" report --name probe --lifecycle start
   "$AGENTCTL_BIN" report --name probe --lifecycle stop
   assert_equal "$(cat "$d/bad_streak")" 2
-  assert [ -s "$d/bad_since" ]
   # Negative control: a pass the runner reported (proof_report WORKED) ends the streak.
   AGENTCTL_STATE_DIR="$AGENTCTL_STATE_DIR" bash -c '. "$1"; proof_report probe WORKED' _ "$REPO_ROOT/.local/lib/agent-proof.sh"
   assert [ ! -e "$d/bad_streak" ]
-  assert [ ! -e "$d/bad_since" ]
+}
+
+# The start seed overwrites last-outcome with PENDING, so a FAILED from before the count existed is
+# carried there as one bad pass; the runner's next bad pass is its second.
+@test "a start carries a bad verdict with no streak on file as one bad pass (ar-7123)" {
+  local d="$AGENTCTL_STATE_DIR/probe"
+  mkdir -p "$d"
+  printf FAILED > "$d/last-outcome"
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  assert_equal "$(cat "$d/last-outcome")" PENDING
+  assert_equal "$(cat "$d/bad_streak")" 1
+  "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$d/bad_streak")" 2
 }
 
 @test "a runner's own verdict survives the stop envelope" {

@@ -92,20 +92,47 @@ _ask() {  # _ask <agent> <status>
 }
 
 # ar-7123: fleet-liveness pages on a bad streak, so the streak is the contract it reads.
-@test "bad_streak counts FAILED and STALLED passes in a row from bad_since, and WORKED, NOOP or BLOCKED ends it" {
+# _pass <name> - a new pass starts: agentctl's start seed writes PENDING
+_pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_DIR/$1/last-outcome"; }
+
+@test "bad_streak counts FAILED and STALLED passes in a row, and WORKED, NOOP or BLOCKED ends it" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner" v
   for v in WORKED NOOP BLOCKED; do
-    proof_outcome demo-runner FAILED "judge died"
+    _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
     assert_equal "$(cat "$d/bad_streak")" 1
-    echo 1000 > "$d/bad_since"
-    proof_outcome demo-runner STALLED "plan instead of work"
+    _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
     assert_equal "$(cat "$d/bad_streak")" 2
-    assert_equal "$(cat "$d/bad_since")" 1000
-    proof_outcome demo-runner "$v" "pass $v"
+    _pass demo-runner; proof_outcome demo-runner "$v" "pass $v"
     assert [ ! -e "$d/bad_streak" ]
-    assert [ ! -e "$d/bad_since" ]
   done
+}
+
+@test "a pass that reports a bad verdict twice is one bad pass" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  _pass demo-runner
+  proof_outcome demo-runner STALLED "step wrapper"
+  proof_outcome demo-runner FAILED "exit trap"
+  assert_equal "$(cat "$d/bad_streak")" 1
+}
+
+# A runner paging before the count existed has no bad_streak: its next bad pass is its second.
+@test "a bad last-outcome with no bad_streak counts as one bad pass; a good one does not" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  mkdir -p "$d"
+  printf FAILED > "$d/last-outcome"
+  proof_streak_carry demo-runner
+  _pass demo-runner; proof_outcome demo-runner FAILED "still broken"
+  assert_equal "$(cat "$d/bad_streak")" 2
+  # Negative control: a good verdict before it carries nothing.
+  rm -f "$d/bad_streak"
+  printf WORKED > "$d/last-outcome"
+  proof_streak_carry demo-runner
+  assert [ ! -e "$d/bad_streak" ]
+  _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
+  assert_equal "$(cat "$d/bad_streak")" 1
 }
 
 # 2026-11-26/27 (ar-4387): run-floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
