@@ -30,7 +30,7 @@ case "$1" in
        if [ "$rc" = 5 ]; then
          n=$(cat "$ROW_SEQ" 2>/dev/null || echo 9); echo $((n + 1)) > "$ROW_SEQ"
          echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
-         if [ -n "${OUTBOX:-}" ]; then echo "inboxed $7 -> inbox"; else echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"; fi # OUTBOX: ingest took it (ar-7103 P5)
+         if [ -n "${INBOXED:-}" ]; then echo "inboxed $7 -> inbox"; elif [ -z "${NOHELD:-}" ]; then echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"; fi
        fi
        exit "$rc" ;;
 esac
@@ -206,28 +206,14 @@ STUB
   assert_output WORKED
 }
 
-@test "a pass the outbox took (exit 5, inboxed line, no held line) is a WORKED night with no row line, not FAILED (ar-5130)" {
-  printf '{"rows":[]}\n' > "$HOME/board.json"
-  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
-  assert_success
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
-  assert_output WORKED
-  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an outboxed pass kept a row line"
-  # negative control: an exit 5 that names neither a row nor the outbox still fails
-  printf '#!/usr/bin/env bash\necho "agent-queue: odd" >&2; exit 5\n' > "$BIN/agent-queue"
-  run "$BIN/agentctl-docs-cleanup"
-  assert_failure 1
-  assert_output --partial 'printed no held line'
-}
-
 @test "an outboxed pass's row, once inbox-triage files it, is the open pass; a pass it never files starves (ar-5130)" {
-  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
   [ -s "$AGENTCTL_INBOX/outboxed" ] || fail "no outbox streak recorded"
   # triage filed the row: the next night files nothing and the streak ends
   printf '{"rows":[{"project":"agent-runtime","id":"ar-9","state":"open","since":"%s","text":"feat(x): Docs-cleanup area docs: run it"}]}\n' "$(date +%F)" > "$HOME/board.json"
   rm -f "$ADD_LOG"
-  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial 'is board row ar-9 on agent-runtime, open, not filing another'
   assert [ ! -e "$ADD_LOG" ]
@@ -235,14 +221,14 @@ STUB
   # negative control: no row ever appears, the outbox streak passes the limit
   printf '{"rows":[]}\n' > "$HOME/board.json"
   date -d '3 days ago' +%s > "$AGENTCTL_INBOX/outboxed"
-  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
   assert_output --partial 'inbox-triage never filed them'
 }
 
 @test "an outboxed pass's row with a null since is still the open pass (ar-5130)" {
   printf '{"rows":[{"project":"agent-runtime","id":"ar-9","state":"open","since":null,"text":"feat(x): Docs-cleanup area docs: run it"}]}\n' > "$HOME/board.json"
-  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial 'is board row ar-9 on agent-runtime, open, not filing another'
   # negative control: the shifted read made rstate empty and the row was ignored (the pass filed again)
@@ -251,7 +237,7 @@ STUB
 
 @test "an outboxed pass's night fails when the board cannot be read, not filing every area again (ar-5130)" {
   rm -f "$HOME/board.json"
-  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
   assert_output --partial 'could not read the board for the rows of outboxed passes'
 }
@@ -289,4 +275,23 @@ STUB
   assert_output WORKED
   run cut -f4 "$AGENTCTL_INBOX/row"
   assert_output docs
+}
+
+@test "a pass the outbox takes (exit 5, inboxed line, no row id) is a filed night with no row line, not FAILED" {
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
+  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an inboxed pass kept a row line"
+  # the next night adds to the same outbox line: still not FAILED
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
+}
+
+@test "negative control: exit 5 with neither a held line nor an inboxed line still fails the night" {
+  NOHELD=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'printed no held line'
 }
