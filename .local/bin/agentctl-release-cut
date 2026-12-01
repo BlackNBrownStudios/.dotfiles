@@ -42,7 +42,7 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 # shellcheck source=../lib/origin-repo.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/origin-repo.sh"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_conf_value, dispatch_off_project
+. "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_switches, dispatch_switches_off, dispatch_off_project
 # shellcheck source=/dev/null
 . "${AGENT_PROOF_LIB:-$HOME/.local/lib/agent-proof.sh}" 2>/dev/null || true
 command -v proof_runner_outcome >/dev/null 2>&1 || proof_runner_outcome() { :; }
@@ -316,22 +316,23 @@ jq -e 'has("windows")' <<<"$BOARD" >/dev/null || {
 STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays')" || {
   fail "notes projects --stats --json gave no stats"; proof_runner_outcome STALLED "notes projects --stats --json gave no stats"; exit 1; }
 
-# The off switch fleet-dispatch reads (off_project): a project the human turned off gets no cut and no
-# promotion, since a cut queues release runs on its runners. The environment wins, as in dispatch_conf_load.
-# An unreadable switch stops the pass: cutting a project the human turned off is the fault this guards.
+# The off switch fleet-dispatch reads (off_project): a project the human turned off (#dispatch/off on its page)
+# gets no cut and no promotion, since a cut queues release runs on its runners. The environment wins over the
+# pages' tags, as in dispatch_conf_load. An unreadable switch stops the pass: cutting a project the human turned
+# off is the fault this guards.
 # Why: v0.5.7 of unity-core-playground was cut while it was off and queued 10 runs on a pool at 0 (ar-7063).
-DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
 if [ -z "${DISPATCH_OFF_PROJECTS+set}" ]; then
-  DISPATCH_OFF_PROJECTS="$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_OFF_PROJECTS)" || {
-    fail "cannot read DISPATCH_OFF_PROJECTS from $DISPATCH_CONF: no project is cut while the off switch is unknown"
-    notify offswitch "release-cut holds every cut" "cannot read DISPATCH_OFF_PROJECTS from $DISPATCH_CONF (a trailing comment on the line sets nothing): no project is cut until it reads"
-    proof_runner_outcome STALLED "cannot read DISPATCH_OFF_PROJECTS from $DISPATCH_CONF"; exit 1; }
+  sw="$(dispatch_switches)" || {
+    fail "cannot read the off switch (notes projects --switches): no project is cut while it is unknown"
+    notify offswitch "release-cut holds every cut" "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads"
+    proof_runner_outcome STALLED "cannot read the off switch (notes projects --switches)"; exit 1; }
+  DISPATCH_OFF_PROJECTS="$(dispatch_switches_off <<<"$sw")"
 fi
 
 while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$name"; then
-    say "$name: off (DISPATCH_OFF_PROJECTS), no cut and no promotion"
+    say "$name: off (#dispatch/off), no cut and no promotion"
     actions+=("skipped $name: off"); continue
   fi
   cfg="$(jq -c --arg n "$name" '.[$n]' "$CONF")"

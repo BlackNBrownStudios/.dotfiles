@@ -105,32 +105,30 @@ board() {
   assert_equal "$(wc -l < "$F/dispatched")" 1
 }
 
-@test "a project on DISPATCH_OFF_PROJECTS gets no cut and no promotion, and the NOOP names it; an unreadable switch cuts nothing (ar-7063)" {
+@test "a project tagged #dispatch/off gets no cut and no promotion, and the NOOP names it; an unreadable switch cuts nothing (ar-7063)" {
   board 2026-11-20T21:59 g-1:done g-2:open
   echo 1 > "$F/tag"
   echo '[{"state":"success"}]' > "$F/deploy"
-  dispatch_conf 'DISPATCH_OFF_PROJECTS="finance game"'
-  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  printf '#!/bin/sh\nprintf "finance\\tdispatch\\toff\\ngame\\tdispatch\\toff\\ngame\\tshare\\t30\\n"\n' > "$F/switches"
+  chmod +x "$F/switches"
+  DISPATCH_SWITCHES_CMD="$F/switches" RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_success
-  assert_output --partial 'game: off (DISPATCH_OFF_PROJECTS), no cut and no promotion'
+  assert_output --partial 'game: off (#dispatch/off), no cut and no promotion'
   assert [ ! -e "$F/dispatched" ]
   assert [ ! -e "$F/queued" ]
-  # The environment wins over the conf, as in fleet-dispatch's dispatch_conf_load.
-  dispatch_conf 'DISPATCH_OFF_PROJECTS="finance"'
+  # The environment wins over the pages, as in fleet-dispatch's dispatch_conf_load.
   DISPATCH_OFF_PROJECTS=game RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_output --partial 'game: off'
   assert [ ! -e "$F/dispatched" ]
-  # A conf that sets no switch fails the pass rather than cut a project that may be off.
-  grep -v '^DISPATCH_OFF_PROJECTS=' "$TESTS_DIR/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
-  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  # A switch read that fails fails the pass, with one page, rather than cut a project that may be off.
+  DISPATCH_SWITCHES_CMD=false RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_failure
-  assert_output --partial 'FAILED cannot read DISPATCH_OFF_PROJECTS'
+  assert_output --partial 'FAILED cannot read the off switch'
   run grep -c "release-cut:offswitch" "$F/paged"
   assert_output 1
   assert [ ! -e "$F/dispatched" ]
-  # NEGATIVE CONTROL: with the project back on, the same window cuts on time.
+  # NEGATIVE CONTROL: with the project back on (no tag), the same window cuts on time.
   echo 0 > "$F/tag"
-  dispatch_conf 'DISPATCH_OFF_PROJECTS="finance"'
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_success
   assert_output --partial 'dispatched cut.yml for game v1.2.0'

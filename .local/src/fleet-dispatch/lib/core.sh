@@ -21,7 +21,7 @@ dispatch_conf_load() {
     local sw
     sw=$(dispatch_switches) || exit 78
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
-      printf -v DISPATCH_OFF_PROJECTS '%s' "$(awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }' <<<"$sw")"
+      printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -41,22 +41,9 @@ dispatch_conf_load() {
   done
 }
 
-# dispatch_switches -- the project pages' tags as `notes projects --switches` prints them (`<project> <field>
-# <value>`, tab separated, sorted, a line two profiles share once; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty
-# list: the off projects would then all dispatch.
-dispatch_switches() {
-  local out cmd="${DISPATCH_SWITCHES_CMD:-notes projects --switches}"
-  # The test seam is one command (a path may hold a space); the default is the word list.
-  if [ -n "${DISPATCH_SWITCHES_CMD:-}" ]; then out=$("$DISPATCH_SWITCHES_CMD"); else out=$(notes projects --switches); fi || {
-    printf 'fleet-dispatch: %s failed, so which projects are off and how much of the starts each may take is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' "$cmd" >&2
-    return 1
-  }
-  sort -u <<<"$out"
-}
-
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
-. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, the conf's one reading (dispatch_conf_load)
+. "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
