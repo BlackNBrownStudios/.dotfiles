@@ -196,11 +196,10 @@ work_machine_guard() {
 }
 
 # add_board_hold -- cmd_add's add that is not the queue's to pull (pull_ok), or that waits on a board row
-# (AFTER_ROWS), under the lock: logged, the lock let go, and its board row filed, gated (board_gates) or left
+# (AFTER_ROWS), under the lock: logged, the lock let go, and its board row filed, gated (GATES, set by add_admit) or left
 # where it is; then exits held. Like the two below, it runs inside cmd_add and reads its locals.
 add_board_hold() {
   local bwhy=board-only
-  board_gates "$slug" "$tags"
   [ -z "$GATES" ] || bwhy=gated
   admission_log "$from" "$project" "$slug" "$hold_title" "" "" "$bwhy"
   unlock

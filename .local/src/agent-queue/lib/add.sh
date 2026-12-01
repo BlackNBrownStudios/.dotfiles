@@ -593,8 +593,8 @@ add_plan_cmd() {
 add_check_args() {
   [ -z "$dry" ] || die "--dry-run and --check go with --plan"
   if [ "${#task[@]}" -gt 0 ]; then text="${task[*]}"; elif [ -z "$job_run" ] && [ ! -t 0 ]; then text="$(cat)"; fi
-  # A row's `item: <slug>` detail (file_story) is for triage, naming the item that filed it: a promote's brief drops it.
-  text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")"
+  # A row's `item: <slug>` detail (file_story) is for triage, naming the item that filed it: only a promote's brief (--from board:) drops it.
+  case "$from" in board:*) text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")" ;; esac
   job_admit "$mode" "$job_run" "$running"
   [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
   prio_rank "$priority" >/dev/null || die "--priority is $PRIO_LIST, not $priority"
@@ -648,6 +648,9 @@ add_admit() {
   if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
     add_gates "$slug" "${after:-$(landing_after "$(caller_item)" "$text")}" "$tags"; after="$AFTER_ITEMS"
     job_keep_gates "$mode" "$running" "$from" "$from_given"
+    # The board gates of an add that will be filed as its row are probed here, before the lock: pending_gates
+    # runs rbw/gh/pr probes, which must not stall every queue reader (ar-5606).
+    if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then board_gates "$slug" "$tags"; fi
   fi
   # Admission: every add that is not running or the board's own pull counts against the cap
   # (see admit); a queue item's session adding without --from is recorded as from the item.

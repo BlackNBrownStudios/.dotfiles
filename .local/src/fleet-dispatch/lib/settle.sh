@@ -740,7 +740,7 @@ settle_item() {
     # the refusal until the window resets (ar-1120). agent-codex pushed any work it left to salvage/<slug>
     # when it exited, and the next start resumes its thread there (resume_thread). A run started before
     # its `after:` items finished (a hand start does not check holds) goes back to its board row gated
-    # #after/ on them (agent-queue return): the queue holds only work that can start. One with no row
+    # #after/ on them (agent-queue return), so it waits as a row, not a started run. One with no row
     # to go back to fails as below.
     [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit"; return 0; }
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi

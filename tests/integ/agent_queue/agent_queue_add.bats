@@ -19,6 +19,18 @@ load 'common'
   assert_output "Menu: pick sides and add people"
 }
 
+@test "add drops a row's own item: detail line from a promote's brief only, never from another add's task" {
+  run "$AQ" add --project game --slug promoted --from board:game:g-9 $'Paint it.\nitem: old-item'
+  assert_success
+  run awk 'f { print } $0 == "---" { f = 1 }' "$(item queued promoted)"
+  assert_output "Paint it."
+  # Negative control: a human's add keeps the line, since it is the task's own text.
+  run "$AQ" add --project game --slug typed $'Paint it.\nitem: old-item'
+  assert_success
+  run awk 'f { print } $0 == "---" { f = 1 }' "$(item queued typed)"
+  assert_output $'Paint it.\nitem: old-item'
+}
+
 @test "a work machine queues nothing: plain and --plan adds are refused, --running and a plan --check pass" {
   jq '. + {clients: {acme: {profile: "acmework"}}}' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$AGENT_QUEUE_PROJECT_MAP"
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/plan.md"

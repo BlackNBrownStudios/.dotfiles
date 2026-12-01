@@ -282,7 +282,12 @@ cmd_requeue() {
   # The session that asked is not closed: it is the caller, and stops.
   if [ "$(state_of "$f")" != queued ]; then
     local AQ_LOCKED=1
-    cmd_move "$slug" queued || return
+    if ! cmd_move "$slug" queued; then
+      # The move failed: the tag it was to wait behind comes off again, so the item is not left held with no cause.
+      fm_set "$f" tags "$tags"; item_event item-set "$f" --why "tags=$tags"
+      unlock
+      return 1
+    fi
     unset AQ_LOCKED
     f="$(find_item "$slug")"
   fi
