@@ -492,6 +492,7 @@ promote_plan() {
         case "${_SC_FORM[$conf]:-}" in
             json) op=json ;;
             yaml) die "$key's default is a value in $(settings_conf_file "$key"), a yaml conf, which promote does not write yet: change it there by PR, then settings end $key" ;;
+            opts) die "$key's default is a token on a line of $(settings_conf_file "$key"), which promote does not write yet: change it there by PR, then settings end $key" ;;
             *) op=line ;;
         esac
         printf '%s|%s|%s\n' "$op" "$(settings_conf_name "$key")" "$(settings_conf_file "$key")"
