@@ -353,9 +353,9 @@ ghost_check() {
 # cancels are on (undeletable stands, so a run GitHub will not delete is held), so the first live run
 # ends what the dry runs found. A run is asked about at most once a GHOST_AGE_H, which
 # keeps GitHub calls to the new ghosts and each kept run's log to a line a day.
-ghost_judged() {
+ghost_judged() {   # ghost_live (1 when cancels are on) is set by cmd_ghost_runs
   [ -s "$GHOSTS" ] || return 1
-  awk -F'\t' -v u="$1" -v since="$(( $(date +%s) - FLEET_SHEPHERD_GHOST_AGE_H * 3600 ))" -v live="$FLEET_SHEPHERD_GHOST_CANCEL" '
+  awk -F'\t' -v u="$1" -v since="$(( $(date +%s) - FLEET_SHEPHERD_GHOST_AGE_H * 3600 ))" -v live="$ghost_live" '
     $3 == u { t = $1; v = $2 }
     END { exit !(t >= since && !(live == 1 && (v == "would-cancel" || v == "cancel-failed"))) }' "$GHOSTS"
 }
@@ -364,7 +364,7 @@ ghost_judged() {
 ghost_last() { awk -F'\t' -v u="$1" '$3 == u { v = $2 } END { print v }' "$GHOSTS" 2>/dev/null; }
 
 # A ghost run is the reaper's to end: nothing else ever finishes it, and Alerts shows it high until
-# someone does. A dry run (GHOST_CANCEL unset) logs what it would do. GitHub's cancel is tried
+# someone does. A dry run (runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL at 0, or unreadable) logs what it would do. GitHub's cancel is tried
 # first; a run it refuses as not cancellable (HTTP 409; a ghost often is) gets force-cancel, the
 # API's call for a run that no longer answers cancel. A run force-cancel refuses as not cancellable
 # too is deleted, the one call left that ends it: a ghost has no job and no log to lose (2026-11-24:
@@ -379,10 +379,13 @@ ghost_last() { awk -F'\t' -v u="$1" '$3 == u { v = $2 } END { print v }' "$GHOST
 cmd_ghost_runs() {
   local cand slug id url why rc verdict out refusal unread=""
   mkdir -p "$LEDGER" || die "cannot create $LEDGER"
-  case "$FLEET_SHEPHERD_GHOST_CANCEL" in
+  # The one home of the switch is the setting (its default the conf line, a live override over it), so
+  # a hand run reads what the timer run reads. settings_get names a bad value on stderr and prints none.
+  ghost_live="$(settings_get runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL)"
+  case "$ghost_live" in
     0|1) ;;
-    *) echo "ghost-runs: FLEET_SHEPHERD_GHOST_CANCEL is '$FLEET_SHEPHERD_GHOST_CANCEL', not 0 or 1, so this is a dry run"
-       FLEET_SHEPHERD_GHOST_CANCEL=0 ;;
+    *) echo "ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run"
+       ghost_live=0 ;;
   esac
   cand="$(ghost_candidates)" || { echo "ghost-runs: the runner exporter is unreadable, so no run was judged"; return 1; }
   while read -r slug id; do
@@ -392,7 +395,7 @@ cmd_ghost_runs() {
     why="$(ghost_check "$slug" "$id")"; rc=$? refusal=""
     case $rc in
       0)
-        if [ "$FLEET_SHEPHERD_GHOST_CANCEL" != 1 ]; then verdict=would-cancel
+        if [ "$ghost_live" != 1 ]; then verdict=would-cancel
         elif out="$(gh api -X POST "repos/$slug/actions/runs/$id/cancel" 2>&1 >/dev/null)"; then verdict=cancelled
         elif [[ "$out" != *"HTTP 409"* ]]; then verdict=cancel-failed
         elif out="$(gh api -X POST "repos/$slug/actions/runs/$id/force-cancel" 2>&1 >/dev/null)"; then verdict=force-cancelled
