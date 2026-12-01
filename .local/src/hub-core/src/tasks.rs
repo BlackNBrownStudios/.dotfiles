@@ -229,7 +229,7 @@ impl Row {
     /// re-prioritised and re-tagged.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
-            return if self.lane != "playtest" && self.id.is_some() {
+            return if self.lane != "playtest" && self.id.as_deref().is_some_and(is_row_id) {
                 vec![ACTION_REOPEN]
             } else {
                 Vec::new()
@@ -1153,6 +1153,13 @@ fn is_row(s: &str) -> bool {
     one_line(s) && s.starts_with("- [")
 }
 
+/// A row id as `notes` reads one: 2-4 lowercase letters, a hyphen, a number (`ar-142`).
+pub fn is_row_id(s: &str) -> bool {
+    crate::text::is_id(s)
+        && s.split_once('-')
+            .is_some_and(|(c, n)| c.len() >= 2 && c.len() <= 4 && !n.contains('-'))
+}
+
 /// A value a form left blank is no value.
 fn given(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
@@ -1169,7 +1176,7 @@ fn move_flags(
     if project.is_none() && to.is_none() {
         return Err("move to a project, a version (vX.Y.Z), or both".into());
     }
-    if children.is_some_and(|c| c != "drop" && !crate::text::is_id(c)) {
+    if children.is_some_and(|c| c != "drop" && !is_row_id(c)) {
         return Err("open children go: drop, or a row id (ar-142) to move under".into());
     }
     if children.is_some() && project.is_none() {
@@ -1207,7 +1214,7 @@ fn edit_flags(
         (None, None) if detail.is_empty() => {
             return Err("type the new text, words to add, or a detail line".into())
         }
-        (Some(t), None) if one_line(t) => a.extend(["--text".into(), t.into()]),
+        (Some(t), None) if one_line(t) => a.push(format!("--text={t}")),
         (None, Some(w)) if one_line(w) => a.push(format!("--append={w}")),
         (None, None) => {}
         _ => return Err("type the new text, on one line".into()),
@@ -1224,7 +1231,7 @@ fn edit_flags(
 /// `a` (the `notes ptask <project>` head) with the reopen of the closed row `id`.
 fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, String> {
     let id = id.trim();
-    if !crate::text::is_id(id) {
+    if !is_row_id(id) {
         return Err("reopen needs the row's id (ar-142)".into());
     }
     if !one_line(why) {
@@ -1294,8 +1301,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             let (proof, why) = (given(proof), given(unverified));
             a.extend(["--exact".into(), "done".into()]);
             match (proof, why) {
-                (Some(p), None) if one_line(p) => a.extend(["--proof".into(), p.into()]),
-                (None, Some(u)) if one_line(u) => a.extend(["--unverified".into(), u.into()]),
+                (Some(p), None) if one_line(p) => a.push(format!("--proof={p}")),
+                (None, Some(u)) if one_line(u) => a.push(format!("--unverified={u}")),
                 _ => return Err("done needs a proof (pr:N, a URL) or why it has none".into()),
             }
             raw.clone()
@@ -1328,8 +1335,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
             match (why, dup) {
-                (Some(y), None) if one_line(y) => a.extend(["--why".into(), y.into()]),
-                (None, Some(d)) if one_line(d) => a.extend(["--dup".into(), d.into()]),
+                (Some(y), None) if one_line(y) => a.push(format!("--why={y}")),
+                (None, Some(d)) if one_line(d) => a.push(format!("--dup={d}")),
                 _ => return Err("drop needs why, or the id of the row it duplicates".into()),
             }
             raw.clone()
@@ -1440,7 +1447,7 @@ impl Write {
             } => (
                 "edit",
                 raw.as_str(),
-                json!({"text": text, "append": append, "detail": detail}),
+                json!({"text": given(text), "append": given(append), "detail": detail.iter().map(|d| d.trim()).filter(|d| !d.is_empty()).collect::<Vec<_>>()}),
             ),
             Verb::Reopen { id, why } => ("reopen", id.as_str(), json!({ "why": why })),
             Verb::Tag { raw, add, remove } => {

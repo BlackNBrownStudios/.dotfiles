@@ -428,7 +428,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "done", "--proof", "pr:3", "--", "- [ ] a"]
+            [
+                "--agent",
+                "--exact",
+                "done",
+                "--proof=pr:3",
+                "--",
+                "- [ ] a"
+            ]
         );
         assert!(to_write(body(
             r#"{"verb":"sweep","profile":"bnb","project":"demo","lane":"human"}"#
@@ -451,7 +458,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--exact", "drop", "--why", "stale", "--", "- [ ] a"]
+            ["--exact", "drop", "--why=stale", "--", "- [ ] a"]
         );
     }
 
@@ -481,7 +488,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "edit", "--text", "b", "--", "- [ ] a"]
+            ["--agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
         );
     }
 

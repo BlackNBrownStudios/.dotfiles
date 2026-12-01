@@ -32,6 +32,14 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
     );
     assert_eq!(closed("human").actions(), ["reopen"]);
     assert!(closed("playtest").actions().is_empty());
+    let queue_shaped = Row {
+        id: Some("ucp-819-hurt-grunts".into()),
+        ..row("agent", "done")
+    };
+    assert!(
+        queue_shaped.actions().is_empty(),
+        "no Reopen button for an id the write would refuse"
+    );
 }
 
 #[test]
@@ -891,7 +899,7 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     };
     assert_eq!(
         argv(&w("agent", done)).unwrap()[5..],
-        ["--agent", "--exact", "done", "--proof", "pr:12", "--", RAW]
+        ["--agent", "--exact", "done", "--proof=pr:12", "--", RAW]
     );
     let done = Verb::Done {
         raw: RAW.into(),
@@ -900,15 +908,15 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     };
     assert_eq!(
         argv(&w("human", done)).unwrap()[5..],
-        ["--exact", "done", "--unverified", "played it", "--", RAW]
+        ["--exact", "done", "--unverified=played it", "--", RAW]
     );
     assert_eq!(
         argv(&w("human", drop(Some("stale"), None))).unwrap()[5..],
-        ["--exact", "drop", "--why", "stale", "--", RAW]
+        ["--exact", "drop", "--why=stale", "--", RAW]
     );
     assert_eq!(
         argv(&w("human", drop(Some(" "), Some("ar-142")))).unwrap()[5..],
-        ["--exact", "drop", "--dup", "ar-142", "--", RAW]
+        ["--exact", "drop", "--dup=ar-142", "--", RAW]
     );
 }
 
@@ -973,7 +981,7 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
     let edit = Verb::new_text(RAW, " -ship it today ");
     assert_eq!(
         argv(&w("human", edit)).unwrap()[5..],
-        ["--exact", "edit", "--text", "-ship it today", "--", RAW]
+        ["--exact", "edit", "--text=-ship it today", "--", RAW]
     );
 }
 
@@ -1010,6 +1018,7 @@ fn a_move_to_a_project_says_where_its_open_children_go() {
         moving(None, Some("v1.0.0"), "drop"),
         moving(Some("other"), None, "--all"),
         moving(Some("other"), None, "AR 1"),
+        moving(Some("other"), None, "ucp-819-hurt-grunts"),
     ] {
         assert!(argv(&w("human", bad)).is_err());
     }
@@ -1076,6 +1085,8 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     for bad in [
         reopen("", "x"),
         reopen("--all", "x"),
+        reopen("ucp-819-hurt-grunts", "x"),
+        reopen("abcde-1", "x"),
         reopen("ar-142", " "),
         reopen("ar-142", "two\nlines"),
     ] {

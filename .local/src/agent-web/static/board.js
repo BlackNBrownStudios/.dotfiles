@@ -380,8 +380,9 @@ $("b-root").addEventListener("click", (e) => {
     } else if (kind === "move") {
       const dest = q("movedest").value;
       if (!dest && !v) { bSay("Pick a project, a version, or both.", true); return; }
-      const kidsIn = q("movekids"), children = kidsIn && dest ? kidsIn.value.trim() : "";
+      const kidsIn = q("movekids"), children = kidsIn ? kidsIn.value.trim() : "";
       if (kidsIn && dest && !children) { bSay("Say where its open children go: drop, or a row id.", true); return; }
+      if (children && !dest) { bSay("Open children stay behind only on a move to another project.", true); return; }
       body = { verb: "move", dest, to: v, children }; ok = dest ? `Moved to ${dest}.` : `Moved to ${v}.`;
     } else if (kind === "tag") {
       const rm = q("formremove").value.trim();
@@ -398,12 +399,15 @@ $("b-root").addEventListener("click", (e) => {
     bWrite(Object.assign(body, rowTarget(r)), ok);
   }
 });
-// Switching the edit between new text and words to add starts the box from the text or empty.
+// Switching the edit between new text and words to add swaps the untouched box (the text, or empty); typed words stay.
 $("b-root").addEventListener("change", (e) => {
   const i = e.target.dataset.edithow, r = i != null && bst.feed ? bst.feed.rows[i] : null;
   if (!r) return;
   const box = $("b-root").querySelector(`[data-forminput="${i}"]`);
-  if (box) { box.value = e.target.value === "text" ? r.text : ""; box.focus(); }
+  if (!box) return;
+  const toText = e.target.value === "text";
+  if (box.value === (toText ? "" : r.text)) box.value = toText ? r.text : "";
+  box.focus();
 });
 $("b-root").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;

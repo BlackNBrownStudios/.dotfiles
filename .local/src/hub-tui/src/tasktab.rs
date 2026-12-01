@@ -952,8 +952,7 @@ pub(crate) mod tests {
             [
                 "--exact",
                 "drop",
-                "--dup",
-                "ar-142",
+                "--dup=ar-142",
                 "--",
                 "- [ ] fix the menu"
             ]
