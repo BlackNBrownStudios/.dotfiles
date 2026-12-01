@@ -35,24 +35,25 @@ const STATES: &[&str] = &[
     "landed",
 ];
 
-/// One event of the record, the fields the trace reads.
+/// One event of the record: the fields Daily's [`crate::outbox::Step`] reads (it derefs to
+/// them) plus the ones only the later stages carry.
 #[derive(Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 struct Ev {
-    ts: String,
-    action: String,
-    from: String,
-    to: String,
-    lane: String,
-    text: String,
-    id: Option<String>,
-    why: Option<String>,
-    by: String,
+    #[serde(flatten)]
+    base: crate::outbox::Step,
     stage: Option<String>,
     item: Option<String>,
     session_id: Option<String>,
     pr: Option<String>,
     sha: Option<String>,
+}
+
+impl std::ops::Deref for Ev {
+    type Target = crate::outbox::Step;
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
 }
 
 /// One step of a line's path.
@@ -111,31 +112,6 @@ pub struct Gathered {
 /// `HH:MM`-free epoch seconds of an RFC 3339 stamp; 0 when it does not parse.
 fn epoch(ts: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(ts).map_or(0, |t| t.timestamp())
-}
-
-/// A line's words with `#tags` cut, the case, spacing and punctuation folded: the key every
-/// intake event of one line shares, whatever tags triage put on it between steps.
-fn fold(text: &str) -> String {
-    let mut words = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '#' {
-            while chars
-                .next_if(|c| c.is_alphanumeric() || matches!(c, '_' | '/' | ':' | '.' | '-'))
-                .is_some()
-            {}
-        } else if c.is_alphanumeric() {
-            words.extend(c.to_lowercase());
-        } else if !words.is_empty() && !words.ends_with(' ') {
-            words.push(' ');
-        }
-    }
-    words.truncate(words.trim_end().len());
-    if words.is_empty() {
-        text.trim().to_string()
-    } else {
-        words
-    }
 }
 
 /// The words as they read: the whitespace-separated words that are not tags.
@@ -198,154 +174,171 @@ fn pr_link(pr: &str) -> Link {
     Link::to(Kind::PrRuns, pr)
 }
 
-/// The steps one event is, the action-to-phase table and the only one. An action that is no
-/// step of the chain gives none.
+fn id_of(e: &Ev) -> Option<&str> {
+    e.id.as_deref().filter(|i| !i.is_empty())
+}
+
+fn item_of(e: &Ev) -> Option<&str> {
+    e.item.as_deref().filter(|i| !i.is_empty())
+}
+
+fn linked(mut s: Step, link: Option<Link>) -> Step {
+    s.link = link;
+    s
+}
+
+/// A step whose `why` is already in its word.
+fn quiet(mut s: Step) -> Step {
+    s.why = None;
+    s
+}
+
+fn queue_link(item: &str) -> Link {
+    Link::to(Kind::Queue, item)
+}
+
+fn session_link(id: &str) -> Link {
+    Link::to(Kind::Session, id)
+}
+
+/// The steps one event is: its action maps to a phase in `intake_steps`, `row_steps` or
+/// `run_steps`, the one table between them. An action that is no step of the chain gives none.
 fn steps_of(e: &Ev) -> Vec<Step> {
-    let id = e.id.clone().filter(|i| !i.is_empty());
-    let item = e.item.clone().filter(|i| !i.is_empty());
-    let dispatch = e.stage.as_deref() == Some("dispatch");
-    let agent = e.lane == "agent";
-    let mut v = Vec::new();
-    match e.action.as_str() {
+    intake_steps(e)
+        .or_else(|| row_steps(e))
+        .or_else(|| run_steps(e))
+        .unwrap_or_default()
+}
+
+/// The gate's admission, for a row an agent filed.
+fn admission(e: &Ev) -> Option<Step> {
+    (e.lane == "agent").then(|| toned(admitted(e), "ok"))
+}
+
+fn opened(e: &Ev, id: &str) -> Step {
+    linked(step(e, "row", format!("row {id} opened")), row_link(e))
+}
+
+/// Inbox and triage: a line captured, split, routed, filed, left or answered.
+fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
+    let s = match e.action.as_str() {
         "added" if CAPTURE_FROM.contains(&e.from.as_str()) => {
-            v.push(step(e, "inbox", format!("captured from {}", e.from)));
+            step(e, "inbox", format!("captured from {}", e.from))
         }
-        "split" => v.push(step(e, "inbox", "split into lines")),
+        "split" => step(e, "inbox", "split into lines"),
         "moved" if CAPTURE_FROM.contains(&e.from.as_str()) => {
-            v.push(step(e, "triage", format!("routed to {}", e.to)));
+            step(e, "triage", format!("routed to {}", e.to))
         }
         "filed" => {
-            v.push(step(e, "triage", format!("filed in {}", e.to)));
-            if agent {
-                v.push(toned(admitted(e), "ok"));
-            }
-            if let Some(i) = &id {
-                let mut r = step(e, "row", format!("row {i} opened"));
-                r.why = None;
-                r.link = row_link(e);
-                v.push(r);
-            }
+            let mut v = vec![step(e, "triage", format!("filed in {}", e.to))];
+            v.extend(admission(e));
+            v.extend(id_of(e).map(|i| quiet(opened(e, i))));
+            return Some(v);
         }
+        "dup" => linked(step(e, "triage", "duplicate of an open row"), row_link(e)),
+        "left" => toned(step(e, "triage", "left for you"), "warn"),
+        "asked" => toned(step(e, "triage", "asked you"), "warn"),
+        "answered" => step(e, "triage", "answered"),
+        "planned" => linked(step(e, "triage", "planned"), row_link(e)),
+        "dropped" if id_of(e).is_none() => step(e, "triage", "dropped"),
+        _ => return None,
+    };
+    Some(vec![s])
+}
+
+/// The gate and the board row: a row admitted, refused, opened, dropped, done or reopened.
+fn row_steps(e: &Ev) -> Option<Vec<Step>> {
+    let s = match e.action.as_str() {
         "added" => {
-            if agent {
-                v.push(toned(admitted(e), "ok"));
-            }
-            if let Some(i) = &id {
-                let mut r = step(e, "row", format!("row {i} opened"));
-                r.link = row_link(e);
-                v.push(r);
-            }
+            let mut v: Vec<Step> = admission(e).into_iter().collect();
+            v.extend(id_of(e).map(|i| opened(e, i)));
+            return Some(v);
         }
-        "dup" => {
-            let mut s = step(e, "triage", "duplicate of an open row");
-            s.link = row_link(e);
-            v.push(s);
-        }
-        "left" => v.push(toned(step(e, "triage", "left for you"), "warn")),
-        "asked" => v.push(toned(step(e, "triage", "asked you"), "warn")),
-        "answered" => v.push(step(e, "triage", "answered")),
-        "planned" => {
-            let mut s = step(e, "triage", "planned");
-            s.link = row_link(e);
-            v.push(s);
-        }
-        "dropped" if id.is_none() => v.push(step(e, "triage", "dropped")),
-        "refused" => v.push(toned(step(e, "gate", "refused"), "bad")),
-        "capped" => v.push(toned(
-            step(e, "gate", "turned away by the daily cap"),
-            "bad",
-        )),
-        "dropped" => {
-            let mut s = step(e, "row", "dropped");
-            s.link = row_link(e);
-            v.push(s);
-        }
-        "done" => {
-            let mut s = toned(step(e, "row", "done"), "ok");
-            s.link = row_link(e);
-            v.push(s);
-        }
-        "archived" => v.push(step(e, "row", "archived")),
-        "reopened" => v.push(toned(step(e, "row", "reopened"), "warn")),
-        "rehomed" => v.push(step(e, "row", format!("moved to {}", e.to))),
-        "started" if dispatch => {
-            let mut s = step(e, "dispatch", format!("started in {}", e.to));
-            s.link = item.as_deref().map(|i| Link::to(Kind::Queue, i));
-            v.push(s);
+        "refused" => toned(step(e, "gate", "refused"), "bad"),
+        "capped" => toned(step(e, "gate", "turned away by the daily cap"), "bad"),
+        "dropped" => linked(step(e, "row", "dropped"), row_link(e)),
+        "done" => linked(toned(step(e, "row", "done"), "ok"), row_link(e)),
+        "archived" => step(e, "row", "archived"),
+        "reopened" => toned(step(e, "row", "reopened"), "warn"),
+        "rehomed" => step(e, "row", format!("moved to {}", e.to)),
+        "started" if e.stage.as_deref() != Some("dispatch") => step(e, "row", "started"),
+        _ => return None,
+    };
+    Some(vec![s])
+}
+
+/// Dispatch, the queue item, the session and the PR.
+fn run_steps(e: &Ev) -> Option<Vec<Step>> {
+    let s = match e.action.as_str() {
+        "started" => {
+            let to_item = item_of(e).map(queue_link);
+            let mut v = vec![linked(
+                step(e, "dispatch", format!("started in {}", e.to)),
+                to_item,
+            )];
             if let Some(sid) = e.session_id.as_deref().filter(|s| !s.is_empty()) {
-                let mut s = step(e, "session", format!("session {}", short(sid)));
-                s.why = None;
-                s.link = Some(Link::to(Kind::Session, sid));
-                v.push(s);
+                let word = format!("session {}", short(sid));
+                v.push(linked(
+                    quiet(step(e, "session", word)),
+                    Some(session_link(sid)),
+                ));
             }
+            return Some(v);
         }
-        "started" => v.push(step(e, "row", "started")),
-        "reaped" => v.push(step(e, "dispatch", "reaped")),
-        "settled" => v.push(step(e, "dispatch", "settled")),
-        "parked" => v.push(toned(step(e, "session", "parked"), "warn")),
-        "unparked" => v.push(step(e, "session", "unparked")),
+        "reaped" => step(e, "dispatch", "reaped"),
+        "settled" => step(e, "dispatch", "settled"),
+        "parked" => toned(step(e, "session", "parked"), "warn"),
+        "unparked" => step(e, "session", "unparked"),
         "item-added" => {
-            if let Some(i) = &item {
-                let mut s = step(e, "item", format!("queued as {i}"));
-                s.link = Some(Link::to(Kind::Queue, i));
-                v.push(s);
-            }
+            let i = item_of(e)?;
+            linked(
+                step(e, "item", format!("queued as {i}")),
+                Some(queue_link(i)),
+            )
         }
         // `why` is "<from> -> <to> (<status>)": it is the whole step.
         "item-moved" => {
-            if let Some(i) = &item {
-                let w = e
-                    .why
-                    .clone()
-                    .unwrap_or_else(|| format!("moved to {}", e.to));
-                let mut s = step(e, "item", format!("{i}: {w}"));
-                s.why = None;
-                s.link = Some(Link::to(Kind::Queue, i));
-                v.push(s);
-            }
+            let i = item_of(e)?;
+            let w = e
+                .why
+                .clone()
+                .unwrap_or_else(|| format!("moved to {}", e.to));
+            linked(
+                quiet(step(e, "item", format!("{i}: {w}"))),
+                Some(queue_link(i)),
+            )
         }
         "item-cancelled" => {
-            if let Some(i) = &item {
-                let mut s = toned(step(e, "item", format!("{i} cancelled")), "warn");
-                s.link = Some(Link::to(Kind::Queue, i));
-                v.push(s);
-            }
+            let i = item_of(e)?;
+            let s = toned(step(e, "item", format!("{i} cancelled")), "warn");
+            linked(s, Some(queue_link(i)))
         }
+        // `why` holds the claiming session's id.
         "item-claimed" => {
-            // `why` holds the claiming session's id.
-            if let Some(sid) = e.why.as_deref().filter(|s| !s.is_empty()) {
-                let mut s = step(e, "session", format!("claimed by session {}", short(sid)));
-                s.why = None;
-                s.link = Some(Link::to(Kind::Session, sid));
-                v.push(s);
-            }
+            let sid = e.why.as_deref().filter(|s| !s.is_empty())?;
+            let word = format!("claimed by session {}", short(sid));
+            linked(quiet(step(e, "session", word)), Some(session_link(sid)))
         }
         "merged" => {
             let pr = e.pr.clone().unwrap_or_default();
             let sha = e.sha.as_deref().map(|s| format!(" at {}", short(s)));
-            let mut s = toned(
-                step(e, "pr", format!("merged {pr}{}", sha.unwrap_or_default())),
-                "ok",
-            );
-            s.link = e.pr.as_deref().map(pr_link);
-            v.push(s);
+            let word = format!("merged {pr}{}", sha.unwrap_or_default());
+            linked(
+                toned(step(e, "pr", word), "ok"),
+                e.pr.as_deref().map(pr_link),
+            )
         }
-        "land-failed" => {
-            let mut s = toned(step(e, "pr", "landing failed"), "bad");
-            s.link = e.pr.as_deref().map(pr_link);
-            v.push(s);
-        }
+        "land-failed" => linked(
+            toned(step(e, "pr", "landing failed"), "bad"),
+            e.pr.as_deref().map(pr_link),
+        ),
         "item-set" => {
-            if let Some(pr) = e.pr.as_deref().filter(|p| !p.is_empty()) {
-                let mut s = step(e, "pr", format!("PR {pr}"));
-                s.why = None;
-                s.link = Some(pr_link(pr));
-                v.push(s);
-            }
+            let pr = e.pr.as_deref().filter(|p| !p.is_empty())?;
+            linked(quiet(step(e, "pr", format!("PR {pr}"))), Some(pr_link(pr)))
         }
-        _ => {}
-    }
-    v
+        _ => return None,
+    };
+    Some(vec![s])
 }
 
 fn admitted(e: &Ev) -> Step {
@@ -412,7 +405,7 @@ impl Joins {
 fn keys(e: &Ev) -> Vec<String> {
     let mut k = Vec::new();
     if by_words(e) && !e.text.trim().is_empty() {
-        k.push(format!("line:{}", fold(&e.text)));
+        k.push(format!("line:{}", agent_core::lines::fold_line(&e.text)));
     }
     if let Some(i) = e.id.as_deref().filter(|i| !i.is_empty()) {
         k.push(format!("row:{i}"));
@@ -561,7 +554,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     let id = evs
         .iter()
         .find_map(|(e, _)| e.id.clone().filter(|i| !i.is_empty()))
-        .unwrap_or_else(|| clip(&fold(&evs[0].0.text), ID_MAX));
+        .unwrap_or_else(|| clip(&agent_core::lines::fold_line(&evs[0].0.text), ID_MAX));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()

@@ -255,6 +255,13 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
+/// The Log tab's per-record routes: one read-only table over each record.
+fn log_routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/log/work", get(worklog::get))
+        .route("/api/log/intake", get(intake::get))
+}
+
 /// Every route, behind the layers each one needs.
 fn router(state: Shared) -> Router {
     let api = Router::new()
@@ -340,8 +347,7 @@ fn router(state: Shared) -> Router {
         .route("/api/alerts", get(alerts_board))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
-        .route("/api/log/work", get(worklog::get))
-        .route("/api/log/intake", get(intake::get))
+        .merge(log_routes())
         .route("/api/events", get(events_stream))
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
