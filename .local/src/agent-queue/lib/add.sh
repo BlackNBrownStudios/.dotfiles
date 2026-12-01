@@ -216,7 +216,7 @@ file_story() {
        return 0 ;;
     5) printf '%s\n' "$out" >&2
        [ -n "$keep" ] || { printf 'similar\n'; return 0; }
-       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); join the one that is this work, or file it with notes ptask $project --agent add --checked <their ids>" >&2
+       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); start the one that is this work with $(promote_cmd "$project" "<id>"), or file it with notes ptask $project --agent add --checked <their ids>" >&2
        return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||

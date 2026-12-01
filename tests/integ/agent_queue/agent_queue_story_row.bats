@@ -1021,6 +1021,7 @@ OUT
   grep -qF "dm-4" "$SANDBOX/err"
   grep -qF "mine is not queued" "$SANDBOX/err"
   grep -qF -- "--checked" "$SANDBOX/err"
+  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
   run "$AQ" show mine
   assert_failure
   rm "$NOTES_FIXTURE/story.rc"
