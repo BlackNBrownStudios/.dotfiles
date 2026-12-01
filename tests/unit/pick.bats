@@ -211,7 +211,7 @@ setup() {
 }
 
 # The ui job runs its whole tier when this picks any file, and skips when it picks none (plan ar-7120 P5).
-@test "ui: main runs the whole tier; a docs-only change picks none; the image, the suite setup or agent-panel picks all" {
+@test "ui: main runs the whole tier; a docs-only change picks none; the image, the suite setup or what agent-panel builds from picks all" {
   local all n c
   all=$(cd "$BATS_TEST_DIRNAME/.." && printf '%s\n' ui/*.bats)
   n=$(wc -l <<<"$all")
@@ -222,7 +222,7 @@ setup() {
   assert_success
   assert_output ''
   [[ "$stderr" == *"ui: picked 0 of $n files for 1 changed"* ]] || fail "stderr: $stderr"
-  for c in tests/Dockerfile tests/docker.sh .github/actions/test-image/action.yml tests/ui/setup_suite.bash .local/src/agent-panel/src/main.rs .github/workflows/tests.yml; do
+  for c in tests/Dockerfile tests/docker.sh .github/actions/test-image/action.yml tests/ui/setup_suite.bash .local/src/agent-panel/src/main.rs .local/src/agent-core/src/agent.rs .local/src/tmux/panel-lib.sh .github/workflows/tests.yml; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" ui HEAD
     assert_success
     [ "$output" = "$all" ] || fail "$c did not pick the whole tier"

@@ -219,8 +219,8 @@ jobs:
   # The table and the pick are computed once, here, because two shards splitting by two tables
   # or two picks can each leave a file out. The table is the newest one a main run saved to the
   # Actions cache (the gate job's table steps): each main run whose fast shards ran lays its JUnit
-  # times over the one before (shard.sh --merge), and a full run (the schedule, a manual run)
-  # starts it over, so a deleted file leaves it. A pull request reads main's caches, so the table
+  # times over the one before (shard.sh --merge), and a green full run (the schedule, a manual run)
+  # starts it over, so a deleted file leaves it; a red one may lack a shard's files, so it merges. A pull request reads main's caches, so the table
   # is one restore and always the newest main run with JUnit. Why: listing main's runs and
   # downloading their JUnit here took 9-22 s on the critical path, where the image job ends first,
   # and the newest full run it read was 7 days old on 2026-11-30, the day's schedule run cancelled
@@ -650,10 +650,13 @@ jobs:
   # gated is no gate (a pull request skips it); on a main push whose gated job said skip=true the
   # rest must all have skipped, the draw steps skip with the tiers, and the PR run named on the
   # Summary page is the test run.
-  # On main (not a pull request) whose fast shards ran, red or green, the table steps save the shard
-  # weights the weights job reads: this run's JUnit times laid over the newest saved table, or alone
-  # from a full run (the schedule, a manual run). They run before the naming step, which rewrites the
-  # suite names shard.sh --junit reads, and a failure in them warns and leaves the gate to the tiers.
+  # On main (not a pull request, not another branch's dispatch) whose fast shards ran, red or green,
+  # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
+  # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
+  # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
+  # them warns and leaves the gate to the tiers. Two main runs that overlap restore the same table
+  # and the later save wins, losing the other's times: a weight is only a balance hint, and the next
+  # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
     needs: [gated, weights, image, fast, ui, rust, notes, skills, lint, fail-before]
@@ -667,8 +670,8 @@ jobs:
     # run only when a tier ran: a main push the gated job skipped has no JUnit to draw.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
-      TABLE: ${{ github.event_name != 'pull_request' && (needs.fast.result == 'success' || needs.fast.result == 'failure') }}
-      FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.fast.result == 'success' || needs.fast.result == 'failure') }}
+      FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
         id: checkout

@@ -20,7 +20,8 @@
 # touches the bats or image harness, else the ones test_picked takes; an empty pick skips the job,
 # which took 4 to 7 minutes on a docs-only PR (ar-5836). ui picks like unit and integ, and takes the
 # whole tier when the change touches the image, the tier's suite setup (tests/ui/*.bash, which no
-# file names) or the agent-panel crate the job builds for it; the job ran on every pull request,
+# file names) or anything the rust pick says reaches the agent-panel binary the job builds for it
+# (agent-core, .local/src/tmux/ too); the job ran on every pull request,
 # p90 356 s of a pool pod (plan ar-7120 P5).
 # Why: on 2026-11-10 every PR ran all 4,623 tests, a 9-minute gate, for changes that could
 # affect a few files (~/.local/src/docs/ci.md, "the gate runs what the change can affect").
@@ -113,11 +114,15 @@ if [ "$tier" = notes ] || [ "$tier" = ui ]; then
   grep -qE '^(tests/(docker\.sh|Dockerfile)|\.github/actions/(test-image|bats-vendor)/)' <<<"$changed" && full "the change touches the test image"
 fi
 if [ "$tier" = ui ]; then
-  grep -qE '^(tests/ui/[^/]*\.bash|\.local/src/agent-panel/)' <<<"$changed" && full "the change touches the ui suite setup or the agent-panel build"
+  grep -qE '^tests/ui/[^/]*\.bash' <<<"$changed" && full "the change touches the ui suite setup"
 fi
-if [ "$tier" = notes ]; then
+if [ "$tier" = notes ] || [ "$tier" = ui ]; then
+  # The binary the job builds: notes-cli for notes, agent-panel for ui, each with every crate and
+  # input it builds from (the rust pick's own closure over rust-inputs.txt and path dependencies).
+  crate=.local/src/notes-cli
+  [ "$tier" = notes ] || crate=.local/src/agent-panel
   crates=$(PICK_CHANGED=$changed "$DIR/pick.sh" rust "$base" 2>/dev/null) || full "the rust pick failed"
-  grep -qxF .local/src/notes-cli <<<"$crates" && full "the change can reach the notes binary"
+  grep -qxF "$crate" <<<"$crates" && full "the change can reach the ${crate##*/} binary"
 fi
 
 # shellcheck source=../.local/lib/test-pick.sh

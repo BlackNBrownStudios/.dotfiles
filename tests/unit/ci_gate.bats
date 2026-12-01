@@ -864,6 +864,12 @@ steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
 ids = [s.get("id") for s in steps]
 print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["with"]["key"])' "$WF"
   assert_output 'True shard-weights-${{ github.run_id }}-${{ github.run_attempt }}'
+  # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
+  # files, so it merges like a push.
+  run python3 -I -c 'import sys, yaml
+env = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["env"]
+print("refs/heads/main" in env["TABLE"], "needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
+  assert_output 'True True'
   # Negative control: a step that lays a full run over the old table keeps a deleted file.
   sed 's/\[ "\$FULL" = true \] || //' "$WF" >"$BATS_TEST_TMPDIR/keep.yml"
   STUB_RUN='b.bats:9 n.bats:3' run run_gate_table "$BATS_TEST_TMPDIR/keep.yml" true
