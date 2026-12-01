@@ -1038,6 +1038,8 @@ cmd_liveness() {
     local -A held=([fleet]=1 [tools]=1)
     local l lease lrc
     for l in "${!held[@]}"; do
+        # A lease no conf names has no lane to wait on it, so no holder is no fault.
+        [ "$l" = fleet ] || grep -qsE "^LEASE=[\"']?$l" "$CONFIG_DIR"/*.conf || continue
         lease=$(fleet-lease held --lease "$l" 2>&1) && lrc=0 || lrc=$?
         case $lrc in
             1) held[$l]=0 ;;
