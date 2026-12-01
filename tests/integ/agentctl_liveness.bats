@@ -33,6 +33,8 @@ show() { printf '%s\n' "$3" > "$NOTES_FIXTURE/systemctl.show.$1.$2"; }
 stamp() { printf '@%s' "$((NOW - $1))"; }
 # pause_for <seconds ago> - the pause file, aged by its mtime
 pause_for() { printf 'x hot box\n' > "$AGENTCTL_STATE_DIR/PAUSED"; touch -d "@$((NOW - $1))" "$AGENTCTL_STATE_DIR/PAUSED"; }
+# streak <name> <n> - proof_report's count of bad passes in a row
+streak() { printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/bad_streak"; }
 # outcome <name> <verdict> <seconds ago>
 outcome() {
   printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/last-outcome"
@@ -116,13 +118,52 @@ outcome() {
   runner beta 'SCHEDULE=hourly'
   runner gamma 'SCHEDULE=hourly'
   outcome alpha STALLED 0
+  streak alpha 2
   outcome beta FAILED 0
+  streak beta 3
   outcome gamma PENDING 0
   run "$AGENTCTL_BIN" liveness
   assert_failure
   assert_line 'alpha: STALLED'
   assert_line 'beta: FAILED'
   assert_line 'gamma: PENDING but not running'
+}
+
+# ar-7123: last-outcome changes only on the next pass, so one bad pass paged until then, up to a
+# day for a daily runner whose fix had already merged (#3686).
+@test "one bad pass is no fault" {
+  runner beta 'SCHEDULE=hourly'
+  outcome alpha FAILED 0
+  streak alpha 1
+  outcome beta STALLED 0
+  streak beta 1
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  assert_output ''
+}
+
+@test "a second bad pass in a row is a fault" {
+  outcome alpha FAILED 0
+  streak alpha 2
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_output 'alpha: FAILED'
+}
+
+@test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
+  outcome alpha STALLED 0
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_output 'alpha: STALLED'
+}
+
+@test "one bad pass still trips on a timer fire with no run after it" {
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
+  outcome alpha FAILED 90000
+  streak alpha 1
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_output --partial 'alpha: timer fired'
 }
 
 @test "BLOCKED and NOOP are not faults: a refused row or a budget stop (inbox-plan 2026-11-12) is not a failed run" {
