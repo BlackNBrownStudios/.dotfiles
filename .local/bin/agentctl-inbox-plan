@@ -175,6 +175,16 @@ plan_row() {
   # The row's words without #plan; its size the plan's, set by the size writer (tag) once edited.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
   [[ "$size" =~ ^[sml]$ ]] || size=""
+  # No plan leaves a row at size l: dispatch parks an unsplit L row in a hold nothing revisits
+  # (ar-7214), so an L plan with fewer than 2 split rows, or any L split row, is refused to the person.
+  if [ "$size" = l ] && [ "${#rows[@]}" -lt 2 ]; then
+    refused "$p" "the plan is size l with no split of 2 to 6 rows of size s or m" "$text"; return 1
+  fi
+  for r in "${rows[@]}"; do
+    if [[ "${r,,}" =~ (^|[[:space:]])#size/l([[:space:]]|$) ]]; then
+      refused "$p" "the plan's split has a size l row: $(clean 80 <<<"$r")" "$text"; return 1
+    fi
+  done
   # The epic the plan names goes on with `tag` once the words are in (reparent_args), never in
   # --text: the board's text carries no #of/, and edit refuses one naming another parent.
   epic="$(jq -r '.epic // "" | tostring' <<<"$ans")"
