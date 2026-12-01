@@ -38,6 +38,13 @@ if ! cmp -s "$seed/.fleet-agent-rev" "$home/.fleet-agent-rev"; then
     echo "fleet-agent: the sync failed (above); the box boots anyway, fix it over ssh and restart" >&2
 fi
 
+# The user's fleet-lease.timer runs from boot, so a container that never joined the store gets the
+# no-lease marker: a hand `store-sync join` then makes a worker, never a lease holder. Only the
+# home-config play removes it, for an entry with fleet_lease once the container is ready.
+[ -e "$home/.agent/.sync/peer" ] ||
+  runuser -u "$user" -- sh -c 'mkdir -p "$1" && touch "$1/no-lease"' sh "$home/.agent/.sync" ||
+  echo "fleet-agent: could not write the no-lease marker; do not join the store until it exists" >&2
+
 # Before systemd, so the units (sshd's key, the user's units in HOME) find everything in place.
 echo "fleet-agent: starting systemd"
 exec /lib/systemd/systemd

@@ -577,7 +577,7 @@ install_fleet_build_tools() {
 
 # The current stable kubectl from dl.k8s.io into ~/.local/bin, moved into place only once its sha256 matches.
 install_kubectl_release() {
-    local arch ver url part="$HOME/.local/bin/.kubectl.part"
+    local arch ver url sum part="$HOME/.local/bin/.kubectl.part"
     case $(uname -m) in
         x86_64) arch=amd64 ;;
         aarch64 | arm64) arch=arm64 ;;
@@ -585,7 +585,8 @@ install_kubectl_release() {
     esac
     ver=$(curl -fsSL https://dl.k8s.io/release/stable.txt) || return 1
     url="https://dl.k8s.io/release/$ver/bin/linux/$arch/kubectl"
-    if curl -fsSL -o "$part" "$url" && echo "$(curl -fsSL "$url.sha256")  $part" | sha256sum --check --quiet; then
+    sum=$(curl -fsSL "$url.sha256") && [ -n "$sum" ] || { echo "could not fetch $url.sha256"; return 1; }
+    if curl -fsSL -o "$part" "$url" && echo "$sum  $part" | sha256sum --check --quiet; then
         chmod 755 "$part" && mv "$part" "$HOME/.local/bin/kubectl"
     else
         rm -f "$part"

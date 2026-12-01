@@ -68,6 +68,11 @@ state=$(booted "${user_ctl[@]}") ||
 echo "smoke: user manager $state"
 docker exec "${user_ctl[@]}" is-enabled --quiet fleet-lease.timer ||
   { echo "smoke: fleet-lease.timer is not enabled in the user manager" >&2; exit 1; }
+# A degraded manager passes, so the log names what failed, for the next look.
+docker exec "${user_ctl[@]}" --failed --no-legend --plain | sed 's/^/smoke: failed user unit: /' || true
+# The entrypoint marks a container that never joined, so that timer can never take the lease.
+docker exec -u kblack0610 "$run" test -e /home/kblack0610/.agent/.sync/no-lease ||
+  { echo "smoke: a fresh container has no no-lease marker, so its fleet-lease.timer may take the lease" >&2; exit 1; }
 
 # shellcheck source=../.local/lib/fleet-hosts.sh
 . "$repo/.local/lib/fleet-hosts.sh"
@@ -98,12 +103,11 @@ check_probe fresh 0 no
 on_node fleet-node signin | sed 's/^/  signin: /' || true
 
 # Placeholder sign-ins, the shape `claude-acct token push` and `store-sync join` leave: a token copy per
-# account (no rbw in the image, so claude-acct reads the copy) and the peer-store mark. The no-lease
-# marker goes first, as the fleet-worker play writes it before a join: with a peer mark and no marker,
-# the running fleet-lease.timer would try to take the lease.
+# account (no rbw in the image, so claude-acct reads the copy) and the peer-store mark, beside the
+# no-lease marker checked above.
 docker exec -u kblack0610 "$run" sh -c '
   dir=${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/tokens
-  mkdir -p "$dir" ~/.agent/.sync && chmod 700 "$dir" && touch ~/.agent/.sync/no-lease ~/.agent/.sync/peer
+  mkdir -p "$dir" && chmod 700 "$dir" && touch ~/.agent/.sync/peer
   while read -r name _; do
     case "$name" in "" | "#"*) continue ;; esac
     printf "sk-ant-oat01-smoke-%s" "$name" >"$dir/$name"
