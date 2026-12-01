@@ -197,10 +197,10 @@ plans-store|token|token-prefix|setup-token|link|trust|-h|--help) ;;
 *)
     PACE_SLACK_PCT="$(settings_get pace.PACE_SLACK_PCT)"
     RESERVE_PCT="$(settings_get pace.RESERVE_PCT)"
-    SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(settings_get pace.SESSION_RATE)}"
+    SESSION_RATE="$(settings_get pace.SESSION_RATE)"
     MODEL_WEIGHT_SONNET="$(settings_get pace.MODEL_WEIGHT_SONNET)"
     MODEL_WEIGHT_HAIKU="$(settings_get pace.MODEL_WEIGHT_HAIKU)"
-    CLAUDE_SESSION_RATE="${CLAUDE_ACCT_SESSION_RATE:-$(settings_get pace.CLAUDE_SESSION_RATE)}"
+    CLAUDE_SESSION_RATE="$(settings_get pace.CLAUDE_SESSION_RATE)"
     ACTIVE_MIN="$(settings_get pace.ACTIVE_MIN)"
     # The allowance in force: a window or standing override set by `settings`, else the line in pace.conf
     # (settings_get reads all three). Exported for jq: room and FLEET_JQ read it in OVER_JQ.

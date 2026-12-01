@@ -9,6 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
@@ -98,10 +99,18 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/sessions/timer/{name}/start",
-        |_| "timer.started".into(),
-        &["name"],
-        &[],
+        "/api/action/{name}",
+        |f| {
+            action_table::find(s(f, "name")).map_or_else(
+                || "action.refused".into(),
+                |d| action_table::audit_action(&d),
+            )
+        },
+        &["profile", "target", "line"],
+        &[
+            "account", "hours", "queue", "stage", "promise", "level", "server", "why", "to", "tag",
+            "untag",
+        ],
     ),
     route(
         "POST",
@@ -160,7 +169,7 @@ pub const ROUTES: &[Route] = &[
         "/api/queue",
         |_| "queue.added".into(),
         &["project"],
-        &["task", "priority", "mode", "tags"],
+        &["task", "priority", "mode", "tags", "after", "row"],
     ),
     route(
         "POST",
@@ -245,6 +254,20 @@ pub const ROUTES: &[Route] = &[
         },
         &["name"],
         &["paused"],
+    ),
+    route(
+        "POST",
+        "/api/settings/quarantine",
+        |_| "watch.quarantined".into(),
+        &["name"],
+        &["hours", "why"],
+    ),
+    route(
+        "POST",
+        "/api/settings/unquarantine",
+        |_| "watch.unquarantined".into(),
+        &["name"],
+        &[],
     ),
     route(
         "POST",
@@ -499,7 +522,8 @@ mod tests {
         // main.rs routes most; a tab's own `routes()` (settings.rs) is merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
-            include_str!("settings.rs")
+            include_str!("settings.rs"),
+            include_str!("action.rs")
         ));
         for (method, path) in &found {
             assert!(
@@ -525,6 +549,21 @@ mod tests {
     }
 
     #[test]
+    fn a_project_action_names_its_profile_and_project() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/sprint-lock",
+            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("project.sprint-locked", "personal dotfiles")
+        );
+        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
+    }
+
+    #[test]
     fn a_request_names_its_action_target_and_what_was_asked() {
         let e = entry(
             "ken",
@@ -536,6 +575,17 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("session.plan-approved", "hub:agent-4", &Value::Null)
         );
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/move",
+            br#"{"target":"hub:agent-4","account":"bnb","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("session.moved", "hub:agent-4")
+        );
+        assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
         let e = entry(
             "ken",
             &Method::POST,
@@ -564,6 +614,21 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("note.saved", "status/inbox", &Value::Null)
         );
+    }
+
+    #[test]
+    fn a_notes_action_names_the_row_it_acts_on_and_where_it_goes() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/focus-move",
+            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("note.focus-moved", "- [ ] a")
+        );
+        assert_eq!(e.to, serde_json::json!({"to": "work"}));
     }
 
     #[test]

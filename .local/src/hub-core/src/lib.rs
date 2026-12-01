@@ -3,6 +3,7 @@
 //! to the tools that own the data (curl for Prometheus, systemctl and journalctl, gh,
 //! claude-acct, agent-queue, tmux); an async caller wraps it in `spawn_blocking`.
 
+pub mod action_table;
 pub mod actions;
 pub mod alertmanager;
 pub mod alerts;
@@ -43,6 +44,8 @@ pub mod home;
 pub mod host_history;
 pub mod host_now;
 pub mod infra;
+pub mod intake;
+pub mod intake_trace;
 pub mod item_history;
 pub mod jobpods;
 pub mod jobs;

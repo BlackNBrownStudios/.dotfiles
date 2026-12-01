@@ -6,6 +6,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hub_core::action_table;
 use hub_core::alerts::Alert;
 use hub_core::boards::{self, DayRow, Watch};
 use hub_core::builds::{self, Builds, Scope};
@@ -207,9 +208,10 @@ impl Tab {
 /// Log's sections after Work, the day and its history, their keys and headings, in the page's
 /// order (hub_core::layout's Log sections; `log_folds_are_the_layout` checks). A key opens the
 /// inner tab holding its section.
-const FOLDS: [(&str, char, &str); 6] = [
+const FOLDS: [(&str, char, &str); 7] = [
     ("actions", 'a', "ACTIONS"),
     ("changes", 'c', "CHANGES"),
+    ("intake", 'i', "INTAKE TRACE"),
     ("rundowns", 's', "RUNDOWNS"),
     ("verdicts", 'v', "JUDGES' VERDICTS"),
     ("ranked", 'w', "RANKED SESSIONS"),

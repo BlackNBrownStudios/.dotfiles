@@ -1,8 +1,8 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
 //! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`), the
 //! fleet pause (`agentctl pause|resume`), the machine mode (`machine-mode`) and a Sentinel watch's
-//! pause (`watch-companion-loop pause|resume`). Each section is read on its own and carries its own
-//! error, so one unreadable store never hides the rest; a write is checked here against what was just
+//! pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`). Each section is
+//! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
 //! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
 //! before an argv is built. The page is drawn once for agent-web and the hub TUI.
 
@@ -26,6 +26,11 @@ pub const PAUSE_OLD_SECS: i64 = 86_400;
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
 const DEFAULT_REASON: &str = "set from agent-web Settings";
+/// How long the page's quarantine of a red watch lasts, in hours; `watch-companion-loop` takes at most
+/// `SENTINEL_QUARANTINE_MAX` (7 days).
+pub const QUARANTINE_HOURS: [u32; 4] = [4, 24, 72, 168];
+/// The owner a quarantine from the page carries: the human at the page.
+const QUARANTINE_OWNER: &str = "human";
 
 /// Where each store is.
 #[derive(Clone, Debug)]
@@ -112,6 +117,9 @@ pub struct Mode {
     pub clock_mode: String,
     /// Who holds `dispatch`, empty when nobody does.
     pub dispatch_held_by: String,
+    /// The id of the hand switch `machine-mode undo` can still take back, empty when none can.
+    #[serde(default)]
+    pub undo_at: String,
     pub modes: Vec<ModeRow>,
     /// The mode in force is not the one the clock wants: a hand switch, which `auto` gives back.
     #[serde(skip_deserializing)]
@@ -129,6 +137,19 @@ pub struct WatchRow {
     pub system: String,
     pub what: Shown,
     pub paused: bool,
+    /// The quarantine in force on the watch, if one is.
+    pub quarantine: Option<Quarantine>,
+    /// Whether a quarantine can be taken now: the watch reads red and is not paused.
+    pub can_quarantine: bool,
+}
+
+/// A red its owner has taken on: `<state>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
+/// `watch-companion-loop quarantine` writes, in force while UNTIL (epoch) is ahead.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Quarantine {
+    pub until: String,
+    pub owner: String,
+    pub why: Shown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -138,6 +159,9 @@ pub struct Watches {
     pub rows: Vec<WatchRow>,
     pub tripped: usize,
     pub paused: usize,
+    pub quarantined: usize,
+    /// What a quarantine lasts, in hours, for the picker.
+    pub hours: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -239,32 +263,79 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn watches_of(paths: &Paths) -> Watches {
+/// The quarantine on `name` still in force at `now`, or none: a missing file is none, a past UNTIL
+/// is none (the loop removes the file on its next pass), and a file that does not parse is none too,
+/// so the watch reads as the loop reads it (`watch_quarantine_open`).
+fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
+    let text = std::fs::read_to_string(paths.state.join(format!("{name}.quarantine"))).ok()?;
+    let mut f = text.lines().next()?.splitn(4, ' ');
+    let until: i64 = f.next()?.parse().ok()?;
+    let owner = f.next()?.to_string();
+    let _at = f.next()?;
+    let why = f.next().unwrap_or("").trim();
+    (until > now).then(|| Quarantine {
+        until: at(until),
+        owner,
+        why: Shown::note(why),
+    })
+}
+
+fn unread_watches(error: String) -> Watches {
+    Watches {
+        error: Some(error),
+        hours: QUARANTINE_HOURS.to_vec(),
+        ..Watches::default()
+    }
+}
+
+/// The rows of the paused watches: their files are the only record, so the state is the one frozen at the pause.
+fn paused_rows(paths: &Paths, paused: Vec<String>) -> Vec<WatchRow> {
+    let frozen = |n: &str| {
+        std::fs::read_to_string(paths.state.join(format!("{n}.state")))
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "new".into())
+    };
+    paused
+        .into_iter()
+        .map(|name| {
+            let yaml = std::fs::read_to_string(paths.watches.join(format!("{name}.yaml.paused")))
+                .unwrap_or_default();
+            WatchRow {
+                state: frozen(&name),
+                level: Level::Neutral,
+                severity: crate::fleet::runner::field(&yaml, "severity"),
+                system: crate::fleet::runner::field(&yaml, "system"),
+                what: Shown::note(&crate::fleet::runner::field(&yaml, "what")),
+                name,
+                paused: true,
+                quarantine: None,
+                can_quarantine: false,
+            }
+        })
+        .collect()
+}
+
+fn watches_of(paths: &Paths, now: i64) -> Watches {
     let live = match crate::fleet::runner::watches(&paths.watches, &paths.state) {
         Ok(w) => w,
-        Err(error) => {
-            return Watches {
-                error: Some(error),
-                ..Watches::default()
-            }
-        }
+        Err(error) => return unread_watches(error),
     };
     let paused = match names(&paths.watches, ".yaml.paused") {
         Ok(n) => n,
-        Err(error) => {
-            return Watches {
-                error: Some(error),
-                ..Watches::default()
-            }
-        }
+        Err(error) => return unread_watches(error),
     };
     let tripped = live
         .iter()
         .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
         .count();
+    let n_paused = paused.len();
     let mut rows: Vec<WatchRow> = live
         .into_iter()
         .map(|w| WatchRow {
+            quarantine: quarantine_of(paths, &w.name, now),
+            can_quarantine: matches!(w.state.as_str(), "TRIP" | "ERROR"),
             name: w.name,
             state: w.state,
             level: w.level,
@@ -274,32 +345,14 @@ fn watches_of(paths: &Paths) -> Watches {
             paused: false,
         })
         .collect();
-    let frozen = |n: &str| {
-        std::fs::read_to_string(paths.state.join(format!("{n}.state")))
-            .map(|s| s.trim().to_string())
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "new".into())
-    };
-    let n_paused = paused.len();
-    for name in paused {
-        let yaml = std::fs::read_to_string(paths.watches.join(format!("{name}.yaml.paused")))
-            .unwrap_or_default();
-        rows.push(WatchRow {
-            state: frozen(&name),
-            level: Level::Neutral,
-            severity: crate::fleet::runner::field(&yaml, "severity"),
-            system: crate::fleet::runner::field(&yaml, "system"),
-            what: Shown::note(&crate::fleet::runner::field(&yaml, "what")),
-            name,
-            paused: true,
-        });
-    }
+    rows.extend(paused_rows(paths, paused));
     Watches {
         error: None,
+        quarantined: rows.iter().filter(|r| r.quarantine.is_some()).count(),
         rows,
         tripped,
         paused: n_paused,
+        hours: QUARANTINE_HOURS.to_vec(),
     }
 }
 
@@ -309,7 +362,7 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
         holds: holds_of(paths, now),
         pause: pause_of(paths, now),
         mode: mode_of(runner),
-        watches: watches_of(paths),
+        watches: watches_of(paths, now),
     }
 }
 
@@ -409,20 +462,30 @@ pub fn resume_argv() -> Vec<String> {
     argv_of(&["agentctl", "resume"])
 }
 
-/// A request to switch the machine mode; `auto` gives it back to the clock.
+/// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
+/// state before the last hand switch (`machine-mode` refuses it once the mode has moved since).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModeReq {
     pub mode: String,
+    /// With `undo`: the switch the Undo was shown for (`Mode::undo_at`), so a newer one is not taken back.
+    #[serde(default)]
+    pub at: String,
 }
 
 /// The verbs `machine-mode` reads before a mode name, which a mode may not be called.
-const MODE_VERBS: [&str; 5] = ["auto", "next", "hours", "clock", "--json"];
+const MODE_VERBS: [&str; 6] = ["auto", "next", "hours", "clock", "undo", "--json"];
 
-/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto`.
+/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto` or `undo`.
 pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
     if req.mode == "auto" {
         return Ok(argv_of(&["machine-mode", "auto"]));
+    }
+    if req.mode == "undo" {
+        if req.at.is_empty() || !req.at.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("no switch '{}' to undo", req.at));
+        }
+        return Ok(argv_of(&["machine-mode", "undo", &req.at]));
     }
     if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.name == req.mode) {
         return Err(format!(
@@ -467,6 +530,86 @@ pub fn watch_argv(w: &Watches, req: &WatchReq) -> Result<Vec<String>, String> {
     ]))
 }
 
+/// A request to quarantine a red watch for a span.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantineReq {
+    pub name: String,
+    pub hours: u32,
+    /// What the red waits on; `watch-companion-loop` refuses a quarantine with none.
+    pub why: String,
+}
+
+/// A request to end a quarantine early.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnquarantineReq {
+    pub name: String,
+}
+
+fn watch_named<'a>(w: &'a Watches, name: &str) -> Result<&'a WatchRow, String> {
+    w.rows
+        .iter()
+        .find(|r| r.name == name)
+        .ok_or_else(|| format!("{name} is not a watch"))
+}
+
+/// `watch-companion-loop quarantine NAME --owner human --until @<epoch> --why TEXT` for a watch that
+/// reads red now and is not paused. The CLI probes the watch once and refuses one that reads OK, an
+/// expiry past its cap and a renewal past the cap from the first quarantine; its words come back.
+pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec<String>, String> {
+    let row = watch_named(w, &req.name)?;
+    if row.paused {
+        return Err(format!("{} is paused: resume it first", req.name));
+    }
+    if !row.can_quarantine {
+        return Err(format!(
+            "{} reads {}, not red: nothing to quarantine",
+            req.name, row.state
+        ));
+    }
+    if !QUARANTINE_HOURS.contains(&req.hours) {
+        return Err(format!(
+            "a quarantine lasts {} hours",
+            QUARANTINE_HOURS.map(|h| h.to_string()).join(", ")
+        ));
+    }
+    let why = req.why.split_whitespace().collect::<Vec<_>>().join(" ");
+    if why.is_empty() {
+        return Err("say what the red waits on".into());
+    }
+    if why.chars().count() > REASON_MAX {
+        return Err(format!("the reason is at most {REASON_MAX} characters"));
+    }
+    let until = format!("@{}", now + i64::from(req.hours) * 3600);
+    let mut a = argv_of(&["watch-companion-loop", "quarantine", &req.name]);
+    a.extend(
+        [
+            "--owner",
+            QUARANTINE_OWNER,
+            "--until",
+            until.as_str(),
+            "--why",
+            why.as_str(),
+        ]
+        .map(String::from),
+    );
+    Ok(a)
+}
+
+/// `watch-companion-loop unquarantine NAME` for a watch with a quarantine in force.
+pub fn unquarantine_argv(w: &Watches, req: &UnquarantineReq) -> Result<Vec<String>, String> {
+    let row = watch_named(w, &req.name)?;
+    if row.quarantine.is_none() {
+        return Err(format!("{} is not quarantined", req.name));
+    }
+    Ok(argv_of(&[
+        "watch-companion-loop",
+        "unquarantine",
+        &req.name,
+    ]))
+}
+
 /// Set a hold on dispatch.
 pub fn hold(runner: &dyn Runner, req: &HoldReq) -> Result<String, String> {
     runner.run(&hold_argv(req, chrono::Utc::now().timestamp())?)
@@ -498,11 +641,28 @@ pub fn mode(runner: &dyn Runner, req: &ModeReq) -> Result<String, String> {
 }
 
 pub fn watch(runner: &dyn Runner, req: &WatchReq) -> Result<String, String> {
-    let w = watches_of(&Paths::from_env());
-    if let Some(e) = w.error {
-        return Err(e);
-    }
+    let w = watches_now()?;
     runner.run(&watch_argv(&w, req)?)
+}
+
+fn watches_now() -> Result<Watches, String> {
+    let w = watches_of(&Paths::from_env(), chrono::Utc::now().timestamp());
+    match &w.error {
+        Some(e) => Err(e.clone()),
+        None => Ok(w),
+    }
+}
+
+/// Park a red watch under its owner for a span.
+pub fn quarantine(runner: &dyn Runner, req: &QuarantineReq) -> Result<String, String> {
+    let w = watches_now()?;
+    runner.run(&quarantine_argv(&w, req, chrono::Utc::now().timestamp())?)
+}
+
+/// End a quarantine early.
+pub fn unquarantine(runner: &dyn Runner, req: &UnquarantineReq) -> Result<String, String> {
+    let w = watches_now()?;
+    runner.run(&unquarantine_argv(&w, req)?)
 }
 
 #[cfg(test)]

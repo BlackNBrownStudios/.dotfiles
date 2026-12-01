@@ -1,6 +1,6 @@
 # hub-core
 
-What the hub boards read and the session actions they offer, as one Rust library that agent-web and the hub TUI (`hub-tui`) both call, so the two surfaces cannot disagree. Everything is synchronous and shells out to the tool that owns the data; an async caller wraps it in `spawn_blocking`. The one binary, `hub-cases` (`src/bin/hub-cases.rs`), fills the per-case test ledger and reads its flake scores back.
+What the hub boards read and the session actions they offer, as one Rust library that agent-web and the hub TUI (`hub-tui`) both call, so the two surfaces cannot disagree. Everything is synchronous and shells out to the tool that owns the data; an async caller wraps it in `spawn_blocking`. Two binaries: `hub-cases` (`src/bin/hub-cases.rs`) fills the per-case test ledger and reads its flake scores back; `agent-action` (`src/bin/agent-action.rs`) is the CLI reader of `action_table` (`agent-action list`, `agent-action <name> [k=v ...] [--yes]`), which `agentctl <action>` falls through to.
 
 - Build and test: `cargo test` here, or `make -C tests test-rust` for every crate (CI runs it).
 - The rules every view follows: `~/.local/src/docs/dashboards.md`. The tabs, inner tabs and section order that ship: `src/layout.rs`.
@@ -13,10 +13,10 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Part | Modules |
 |---|---|
 | Home | `home`, `cards`, `vitals`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `briefing` |
-| Daily and Reports | `focus`, `outbox`, `reports`, `proposals` |
-| Log | `actions`, `worklog`, `outcomes`, `audit` |
+| Daily and Reports | `focus`, `outbox`, `intake`, `reports`, `proposals` |
+| Log | `actions`, `worklog`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline` |
-| Sessions | `session_table`, `session_page`, `session_actions`, `capacity`, `shepherd`, `transcript`, `fleet` |
+| Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `fleet` |
 | Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
 | Releases | `releases`, `release_page`, `release_graph`, `app_status`, `lanes`, `artifact_store` |
 | Alerts | `alerts`, `alertmanager`, `reds`, `fix_owner` |

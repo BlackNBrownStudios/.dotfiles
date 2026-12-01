@@ -35,7 +35,7 @@
 #       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): join one with --row <id>, or
 #       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
-#       An add over the cap (AGENT_QUEUE_CAP runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
+#       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
 #   add --plan <plan.md> [--dry-run | --check] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--repeat]
 #       one oneshot item per unchecked `## Phases` line, each after the one before, unless its line says
 #       `(independent)` (after --after alone) or `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
@@ -91,6 +91,7 @@
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
 #       item with no row (not canary, trainee, auto:epics or ask:) gets a story row with its brief: the row is the one record of a brief
+#   link <slug> <board>:<id> [profile=<p>]    give an item that ran with no row its filed story row and mark the row by the item's state (triage's link_item); refused when it has a row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
@@ -173,6 +174,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/exit-codes.sh"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
+# shellcheck source=../lib/settings.sh
+. "$AQ_BIN/../lib/settings.sh"   # settings_get (aq_cap: queue.cap), settings_json_overlay (class_cfg: classes.on)
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -287,7 +290,7 @@ AQ_TWIN_SIG=USR1
 # again (id-like-to-setup-abundant-seahor-p8).
 AQ_EX_FINISHED=4
 
-# Admission: the queue holds at most AQ_CAP items that can start now; one held on its after: or tags waits in
+# Admission: the queue holds at most the cap's items (aq_cap) that can start now; one held on its after: or tags waits in
 # queued/ uncounted until that clears (admission_now). The board is the ranked backlog, the queue the
 # ready buffer dispatch pulls from, so an add over the cap leaves its board row un-started with its
 # rank and its whole brief, and dispatch promotes it as the queue drains. A hold writes no item, logs
@@ -302,11 +305,9 @@ AQ_EX_FINISHED=4
 # respect the cap too (the human, 2026-11-18): at it, make_room first returns the last-ranked item
 # that has a row to its board, so they go in without the queue growing; so does pull-after's pull of a
 # row an ok close cleared (AGENT_QUEUE_PULL=after).
-# Provisional, confidence low (rules.jsonl): 30 keeps the queued age p90 under its bound
-# (step_age_p90_queued_max, 420m since ar-4471) at the rate the oldest items drain, about 4.3 an hour on
-# 2026-11-24 (45 queued, p90 9.5h at the old 50), not the 7.6 an hour mean that sized 50 (ar-4554).
-# Re-measure from the queued row of `fleet-bench pipeline`: the tail rate is 0.9 x wip / age p90.
-# Revisit when queued age p90 stays over it at the cap.
+# The cap is the setting queue.cap (aq_cap): its registry row holds the default, `settings set queue.cap N` changes
+# it live, and AGENT_QUEUE_CAP still wins for a test or a hand run. Why the number, and when to revisit it: its
+# provisional rules.jsonl row (`fleet-bench rules`).
 AQ_EX_HELD=5
 # An add whose own story row notes refused for similar open rows (its exit 5, a hand session's check): no
 # item is written, since a rowless item lands a PR no board row records (ar-4657, release-links).
@@ -315,7 +316,6 @@ AQ_EX_SIMILAR=7
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
-AQ_CAP="${AGENT_QUEUE_CAP:-30}"
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
 # Provisional, confidence low (rules.jsonl): 120 takes a low item to high at 240m, inside the 420m
 # step_age_p90_queued_max with the 7m dwell p50 of the high tier to spare. Revisit when queued age p90
@@ -664,7 +664,7 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

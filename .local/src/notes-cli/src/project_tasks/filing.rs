@@ -52,8 +52,45 @@ pub(super) const WANT_TAG: &str = "#requested";
 /// sheet: no caller reads it as a written row (0) or a twin (3).
 pub const EXIT_INBOXED: i32 = 4;
 
-/// The `--origin` of a plan's phases: a row its plan already approved, written directly.
+/// The `--origin` of a plan's phases: a row its plan already approved, filed directly when a hand
+/// session's `agent-queue add --plan` writes it.
 pub(crate) const ORIGIN_PLAN: &str = "plan";
+
+/// The origins an outbox line carries as `#origin/<name>`: agent-queue's own rows, a plan's phase
+/// and an item's story row, whose `filed` event the cap and the plan-phase gate read once
+/// inbox-triage files them (`gate::counts_toward_cap`, `gate::phase_of`). Only [`inbox_followup`]
+/// writes the tag, for a writer that vouched for the name; it is stripped from any text it is given.
+const CARRIED_ORIGINS: [&str; 2] = [ORIGIN_PLAN, crate::ingest::ORIGIN_STORY];
+
+/// The carried origin an inbox line names (`#origin/plan`, `#origin/agent-queue`), if any.
+pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
+    let tags = md::find_hashtags(text);
+    CARRIED_ORIGINS
+        .into_iter()
+        .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
+}
+
+/// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
+/// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
+/// the gate and cap skip a carried line gets when triage files it ([`followup_refusal`]).
+pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
+    if carried_origin(text).is_some() {
+        bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
+    }
+    Ok(())
+}
+
+/// `text` without any `#origin/...` tag: a row on the board never carries one.
+pub(crate) fn without_origin(text: &str) -> String {
+    md::find_hashtags_cased(text)
+        .iter()
+        .filter(|t| t.to_lowercase().starts_with("origin/"))
+        .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
+}
+
+/// The runner fleet-triage files a watch's red as (`AGENTCTL_NAME=fleet-bench`, `--origin
+/// fleet-bench`): the one writer whose keyed red may bypass ingest ([`Writer::bypass`]).
+const RED_FILER: &str = "fleet-bench";
 
 /// The triage runner: its new epics, like a hand session's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
@@ -61,36 +98,46 @@ pub(super) const TRIAGE: &str = "inbox-triage";
 /// The inbox-plan runner: its split rows come from the human's own plan.
 const INBOX_PLAN: &str = "inbox-plan";
 
-/// The `#low` reason that is a fault, which a direct filer files as it is ([`Writer::judged`]).
-const FAULT_LOW: &str = "minor-fault";
-
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
-/// checks it against the board and files it, joins it to a twin or drops it). The class is the
-/// derived caller's (agent-core `caller`: cgroup and claude ancestor), never a flag's or the
-/// environment's:
+/// checks it against the board and files it, joins it to a twin or drops it). The human's rule
+/// (2026-11-30): nothing automated goes straight onto a board. The class is the derived caller's
+/// (agent-core `caller`: cgroup and claude ancestor), never a flag's or the environment's:
 ///
-/// - a person (no claude ancestor, queue item or service unit) and a vouched direct filer (a plan's phases, a
-///   name on `agent_direct_filers`) write the row now;
-/// - a hand session (a claude ancestor with no queue item, or one on an item the human started: origin
-///   hand or resume) runs triage's checks on its own add ([`self_check`]) and then writes it;
-/// - an unattended writer (a queue item or a runner) leaves its row, on either lane, in the outbox.
+/// - a person (a human caller with no claude ancestor) writes the row now;
+/// - a hand session (a human caller with a claude ancestor: no queue item, or one the human
+///   started, origin hand or resume) runs triage's checks on its own add ([`self_check`]) and then
+///   writes it, unless it runs a tool the process vouches for (below);
+/// - the two ingest runners, inbox-triage and inbox-plan, write the row now: they are the intake,
+///   told by their systemd unit, which a process cannot rewrite;
+/// - fleet-bench's own shell (no session or item), the runner watch reds are filed as, writes a
+///   row keyed `check(watch): <w>` for a watch on `ingest_bypass` now, uncapped: that red says
+///   ingest itself is broken;
+/// - every other writer (a queue item, a dispatched or headless session, any other runner) leaves
+///   its row, on either lane, in the outbox.
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
 /// runs a script of that basename, and `--origin plan` only when that parent is `agent-queue`
-/// filing a plan's phase row (`AQ_ITEM_PLAN` set, its `file_story`).
+/// filing a plan's phase row (`AQ_ITEM_PLAN` set, its `file_story`). A vouched name sends no
+/// automated row past the outbox: it spares a hand session's tool the self-check, labels the
+/// `added` event, and passes a plan's phase and a story row by the daily cap ([`Writer::capped`]).
 pub struct Writer {
     /// A queue item, a session or an agentctl runner is writing (the environment names one).
     pub(super) automated: bool,
     /// A session the human opened by hand: no queue item or runner in the environment.
     pub(super) hand: bool,
+    /// One of the ingest runners in its own unit (inbox-triage, inbox-plan): it files directly.
+    pub(super) ingest: bool,
+    /// A runner's own shell: a runner name, and no session or queue item in the environment.
+    pub(super) runner: bool,
     /// The shortlist ids a hand session says it read and found to be other work (`--checked`).
     pub checked: Vec<String>,
     /// The title prefix a filer keys this row by and dedupes on itself (`--key`): a near twin
-    /// under another key is no twin ([`refuse_twin`]).
+    /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
+    /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
-    /// a runner name a session inherited can never make it a direct filer.
+    /// a runner name a session inherited never names it.
     pub(super) name: Option<String>,
     /// An `--origin` this process could not vouch for, named when its row goes to the outbox.
     pub(super) refused: Option<String>,
@@ -99,7 +146,6 @@ pub struct Writer {
     /// may move or relock an open sprint's rows (`is_person`); a frozen window routes a new row by
     /// its tags alone (`window::route`), whoever writes it.
     pub(super) person: bool,
-    pub(super) filers: Vec<String>,
 }
 
 impl Writer {
@@ -108,8 +154,8 @@ impl Writer {
     pub fn from_env(origin: Option<&str>, checked: Vec<String>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let plan = env("AQ_ITEM_PLAN").is_some();
-        let (item, session, runner) =
-            Self::parts(&agent_core::caller::current(), env("AGENTCTL_NAME"));
+        let caller = agent_core::caller::current();
+        let (item, session, runner) = Self::parts(&caller, env("AGENTCTL_NAME"));
         // Only an automated writer's --origin needs vouching, so only then is the parent read.
         let automated = item.is_some() || session.is_some() || runner.is_some();
         let parent = if origin.is_some() && automated {
@@ -117,18 +163,33 @@ impl Writer {
         } else {
             Vec::new()
         };
-        let filers = crate::config::agent_direct_filers();
         let checked = checked.into_iter().map(|c| c.trim().to_string()).collect();
         Writer {
             checked,
-            ..Writer::of(item, session, runner, origin, &parent, plan, filers)
+            ingest: Self::ingest_unit(&caller),
+            ..Writer::of(item, session, runner, origin, &parent, plan)
         }
     }
 
+    /// Whether a derived caller is an ingest runner: a machine with no claude ancestor or queue
+    /// item, in inbox-triage's or inbox-plan's own agentctl unit. The unit, not `AGENTCTL_NAME`,
+    /// names it, so another runner that sets the name is still a runner.
+    pub(crate) fn ingest_unit(c: &agent_core::caller::Caller) -> bool {
+        c.kind == agent_core::caller::Kind::Machine
+            && !c.claude
+            && c.item.is_empty()
+            && [TRIAGE, INBOX_PLAN]
+                .iter()
+                .any(|n| c.unit == format!("agentctl@{n}.service"))
+    }
+
     /// The queue item, the session and the runner name of a derived caller (`agent-panel caller`):
-    /// the claude ancestor's item and session, never this process's own; a machine is a runner,
-    /// named by its own `AGENTCTL_NAME` (honoured for a machine only, so no session or shell can
-    /// claim a runner), else its systemd unit. A person has none of the three.
+    /// the claude ancestor's item and session, never this process's own. Fail-closed: any caller
+    /// that is not human and has no item is a runner, named by its own `AGENTCTL_NAME` (honoured
+    /// for a runner's own shell only, so neither a human's shell nor a claude it runs can claim
+    /// one), else its systemd unit, else its kind,
+    /// so a dispatched or headless claude with no item is never read as a hand session. A person
+    /// has none of the three.
     pub(crate) fn parts(
         c: &agent_core::caller::Caller,
         runner_env: Option<String>,
@@ -137,11 +198,9 @@ impl Writer {
         let some = |v: &str| Some(v.to_string()).filter(|v| !v.is_empty());
         let item = some(&c.item).filter(|_| c.kind != Kind::Human);
         let session = some(&c.session).filter(|_| c.claude);
-        let machine = c.kind == Kind::Machine
-            || c.kind == Kind::Unknown
-            || ((c.kind == Kind::Dispatch || c.kind == Kind::Land) && !c.claude);
-        let runner = machine.then(|| {
+        let runner = (c.kind != Kind::Human && item.is_none()).then(|| {
             runner_env
+                .filter(|_| !c.claude)
                 .or_else(|| some(&c.unit))
                 .unwrap_or_else(|| c.kind.as_str().to_string())
         });
@@ -149,7 +208,8 @@ impl Writer {
     }
 
     /// [`Writer::from_env`] from its parts: the queue item, the session, the runner name, the
-    /// `--origin`, the parent's argv and whether a plan's row is being filed.
+    /// `--origin`, the parent's argv and whether a plan's row is being filed. No ingest runner:
+    /// only the derived caller's unit makes one ([`Writer::ingest_unit`]).
     pub(super) fn of(
         item: Option<String>,
         session: Option<String>,
@@ -157,7 +217,6 @@ impl Writer {
         origin: Option<&str>,
         parent: &[String],
         plan: bool,
-        filers: Vec<String>,
     ) -> Writer {
         let origin = origin.map(str::trim).filter(|o| !o.is_empty());
         let unattended = item.is_some() || runner.is_some();
@@ -179,12 +238,13 @@ impl Writer {
         Writer {
             automated,
             hand: automated && !unattended,
+            ingest: false,
+            runner: runner_name.is_some(),
             checked: Vec::new(),
             key: None,
             person: !automated && origin.is_none(),
             name,
             refused,
-            filers,
         }
     }
 
@@ -203,12 +263,13 @@ impl Writer {
         Writer {
             automated: false,
             hand: false,
+            ingest: false,
+            runner: false,
             checked: Vec::new(),
             key: None,
             person: false,
             name: None,
             refused: None,
-            filers: Vec::new(),
         }
     }
 
@@ -219,56 +280,74 @@ impl Writer {
         self.person
     }
 
-    /// A plan's phases or a name on `agent_direct_filers`, vouched for by the process.
-    pub(super) fn direct(&self) -> bool {
-        self.name
-            .as_deref()
-            .is_some_and(|n| n == ORIGIN_PLAN || self.filers.iter().any(|f| f == n))
-    }
-
-    /// An unattended writer that is no direct filer: its row goes to the outbox.
+    /// An automated writer that is no hand session's own add or vouched tool, no ingest runner and
+    /// no ingest-bypass red: its row goes to the outbox. A hand session running any other script
+    /// that vouches for its name is that script's row, automated, so it waits for triage too.
     pub(super) fn inboxes(&self) -> bool {
-        self.automated && !self.hand && !self.direct()
+        let hand = self.hand
+            && self
+                .name
+                .as_deref()
+                .is_none_or(|n| CARRIED_ORIGINS.contains(&n));
+        self.automated && !hand && !self.ingest && self.bypass().is_none()
     }
 
-    /// A direct filer's `#low` agent row that names no fault: it is a proposal like a session's
-    /// follow-up, so it goes to the outbox for inbox-triage to judge by the rubric (`low` is real
-    /// work with a named benefit; anything less is an `improvement`). Not a row the person asked
-    /// for (`--want`), a plan's phase or a story row, which are committed work, or one of
-    /// triage's and inbox-plan's own filings, which are already judged. A `#low` that names
-    /// `minor-fault` is a fault and files now; one with another reason, or none, waits to be judged
-    /// (QUEUE.md "Intake channels").
-    pub(super) fn judged(&self, lane: Lane, text: &str, want: bool, to: bool) -> bool {
-        let Some(name) = self.name.as_deref() else {
-            return false;
-        };
-        self.direct()
-            && lane == Lane::Agent
-            && !want
-            && !to
-            && ![ORIGIN_PLAN, crate::ingest::ORIGIN_STORY, TRIAGE, INBOX_PLAN].contains(&name)
-            && crate::md::task_priority(text).is_some_and(|t| t.eq_ignore_ascii_case("#low"))
-            && crate::reasons::slug_of(text).as_deref() != Some(FAULT_LOW)
+    /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only
+    /// fleet-bench's own shell ([`RED_FILER`], the runner fleet-triage files reds as), keyed
+    /// `check(watch): <w>` as it keys a red (`watch_key`), so neither a session, another runner
+    /// nor the row's title can claim it.
+    pub(super) fn bypass(&self) -> Option<String> {
+        let key = self
+            .key
+            .as_deref()
+            .filter(|_| self.runner && self.name.as_deref() == Some(RED_FILER))?;
+        let watch = key.strip_prefix("check(watch): ")?.split(' ').next()?;
+        if !admission::exempt(admission::INBOX_BYPASS) {
+            return None;
+        }
+        crate::config::ingest_bypass()
+            .into_iter()
+            .find(|w| w == watch)
     }
 
-    /// The writers the evidence gate holds: a hand session that is no direct filer, and a direct
-    /// filer once its `notes-gate-direct-filer` row is off. A person is never gated (`--want` is
-    /// the gate's own row).
+    /// The `why` of this writer's `added` event: a hand session's self-check, or the watch an
+    /// ingest-bypass red names (the two never meet: a runner is no hand session).
+    pub(super) fn added_why(&self) -> Option<String> {
+        if self.self_checks() {
+            return Some(SELF_CHECK.into());
+        }
+        self.bypass().map(|w| format!("ingest-bypass:{w}"))
+    }
+
+    /// A hand session's own tool, vouched for by the process: a plan's phases (`--origin plan`) or
+    /// agent-queue's story row (`--origin agent-queue`). The same writer in a queue session sends
+    /// its row to the outbox carrying the origin ([`CARRIED_ORIGINS`]).
+    fn hand_tool(&self) -> bool {
+        self.hand
+            && self
+                .name
+                .as_deref()
+                .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
+    }
+
+    /// The writers the evidence gate holds: a hand session, and its own tool once its
+    /// `notes-gate-hand-tool` row is off. A person is never gated (`--want` is the gate's own row).
     pub(super) fn gated(&self) -> bool {
-        if self.direct() {
-            return !admission::exempt(admission::GATE_DIRECT_FILER);
+        if self.hand_tool() {
+            return !admission::exempt(admission::GATE_HAND_TOOL);
         }
         self.hand
     }
 
     /// The writers that run [`self_check`] (the similar-row shortlist, the board's grammar) before
-    /// they write: a hand session, and a person or a direct filer once its `notes-similar-*` row is off.
+    /// they write: a hand session, and a person or a hand session's own tool once its
+    /// `notes-similar-*` row is off.
     pub(super) fn self_checks(&self) -> bool {
         if self.person {
             return !admission::exempt(admission::SIMILAR_PERSON);
         }
-        if self.direct() {
-            return !admission::exempt(admission::SIMILAR_DIRECT_FILER);
+        if self.hand_tool() {
+            return !admission::exempt(admission::SIMILAR_HAND_TOOL);
         }
         self.hand
     }
@@ -277,20 +356,23 @@ impl Writer {
     /// writer of new work. Work already on the board passes, each by its row of admission.json: the
     /// person at a terminal (`notes-cap-person`), agent-queue's story row of an item already started
     /// (`notes-cap-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-cap-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted.
+    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted. An ingest-bypass
+    /// red passes by its own row (`notes-inbox-bypass`, [`Writer::bypass`]): it says intake is
+    /// broken, so a full or paused board must not hold it, and its key keeps it to one row.
     pub(super) fn capped(&self) -> bool {
         let name = self.name.as_deref();
         let skipped = (self.person && admission::exempt(admission::CAP_PERSON))
             || (name == Some(crate::ingest::ORIGIN_STORY)
                 && admission::exempt(admission::CAP_STORY))
-            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN));
+            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN))
+            || self.bypass().is_some();
         !skipped
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
-    /// script that files an epic (credit-backfill, project-stage-check) carries a reviewed one.
+    /// script that files an epic carries a reviewed one.
     pub(super) fn checks_epic_system(&self) -> bool {
-        self.self_checks() || self.name.as_deref() == Some(TRIAGE)
+        self.self_checks() || (self.ingest && self.name.as_deref() == Some(TRIAGE))
     }
 }
 
@@ -380,7 +462,7 @@ pub(super) fn session_line(text: &str) -> bool {
 /// The intake gate's verdict on the one agent row `add_via` is about to write: Some(exit code) when
 /// it refuses (printing why), None when the row goes on to the shortlist check. The evidence gate
 /// comes first, for the writers that self-check (a row it refuses needs no shortlist review). The
-/// daily cap holds every writer that files new work on any agent board, the machine filers too
+/// daily cap holds every writer that files new work on any agent board, the ingest runners too
 /// ([`Writer::capped`]); a twin was refused earlier, so only a row that would be new counts.
 pub(super) fn intake_refusal(
     p: &Profile,
@@ -422,12 +504,22 @@ pub(super) fn followup_refusal(
     if lane != Lane::Agent || !session_line(&line.text) {
         return Ok(None);
     }
+    // A plan's phase or a story row waited in the outbox only because a queue session filed it:
+    // it passes the gate and the cap by the same rows as when a hand session files it directly
+    // (`Writer::gated`, `Writer::capped`).
+    let carried = carried_origin(&line.text);
+    let ungated = carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL);
+    let uncapped = match carried {
+        Some(ORIGIN_PLAN) => admission::exempt(admission::CAP_PLAN),
+        Some(_) => admission::exempt(admission::CAP_STORY),
+        None => false,
+    };
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
         // A plan phase's pass is admitted by the gate as the phase is (gate::split_admits), and so
         // is a verify pass's gap under its epic (gate::verify_gap); the cap holds both.
-        if let Some(why) = crate::gate::refusal(&canon, row, how.want)? {
+        if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
             if !crate::gate::split_admits(p, &line.text, row)
                 && !crate::gate::verify_gap(p, &line.text, row)
             {
@@ -435,6 +527,9 @@ pub(super) fn followup_refusal(
             }
         }
         // The rows this filing already wrote count against the day too.
+        if uncapped {
+            continue;
+        }
         if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want, i)? {
             return Ok(Some(why));
         }
@@ -462,25 +557,14 @@ pub(super) fn filing_texts(
         }
         None => texts,
     };
-    let texts: Vec<String> = texts.iter().map(|t| md::without_agent_tag(t)).collect();
+    let texts: Vec<String> = texts
+        .iter()
+        .map(|t| without_origin(&md::without_agent_tag(t)))
+        .collect();
     if let Some(bad) = texts.iter().find(|t| !projects::is_typed(t)) {
         bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
     }
     Ok(texts)
-}
-
-/// How long a keyed filer's judged row is left alone: triage may drop the line, and a filer that
-/// proposes its key on every pass would otherwise burn a judgement each time.
-const JUDGED_DAYS: i64 = 7;
-
-/// Whether a `judged` event for `key` on `board` is within [`JUDGED_DAYS`], so its outbox line
-/// is not written again.
-pub(super) fn already_judged(p: &Profile, board: &str, key: Option<&str>) -> bool {
-    key.is_some_and(|k| {
-        crate::ingest::recent(p, JUDGED_DAYS)
-            .iter()
-            .any(|e| e.action == "judged" && e.to == board && e.why.as_deref() == Some(k))
-    })
 }
 
 /// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its
@@ -498,22 +582,25 @@ pub(super) fn inbox_followup(
     want: Option<&str>,
     details: &[String],
 ) -> Result<i32> {
-    // A keyed filer's judged row stays out of the outbox while its last proposal is within
-    // JUDGED_DAYS, and the filer still takes exit 4: triage may have dropped the line.
-    if !writer.inboxes() && writer.judged(lane, text, want.is_some(), false) {
-        if already_judged(p, name, writer.key.as_deref()) {
+    // A keyed filer proposes its key once: the filer still takes exit 4.
+    if let Some(k) = writer.key.as_deref() {
+        if proposed_earlier(p, name, k)? {
             println!("inboxed earlier: {text}");
             return Ok(EXIT_INBOXED);
         }
-        let mut ev = crate::ingest::Event::new("judged", "outbox", name, text);
-        ev.why = writer.key.clone();
-        crate::ingest::record(p, &ev);
     }
+    let text = &without_origin(text);
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
+    let origin = writer
+        .name
+        .as_deref()
+        .filter(|n| CARRIED_ORIGINS.contains(n))
+        .map(|o| format!(" #origin/{o}"))
+        .unwrap_or_default();
     let line = format!(
-        "- [ ] {agent}#p:{name} #from/{}{want} {text}",
+        "- [ ] {agent}#p:{name} #from/{}{want}{origin} {text}",
         crate::ingest::writer()
     );
     let mut block = vec![line];
@@ -599,7 +686,8 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 /// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
 /// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
 /// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
-/// call never share one.
+/// call never share one. A row naming a closed parent goes under the open row above it, or off
+/// it ([`crate::epics::Index::relink`]), saying so on stderr.
 pub(super) fn new_rows(
     name: &str,
     proj_dir: &Path,
@@ -623,10 +711,18 @@ pub(super) fn new_rows(
         );
     }
     let first = code.as_ref().map(|c| next_id_n(proj_dir, c));
+    // One read of the tree for every parent the rows name, not one per row.
+    let parents: Vec<String> = texts
+        .iter()
+        .filter_map(|t| crate::epics::parent_of(t))
+        .collect();
+    let ix = (!parents.is_empty())
+        .then(|| crate::epics::Index::naming(proj_dir, projects::open_version(proj_dir), &parents));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
         crate::reasons::refuse_bad("", &typed)?;
+        let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {
             line = project_sweep::retag(&line, v, Some(v) == cur).0;
@@ -641,6 +737,17 @@ pub(super) fn new_rows(
         block.extend(md::brief_lines("", details));
     }
     Ok(block)
+}
+
+/// `row` off a closed `#of/` parent by [`crate::epics::Index::relink`], saying so on stderr.
+fn relinked_row(ix: &Option<crate::epics::Index>, row: String) -> String {
+    let moved = ix
+        .as_ref()
+        .zip(crate::epics::parent_of(&row))
+        .and_then(|(ix, q)| ix.relink(&q));
+    let Some(moved) = moved else { return row };
+    eprintln!("  {}", moved.why());
+    moved.apply(&row)
 }
 
 /// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The "filed today"
@@ -862,7 +969,7 @@ pub(super) fn files_as_written(how: &How) -> bool {
 /// The detail lines every filing of `line` carries: the human's words as `was: <words>` (none
 /// when filed as written), then the line's own detail lines.
 pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String> {
-    let was = (!as_is).then(|| format!("was: {}", line.text));
+    let was = (!as_is).then(|| format!("was: {}", without_origin(&line.text)));
     was.into_iter()
         .chain(line.details.iter().cloned())
         .collect()
@@ -1122,6 +1229,7 @@ fn report_filing(
     ev.lane = dest.lane.name().into();
     ev.want = how.want.map(str::to_string);
     ev.why = crate::ingest::set(how.why.as_deref());
+    ev.origin = carried_origin(&line.text).map(str::to_string);
     record_filed(&mut ev, dup_id, &filed.written);
     crate::ingest::record(p, &ev);
     println!("filed {}", line.text);

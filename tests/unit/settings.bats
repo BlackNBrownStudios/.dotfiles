@@ -17,6 +17,8 @@ setup() {
   DEFAULT=$(sed -n 's/^BURN_OVER_PCT=//p' "$CONF")
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/settings.sh"
+  # a suite run from an agent session would be one to settings_refusal: each case sets the env it tests
+  unset $SETTINGS_AGENT_ENV
   seed_runner_confs
 }
 
@@ -28,10 +30,23 @@ seed_runner_confs() {
     id=${k#runner.}; key=${id#*.}; id=${id%%.*}
     [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
   done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
+  # the kpi conf's one line (the buzz budget), the KPI thresholds file
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'buzzes_per_day_max=15\n' >> "$HOME/.config/agentctl/kpi-thresholds"
 }
 
 H=3600
 K=pace.BURN_OVER_PCT
+
+@test "settings_require: the value in force, or exit 1 with the reason when settings_get has none" {
+  assert_equal "$(settings_require $K)" "$DEFAULT"
+  run settings_require not.a_setting
+  assert_failure 1
+  assert_output --partial 'no readable value for not.a_setting'
+  printf '%s|junk|0||test\n' "$K" >> "$SETTINGS_OVERRIDES"
+  run settings_require $K
+  assert_failure 1
+}
 
 @test "settings_get: a window in force beats the standing override, which beats the conf line; an ended window falls back by itself" {
   assert_equal "$(settings_get $K)" "$DEFAULT"
@@ -474,4 +489,169 @@ runner_registry() {
   run --separate-stderr "$ST" env runner.alpha
   assert_failure 1
   [[ "$stderr" == *"$SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+}
+
+@test "settings_overrides lists a group's live overrides in registry order, and settings_json_overlay lays them on a json conf as their types" {
+  run settings_overrides kinds
+  assert_success
+  assert_output ''
+  printf 'kinds.feat.enabled|false|0||t\nclasses.on|false|0||t\nkinds.fix.enabled|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
+  run settings_overrides kinds
+  assert_success
+  assert_output "$(printf 'kinds.fix.enabled\tfalse\nkinds.feat.enabled\tfalse')"
+  run settings_json_overlay kinds "$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  assert_success
+  assert_equal "$(jq -c '[.feat.enabled, .fix.enabled, .perf.enabled, .feat.rank]' <<<"$output")" '[false,false,true,1]'
+  assert_equal "$(settings_get classes.on)" false
+  assert_equal "$(settings_source kinds.feat.enabled)" override
+  assert_equal "$(settings_default kinds.feat.enabled)" true
+  # a malformed row of the group stops both, naming the row; another group's reads on
+  printf 'kinds.feat.enabled|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr settings_json_overlay kinds "$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  assert_failure 1
+  [[ "$stderr" == *"a kinds.feat.enabled row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  run settings_overrides classes
+  assert_success
+  assert_output "$(printf 'classes.on\tfalse')"
+}
+
+@test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class, workers.<name>.max_tier that worker" {
+  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json" wk="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  export DISPATCH_CLASSES="$cl" DISPATCH_WORKERS="$wk"
+  assert_equal "$(settings_conf_name classes.bug.share)" classes.bug.share
+  assert_equal "$(settings_default classes.bug.share)" "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")"
+  assert_equal "$(settings_default classes.unity.min_live)" "$(jq -r '.classes[] | select(.name == "unity") | .min_live' "$cl")"
+  assert_equal "$(settings_default classes.window_days)" "$(jq -r .window_days "$cl")"
+  assert_equal "$(settings_default workers.board.max_tier)" "$(jq -r .board.max_tier "$wk")"
+  printf 'classes.bug.share|44|0||t\nclasses.unity.min_live|0|0||t\nclasses.starve_days|2|0||t\nworkers.fleet.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
+  run settings_json_overlay classes "$cl"
+  assert_success
+  assert_equal "$(jq -c '[.starve_days, (.classes[] | select(.name == "bug") | .share), (.classes[] | select(.name == "unity") | .min_live), (.classes[] | select(.name == "requested") | .share)]' <<<"$output")" \
+    "[2,44,0,$(jq '.classes[] | select(.name == "requested") | .share' "$cl")]"
+  run settings_json_overlay workers "$wk"
+  assert_equal "$(jq -c '[.fleet.max_tier, .board.max_tier]' <<<"$output")" "[3,$(jq .board.max_tier "$wk")]"
+  # the files stay as they were, and an override of a class the file lacks lays nothing (it never makes one)
+  assert_equal "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")" 15
+  printf 'workers.ghost.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
+  run jq -c 'has("ghost")' < <(settings_json_overlay workers <(echo '{"fleet": {"max_tier": 1}}'))
+  assert_output false
+  # negative control: a share over its bound is refused at set time
+  run "$ST" set classes.bug.share 101
+  assert_failure
+  # the mix needs starve_days inside window_days: a set that breaks the pair is refused, either way round
+  : > "$SETTINGS_OVERRIDES"
+  run "$ST" set classes.window_days 2
+  assert_failure
+  assert_output --partial "under classes.starve_days 3"
+  run "$ST" set classes.starve_days 9
+  assert_failure
+  assert_output --partial "over classes.window_days 7"
+  run "$ST" set classes.window_days 14
+  assert_success
+  run "$ST" set classes.starve_days 9
+  assert_success
+}
+
+@test "a prefixed conf outside the repo names its line by prefix, and promote refuses it and a json conf" {
+  assert_equal "$(settings_conf_name dispatch.TARGET_PRESENT)" DISPATCH_TARGET_PRESENT
+  assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
+  assert_equal "$(settings_default dispatch.TARGET_PRESENT)" "$(sed -n 's/^DISPATCH_TARGET_PRESENT=//p' "$DISPATCH_CONF")"
+  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.TARGET_PRESENT")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  promote_repo
+  run "$ST" set dispatch.TARGET_PRESENT 9
+  run "$ST" promote dispatch.TARGET_PRESENT
+  assert_failure 1
+  assert_output --partial "own files"
+  run "$ST" set kinds.feat.enabled false
+  run "$ST" promote kinds.feat.enabled
+  assert_failure 1
+  assert_output --partial "a json conf"
+  [ ! -e "$SANDBOX/wts" ]
+}
+
+@test "an agent session cannot set or end a who: human key; agent-web can, and an any key sets from the session" {
+  # who: human (pace.* raises spend): refused from an agent session, named, logged, the file untouched
+  CLAUDECODE=1 run --separate-stderr "$ST" set $K 300
+  assert_failure 1
+  [[ "$stderr" == *"$K is who: human, and this is an agent session (CLAUDECODE=1)"*"agent-web's Settings page"* ]] || fail "$stderr"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  assert_equal "$(jq -c '[.op, .key, .value, .by]' "$SETTINGS_HISTORY")" "[\"refused\",\"$K\",\"300\",\"CLAUDECODE=1\"]"
+  run "$ST" history $K
+  assert_line --regexp 'refused set 300, by CLAUDECODE=1$'
+  # each harness's marker is an agent session, a dispatched item included
+  local v
+  for v in $SETTINGS_AGENT_ENV; do
+    ! env "$v=x" "$ST" set $K 300 2>/dev/null || fail "$v=x set $K"
+  done
+  # the hub's audited route is the human's: its set goes through from the same env, by agent-web
+  CLAUDECODE=1 AGENT_AUDITED=$BASHPID "$ST" set $K 300
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|300|$SETTINGS_NOW||agent-web"
+  # an end is refused the same way, and the override stays
+  CLAUDE_CODE_SESSION_ID=s1 run --separate-stderr "$ST" end $K
+  assert_failure 1
+  [[ "$stderr" == *"who: human"* ]] || fail "$stderr"
+  assert_equal "$(settings_get $K)" 300
+  run "$ST" history $K
+  assert_line --regexp 'refused end, by CLAUDE_CODE_SESSION_ID=s1$'
+  # a hand run with no session env is the human at a terminal
+  "$ST" end $K
+  assert_equal "$(settings_get $K)" "$DEFAULT"
+  # a promote makes an override the default, so it is refused the same way
+  CLAUDECODE=1 run --separate-stderr "$ST" promote $K --dry-run
+  assert_failure 1
+  [[ "$stderr" == *"$K is who: human"* ]] || fail "$stderr"
+  # a malformed row is damage, not a choice: the session may drop it, so its readers resume
+  echo "$K|nope|$SETTINGS_NOW||hand" > "$SETTINGS_OVERRIDES"
+  CLAUDECODE=1 "$ST" end $K
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  # negative control: a who: any key sets from the agent session
+  CLAUDECODE=1 run "$ST" set runner.ask-sweep.ENABLED no
+  assert_success
+  assert_equal "$(settings_get runner.ask-sweep.ENABLED)" no
+}
+
+@test "a locked key is shown with its reason and file, and no one sets, ends or reads it" {
+  local L=hook.release-guard.MODE file
+  file=$(jq -r --arg k $L '.settings[] | select(.key == $k) | .file' "$SETTINGS_REGISTRY")
+  # refused to the hub's audited route and to a hand run alike, naming the PR route
+  # (no run: AGENT_AUDITED must be the pid of the tool's own parent)
+  ! AGENT_AUDITED=$BASHPID "$ST" set $L off 2> "$SANDBOX/err" || fail "the hub set a locked key"
+  stderr=$(< "$SANDBOX/err")
+  [[ "$stderr" == *"$L is locked: "*"It changes only by a PR to $file (rule hook-release-guard)"* ]] || fail "$stderr"
+  run --separate-stderr "$ST" end $L
+  assert_failure 1
+  [[ "$stderr" == *"$L is locked"* ]] || fail "$stderr"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  assert_equal "$(jq -sc 'map([.op, .by])' "$SETTINGS_HISTORY")" '[["refused","agent-web"],["refused","hand"]]'
+  run --separate-stderr settings_get $L
+  assert_output ''
+  [[ "$stderr" == *"$L is locked"* ]] || fail "$stderr"
+  # a hand-written row of a locked key is no override, and does not stop its group's readers
+  printf '%s|off|%s||hand\n' $L "$SETTINGS_NOW" > "$SETTINGS_OVERRIDES"
+  run settings_overrides hook
+  assert_success
+  assert_output ''
+  # the list shows it, without failing for the value it has none of
+  rm "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" --json
+  assert_success
+  assert_equal "$(jq -c --arg k $L '.settings[] | select(.key == $k) | [.type, .value, .source, .who, .rule, .file, (.reason | length > 0)]' <<<"$output")" \
+    "[\"locked\",null,\"locked\",null,\"hook-release-guard\",\"$file\",true]"
+  assert_equal "$(jq -c '.settings[] | select(.key == "pace.RESERVE_PCT") | [.who, .rule]' <<<"$output")" '["human","settings-who-human"]'
+  run "$ST"
+  assert_success
+  assert_line --regexp "^hook\.release-guard\.MODE +- +locked +- +PR to ${file//./\\.}$"
+}
+
+@test "settings_covers takes a row of the name or under it, or a pending glob, and nothing else" {
+  settings_covers hook.release-guard
+  settings_covers hook.release-guard.MODE
+  run ! settings_covers hook.release
+  run ! settings_covers hook.no-such-guard
+  local reg="$SANDBOX/settings.json"
+  jq '.pending = ["hook.planted-*", "runner.*.SCHEDULE"]' "$SETTINGS_REGISTRY" > "$reg"
+  SETTINGS_REGISTRY=$reg settings_covers hook.planted-stop
+  SETTINGS_REGISTRY=$reg settings_covers runner.dream.SCHEDULE
+  SETTINGS_REGISTRY=$reg run ! settings_covers runner.dream.COMMAND
 }

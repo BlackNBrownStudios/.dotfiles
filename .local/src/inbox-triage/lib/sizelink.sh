@@ -46,7 +46,7 @@ size_pass() {
 # per line. The next run reuses each whose row is still byte for byte the same, so the apply
 # writes what the dry run printed and a dry run stopped at its budget resumes; only rows changed
 # since go to the model. The apply removes the file after.
-link_cache() { printf '%s/inbox-triage/link-%s.jsonl' "$INBOX_STATE" "$1"; }
+link_cache() { triage_cache link "$1"; }
 
 # system_named <word> <systems tsv>: the id of the system the word names, by its id or an alias.
 system_named() {

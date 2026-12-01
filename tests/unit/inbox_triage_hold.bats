@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage file_routed: the board's daily quota (intake_daily_cap)
+# agentctl-inbox-triage file_routed: the board's daily quota (intake.daily_cap)
 # holds a line in its inbox and never sends it to improvements.md; an evidence-gate refusal with room
 # left still does (ar-6777). Sourced with notes stubbed, so it runs without a built notes; the whole
 # sweep against a real notes is tests/integ/inbox_triage/*.bats.
@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
@@ -49,4 +50,29 @@ setup() {
   file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox || true
   run cat "$LOG/left"
   assert_output --regexp '^held: cap scratch: no room today for 1 '
+}
+
+@test "a queue session's plan phase or story row is work already on the board: the cap holds none (ar-7103)" {
+  file_line() { printf '%s\n' "$*" >>"$LOG/filed"; FILED_ROWS=1; return 0; }
+  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  cap_load   # a sweep reads the board's room once, before its first line
+  for o in plan agent-queue; do
+    file_routed outbox "fix(x): phase #from/q1 #origin/$o #agent" "fix(x): phase #origin/$o #agent" scratch '' 0 --lane agent --want outbox
+  done
+  [ ! -e "$LOG/left" ] || fail "held: $(cat "$LOG/left")"
+  run grep -c . "$LOG/filed"
+  assert_output 2
+  # NEGATIVE CONTROL: another origin, or one only spelled like it, is new work the cap holds.
+  file_routed outbox 'fix(x): a line #origin/planned #agent' 'fix(x): a line #origin/planned #agent' scratch '' 0 --lane agent --want outbox || true
+  run cat "$LOG/left"
+  assert_output --regexp '^held: cap scratch: no room today for 1 '
+}
+
+@test "a carried plan phase counts as new work once its notes-cap-plan row is off, as notes counts it" {
+  jq '.exemptions |= map(if .id == "notes-cap-plan" then .active = false else . end)' \
+    "$AGENT_ADMISSION_FILE" >"$LOG/admission.json"
+  AGENT_ADMISSION_FILE="$LOG/admission.json" _ADMISSION_LOADED=''
+  agent_new 'fix(x): phase #origin/plan #agent' --want outbox || fail "a phase with its row off did not count"
+  agent_new 'fix(x): story #origin/agent-queue #agent' --want outbox && fail "a story row with its row on counted"
+  return 0
 }

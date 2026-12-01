@@ -36,11 +36,13 @@ const ctx = vm.createContext({
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
+  setTimeout: () => 0,
+  clearTimeout() {},
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -59,7 +61,7 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} }); run("settingsRender()"); return box.innerHTML; };
+const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -69,7 +71,7 @@ test("the page opens on the Fleet strip and says what is changed, with its group
   assert.match(h, /1 settings, 1 changed from the default/);
   assert.match(h, /id="sec-settings-pace">Pace <span class="n">1<\/span>/);
   assert.match(h, /<details class="cfold" data-k="set:pace\.PACE_SLACK_PCT"><summary><span class="sname">Pace slack<\/span> <span class="muted">pace\.PACE_SLACK_PCT<\/span> <b>9<\/b> <span class="ok">override since Mon 09:00<\/span>/);
-  assert.match(h, /pace\.PACE_SLACK_PCT.*<code>settings promote pace\.PACE_SLACK_PCT<\/code>/s, "a standing override says how to promote it");
+  assert.match(h, /data-promote="pace\.PACE_SLACK_PCT"[^>]*>Promote<\/button> opens the PR/, "a standing override offers Promote");
 });
 
 test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
@@ -98,6 +100,23 @@ test("each key is edited by its registry type: a number in its range, a bool or 
   assert.match(h, /<input type="number" min="0" max="1" step="any" data-sk="x\.RATE"/);
   assert.match(h, /Range: 0 to 50\. Times are on this browser's clock/);
   assert.match(h, /A window is at most 7 days\./);
+});
+
+test("a locked row shows its reason, file and rule and no editor; a who: human row says who sets it", () => {
+  const lock = item({ key: "hook.release-guard.MODE", label: "Release guard", kind: "locked", value: null, value_text: "-", source: "locked", source_text: "locked",
+    range: "PR to .claude/hooks/release-guard.py", who: "", rule: "hook-release-guard", file: ".claude/hooks/release-guard.py", reason: "A pushed tag cannot be taken back.", schedule: [] });
+  const human = item({ who: "human", rule: "settings-who-human" });
+  const h = show(page([human, lock]));
+  assert.match(h, /<span class="sname">Release guard<\/span> <span class="muted">hook\.release-guard\.MODE<\/span> <span class="cchip state">Locked<\/span>/);
+  assert.match(h, /A pushed tag cannot be taken back\./);
+  assert.match(h, /a PR to <code>\.claude\/hooks\/release-guard\.py<\/code>/);
+  assert.match(h, /<code>hook-release-guard<\/code>/);
+  assert.doesNotMatch(h, /data-sk="hook\.release-guard\.MODE"/, "a locked row has no editor");
+  // negative control: the settable row keeps its editor and says who sets it
+  assert.match(h, /data-sk="pace\.PACE_SLACK_PCT" data-sf="value"/);
+  assert.match(h, /pace\.PACE_SLACK_PCT<\/span> <b>9<\/b> <span class="ok">override since Mon 09:00<\/span> <span class="cchip state">Human<\/span>/);
+  assert.match(h, /the human, here: the CLI refuses an agent session \(rule <code>settings-who-human<\/code>\)/);
+  assert.doesNotMatch(show(page([item({ who: "any" })])), /state">Human/, "an any key has no human pill");
 });
 
 test("the schedule lists each window with an End by its start, the standing override with none, and the default with no End", () => {
@@ -219,8 +238,8 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 });
 
 test("the Projects group draws each project's switches and a pick posts the one field", async () => {
-  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33 };
-  const h = show(page([item()], { projects: { error: null, rows: [row] } }));
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
+  const h = show(page([item()], { projects: { error: null, rows: [row], focus_hours: [2, 8, 24] } }));
   assert.match(h, /id="sec-settings-projects">Projects <span class="n">1<\/span>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
   assert.match(h, /data-pp="personal\/demo" data-pf="intake">.*<option value="paused" selected>/);
@@ -234,18 +253,18 @@ test("the Projects group draws each project's switches and a pick posts the one 
 });
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
-const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, ...o });
+const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
 const live = (o = {}) => ({
   holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: false, rows: [] },
   pause: { error: null, paused: false, since: "", reason: shown(""), level: "" },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
-  watches: { error: null, tripped: 0, paused: 0, rows: [watchRow()] },
+  watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
 });
 const showLive = (l) => {
   nowLive = l; now = page([item()]);
   run("st.tab = 'settings'; st.arg = ''");
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "" } });
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -318,8 +337,77 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
   assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
 });
 
+test("a mode, hold or Resume click toasts what it was and what it is, and Undo posts the opposite", async () => {
+  // A mode pick: was the clock's full, now quiet; Undo is `machine-mode undo`, which the CLI refuses once the mode moved.
+  const undoable = () => live({ mode: { ...live().mode, undo_at: "1764" } });
+  showLive(undoable());
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /<div class="toast" role="status"><span>Machine mode quiet \(was full, set by the clock\)\.<\/span>[^]*data-undo>Undo/);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/settings/mode", JSON.stringify({ mode: "quiet" })], ["/api/settings/mode", JSON.stringify({ mode: "undo", at: "1764" })]]);
+  assert.doesNotMatch(box.innerHTML, /class="toast"/, "an Undo leaves no toast of its own");
+  // A switch nothing can take back (no undo_at) toasts with no Undo.
+  showLive(live());
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /class="toast"/);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+  // A newer write drops the toast of the older one.
+  lclick("hold");
+  assert.doesNotMatch(box.innerHTML, /Machine mode quiet/);
+  // Auto from a hand mode says so; the same pick twice, and auto while the clock rules, change nothing and say nothing.
+  const hand = { ...live().mode, mode: "quiet", level: "low", by: "hand" };
+  showLive(live({ mode: hand }));
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Machine mode back on the clock \(was quiet, set by hand\)\./);
+  showLive(live({ mode: hand }));
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  showLive(live());
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  // A hold: Undo releases dispatch.
+  showLive(live());
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Dispatch held for 4 hours \(was running\)\./);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[1], ["/api/settings/release", JSON.stringify({ resource: "dispatch" })]);
+  // Resume: Undo pauses again with the reason it had.
+  showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
+  lclick("resume");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Fleet resumed \(was paused since Mon 07:00: rebooting\)\./);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[1], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
+  // A refused write shows no toast; Dismiss drops one.
+  showLive(live());
+  answer = () => refuse("no mode 'quiet'");
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  answer = () => done;
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /class="toast"/);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { toastX: "" } } : null) } });
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+});
+
+test("the machine mode row links Infra and CI", () => {
+  const h = showLive(live());
+  assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
+});
+
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
-  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }));
+  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }));
   assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
   assert.match(h, /paused \(was OK\)/);
   lclick("watch-pause", "disk");
@@ -331,6 +419,54 @@ test("a watch's pause asks first and its resume does not, each posting the name 
   lclick("watch-resume", "lag");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/watch", JSON.stringify({ name: "lag", paused: false })]);
+});
+
+test("a red watch takes a quarantine with a span and a reason, and a quarantined one ends it", async () => {
+  const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
+  const held = watchRow({ name: "lag", state: "TRIP", level: "bad", can_quarantine: true, quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: shown("waits on the vendor") } });
+  const calm = watchRow({ name: "ok-one" });
+  let h = showLive(live({ watches: { error: null, tripped: 2, paused: 0, quarantined: 1, hours: [4, 24, 72, 168], rows: [red, held, calm] } }));
+  assert.match(h, /2 tripped, 0 paused, 1 quarantined/);
+  assert.equal(h.match(/data-qopen="disk"/g).length, 1, "only the red, unquarantined watch offers one");
+  assert.doesNotMatch(h, /data-qopen="ok-one"/);
+  assert.match(h, /quarantined until Tue 1 Dec 14:30 by human/);
+  assert.match(h, /TRIP\/Q/, "a quarantined red is marked");
+  assert.match(h, /data-lk="unquarantine" data-la="lag"/);
+  click({ qopen: "disk" });
+  h = box.innerHTML;
+  assert.match(h, /<option value="168">7 days<\/option>/);
+  assert.match(h, /data-lf="qWhy"/);
+  fire("input", { type: "input", target: { dataset: { lf: "qHours" }, value: "72" } });
+  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "  waits on the upstream fix " } });
+  lclick("quarantine", "disk");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/quarantine", JSON.stringify({ name: "disk", hours: 72, why: "waits on the upstream fix" })]);
+  assert.equal(run("sset.qopen"), "", "the form closes once it was taken");
+  asked = [];
+  lclick("unquarantine", "lag");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/unquarantine", JSON.stringify({ name: "lag" })]);
+  // Negative control: a refusal stays under the watches, and the form stays open with its words.
+  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }));
+  click({ qopen: "disk" });
+  answer = () => refuse("say what the red waits on");
+  lclick("quarantine", "disk");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /say what the red waits on/);
+  assert.equal(run("sset.qopen"), "disk");
+});
+
+test("a project's focus is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
+  const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
+  const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
+  const h = show(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /data-pp="personal\/demo" data-pf="prio">.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
+  assert.match(h, /data-pp="personal\/calm" data-pf="prio"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
+  const pick = (name, value) => fire("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
+  const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/projects/prio"); };
+  assert.deepEqual(await sent("calm", "focus:8"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus", hours: 8 })]);
+  assert.deepEqual(await sent("calm", "focus"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus" })]);
+  assert.deepEqual(await sent("demo", "normal"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "demo", prio: "normal" })]);
 });
 
 test("a refused write shows the server's words under its section, and a section that cannot be read says so", async () => {
@@ -395,5 +531,117 @@ test("a refused flip shows the server's words on its row", async () => {
   click({ flip: "a/X_ENABLED", to: "false" });
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
+  answer = () => done;
+});
+
+const INTAKE_OPEN = (o) => item({ key: "intake.open", label: "Intake", kind: "enum", value: "open", value_text: "open", default: "open", default_text: "open", source: "default", source_text: "default", by: "-", since: "-", values: ["open", "paused"], range: "open, paused", description: "paused closes every board.", overridden: false, schedule: [sched({ value: "open", by: "config file", state: "In force", can_end: false })], ...o });
+const intakePage = (fleet, o = {}) => page([item()], {
+  groups: [
+    { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
+    { id: "intake", title: { role: "title", text: "Intake" }, items: [fleet, item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
+    { id: "queue", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.cap", label: "Queue cap", kind: "int", value_text: "30", source: "default", source_text: "default", overridden: false })] },
+  ],
+  projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
+  intake: { error: null, date: "2026-11-30", admitted: 14, refused: 42, rows: [{ project: "demo", admitted: 14, refused: 42 }] },
+  ...o,
+});
+
+test("the Intake group draws the fleet switch, both caps with today's counts, and each project's intake and inbox with its own counts", () => {
+  const h = show(intakePage(INTAKE_OPEN()));
+  assert.match(h, /id="sec-settings-intake">Intake <span class="n">2<\/span>/);
+  assert.match(h, /<b>Fleet intake<\/b> <span class="ok">Open<\/span>/);
+  assert.match(h, /data-intake="close">Close intake<\/button> <span class="muted">today \(2026-11-30\): 14 admitted, 42 refused<\/span>/);
+  assert.match(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake keeps its own heading");
+  assert.doesNotMatch(h, /id="sec-settings-queue"/, "the queue cap sits under Intake, not under a heading of its own");
+  assert.match(h, /data-k="set:queue\.cap"/);
+  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
+  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake">.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?<option value="paused" selected>paused<\/option>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
+  const projects = h.slice(h.indexOf('id="sec-settings-projects"'));
+  assert.doesNotMatch(projects.slice(0, projects.indexOf("</table>")), /data-pf="intake"|data-pf="inbox"/, "the Projects table no longer carries intake or inbox");
+});
+
+test("a closed fleet switch says so and offers to open; a counts read that failed is not zero", () => {
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "override", source_text: "override since Mon 09:00", by: "agent-web", overridden: true });
+  const h = show(intakePage(closed, { intake: { error: "notes: boom", date: "", admitted: 0, refused: 0, rows: [] } }));
+  assert.match(h, /<span class="bad">Closed: every board refuses new agent rows<\/span>/);
+  assert.match(h, /data-intake="open">Open intake<\/button>/);
+  assert.match(h, /not read: today's counts: notes: boom/);
+  assert.doesNotMatch(h, /0 admitted, 0 refused/);
+  assert.match(show(page([item()])), /intake\.open is not in the settings registry/, "a registry without the row says so");
+});
+
+test("Close posts intake.open paused as a standing override; Open ends the window and the standing override and nothing else", async () => {
+  show(intakePage(INTAKE_OPEN()));
+  answer = () => done;
+  asked = [];
+  click({ intake: "close" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "intake.open", value: "paused", from: "", until: "" })]);
+  const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" }), sched({ value: "open", by: "config file", state: "Default", can_end: false })] });
+  show(intakePage(closed));
+  answer = () => done;
+  asked = [];
+  click({ intake: "open" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/end"), [
+    ["/api/settings/end", JSON.stringify({ key: "intake.open", from: 1793990000 })],
+    ["/api/settings/end", JSON.stringify({ key: "intake.open" })],
+  ]);
+});
+
+test("a refused fleet switch shows the server's words under the switch", async () => {
+  show(intakePage(INTAKE_OPEN()));
+  answer = () => refuse("settings: intake.open is not a registry key");
+  click({ intake: "close" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /id="set-msg-intake">Could not send to settings \(HTTP 400\): settings: intake.open is not a registry key/);
+});
+
+test("Open keeps ending past a refused row and names the hand command; with nothing endable it says so", async () => {
+  const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" })] });
+  show(intakePage(closed));
+  let n = 0;
+  answer = () => (n++ === 0 ? refuse("settings: the window already ended") : done);
+  asked = [];
+  click({ intake: "open" });
+  await tick(); await tick(); await tick(); await tick();
+  assert.equal(asked.filter(([u]) => u === "/api/settings/end").length, 2);
+  assert.match(box.innerHTML, /1 of 2 overrides were not ended[^<]*settings end intake\.open/);
+  show(intakePage(INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [] })));
+  answer = () => done;
+  click({ intake: "open" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /No override of intake\.open can be ended here; end it by hand: settings end intake\.open/);
+});
+
+test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
+  show(page([item()]));
+  asked = []; prompts = []; yes = false;
+  click({ promote: KEY });
+  await tick();
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(posted(), [], "a no runs nothing");
+  yes = true;
+  answer = (url) => (url === "/api/action/promote" ? json({ action: "setting.promoted", output: "opened PR #9" }) : done);
+  click({ promote: KEY });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/promote", JSON.stringify({ target: KEY, confirm: true })]);
+  assert.match(box.innerHTML, /opened PR #9/);
+  answer = () => done;
+});
+
+test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
+  showLive(live());
+  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew>Renew lease</);
+  prompts = []; yes = true;
+  answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
+  click({ renew: "" });
+  await tick(); await tick(); await tick();
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
+  assert.match(box.innerHTML, /held by this machine<br>until 05:10/);
   answer = () => done;
 });

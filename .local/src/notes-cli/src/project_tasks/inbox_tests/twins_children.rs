@@ -309,14 +309,8 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     assert!(!ingest().contains(r#""origin""#), "{}", ingest());
     // A named writer is recorded as the row's origin, so a reader tells a story row apart.
     let story = Writer {
-        automated: false,
-        hand: false,
-        checked: Vec::new(),
-        key: None,
-        person: false,
         name: Some(crate::ingest::ORIGIN_STORY.into()),
-        refused: None,
-        filers: Vec::new(),
+        ..Writer::human()
     };
     add(
         &v.p,
@@ -436,7 +430,7 @@ fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unch
             true,
             None,
             Lane::Human,
-            &Writer::of(None, None, None, None, &[], false, Vec::new()),
+            &Writer::of(None, None, None, None, &[], false),
         )
     };
     assert!(edit("make the menu stop flickering").is_err());
@@ -489,7 +483,7 @@ fn a_text_edit_of_a_gated_row_keeps_its_ask_gate() {
         false,
         None,
         Lane::Human,
-        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -527,7 +521,7 @@ fn a_was_rewrite_over_80_chars_is_cut_at_a_word_with_the_whole_title_on_a_full_l
         true,
         None,
         Lane::Human,
-        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -809,7 +803,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     fs::write(other.join("summary.md"), "# other\n").unwrap();
     fs::write(other.join("README.md"), "# other\nVersion: v0.1.0\n").unwrap();
     let two = Pick::Id("sc-2".into());
-    let writer = Writer::of(None, None, None, None, &[], false, Vec::new());
+    let writer = Writer::of(None, None, None, None, &[], false);
     let mv = |kids: Option<&Children>| {
         move_to_project(
             &v.p,

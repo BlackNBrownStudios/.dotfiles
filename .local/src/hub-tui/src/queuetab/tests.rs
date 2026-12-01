@@ -34,6 +34,7 @@ pub fn fixture() -> Queue {
                 level: Level::Warn,
                 text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
                 act: "See the fleet-pace skill".into(),
+                run: "",
                 to: String::new(),
             }],
             ..Default::default()

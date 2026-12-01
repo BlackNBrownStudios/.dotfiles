@@ -104,7 +104,7 @@ board_upsert() {
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
-        # The board's daily cap (intake_daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
+        # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say "$p: sent to the outbox, where inbox-triage files it" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
@@ -210,11 +210,24 @@ triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != 
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
+# An alert route's cause whose recorded ask stands (triage_ask_stands) takes none either, so its closed row is
+# not reopened: the ask owns the trip, as it does in triage_promote. A row still open is the item's that
+# recorded the ask, closed when it lands. An unreadable queue reads as no ask, so the row is filed.
+# Why: source-pace's row reopened on a trip after ask dQF5Hu and was started by hand (ar-6100, 2026-11-30).
 triage_filed() {
-  local line key route
+  local line key route cause items='' looked=0 ask standing=' '
   while IFS= read -r line; do
-    IFS=$'\t' read -r key _ _ route _ <<<"$line"
+    IFS=$'\t' read -r key _ _ route cause _ <<<"$line"
     case "$route" in - | script) ;; *) triage_queues "$key" "$route" || continue ;; esac
+    if [ "$route" = alert ]; then
+      [[ "$standing" != *" $cause "* ]] || continue
+      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
+      if ask=$(triage_ask_stands "$items" "$cause"); then
+        say "triage: $cause (${key:0:60}) stands on ask $ask: no row" >&2
+        standing+="$cause "
+        continue
+      fi
+    fi
     printf '%s\n' "$line"
   done <<<"$1"
 }

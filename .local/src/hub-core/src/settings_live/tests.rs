@@ -166,7 +166,7 @@ fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
     )
     .unwrap();
     std::fs::write(root.join("state/b-off.state"), "OK\n").unwrap();
-    let w = watches_of(&p);
+    let w = watches_of(&p, NOW);
     assert_eq!(w.error, None);
     let rows: Vec<(&str, &str, bool)> = w
         .rows
@@ -176,7 +176,149 @@ fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
     assert_eq!(rows, [("a-live", "TRIP", false), ("b-off", "OK", true)]);
     assert_eq!((w.tripped, w.paused), (1, 1));
     assert_eq!(w.rows[1].system, "fleet");
+    // Only a red, unpaused watch can be quarantined.
+    assert_eq!(
+        w.rows.iter().map(|r| r.can_quarantine).collect::<Vec<_>>(),
+        [true, false]
+    );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
+    let root = scratch("quarantine");
+    let p = paths(&root);
+    for n in ["a-red", "b-old", "c-none", "d-bad"] {
+        std::fs::write(
+            root.join(format!("watches/{n}.yaml")),
+            format!("name: {n}\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join(format!("state/{n}.state")), "TRIP\n").unwrap();
+    }
+    let q = |n: &str, body: &str| {
+        std::fs::write(root.join(format!("state/{n}.quarantine")), body).unwrap()
+    };
+    q(
+        "a-red",
+        &format!("{} ar-9 {} waits on the vendor fix\n", NOW + 3600, NOW - 60),
+    );
+    q(
+        "b-old",
+        &format!("{} ar-9 {} was parked\n", NOW - 1, NOW - 90_000),
+    );
+    q("d-bad", "soon nobody\n");
+    let w = watches_of(&p, NOW);
+    let got: Vec<(&str, Option<&str>)> = w
+        .rows
+        .iter()
+        .map(|r| {
+            (
+                r.name.as_str(),
+                r.quarantine.as_ref().map(|q| q.owner.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("a-red", Some("ar-9")),
+            ("b-old", None),
+            ("c-none", None),
+            ("d-bad", None)
+        ]
+    );
+    assert_eq!(w.quarantined, 1);
+    let why = &w.rows[0].quarantine.as_ref().unwrap().why;
+    assert_eq!(why.full(), "waits on the vendor fix");
+    assert_eq!(w.hours, QUARANTINE_HOURS);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn red(name: &str) -> WatchRow {
+    WatchRow {
+        name: name.into(),
+        state: "TRIP".into(),
+        can_quarantine: true,
+        ..WatchRow::default()
+    }
+}
+
+#[test]
+fn a_quarantine_names_a_red_watch_a_listed_span_and_what_it_waits_on() {
+    let w = Watches {
+        rows: vec![
+            red("disk"),
+            WatchRow {
+                name: "calm".into(),
+                state: "OK".into(),
+                ..WatchRow::default()
+            },
+            WatchRow {
+                name: "off".into(),
+                paused: true,
+                ..red("off")
+            },
+        ],
+        ..Watches::default()
+    };
+    let req = |n: &str, h: u32, why: &str| QuarantineReq {
+        name: n.into(),
+        hours: h,
+        why: why.into(),
+    };
+    assert_eq!(
+        quarantine_argv(&w, &req("disk", 24, "  waits  on the\nvendor "), NOW)
+            .unwrap()
+            .join("|"),
+        format!(
+            "watch-companion-loop|quarantine|disk|--owner|human|--until|@{}|--why|waits on the vendor",
+            NOW + 24 * 3600
+        )
+    );
+    // Negative controls: no reason, a span not offered, a reason over the cap, a watch that is not
+    // red, paused, or not there; a why that is a flag stays one argv element after --why.
+    assert!(quarantine_argv(&w, &req("disk", 24, "  "), NOW)
+        .unwrap_err()
+        .contains("waits on"));
+    assert!(quarantine_argv(&w, &req("disk", 5, "x"), NOW).is_err());
+    assert!(quarantine_argv(&w, &req("disk", 4, &"x".repeat(REASON_MAX + 1)), NOW).is_err());
+    assert!(quarantine_argv(&w, &req("calm", 4, "x"), NOW)
+        .unwrap_err()
+        .contains("not red"));
+    assert!(quarantine_argv(&w, &req("off", 4, "x"), NOW)
+        .unwrap_err()
+        .contains("paused"));
+    assert!(quarantine_argv(&w, &req("../x", 4, "x"), NOW)
+        .unwrap_err()
+        .contains("not a watch"));
+    let flag = quarantine_argv(&w, &req("disk", 4, "--owner root"), NOW).unwrap();
+    assert_eq!(flag[flag.len() - 2..], ["--why", "--owner root"]);
+}
+
+#[test]
+fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
+    let w = Watches {
+        rows: vec![
+            WatchRow {
+                quarantine: Some(Quarantine::default()),
+                ..red("held")
+            },
+            red("free"),
+        ],
+        ..Watches::default()
+    };
+    let req = |n: &str| UnquarantineReq { name: n.into() };
+    assert_eq!(
+        unquarantine_argv(&w, &req("held")).unwrap(),
+        ["watch-companion-loop", "unquarantine", "held"]
+    );
+    assert!(unquarantine_argv(&w, &req("free"))
+        .unwrap_err()
+        .contains("not quarantined"));
+    assert!(unquarantine_argv(&w, &req("nope"))
+        .unwrap_err()
+        .contains("not a watch"));
 }
 
 #[test]
@@ -260,7 +402,10 @@ fn a_pause_reason_goes_after_the_dashes_so_a_dash_is_not_a_flag() {
 
 #[test]
 fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
-    let req = |m: &str| ModeReq { mode: m.into() };
+    let req = |m: &str| ModeReq {
+        mode: m.into(),
+        ..ModeReq::default()
+    };
     let m = mode();
     assert_eq!(
         mode_argv(&m, &req("full")).unwrap(),
@@ -269,6 +414,19 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
     assert_eq!(
         mode_argv(&m, &req("auto")).unwrap(),
         ["machine-mode", "auto"]
+    );
+    let undo = |at: &str| ModeReq {
+        mode: "undo".into(),
+        at: at.into(),
+    };
+    assert_eq!(
+        mode_argv(&m, &undo("1764")).unwrap(),
+        ["machine-mode", "undo", "1764"]
+    );
+    assert!(mode_argv(&m, &undo("1; rm")).is_err());
+    assert!(
+        mode_argv(&m, &undo("")).is_err(),
+        "an Undo names the switch it was shown for"
     );
     let err = mode_argv(&m, &req("turbo")).unwrap_err();
     assert!(err.contains("full, quiet"), "{err}");
@@ -328,4 +486,9 @@ fn a_request_with_a_field_it_does_not_know_is_refused() {
     );
     assert!(serde_json::from_str::<ModeReq>(r#"{"mode":"full","force":true}"#).is_err());
     assert!(serde_json::from_str::<WatchReq>(r#"{"name":"a","paused":true}"#).is_ok());
+    assert!(serde_json::from_str::<QuarantineReq>(
+        r#"{"name":"a","hours":4,"why":"x","owner":"y"}"#
+    )
+    .is_err());
+    assert!(serde_json::from_str::<UnquarantineReq>(r#"{"name":"a","alert":"1"}"#).is_err());
 }

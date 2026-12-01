@@ -63,7 +63,6 @@ fn a_page() -> Page {
         project: "garden".into(),
         space: None,
         releases: None,
-        release_tab: Default::default(),
         sprint_past: vec![],
         alerts: None,
         checks: None,
@@ -118,7 +117,7 @@ fn a_page() -> Page {
             notes: vec!["PRs: the origin is not GitHub".into()],
         }),
         errors: vec!["project-stage-check --systems: exited 2".into()],
-        build: Default::default(),
+        ..Default::default()
     }
 }
 

@@ -72,11 +72,12 @@ doc_states() {
   assert_success
 }
 
-@test "Admission: the board-only exit and the cap default are agent-queue's" {
+@test "Admission: the board-only exit is agent-queue's, and the cap the section names is the setting agent-queue reads" {
   local body
   body=$(section Admission)
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^AQ_EX_HELD=([0-9]+)$/\1/p' "$AQ")" ]
-  [ "$(grep -oE '`AGENT_QUEUE_CAP` \(default [0-9]+\)' <<<"$body" | grep -oE '[0-9]+')" = "$(default_of "$AQ" AQ_CAP)" ]
+  grep -qF 'The cap is the setting `queue.cap`' <<<"$body"
+  grep -qF 'cap="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"' "$PUB/.local/src/agent-queue/lib/admission.sh"
 }
 
 @test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {
@@ -173,7 +174,8 @@ intake_files() {
   grep -rqF 'agent_core::caller::current' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer derives the caller"; return 1; }
   grep -qF '`AGENTCTL_NAME`' <<<"$body" || { echo "Intake channels does not name AGENTCTL_NAME"; return 1; }
   grep -rqF '"AGENTCTL_NAME"' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer reads AGENTCTL_NAME"; return 1; }
-  grep -qF 'agent_direct_filers' <<<"$body" || { echo "Intake channels does not name agent_direct_filers"; return 1; }
+  grep -qF 'ingest_bypass' <<<"$body" || { echo "Intake channels does not name ingest_bypass"; return 1; }
+  grep -qF 'fn ingest_bypass' "$PUB/.local/src/notes-cli/src/config.rs" || { echo "notes-cli no longer reads ingest_bypass"; return 1; }
 }
 
 @test "Flows: every ARCHITECTURE.md row defined in QUEUE.md names a heading that exists" {

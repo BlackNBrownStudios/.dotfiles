@@ -7,7 +7,7 @@
 
 const sst = tblTab({
   tab: "sessions", id: "sessions", el: "ov-sessions", on: "scroll", api: "/api/sessions/table", hint: "search, or project:dotfiles pr:open item:none",
-  wait: "Loading the sessions.", state: { cap: null, capErr: null, confirm: null },
+  wait: "Loading the sessions.", state: { cap: null, capErr: null },
   // With a session open beside the list and no page asked for, the server sends the page holding it.
   params: (p) => { if (st.sel && SPLIT.matches && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
   shown: () => !st.sel && sessShows("sessions"), got: (t) => setBuckets(t.data.buckets), after: () => renderSide(), open: () => wst.open,
@@ -27,12 +27,11 @@ function refreshSessions() {
   refreshCapacity();
 }
 
-function capPart(p) {
-  const asked = sst.confirm === p.start;
-  const start = !p.start ? "" : asked
-    ? ` <span class="capask">${esc(p.confirm)} <button class="btn sm" data-go="${esc(p.start)}">Start</button> <button class="btn sm" data-keep>Cancel</button></span>`
-    : ` <button class="btn sm" data-start="${esc(p.start)}">Start</button>`;
-  return `<span class="${p.warn ? "capwarn" : ""}">${esc(p.text)}</span>${start}`;
+// A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
+// words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
+function capPart(p, i) {
+  const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: p.confirm }) : "";
+  return `<span class="${p.warn ? "capwarn" : ""}">${esc(p.text)}</span>${act}`;
 }
 
 function sessionsHead() {
@@ -119,12 +118,6 @@ function sessionsBody(d) {
   return rows.length
     ? `<div class="panel scroll"><table class="tbl">${tblHead(t, SESSION_COLS)}${rows.map(sessionRow).join("")}</table></div>`
     : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended today."}</div>`;
-}
-
-async function startTimer(name) {
-  sst.confirm = null;
-  try { await post(`/api/sessions/timer/${encodeURIComponent(name)}/start`, {}); sst.capErr = null; } catch (e) { sst.capErr = e.message; }
-  refreshCapacity();
 }
 
 const sessionId = (a) => a.session || a.target;
@@ -231,10 +224,7 @@ const loadPage = coalesce(async () => {
 $("scroll").addEventListener("click", (e) => {
   const d = e.target.dataset || {};
   if (st.sel) return;
-  if (d.start) { sst.confirm = d.start; sst.render(); }
-  else if (d.keep !== undefined) { sst.confirm = null; sst.render(); }
-  else if (d.go) startTimer(d.go);
-  else if (d.unlinked !== undefined) sst.view({ q: "item:none", s: "" });
+  if (d.unlinked !== undefined) sst.view({ q: "item:none", s: "" });
   else {
     const tr = e.target.closest("tr[data-key]");
     const r = tr && sst.data && sst.data.rows.find((x) => x.key === tr.dataset.key);

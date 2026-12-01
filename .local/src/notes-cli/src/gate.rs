@@ -5,19 +5,23 @@
 //! a `#why/<slug>` whose reason is urgent or high in `priority-reasons.tsv` (a red, an outage, a
 //! runtime fault that happens now or recurs) or is `sot`, or the row is health work as
 //! `notes improve --check` judges it (`improve::health_of`, which `notes improve` itself refuses).
-//! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick.
+//! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick. A plan's
+//! phases come through `agent-queue add --plan`: from a hand session they file as its own tool and
+//! from a queue item they wait in the outbox, carrying `#origin/plan`.
 //!
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
-//! ([`verify_gap`]; ar-6520), a direct filer and the person at a terminal each have one. The table
-//! says who, trigger and why; this file holds only the mechanism.
+//! ([`verify_gap`]; ar-6520), a hand session's own tool and the person at a terminal each have one.
+//! The table says who, trigger and why; this file holds only the mechanism.
 //!
-//! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
+//! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
+//! The setting `intake.open` set to `paused` is the same for every board at once (the Settings tab's
+//! Intake group), read before the per-project tag.
 //! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
 //! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
 //! the board, a story row or a plan's phase (`Writer::capped`); every
@@ -124,7 +128,8 @@ fn split_reason(row: &str) -> bool {
 }
 
 /// Whether a session's follow-up `line` is part of a plan phase: its `#from/<id>` names a row a
-/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`). A follow-up from any
+/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`, or `filed` with it
+/// when its line waited in the outbox as `#origin/plan`). A follow-up from any
 /// other item, or with no `#from/`, is not. The tie is the record's, not the phase row's state: the
 /// phase's session often lands before the sweep files its split.
 fn plan_phase(p: &Profile, line: &str) -> bool {
@@ -135,10 +140,10 @@ fn plan_phase(p: &Profile, line: &str) -> bool {
     phase_of(&ingest::matching(p, |l| l.contains(&mark)), &from)
 }
 
-/// Whether `events` hold the `added` event of row `id` with origin `plan`.
+/// Whether `events` hold the `added` or `filed` event of row `id` with origin `plan`.
 fn phase_of(events: &[Event], id: &str) -> bool {
     events.iter().any(|e| {
-        e.action == "added"
+        (e.action == "added" || e.action == "filed")
             && e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
             && e.id.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(id))
     })
@@ -245,7 +250,7 @@ fn admitted(events: &[Event], project: &str) -> usize {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
 }
@@ -255,6 +260,14 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
 fn paused_why(project: &str) -> String {
     format!(
         "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+    )
+}
+
+/// Why every board is closed (`intake.open` is `paused`): the per-project pause for all of them, with
+/// the way back named.
+fn closed_why(project: &str) -> String {
+    format!(
+        "intake is closed for every board (the setting intake.open is paused; reopen it on the Settings tab, Intake, or with `settings end intake.open`): {project} takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
     )
 }
 
@@ -271,14 +284,15 @@ pub(crate) fn cap_refusal(
     if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
-    let cap = crate::config::intake_daily_cap() as usize;
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
-    let taken = admitted(&events, project) + pending;
-    let why = if crate::projects::intake_paused(p, project) {
+    let why = if !crate::config::intake_open()? {
+        Some(closed_why(project))
+    } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
-        cap_why(project, taken, cap)
+        let cap = crate::config::intake_daily_cap()? as usize;
+        cap_why(project, admitted(&events, project) + pending, cap)
     };
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
@@ -323,12 +337,12 @@ fn capped_projects(events: &[Event]) -> Vec<String> {
 /// `notes ingest cap`: the last `days` local days, oldest first and today last, of every project
 /// with a board the cap touched: new agent rows admitted ([`counts_toward_cap`]) and rows the cap
 /// refused ([`CAPPED`]). A day an ungated board did neither has no line.
-pub fn cap_days(p: &Profile, days: i64) -> Vec<DayCap> {
+pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
     let events = ingest::recent(p, days.max(1));
     let projects = capped_projects(&events);
     let gated = crate::config::intake_gated();
     let today = chrono::Local::now().date_naive();
-    let cap = crate::config::intake_daily_cap();
+    let cap = crate::config::intake_daily_cap()?;
     let mut out = Vec::new();
     for back in (0..days.max(1)).rev() {
         let date = (today - chrono::Duration::days(back))
@@ -358,7 +372,7 @@ pub fn cap_days(p: &Profile, days: i64) -> Vec<DayCap> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -502,16 +516,23 @@ mod tests {
             e.origin = origin.map(str::to_string);
             e
         };
+        let mut filed = added("ar-5610", Some("plan"));
+        filed.action = "filed".into();
         let events = [
             added("ar-5604", Some("plan")),
             added("ar-5773", Some("agent-queue")),
             added("ar-9", None),
+            filed,
         ];
         assert!(
             phase_of(&events, "ar-5604"),
             "the row a plan filed (ar-5824)"
         );
         assert!(phase_of(&events, "AR-5604"));
+        assert!(
+            phase_of(&events, "ar-5610"),
+            "a phase that waited in the outbox as #origin/plan and triage filed"
+        );
         // NEGATIVE CONTROLS: a row another writer filed, one with no origin, one not in the record.
         for id in ["ar-5773", "ar-9", "ar-1"] {
             assert!(!phase_of(&events, id), "{id}");
@@ -704,7 +725,7 @@ mod tests {
         assert_eq!(cap_why("agent-runtime", 9, 10), None);
         let w = cap_why("agent-runtime", 10, 10).expect("row 11 is held");
         assert!(
-            w.contains("10 new agent rows") && w.contains("intake_daily_cap"),
+            w.contains("10 new agent rows") && w.contains("intake.daily_cap"),
             "{w}"
         );
         assert!(w.contains("notes improve agent-runtime"), "{w}");

@@ -72,14 +72,34 @@ actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else ec
 # log_or_warn OP KEY VALUE FROM UNTIL BY -> settings_log, warning when the history was not written
 log_or_warn() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
 
+# refuse_unless_allowed KEY VALUE BY -> nothing when BY may change KEY (settings_refusal); else log the
+# refusal to the history, by agent-web or else the agent session it came from, and die with why
+refuse_unless_allowed() {
+    local why who=$3
+    why=$(settings_refusal "$1" "$3") && return 0
+    [[ "$3" == agent-web ]] || who=$(settings_agent_session || echo "$3")
+    log_or_warn refused "$1" "$2" "" "" "$who"
+    die "$why"
+}
+
 # known KEY -> die unless the registry has KEY
 known() {
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
 }
 
+# list_line KEY -> KEY, value, source and default, US-separated, as cmd_list reads them; exit 1 when
+# the value is unreadable. A locked row has no value: it is shown, with its reason and file, never read.
+list_line() {
+    local US=$'\x1f' v src d
+    if settings_locked "$1"; then echo "$1${US}${US}locked$US"; return 0; fi
+    v=$(settings_get "$1") src=$(settings_source "$1") d=$(settings_default "$1")
+    echo "$1$US$v$US${src:-malformed}$US$d"
+    [[ -n "$v" ]]
+}
+
 cmd_list() {
-    local json=0 group="" k v src d rc=0 lines="" US=$'\x1f'
+    local json=0 group="" k line v src d rc=0 lines="" US=$'\x1f'
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json=1; shift ;;
@@ -89,9 +109,8 @@ cmd_list() {
     done
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     while IFS= read -r k; do
-        v=$(settings_get "$k") src=$(settings_source "$k") d=$(settings_default "$k")
-        [[ -n "$v" ]] || rc=1
-        lines+="$k$US$v$US${src:-malformed}$US$d"$'\n'
+        line=$(list_line "$k") || rc=1
+        lines+="$line"$'\n'
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
@@ -109,7 +128,7 @@ cmd_list() {
                    value: ($f[1] | typed($m.type)), default: ($f[3] | typed($m.type)),
                    source: ($f[2] | split(" ")[0]), until: ($f[2] | split(" ")[1] // "" | num),
                    min: $m.min, max: $m.max, values: $m.values, scope: $m.scope, reader: $m.reader,
-                   description: $m.description}] as $settings
+                   description: $m.description, who: $m.who, rule: $m.rule, file: $m.file, reason: $m.reason}] as $settings
             | {now: $now, window_max_days: $reg[0].window_max_days, stale_days: $stale, overrides: $file, settings: $settings,
                schedule: [$rows | split("\n")[] | select(. != "") | split("|")
                  | select($group == "" or (.[0] | startswith($group + ".")))
@@ -148,6 +167,7 @@ range_text() {
     local min=${_ST_MIN[$1]} max=${_ST_MAX[$1]}
     case "${_ST_TYPE[$1]}" in
         int|float) [[ -z "$min$max" ]] || echo "${min:-any} to ${max:-any}" ;;
+        locked) echo "PR to ${_ST_FILE[$1]}" ;;
         bool) echo "true, false" ;;
         enum|list) echo "${_ST_VALUES[$1]//,/, }" ;;
     esac
@@ -240,9 +260,10 @@ cmd_set() {
         esac
     done
     known "$key"
+    by=$(actor)
+    refuse_unless_allowed "$key" "$value" "$by"
     why=$(settings_check "$key" "$value") || die "$why"
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
-    by=$(actor)
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
         settings_write put_standing "$key" "$value" "$by" || exit 1
@@ -268,8 +289,10 @@ cmd_end() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
     local key=$1 from="" by
     known "$key"
-    [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     by=$(actor)
+    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
+    ! _settings_in_force "$key" > /dev/null 2>&1 || refuse_unless_allowed "$key" "" "$by"
+    [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     settings_write drop_row "$key" "$from" || exit 1
     log_or_warn end "$key" "" "$from" "" "$by"
     echo "$key: $(settings_get "$key") now ($(source_text "$(settings_source "$key")"))"
@@ -290,11 +313,12 @@ cmd_history() {
         # US separates the fields, as in cmd_list: read collapses runs of a tab IFS, so an empty
         # field would shift the columns
         jq -r --arg k "$key" 'select(.key == $k) | [.at, .op, .value, .from, .until, .by] | map(. // "" | tostring) | join("\u001f")' "$SETTINGS_HISTORY" \
-            | sort -n | while IFS=$'\x1f' read -r t op v f u by; do
+            | sort -sn | while IFS=$'\x1f' read -r t op v f u by; do
                 case "$op" in
                     set) if [[ -n "$u" ]]; then printf '%s  set %s from %s until %s, by %s\n' "$(at "$t")" "$v" "$(at "$f")" "$(at "$u")" "$by"
                          else printf '%s  set %s standing, by %s\n' "$(at "$t")" "$v" "$by"; fi ;;
                     end) printf '%s  end%s, by %s\n' "$(at "$t")" "${f:+ of the window from $(at "$f")}" "$by" ;;
+                    refused) printf '%s  refused %s, by %s\n' "$(at "$t")" "$( [[ -n "$v" ]] && echo "set $v" || echo end)" "$by" ;;
                 esac
             done
     fi
@@ -320,16 +344,20 @@ cmd_stale() {
 # merges, and its body carries the `After deploy: settings end KEY` line that drops it then.
 cmd_promote() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
-    local key=$1 dry=0 conf rel name cur val base slug branch wt repo title body url
+    local key=$1 dry=0 conf rel name cur val base slug branch wt repo title body url why
     if [[ $# -eq 2 ]]; then [[ "$2" == --dry-run ]] || usage; dry=1; fi
     known "$key"
+    # a promote makes an override the default, so who may set the key may promote it; not logged as a
+    # refused set or end, which it is not
+    why=$(settings_refusal "$key" "$(actor)") || die "$why"
     val=$(live_rows | awk -F'|' -v k="$key" '$1 == k && $4 == "" {v = $2} END {print v}')
     [[ -n "$val" ]] || die "$key has no standing override to promote (a window ends by itself; settings set $key <value> lays one)"
     conf=${_ST_CONF[$key]}
     [[ -n "$conf" ]] || die "$key's default is its row in $SETTINGS_REGISTRY, which lives in the private repo: change the row's default by a PR there, then settings end $key"
     rel=${_SC_PATH[$conf]}
-    [[ -n "$rel" ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
-    name=${key#*.}
+    [[ -n "$rel" && "$rel" != \~/* ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
+    [[ -z "${_SC_JSON[$conf]:-}" ]] || die "$key's default is a value in $rel, a json conf, which promote does not write yet: change it there by PR, then settings end $key"
+    name=$(settings_conf_name "$key")
     cur=$(settings_default "$key")
     [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
     repo=$SETTINGS_REPO

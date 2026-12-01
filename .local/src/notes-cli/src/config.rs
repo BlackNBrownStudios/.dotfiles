@@ -12,7 +12,7 @@
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -71,18 +71,14 @@ struct RawConfig {
     /// shape. Keyed by `trackers.<name>.type` in project-map.json. Absent = no extras.
     #[serde(default)]
     project_type: HashMap<String, ProjectType>,
-    /// The writers allowed to put a row on the agent board directly ([`agent_direct_filers`]).
-    /// Absent = [`DIRECT_FILERS`]; a list here replaces it whole.
+    /// The watches whose red a runner files past the outbox ([`ingest_bypass`]). Absent =
+    /// [`INGEST_BYPASS`]; a list here replaces it whole.
     #[serde(default)]
-    agent_direct_filers: Option<Vec<String>>,
+    ingest_bypass: Option<Vec<String>>,
     /// The projects whose intake is gated ([`intake_gated`], `gate.rs`). Absent = [`GATED`]; a
     /// list here replaces it whole, and an empty one turns the gate off.
     #[serde(default)]
     intake_gated: Option<Vec<String>>,
-    /// The most new agent rows any project's board takes in a local day ([`intake_daily_cap`],
-    /// `gate.rs`), gated or not. Absent = [`DAILY_CAP`]; 0 takes no row.
-    #[serde(default)]
-    intake_daily_cap: Option<u32>,
 }
 
 /// One `[project_type.<type>]` table. Both keys are optional.
@@ -128,44 +124,18 @@ pub fn sheet_shape() -> SheetShape {
     load_raw().map(|(raw, _)| raw.sheet).unwrap_or_default()
 }
 
-/// The writers a fresh install lets file an agent-board row directly: each dedupes its rows by
-/// key, or waits on no model, so none of them goes through the outbox. Names are what a runner
-/// reports in `AGENTCTL_NAME` or a tool passes as `--origin`.
-const DIRECT_FILERS: [&str; 15] = [
-    "inbox-triage",
-    "inbox-plan",
-    "ask-sweep",
-    "agent-ask",
-    "agent-queue",
-    "fleet-bench",
-    // Its human-sheet escalation for a stuck queue item: stamped so it files once, and triage could
-    // drop a row that only waits on the human.
-    "fleet-dispatch",
-    "shepherd",
-    // The comms runner's human-sheet row per new critical mail: its seen ledger files each once,
-    // and a row that waits on triage is a critical mail with no owner (ar-4155).
-    "comms",
-    "docs-cleanup",
-    "research-pick",
-    "project-stage-check",
-    "credit-backfill",
-    // The trader repo's ci/research_sync.py, named by AGENTCTL_NAME (no --origin), so outside
-    // tests/unit/origin_filers.bats's .local/bin scan; it acks each event once its row is filed.
-    "trader-research-sync",
-    // `hub-cases flips`, after each score: one fix row per new flip of a case the quarantine does not
-    // hold. Its seen record (flake-flips.json) files each flip once, and a binary is outside
-    // tests/unit/origin_filers.bats's .local/bin scan; notes vouches for it by the parent's name.
-    "hub-cases",
-];
+/// The watches whose red files straight onto the board from a runner, past the outbox: the human's
+/// rule (2026-11-30) sends every automated row through ingest, except a red that says ingest itself
+/// is broken, which would otherwise wait in the outbox it reports on.
+const INGEST_BYPASS: [&str; 2] = ["intake-stuck", "chain-chain_inbox_drift"];
 
-/// `agent_direct_filers`: the one list of writers that put an agent-board row on the sheet
-/// themselves instead of sending it to the outbox (`ptask add`). The config's own list when it
-/// has one, else [`DIRECT_FILERS`].
-pub fn agent_direct_filers() -> Vec<String> {
+/// `ingest_bypass`: the watches whose `check(watch): <w>` red, from a runner's own shell, files
+/// directly (`Writer::bypass`). The config's own list when it has one, else [`INGEST_BYPASS`].
+pub fn ingest_bypass() -> Vec<String> {
     load_raw()
         .ok()
-        .and_then(|(raw, _)| raw.agent_direct_filers)
-        .unwrap_or_else(|| DIRECT_FILERS.iter().map(|s| s.to_string()).collect())
+        .and_then(|(raw, _)| raw.ingest_bypass)
+        .unwrap_or_else(|| INGEST_BYPASS.iter().map(|s| s.to_string()).collect())
 }
 
 /// The projects a fresh install gates: agent-runtime, which filed about twice what it closed while
@@ -181,20 +151,95 @@ pub fn intake_gated() -> Vec<String> {
         .unwrap_or_else(|| GATED.iter().map(|s| s.to_string()).collect())
 }
 
-/// The new agent rows each project's board takes a local day: the human's 2026-11-25 words, "cap it
-/// very low, i really want to get through our current work before any more comes in", and "lets
-/// make sure rows dont come in aggressively" (every board, not only the gated one). Provisional,
-/// one `rules.jsonl` row (anchor `const DAILY_CAP`).
-const DAILY_CAP: u32 = 10;
+/// `intake.daily_cap`: the most new agent rows any project's board takes in a local day
+/// (`gate.rs`), gated or not; only the human's own words pass it, and 0 takes none. Its default is
+/// its row in the settings registry and a live override lays over it (`settings set
+/// intake.daily_cap N`, the Settings tab), so this asks the one reader, the `settings` CLI
+/// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default. Read
+/// once a process: a filing checks it on each row, and the CLI is short-lived.
+pub fn intake_daily_cap() -> Result<u32> {
+    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    const KEY: &str = "intake.daily_cap";
+    if let Some(cap) = CAP.get() {
+        return Ok(*cap);
+    }
+    // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
+    // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
+    #[cfg(test)]
+    let cap = settings_fixture_default(KEY)
+        .as_u64()
+        .expect("an int default") as u32;
+    #[cfg(not(test))]
+    let cap = settings_cli_int(KEY)?;
+    Ok(*CAP.get_or_init(|| cap))
+}
 
-/// `intake_daily_cap`: the most new agent rows any project's board takes in a local day
-/// (`gate.rs`), gated or not; only the human's own words pass it. The config's own number when it
-/// has one (0 = none at all), else [`DAILY_CAP`].
-pub fn intake_daily_cap() -> u32 {
-    load_raw()
-        .ok()
-        .and_then(|(raw, _)| raw.intake_daily_cap)
-        .unwrap_or(DAILY_CAP)
+/// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
+#[cfg_attr(test, allow(dead_code))]
+fn settings_cli_get(key: &str) -> Result<String> {
+    let out = std::process::Command::new("settings")
+        .args(["get", key])
+        .output()
+        .with_context(|| {
+            format!("cannot run `settings get {key}` (is ~/.local/bin/settings on PATH?)")
+        })?;
+    if !out.status.success() {
+        bail!(
+            "`settings get {key}` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// `settings get KEY` as a whole number.
+#[cfg_attr(test, allow(dead_code))]
+fn settings_cli_int(key: &str) -> Result<u32> {
+    let text = settings_cli_get(key)?;
+    text.parse()
+        .with_context(|| format!("`settings get {key}` printed {text:?}, not a whole number"))
+}
+
+/// `intake.open`: whether any board takes a new agent row. `paused` closes them all at once (the
+/// fleet-wide form of `#intake/paused`, `gate.rs`); the Settings tab's Intake group flips it. Read
+/// once a process, as the cap is. A value that cannot be read is an error, never a default.
+pub fn intake_open() -> Result<bool> {
+    static OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    const KEY: &str = "intake.open";
+    if let Some(open) = OPEN.get() {
+        return Ok(*open);
+    }
+    #[cfg(test)]
+    let word = settings_fixture_default(KEY)
+        .as_str()
+        .expect("a word default")
+        .to_string();
+    #[cfg(not(test))]
+    let word = settings_cli_get(KEY)?;
+    let open = match word.as_str() {
+        "open" => true,
+        "paused" => false,
+        other => bail!("`settings get {KEY}` printed {other:?}, not open or paused"),
+    };
+    Ok(*OPEN.get_or_init(|| open))
+}
+
+#[cfg(test)]
+const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
+
+/// The `default` of `key`'s row in the fixture registry.
+#[cfg(test)]
+fn settings_fixture_default(key: &str) -> serde_json::Value {
+    let doc: serde_json::Value =
+        serde_json::from_str(SETTINGS_FIXTURE).expect("the fixture parses");
+    let rows = doc["settings"]
+        .as_array()
+        .expect("the fixture has settings");
+    let row = rows
+        .iter()
+        .find(|r| r["key"] == key)
+        .expect("the fixture has the key");
+    row["default"].clone()
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
@@ -808,9 +853,8 @@ fn builtin_default() -> RawConfig {
         release: ReleaseShape::default(),
         projects: ProjectsShape::default(),
         project_type: HashMap::new(),
-        agent_direct_filers: None,
+        ingest_bypass: None,
         intake_gated: None,
-        intake_daily_cap: None,
     }
 }
 
