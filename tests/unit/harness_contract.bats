@@ -33,6 +33,8 @@ setup() {
   # The readers source fleet-dispatch, which reads pace.* settings; the registry is private, so the
   # fixture copy (the sandbox helper this file does not load sets the same).
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json"
+  # The same readers load the dispatch conf, whose off list and shares are the project pages' tags (`notes projects --switches`): none here.
+  export DISPATCH_SWITCHES_CMD=true
   echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
 }
 

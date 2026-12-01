@@ -50,18 +50,19 @@ in_force() {
 # definite no (the skip: a host that is not the workstation), dying when the call itself fails (an
 # expired login, an unreachable API), so the workstation's timer goes red rather than skipping for good.
 can_patch() {
-    local out err errf
+    local out err
     command -v kubectl >/dev/null 2>&1 || return 1
     # can-i prints its yes or no on stdout (exit 1 for a no); any other failure has no answer there. Stderr
     # is kept apart, for the error text only: kubectl warns on it (a context with a namespace warns that
-    # nodes have none), and a warning is never the answer.
-    errf=$(mktemp)
-    out=$(kube auth can-i patch nodes 2>"$errf") || true
-    err=$(<"$errf"); rm -f "$errf"
+    # nodes have none), and a warning is never the answer. CAN_I_ERR is global so the EXIT trap sees it.
+    CAN_I_ERR=$(mktemp) || die "cannot make a temp file for kubectl's stderr"
+    trap 'rm -f "$CAN_I_ERR"' EXIT
+    out=$(kube auth can-i patch nodes 2>"$CAN_I_ERR") || true
+    err=$(tr -s '\n' ' ' <"$CAN_I_ERR"); err=${err% }
     case "$out" in
         yes) return 0 ;;
         no*) return 1 ;;
-        *) die "cannot ask $CI_NODE_CONTEXT whether this login may patch nodes: ${err:-${out:-no answer}}" ;;
+        *) die "cannot ask $CI_NODE_CONTEXT whether this login may patch nodes: ${out:+$out; }${err:-no answer}" ;;
     esac
 }
 
