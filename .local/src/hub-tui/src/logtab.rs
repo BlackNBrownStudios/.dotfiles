@@ -20,6 +20,16 @@ const WORK_HEADER: [&str; 9] = [
     "STATE", "WHEN", "PROJECT", "WHAT", "PLAN", "KIND", "CI", "PR", "COST",
 ];
 
+/// What Log's Intake section says: the trace is read by agent-web alone.
+pub fn intake_note(p: Palette, w: usize) -> Vec<Line<'static>> {
+    let text = "Each line's steps from the inbox through triage, the gate (admitted, or refused and why), its board row, dispatch, queue item, session and PR, the refused ones first, are on agent-web, Log, Intake. The TUI does not read them.";
+    let words: Vec<&str> = text.split_whitespace().collect();
+    crate::fit::wrap(&words, " ", w.max(20))
+        .into_iter()
+        .map(|l| clip_line(Line::styled(l, p.dim()), w))
+        .collect()
+}
+
 /// A time today reads as its clock; an older one keeps its month and day.
 fn work_when(when: &str, today: &str) -> String {
     match (when.get(5..10), when.get(11..)) {
