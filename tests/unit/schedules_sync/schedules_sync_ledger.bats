@@ -699,7 +699,9 @@ lrow() {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
   lrow 1 1 main 2025-11-06T10:00:00Z success
-  lrow 2 1 main 2025-11-06T10:10:00Z success
+  lrow 2 1 main 2025-11-06T10:10:00Z failure
+  lrow 2 2 main 2025-11-06T10:10:00Z success
+  lrow 4 1 main 2025-11-06T10:30:00Z success
   printf '{"forge":"github","repo":"o/game","id":3,"attempt":1,"status":"in_progress","created_at":"2025-11-06T10:20:00Z"}\n' >> "$LEDGER"
   # Run 1 took 180 s: a (30 s) releases b, c and e at 10:00:40; b waits 60 s on the pool, then works
   # 60 s; e never started; d (10 s) follows b. Queue out, the chain is a, b, d: 100 s. s was skipped
@@ -713,17 +715,25 @@ lrow() {
     "$(j c self-hosted 00:40Z '"2025-11-06T10:00:45Z"' 01:05Z)" \
     "$(j e self-hosted 00:40Z null 00:50Z)" \
     "$(j d ubuntu-24.04 02:40Z '"2025-11-06T10:02:50Z"' 03:00Z)" > "$JOBS"
-  printf '{"forge":"github","repo":"o/game","run_id":2,"attempt":1,"complete":false,"jobs":[%s]}\n' \
-    "$(j a ubuntu-24.04 10:00Z '"2025-11-06T10:10:10Z"' 10:40Z)" >> "$JOBS"
+  # Run 2's newest attempt is read, not its first; run 4's record is not complete yet.
+  printf '{"forge":"github","repo":"o/game","run_id":2,"attempt":1,"complete":true,"jobs":[%s]}\n' \
+    "$(j a self-hosted 10:00Z '"2025-11-06T10:10:10Z"' 15:00Z)" >> "$JOBS"
+  printf '{"forge":"github","repo":"o/game","run_id":2,"attempt":2,"complete":true,"jobs":[%s]}\n' \
+    "$(j a ubuntu-24.04 20:00Z '"2025-11-06T10:20:05Z"' 20:35Z)" >> "$JOBS"
+  printf '{"forge":"github","repo":"o/game","run_id":4,"attempt":1,"complete":false,"jobs":[%s]}\n' \
+    "$(j a ubuntu-24.04 30:00Z '"2025-11-06T10:30:10Z"' 30:40Z)" >> "$JOBS"
   run "$SUBJECT" work o/game
   assert_success
-  run jq -c 'map([.id, .work_s, .pool_queue_s])' <<<"$output"
-  assert_output '[[1,100,[60,5]],[2,null,null]]'
+  run jq -c 'map([.id, .attempt, .work_s, .pool_queue_s])' <<<"$output"
+  assert_output '[[1,1,100,[60,5]],[2,2,30,[]],[4,1,null,null]]'
   run "$SUBJECT" work o/game --since 2025-11-06T10:05:00Z
   run jq -c 'map(.id)' <<<"$output"
-  assert_output '[2]'
+  assert_output '[2,4]'
   run "$SUBJECT" work o/other
   assert_failure 3
+  run "$SUBJECT" work o/game --bogus 1
+  assert_failure 2
+  assert_output --partial 'work: unknown option'
 }
 
 @test "runs fails closed: 3 for a repo it does not sync, 1 when stale, 4 for a window past the sync, 2 for bad usage" {

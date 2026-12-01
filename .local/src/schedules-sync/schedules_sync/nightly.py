@@ -101,7 +101,11 @@ def chain_s(jobs):
     its created_at, counted from the attempt's first job. Reading the needs from the times needs no
     workflow file, so a run of an older job graph replays by its own. A re-run's attempt lists the jobs
     it kept from the attempt before with the re-run's created_at and their old times, so a job that
-    ended before it was created ran earlier: here it is done at its created_at, with no work."""
+    ended before it was created ran earlier: here it is done at its created_at, with no work. Any job
+    that ended by a job's creation counts as a need, so a job outside its needs that ended later in the
+    replay can start it late: the chain is an upper bound on the queue-free one, never past the wall.
+    A need may be stamped a second after its dependent's creation (second-resolution times), hence
+    the one second of slack."""
     spans = []
     for j in jobs:
         c, s, e = when(j.get("created_at")), when(j.get("started_at")), when(j.get("completed_at"))
@@ -111,7 +115,7 @@ def chain_s(jobs):
         return None
     t0, done = min(c for c, _, _ in spans), []  # done: (real end, replayed end)
     for c, e, took in sorted(spans, key=lambda x: (x[0], x[1])):
-        ready = max((end for real, end in done if real <= c), default=(c - t0).total_seconds())
+        ready = max((end for real, end in done if real <= c + timedelta(seconds=1)), default=(c - t0).total_seconds())
         done.append((e, ready + took))
     return round(max(end for _, end in done))
 
@@ -124,7 +128,7 @@ def work(argv, t):
     created (chain_s), so neither has a queue. Exit codes are `runs`'."""
     rc, out = runs(argv, t)
     if rc:
-        return rc, out
+        return rc, out.replace("runs", "work", 1) if rc == 2 else out
     rows = [r for r in json.loads(out) if r.get("status") == "completed"]
     forge, _, name = argv[0].rpartition(":")
     jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key) if rows else ({}, 0, False)
