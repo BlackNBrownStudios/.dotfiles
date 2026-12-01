@@ -55,6 +55,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("cards.js", JS, include_bytes!("../static/cards.js")),
     ("home.js", JS, include_bytes!("../static/home.js")),
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
+    ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
     ("log.js", JS, include_bytes!("../static/log.js")),
     ("infra.js", JS, include_bytes!("../static/infra.js")),

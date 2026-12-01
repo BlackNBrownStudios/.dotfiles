@@ -2,7 +2,8 @@
 // Log's Intake trace: every line the ingest record saw and each step it took, from the inbox
 // through triage, the gate (admitted, or refused and why), its board row, dispatch, queue item,
 // session and PR, the refused ones first (hub_core::intake_trace, served by /api/log/intake). It
-// is read-only: the record is `notes ingest`'s, and ar-7157 is the review-then-apply on top.
+// is read-only: the record is `notes ingest`'s; reviewing and applying triage's answers is the Intake
+// panel under Daily's outbox (triage.js).
 // `idays` in Log's URL is the window.
 
 const INTAKE_WINDOWS = [["", "2d"], ["7", "7d"]];

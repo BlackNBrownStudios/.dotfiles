@@ -13,7 +13,8 @@
 //! The rows are the session actions (`session_actions::Action`, which words them), then each later
 //! phase of the agent-web epic's rows (P5: Sentinel's and the pager's, `watch-companion-loop` and
 //! `agent-notify`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
-//! P10: the intake view), each `do` row with the CLI it replaces in `cli`.
+//! P10 and P9: the intake view and the intake review's rows, `intake`), each `do` row with the CLI
+//! it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run a
 //! CLI command that has no row and is not on its `PENDING` list.
 
@@ -23,6 +24,7 @@ use serde::Serialize;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 
+mod intake;
 mod notes;
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
@@ -90,6 +92,11 @@ pub enum Kind {
     Line,
     /// A switch: present as `1`, else absent.
     Flag,
+    /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
+    /// lowercase hex digits.
+    Hash,
+    /// One or more `Hash`es, comma separated.
+    Hashes,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -215,21 +222,6 @@ fn session_def(a: Action) -> Def {
             Action::Interrupt | Action::Stop | Action::ApprovePlan => &[],
         },
         build: Build::Do(build_session),
-    }
-}
-
-fn intake_view() -> Def {
-    Def {
-        name: "intake",
-        label: "Intake",
-        describe: "The outbox, the lines waiting in each project's inbox, today's intake cap, the held adds and the inbox-* runners",
-        danger: false,
-        confirm: Confirm::No,
-        on: Record::Intake,
-        noun: "intake",
-        params: &[],
-        cli: &[],
-        build: Build::View(|_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner)))),
     }
 }
 
@@ -566,7 +558,7 @@ pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
     t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
-    t.push(intake_view());
+    t.extend(intake::rows());
     t.extend(notes::rows());
     t
 }
@@ -594,6 +586,8 @@ fn valid(kind: Kind, v: &str) -> bool {
         }
         Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
+        Kind::Hash => is_hash(v),
+        Kind::Hashes => v.len() <= LINE_MAX && v.split(',').all(is_hash),
         // Plain decimal hours; notes owns the range (`commit_window`).
         Kind::Hours => {
             v.len() <= 8
@@ -601,6 +595,10 @@ fn valid(kind: Kind, v: &str) -> bool {
                 && v.parse::<f64>().is_ok_and(|h| h > 0.0)
         }
     }
+}
+
+fn is_hash(v: &str) -> bool {
+    v.len() == 10 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `OWNER/REPO#N`, each name a word and N a number.
@@ -1070,6 +1068,11 @@ mod tests {
         "notes focus start",
         "notes focus mv",
         "notes focus ingest",
+        "agentctl-inbox-triage --dry-run",
+        "agentctl-inbox-triage --change",
+        "agentctl-inbox-triage apply",
+        "notes outbox move",
+        "notes outbox drop",
     ];
 
     /// The controls a hint still names with no row, each with the phase of the agent-web epic

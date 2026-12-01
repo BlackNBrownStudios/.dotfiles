@@ -335,6 +335,7 @@ fn router(state: Shared) -> Router {
         .route("/api/reports", get(reports::get))
         .route("/api/reports/read", post(reports::read))
         .route("/api/outbox", get(outbox::get).put(outbox::save))
+        .route("/api/outbox/review", get(outbox::review))
         .route("/api/queue", get(queue::list).post(queue::add))
         .route("/api/queue/cancel", post(queue::cancel))
         .route("/api/queue/bump", post(queue::bump))
