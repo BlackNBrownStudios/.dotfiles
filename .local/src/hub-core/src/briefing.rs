@@ -366,7 +366,7 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: Take all picks, on Daily's Briefing in agent-web, answers each ask with its pick; open asks park at the next batch."
+        "Reply once: Take all picks (Briefing, agent-web) answers each ask with its pick; the rest park."
             .into(),
     );
     lines
