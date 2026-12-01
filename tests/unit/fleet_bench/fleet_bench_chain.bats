@@ -160,7 +160,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -870,6 +870,27 @@ lead_fixture() {
   mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+}
+
+@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of the newest night's stock.txt; a night with none reads ?" {
+  chain_fixture
+  printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
+  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
+  printf 'a_fn_over_cap=40\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
+  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --check
+  assert_success
+  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --check
+  assert_failure
+  assert_output --partial 'fn_over_cap 11 (max 10)'
+  # negative control: a night from before shape-grow printed the count is ?, never 0
+  printf 'a_sites=8\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.fn_over_cap["7d"]' <<<"$output")" null
+  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.fn_over_cap["7d"], .copy_stock_over["7d"]' <<<"$output" | tr '\n' ' ')" 'null null '
 }
 
 @test "chain: a CI row with no repo is a PR no item names, and the other KPIs still count" {
