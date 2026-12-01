@@ -234,15 +234,11 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
         .collect();
     // The parts split the live rows with no overlap, so they always sum to the big number: a
     // finished row is Ready to close whatever its bucket, every other row is its bucket's part, and
-    // a bucket no part names is Other, never left out of every part.
-    const NAMED: [&str; 4] = ["WORKING", "NEEDS", "STALLED", "CHAT"];
+    // a bucket no part names is Other, never left out of every part. The parts are disjoint, so
+    // Other is what the rest leave of the ok segment.
     let n = |b: &str| live.iter().filter(|r| !r.done && r.bucket == b).count();
     let (needs, stalled) = (n("NEEDS"), n("STALLED"));
     let ready = live.iter().filter(|r| r.done).count();
-    let other = live
-        .iter()
-        .filter(|r| !r.done && !NAMED.contains(&r.bucket.as_str()))
-        .count();
     // the ok segment: live rows neither finished nor waiting
     let ok = live.len() - ready - needs - stalled;
     // What got done today is the Done today card's, so this card counts no ended sessions.
@@ -260,7 +256,7 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     .part("Ready to close", ready, Level::Ok)
     // Chat: the human's own idle conversations (no task, clean tree); a window, not an agent at work.
     .part("Chat", n("CHAT"), Level::Ok)
-    .part("Other", other, Level::Ok);
+    .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
     let look = ["NEEDS", "STALLED"]
