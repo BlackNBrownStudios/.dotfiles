@@ -536,7 +536,7 @@ pub fn pairing_findings(p: &Profile) -> Vec<String> {
                 {
                     continue;
                 }
-                if !dir.join("versions").join(format!("{ver}.md")).exists() {
+                if !frozen_note(dir, ver).exists() {
                     out.push(format!(
                         "{name} {ver}: agent/ note for a version never frozen"
                     ));
@@ -544,7 +544,8 @@ pub fn pairing_findings(p: &Profile) -> Vec<String> {
                 let rows = unfrozen_rows(dir, ver);
                 if !rows.is_empty() {
                     out.push(format!(
-                        "{name} {ver}: closed row(s) in the agent/ note, not in the frozen sheet: {}",
+                        "{name} {ver}: closed row(s) in the agent/ note, not in the frozen sheet \
+                         (move them under its ## Tasks): {}",
                         rows.join(", ")
                     ));
                 }
@@ -558,8 +559,8 @@ pub fn pairing_findings(p: &Profile) -> Vec<String> {
 /// The closed rows under `## Sheet done rows` of `ver`'s agent note that its frozen sheet
 /// ([`frozen_note`]) does not hold, each named by its id, or by its title when it has none. A
 /// release moves that section into the frozen sheet, so a row still there once the version froze
-/// (one `ship_earlier` sent to an earlier tag) is on no frozen record. Empty
-/// when `ver` has no frozen sheet. Why: nc-11, the doctor checked the file pairs, not the rows.
+/// (one `ship_earlier` sent to an earlier tag) is on no frozen record. Empty when `ver` has no
+/// frozen sheet. Why: nc-147, the doctor checked the file pairs, not the rows.
 pub(super) fn unfrozen_rows(dir: &Path, ver: &str) -> Vec<String> {
     let (Ok(note), Ok(frozen)) = (
         fs::read_to_string(agent_note_path(dir, ver)),
@@ -571,8 +572,16 @@ pub(super) fn unfrozen_rows(dir: &Path, ver: &str) -> Vec<String> {
     let Some(span) = md::section_span(&lines, project_tasks::SHEET_DONE_ROWS) else {
         return Vec::new();
     };
-    let ids: std::collections::HashSet<String> = frozen.lines().filter_map(md::row_id).collect();
-    let held: std::collections::HashSet<&str> = frozen.lines().map(str::trim_end).collect();
+    // Only the frozen sheet's closed rows count: an id in a carried line or an open row is not a
+    // frozen close.
+    let closed: Vec<&str> = frozen
+        .lines()
+        .filter(|l| l.starts_with("- [") && md::is_checked(l))
+        .map(str::trim_end)
+        .collect();
+    let ids: std::collections::HashSet<String> =
+        closed.iter().filter_map(|l| md::row_id(l)).collect();
+    let held: std::collections::HashSet<&str> = closed.into_iter().collect();
     let body = lines[span].join("\n");
     let rows: Vec<&str> = body.lines().collect();
     project_tasks::done_rows(&body)

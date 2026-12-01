@@ -1420,7 +1420,8 @@ fn unfrozen_rows_names_sheet_rows_the_frozen_sheet_lacks() {
     fs::write(
         dir.join("versions/v0.1.0.md"),
         "# demo\nVersion: v0.1.0\n\n## Tasks\n\
-         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n",
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n\
+         - [ ] fix(c): an open row is not a frozen close <!-- id:nc-2 -->\n",
     )
     .unwrap();
     let note = agent_note_path(&dir, "v0.1.0");
