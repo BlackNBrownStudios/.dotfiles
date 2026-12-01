@@ -791,25 +791,6 @@ fn parse_since(s: &str) -> Option<i64> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn parse_since() {
-        for (input, expected) in [
-            ("0", Some(0)),
-            ("1704067200", Some(1_704_067_200)),
-            ("-1", Some(-1)),
-            ("2024-01-01T00:00:00Z", Some(1_704_067_200)),
-            ("2024-01-01T01:00:00+01:00", Some(1_704_067_200)),
-            ("junk", None),
-            ("", None),
-            ("2024-01-01", None),
-        ] {
-            assert_eq!(super::parse_since(input), expected, "{input:?}");
-        }
-    }
-}
-
 fn die(msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(2)
@@ -1127,5 +1108,24 @@ fn watch_reason(e: &notify::Error) -> String {
     match &e.kind {
         notify::ErrorKind::MaxFilesWatch => "inotify full".into(),
         _ => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parse_since() {
+        for (input, expected) in [
+            ("0", Some(0)),
+            ("1704067200", Some(1_704_067_200)),
+            ("-1", Some(-1)),
+            ("2024-01-01T00:00:00Z", Some(1_704_067_200)),
+            ("2024-01-01T01:00:00+01:00", Some(1_704_067_200)),
+            ("junk", None),
+            ("", None),
+            ("2024-01-01", None),
+        ] {
+            assert_eq!(super::parse_since(input), expected, "{input:?}");
+        }
     }
 }
