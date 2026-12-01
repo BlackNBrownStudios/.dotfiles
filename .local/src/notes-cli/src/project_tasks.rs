@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod proposed;
+use proposed::*;
+
 mod similar;
 pub use similar::*;
 
