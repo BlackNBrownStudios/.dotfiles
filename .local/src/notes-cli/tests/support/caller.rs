@@ -33,6 +33,9 @@ pub fn fake_caller(env: &[(&str, &str)]) -> String {
 /// `c` run as the writer `env` describes: those variables, the caller derived from them, and the fixture
 /// admission table in place of the overlay's.
 pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
+    for k in ["AGENT_QUEUE_ITEM", "CLAUDE_CODE_SESSION_ID", "AGENTCTL_NAME"] {
+        c.env_remove(k);
+    }
     for (k, v) in env {
         c.env(k, v);
     }
