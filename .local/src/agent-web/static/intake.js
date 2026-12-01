@@ -12,7 +12,7 @@ const INTAKE_STEP = { bad: "var(--b-needs)", warn: "var(--b-stalled)", ok: "var(
 
 const intakeDays = () => new URLSearchParams(st.views.log || "").get("idays") || "";
 
-const ist = tblTab({
+const intakeTab = tblTab({
   tab: "log", id: "intake", el: "log-intake", pre: "i", api: "/api/log/intake", wait: "Loading.",
   shown: () => logShows("intake"),
   hint: "search, or state:refused project:notes reached:gate",
@@ -48,13 +48,13 @@ function intakeBody(d) {
 }
 
 // The ingest record is the watcher's `outbox` kind.
-const intakeFeed = pushed("log", ["outbox"], ist.refresh, () => logShows("intake"));
+const intakeFeed = pushed("log", ["outbox"], intakeTab.refresh, () => logShows("intake"));
 LOG_PARTS.push({
   sec: "intake",
   show() {
     // A link or Back changed the view since the last read: read it again.
-    ist.render();
-    intakeFeed.show(!ist.data || ist.moved());
+    intakeTab.render();
+    intakeFeed.show(!intakeTab.data || intakeTab.moved());
   },
   onEvent: intakeFeed.onEvent,
 });

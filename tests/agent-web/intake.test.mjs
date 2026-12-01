@@ -32,9 +32,9 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "queue.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "queue.js", "infra.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
-const ist = run("ist");
+const intakeTab = run("intakeTab");
 
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "refused", n: 1 }], columns: ["when", "state", "reached", "project", "line"].map(col), facets: [] };
@@ -53,11 +53,11 @@ const data = { rows: [refused, landed], errors: [], days: 2, table };
 const target = (attrs) => ({ dataset: attrs, closest: (sel) => { const k = /^\[data-(.*)\]$/.exec(sel)?.[1].replace(/-(.)/g, (m, c) => c.toUpperCase()); return k in attrs ? { dataset: attrs } : null; } });
 const click = (attrs) => on.click.forEach((f) => f({ target: target({ tbl: "i", ...attrs }), type: "click" }));
 const settle = () => new Promise((r) => setImmediate(r));
-const fresh = (d = data) => { Object.assign(ist, { data: d, err: null }); asked = []; body = d; run("st.tab = 'log'; st.arg = 'intake'; st.views.log = ''; lst.hist = []"); };
+const fresh = (d = data) => { Object.assign(intakeTab, { data: d, err: null }); asked = []; body = d; run("st.tab = 'log'; st.arg = 'intake'; st.views.log = ''; lst.hist = []"); };
 
 test("a refused line shows its reason and a repeated step shows its count, escaped", () => {
   fresh();
-  run("ist.render()");
+  run("intakeTab.render()");
   const h = box.innerHTML;
   assert.match(h, /--c:var\(--b-needs\)">refused<\/span>/);
   assert.match(h, /stopped: turned away by the daily cap: demo has taken its 10 new agent rows for today/);
@@ -68,7 +68,7 @@ test("a refused line shows its reason and a repeated step shows its count, escap
 
 test("a step names the record it links to, in the order the line took them", () => {
   fresh();
-  run("ist.render()");
+  run("intakeTab.render()");
   const h = box.innerHTML;
   const at = (s) => h.indexOf(s);
   assert.ok(at("inbox: captured from outbox") < at("row: row de-1 opened") && at("row: row de-1 opened") < at("pr: merged o/r#9"));
@@ -78,13 +78,13 @@ test("a step names the record it links to, in the order the line took them", () 
 
 test("an unread record is an error card, and an empty window says so", () => {
   fresh({ ...data, errors: ["notes log --days 2 --json: boom"] });
-  run("ist.render()");
+  run("intakeTab.render()");
   assert.match(box.innerHTML, /card err">unread: notes log --days 2 --json: boom/);
   fresh({ ...data, rows: [], table: { ...table, total: 0, shown: 0 } });
-  run("ist.render()");
+  run("intakeTab.render()");
   assert.match(box.innerHTML, /No line came in during the window\./);
   fresh({ ...data, rows: [], table: { ...table, total: 2, shown: 0 } });
-  run("ist.render()");
+  run("intakeTab.render()");
   assert.match(box.innerHTML, /No line matches\./);
 });
 
