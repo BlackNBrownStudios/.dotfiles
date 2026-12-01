@@ -416,6 +416,12 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   run grep -e '-- one (P1, P)' "$NOTES_FIXTURE/calls.log"
   assert_output --partial '#normal'
   refute_output --regexp '#(urgent|high|low)'
+  # NEGATIVE CONTROL: the admission.json row aq-pull-plan is what lets it in; turned off, the add is board-only.
+  jq '(.exemptions[] | select(.id == "aq-pull-plan") | .active) = false' "$AGENT_ADMISSION_FILE" > "$SANDBOX/admission-off.json"
+  printf '# Q\n\n## Phases\n\n- [ ] three\n' > "$SANDBOX/off.md"
+  AGENT_ADMISSION_FILE="$SANDBOX/admission-off.json" AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/off.md" --project level --from auto:plans
+  assert_output --partial "only the board fills the queue"
+  [ -z "$("$AQ" list --state queued --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
 }
 
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
