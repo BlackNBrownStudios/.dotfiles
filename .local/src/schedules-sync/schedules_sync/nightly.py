@@ -13,10 +13,11 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 
-from .base import GhDeferred, GhError, GhShared, iso, parse_iso, read_sync, when, write_json
+from .base import GhDeferred, GhError, GhShared, iso, parse_iso, read_sync, wait_s, when, write_json
 from .config import (
     FAILED,
     GH_CALL_TIMEOUT_S,
+    JOBS_LEDGER,
     KEEP,
     KNOWN_FAILS,
     KNOWN_RED,
@@ -44,7 +45,7 @@ from .config import (
     WIDE_START,
 )
 from .forge import blob_bytes, gh, gh_bytes, gh_page
-from .ledger import budget_reset, ledger_down, newest_attempts, read_ledger, stale_why
+from .ledger import budget_reset, job_key, ledger_down, newest_attempts, read_ledger, stale_why
 from .workflows import read_map, run_record, scheduled_workflows
 
 
@@ -89,6 +90,52 @@ def runs(argv, t):
 
     newest = newest_attempts(r for r in last.values() if wanted(r))
     rows = sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"]))
+    return 0, json.dumps(rows, separators=(",", ":"))
+
+
+def chain_s(jobs):
+    """Seconds of one run attempt's critical chain with every queue taken out, or None when no job
+    both started and finished. GitHub creates a job when its needs finish, so a job's needs are among
+    the jobs that finished by its created_at: each job starts once the latest of those ends in this
+    queue-free replay, and runs for its own started_at to completed_at. A job none precedes starts at
+    its created_at, counted from the attempt's first job. Reading the needs from the times needs no
+    workflow file, so a run of an older job graph replays by its own. A re-run's attempt lists the jobs
+    it kept from the attempt before with the re-run's created_at and their old times, so a job that
+    ended before it was created ran earlier: here it is done at its created_at, with no work."""
+    spans = []
+    for j in jobs:
+        c, s, e = when(j.get("created_at")), when(j.get("started_at")), when(j.get("completed_at"))
+        if c and s and e:
+            spans.append((c, c, 0) if e < c else (c, e, max((e - s).total_seconds(), 0)))
+    if not spans:
+        return None
+    t0, done = min(c for c, _, _ in spans), []  # done: (real end, replayed end)
+    for c, e, took in sorted(spans, key=lambda x: (x[0], x[1])):
+        ready = max((end for real, end in done if real <= c), default=(c - t0).total_seconds())
+        done.append((e, ready + took))
+    return round(max(end for _, end in done))
+
+
+def work(argv, t):
+    """`work <repo> [--branch B] [--since T] [--until T]` -> (exit code, JSON or a reason): `runs`'
+    finished runs, each with work_s (chain_s of its attempt's jobs) and pool_queue_s (each job on a
+    self-hosted runner, started_at less created_at), both null while the job archive holds no complete
+    record of that attempt. A skipped job took no runner, and one a re-run kept started before it was
+    created (chain_s), so neither has a queue. Exit codes are `runs`'."""
+    rc, out = runs(argv, t)
+    if rc:
+        return rc, out
+    rows = [r for r in json.loads(out) if r.get("status") == "completed"]
+    forge, _, name = argv[0].rpartition(":")
+    jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key) if rows else ({}, 0, False)
+    jl = jl or {}
+    for r in rows:
+        rec = jl.get((forge or "github", name.lower(), r["id"], r["attempt"])) or {}
+        jobs = rec.get("jobs") if rec.get("complete") else None
+        r["work_s"] = chain_s(jobs) if jobs else None
+        r["pool_queue_s"] = None if not jobs else [
+            w for j in jobs if "self-hosted" in (j.get("labels") or []) and j.get("conclusion") != "skipped"
+            for w in [wait_s(j.get("created_at"), j.get("started_at"))] if w is not None and w >= 0]
     return 0, json.dumps(rows, separators=(",", ":"))
 
 
