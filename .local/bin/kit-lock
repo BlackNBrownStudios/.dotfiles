@@ -10,8 +10,11 @@
 #       --dockerfile; a site with no such line is told so and only its lock moves.
 #   kit-lock status
 #       One line per site in the sites file: its pinned commit, the kit commits since, and
-#       whether README.md (the markup contract) changed in between. Exit 1 when one did, or a
-#       site cannot be read.
+#       whether README.md (the markup contract) changed in between. A site's lock is read from
+#       its fetched origin/HEAD, the branch its CI builds, so a clone checked out behind it or on
+#       another branch reads the pin that ships; a repo with no origin/HEAD reads its working tree.
+#       Exit 1 when a contract changed, with a `reason:` line naming those sites, or when a site
+#       cannot be read, with an `unreadable:` line (the kit-pin-lag watch's TRIP and UNKNOWN).
 #
 # The lock format and fetch-kit.py are .local/src/web-kit/README.md, "Who uses it".
 # Env: KIT_REPO the kit's git repo (default the public dotfiles checkout), KIT_REF the tip (default origin/main),
@@ -85,30 +88,51 @@ lock_bump() {
   fi
 }
 
+# site_lock <repo dir> <lock path in it> -> the lock as the site ships it: the file on its
+# origin/HEAD, fetched first, else (a repo with no remote default) its working tree.
+site_lock() {
+  local ref
+  if ref=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null); then
+    git -C "$1" fetch -q origin "${ref#origin/}" 2>/dev/null \
+      || echo "kit-lock: could not fetch $ref in $1; using the local copy" >&2
+    git -C "$1" show "$ref:$2" 2>/dev/null
+  else
+    cat "$1/$2" 2>/dev/null
+  fi
+}
+
 sites_status() {
   [ -f "$KIT_SITES" ] || die "no sites file at $KIT_SITES (one '<repo dir> <lock path in it>' a line)"
-  local tip rc=0 line dir lock site pin path behind contract
+  local tip line dir lock site json pin path behind contract
+  local -a lagged=() unread=()
   tip=$(tip_of "$KIT_REF")
   printf '%-24s %-10s %-7s %s\n' site pinned behind contract
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%"${line##*[![:space:]]}"}
     case $line in ''|'#'*) continue ;; esac
     # The lock path is the last field, so a repo dir may hold a space.
-    case $line in *[[:space:]]*) ;; *) printf '%-24s %s\n' "$line" "sites line has no lock path"; rc=1; continue ;; esac
+    case $line in *[[:space:]]*) ;; *) printf '%-24s %s\n' "$line" "sites line has no lock path"; unread+=("$line"); continue ;; esac
     dir=${line%[[:space:]]*} lock=${line##*[[:space:]]}
     dir=${dir%"${dir##*[![:space:]]}"} dir=${dir/#\~/$HOME}
-    lock=$dir/$lock site=$(basename "$dir")
-    if ! pin=$(jq -er .commit "$lock" 2>/dev/null) || ! path=$(jq -er .path "$lock" 2>/dev/null); then
-      printf '%-24s %s\n' "$site" "no readable lock at $lock"; rc=1; continue
+    site=$(basename "$dir")
+    if ! json=$(site_lock "$dir" "$lock") || ! pin=$(jq -er .commit <<<"$json" 2>/dev/null) \
+      || ! path=$(jq -er .path <<<"$json" 2>/dev/null); then
+      printf '%-24s %s\n' "$site" "no readable lock at $dir/$lock"; unread+=("$site"); continue
     fi
     if ! kit cat-file -e "$pin^{commit}" 2>/dev/null; then
-      printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO (fetch it?)"; rc=1; continue
+      printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO (fetch it?)"; unread+=("$site"); continue
     fi
     behind=$(kit rev-list --count "$pin..$tip" -- "$path")
-    if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; rc=1; fi
+    if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; lagged+=("$site"); fi
     printf '%-24s %-10s %-7s %s\n' "$site" "${pin:0:9}" "$behind" "$contract"
   done < "$KIT_SITES"
-  return "$rc"
+  # A lagging pin is the finding even when another site could not be read, so `reason:` wins.
+  if [ ${#lagged[@]} -gt 0 ]; then
+    echo "reason: ${lagged[*]} pinned before a kit README change; run kit-lock bump on each"
+  elif [ ${#unread[@]} -gt 0 ]; then
+    echo "unreadable: the kit lock of ${unread[*]}"
+  fi
+  [ ${#lagged[@]} -eq 0 ] && [ ${#unread[@]} -eq 0 ]
 }
 
 case ${1-} in

@@ -90,11 +90,42 @@ serve() {
   run "$SUBJECT" status
   assert_failure 1
   assert_line --regexp "^site +${PIN1:0:9} +2 +README changed$"
+  assert_line 'reason: site pinned before a kit README change; run kit-lock bump on each'
 
   "$SUBJECT" bump "$SITE/web/kit.lock" >/dev/null
   run "$SUBJECT" status
   assert_success
   assert_line --regexp "^site +[0-9a-f]{9} +0 +same$"
+}
+
+@test "status reads the lock the site's origin/HEAD ships, not a clone left behind it" {
+  "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1" >/dev/null
+  git -C "$SITE" add -A && git -C "$SITE" commit -q -m pin1
+  git clone -q "$SITE" "$SANDBOX/clone"
+  echo 'contract v2' > "$KIT/README.md" && kit_commit two
+  "$SUBJECT" bump "$SITE/web/kit.lock" >/dev/null
+  git -C "$SITE" commit -q -am tip
+  printf '%s web/kit.lock\n' "$SANDBOX/clone" > "$KIT_SITES"
+  run "$SUBJECT" status
+  assert_success
+  assert_line --regexp "^clone +[0-9a-f]{9} +0 +same$"
+  assert_equal "$(jq -r .commit "$SANDBOX/clone/web/kit.lock")" "$PIN1"
+}
+
+@test "a site with no readable lock exits 1 with an unreadable: line, and a lagging site's reason: wins over it" {
+  printf '%s/nowhere web/kit.lock\n' "$SANDBOX" > "$KIT_SITES"
+  run "$SUBJECT" status
+  assert_failure 1
+  assert_line --partial 'nowhere                  no readable lock at'
+  assert_line 'unreadable: the kit lock of nowhere'
+
+  "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1" >/dev/null
+  echo 'contract v2' > "$KIT/README.md" && kit_commit two
+  printf '%s web/kit.lock\n' "$SITE" >> "$KIT_SITES"
+  run "$SUBJECT" status
+  assert_failure 1
+  assert_line 'reason: site pinned before a kit README change; run kit-lock bump on each'
+  refute_line --partial 'unreadable:'
 }
 
 @test "status with no sites file says where it looked" {
