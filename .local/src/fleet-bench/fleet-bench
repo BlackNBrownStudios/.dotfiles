@@ -256,6 +256,8 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # shellcheck source=../lib/fmt.sh
 . "$BENCH_BIN/../lib/fmt.sh"   # JQ_EPOCH, the epoch def JQ_LIB opens with
+# shellcheck source=../lib/stage-hold.sh
+. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_file: the stage registry pipeline_json takes its states and stages from
 
 # Each sample also publishes the window's numbers to Prometheus (fleet_bench.prom).
 # shellcheck source=/dev/null
@@ -920,11 +922,6 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
 # shellcheck source=../src/fleet-bench/chain-plans.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans: the plan KPIs
-
-# The work chain's steps, in order: an untriaged line, an open agent-board row, a row held out of
-# the queue (admission), a queue item queued, the start dispatch makes (dispatch), running, on its PR
-# (review) or waiting on the human, and done.
-PIPELINE_STEPS="inbox backlog admission queued dispatch running review waiting done"
 
 # The open PRs the fleet authored, one GraphQL search (paginated, 100 a page) per call: the last
 # commit's check rollup and GitHub's mergeable verdict ride along, so a check costs one request,
