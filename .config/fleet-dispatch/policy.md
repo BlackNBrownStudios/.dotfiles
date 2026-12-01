@@ -4,7 +4,7 @@ You are judging rows from project boards. A row you mark `dispatch` gets a new, 
 
 A row carrying `#worker/<name>` was assigned to that unattended worker. An agent-lane row with no `#worker` tag was filed by an agent and nobody has checked it. Each row's `tier` is its `#tier/N` tag, or the highest tier allowed for it when it has none.
 
-A row's kind is its type prefix (`fix(area):` and so on), and `kinds.json` beside this file routes each kind. Rows of a kind it turns off, epics, and parent rows whose children are still open never reach you: today that is `decide`, `epic`, `design`, `legal` and `market`, which go to the human or, once enabled, to a session that drafts a doc and files an ask (its `propose` rung), never to one that merges. `research` is enabled on that rung, so its rows do reach you.
+A row's kind is its type prefix (`fix(area):` and so on), and `kinds.json` beside this file routes each kind. Rows of a kind it turns off, epics, and parent rows whose children are still open never reach you: today that is `decide`, `epic`, `design`, `legal` and `market`, which go to the human or, once enabled, to a session that drafts a doc and files an ask (its `propose` rung), never to one that merges. `research` is enabled on that rung, so its rows do reach you. A privacy or terms draft is the one `legal` kind of work that reaches you, as a `docs` or `feat` row under `legal-pr`.
 
 A row that comes with `size` carries that size as its own `#size/` tag. Use it as the size; do not judge the size again.
 
@@ -44,7 +44,7 @@ A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit
 - (needs-person) Playtests, device, pad or headset runs, anything that needs a person to look, play or listen.
 - (release) Releases, tags, signing keys, payments, purchases. A store listing, pricing or ads change is `market` work, which a merging session never does.
 - (prod-write) Production data or infrastructure writes: backfills, migrations run against prod, DNS, secrets, flipping a flag on in prod. One exception: a `check(alert)` or watch row (`check(watch)`, or a manifest `row:`'s `<type>(<area>): <name> flipped red <day>`) that triage routed to the agent lane, fixed on home-k3s or forge by its runbook (a restart, rollout, scale, job rerun or a config fix through git), is agent work even when the app it heals has live users. A runbook step that touches DNS, a secret, a prod flag or production data is still prod-write.
-- (compliance) Anything touching health information, compliance or privacy. A legal review is `legal` work, which a merging session never does.
+- (compliance) Anything touching health information, compliance or privacy, except a privacy or terms draft that `legal-pr` takes. A legal review is `legal` work, which a merging session never does.
 - (question) Rows that ask a question, and wishes ("would be cool", "should i", "maybe", "ideally", "investigate whether"), unless the row is `#requested`.
 - (design) Anything that needs a product or design decision the row does not already make: that decision is `design` work, which a merging session never does.
 - (personal) Anything about the human's personal machine or personal config.
@@ -72,6 +72,7 @@ A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit
 ## Rules for the verdict
 
 - (fits) `dispatch`: every field above allows it.
+- (legal-pr) `dispatch`: the row drafts a site's own privacy policy or terms pages as a PR for the human to review (the stages.md beta row "Published privacy and terms"), and every other field allows it. Name this rule instead of `fits`, because it sends the row to a session that runs PR-only with compliance-counsel and parks its PR for the human, who approves the text before it merges (ask VrW5JU, 2026-11-30). Never use it for legal advice, a compliance sign-off, health-data (HIPAA) rules, a store listing, or a row that merges or publishes the pages: those stay `compliance` or `release`.
 - (unclear) `skip`: clear is false.
 - (tier-above) `skip`: your tier is higher than the row's `tier`.
 - (unknown) `skip`: no rule fits and you are in doubt. Pick this rather than force a rule.

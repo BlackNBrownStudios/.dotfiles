@@ -841,7 +841,7 @@ exits: improve 1 sheet 2'
   one_exit() {
     local r n bad=''
     for r in $(judge_rules "$1"); do
-      [ "$r" != fits ] || continue
+      [ "$r" != fits ] && [ "$r" != legal-pr ] || continue   # the dispatch rules: no skip, so no exit
       n=0
       [[ " $DISPATCH_PLAN_RULES " != *" $r "* ]] || n=$((n + 1))
       [[ " $DISPATCH_HUMAN_RULES " != *" $r "* ]] || n=$((n + 1))
