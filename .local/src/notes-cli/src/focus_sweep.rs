@@ -25,6 +25,7 @@ use crate::config::Profile;
 use crate::daily;
 use crate::logging::Logger;
 use crate::md;
+use crate::project_tasks::Pick;
 use crate::sweep;
 use anyhow::{bail, Result};
 use std::fs;
@@ -52,11 +53,7 @@ pub(crate) fn filed(content: String) -> String {
 /// between [ ] (todo) and `[/]` (in progress). Pair with a sweep to move it into the
 /// right lane. Only the authored region is scanned (stops at the next H2 / rollup
 /// sentinel), matching by the same normalised key as done.
-pub fn start(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        bail!("which one? (provide a word from the task)");
-    }
+pub fn start(p: &Profile, log: &Logger, pick: &Pick) -> Result<i32> {
     let note = daily::today_path(p);
     if !note.exists() {
         bail!("no daily note yet — run: notes today");
@@ -75,7 +72,7 @@ pub fn start(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
                 && md::is_task(line)
                 && !md::is_checked(line)
                 && !md::is_empty_unchecked(line)
-                && md::task_key(line).contains(&q)
+                && pick.hits(line)
             {
                 let flipped = if line.trim_start().starts_with("- [/]") {
                     line.replacen("- [/]", "- [ ]", 1)
@@ -90,7 +87,7 @@ pub fn start(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
         out.push(line.to_string());
     }
     if !toggled {
-        bail!("no open focus item matches '{query}'");
+        bail!("no open focus item matches '{pick}'");
     }
     let mut joined = out.join("\n");
     if content.ends_with('\n') && !joined.ends_with('\n') {
@@ -98,7 +95,10 @@ pub fn start(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
     }
     fs::write(&note, joined)?;
     log.info("focus", "toggled in-progress");
-    crate::ingest::record(p, &crate::ingest::Event::new("toggled", "focus", "", query));
+    crate::ingest::record(
+        p,
+        &crate::ingest::Event::new("toggled", "focus", "", &pick.to_string()),
+    );
     Ok(0)
 }
 

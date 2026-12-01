@@ -810,3 +810,36 @@ test("a reopened Home draws what this browser kept at once, says how old it is, 
     assert.equal(vm.runInContext("hst.data", ctx), null);
   } finally { ctx.fetch = before; delete ctx.localStorage; delete ctx.URLSearchParams; vm.runInContext(`hst.data = null; hst.kept = null; st.views.home = ""`, ctx); }
 });
+
+test("a hold's and a budget stop's opened card carry the control their text names, which runs its table action after an ask", async () => {
+  const needs = [
+    { kind: "hold", need: "blocked", project: "", text: "Hold dispatch, 2h: deploy.", id: "hold:dispatch", since: now() - 60 },
+    { kind: "budget", need: "blocked", project: "", text: "claude-a stopped at its daily budget.", id: "budget:claude-a", since: now() - 60 },
+    { kind: "red", need: "red", project: "", text: "x is red", id: "red:x" },
+  ];
+  const html = draw(home({ needs }), [], ["hold:hold:dispatch", "budget:budget:claude-a", "red:red:x"]);
+  assert.match(html, /data-nact="hold:hold:dispatch" data-nkind="hold" data-ntarget="dispatch"><button class="btn sm" data-nask>Release<\/button>/);
+  assert.match(html, /data-nact="budget:budget:claude-a" data-nkind="budget" data-ntarget="claude-a"><input data-free data-nusd[^>]*><button class="btn sm" data-nask>Raise today<\/button>/);
+  assert.equal(html.split("data-nact=").length, 3, "no other kind has one");
+  const asked = [], was = ctx.fetch;
+  ctx.fetch = Object.assign(async (path, init) => { if (init?.body === undefined) return was(path, init); asked.push([path, init.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "x", output: "" }) }; }, { cards: true });
+  const click = (nact, kind, target, hit) => { ctx.box = { dataset: { nact, nkind: kind, ntarget: target } }; ctx.t = { closest: (sel) => (sel === hit ? {} : null) }; vm.runInContext("needActClick(box, t)", ctx); };
+  click("hold:hold:dispatch", "hold", "dispatch", "[data-nask]");
+  assert.deepEqual(asked, [], "the first click only asks");
+  assert.equal(vm.runInContext("hst.act['hold:hold:dispatch'].ask", ctx), true);
+  click("budget:budget:claude-a", "budget", "claude-a", "[data-nask]");
+  assert.match(vm.runInContext("hst.act['budget:budget:claude-a'].err", ctx), /Give the dollars/, "a budget with no amount is refused here");
+  vm.runInContext("hst.act['budget:budget:claude-a'].usd = '2.50'", ctx);
+  click("budget:budget:claude-a", "budget", "claude-a", "[data-nask]");
+  click("budget:budget:claude-a", "budget", "claude-a", "[data-nyes]");
+  click("hold:hold:dispatch", "hold", "dispatch", "[data-nyes]");
+  await vm.runInContext("Promise.resolve()", ctx);
+  assert.deepEqual(asked.sort(), [
+    ["/api/action/budget-raise", JSON.stringify({ target: "claude-a", usd: "2.50", confirm: true })],
+    ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })],
+  ].sort());
+  await vm.runInContext("refreshHome()", ctx);
+  ctx.fetch = was;
+  vm.runInContext("hst.act = {}", ctx);
+  reads.length = 0;
+});
