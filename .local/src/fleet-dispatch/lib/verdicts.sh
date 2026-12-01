@@ -343,10 +343,7 @@ skip_exits() {
     if [ "$e" != hold ]; then
       [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
     fi
-    if [ "$rule" = kind ]; then why="dispatch never starts it: $(jq -r '.reason // ""' <<<"$d") (kinds.json)"
-    elif [ "$rule" = too-big ] && [ "$planned" = true ]; then why="inbox-plan planned it and it is still size L, so no agent starts it: split it, cut it to S or M, or drop it"
-    elif [ "$rule" = human-merge ]; then why="dispatch never starts it: $(jq -r '.reason // ""' <<<"$d")"
-    else why="dispatch skipped it ($rule): $(jq -r '.reason // ""' <<<"$d")"; fi
+    why=$(exit_why "$rule" "$planned" "$d")
     case "$e" in
       plan)
         add=(--add plan); [ "$req" = true ] && add+=(--add go)
@@ -359,10 +356,7 @@ skip_exits() {
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
-          det=()
-          if [ "$rule" = too-big ] && [ "$planned" = true ]; then
-            mapfile -t det < <(jq -r --arg p "$p" --arg id "$id" '.rows[]? | select(.project == $p and .id == $id) | .details[]?' <<<"$board")
-          fi
+          mapfile -t det < <(spent_plan_lines "$rule" "$planned" "$board" "$p" "$id")
           where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)" "${det[@]}")
           case "$where" in "not filed"*) continue ;; esac
         else
@@ -397,6 +391,22 @@ skip_exits() {
   [ "$PLAN_TAGGED" = 0 ] && return 0
   say "tagged $PLAN_TAGGED for a plan"
   "$HERE/agentctl-inbox-plan" --kick || say "skip_exits: could not start inbox-plan"
+}
+
+# exit_why <rule> <planned> <verdict json> -> the why a skip's exit records: on the drop, in improvements.md.
+exit_why() {
+  local r; r=$(jq -r '.reason // ""' <<<"$3")
+  if [ "$1" = kind ]; then echo "dispatch never starts it: $r (kinds.json)"
+  elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "inbox-plan planned it and it is still size L, so no agent starts it: split it, cut it to S or M, or drop it"
+  elif [ "$1" = human-merge ]; then echo "dispatch never starts it: $r"
+  else echo "dispatch skipped it ($1): $r"; fi
+}
+
+# spent_plan_lines <rule> <planned> <board json> <project> <id> -> the row's detail lines (its plan), one a
+# line, for the sheet row of a too-big skip whose plan is spent (ar-7215); nothing for any other exit.
+spent_plan_lines() {
+  [ "$1" = too-big ] && [ "$2" = true ] || return 0
+  jq -r --arg p "$4" --arg id "$5" '.rows[]? | select(.project == $p and .id == $id) | .details[]?' <<<"$3"
 }
 
 # skip_exit_pick <ids array name> <rule> <id> <body> <verdict json> <planned> <dsig> <line> -> "<exit> TAB <gate>"
