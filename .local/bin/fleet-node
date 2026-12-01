@@ -13,8 +13,8 @@
 #       whether this peer can hold the fleet lease and run every singleton lane, checked here
 #       rather than found missing at failover: one line per need it lacks (each signin line,
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
-#       branches, a store remote it cannot reach, a home-k3s call
-#       the lanes make that its kubeconfig may not, agent-web), exit 1; nothing and exit 0 when
+#       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
+#       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web), exit 1; nothing and exit 0 when
 #       it lacks none. It fetches both dotfiles checkouts and asks the store remotes and the
 #       cluster, so it takes seconds.
 #   fleet-node ready tools
@@ -42,6 +42,9 @@ set -euo pipefail
 : "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a taker (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
 : "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
+# An image peer's dotfiles is the image's snapshot, so it is as far behind as the image is old.
+# mechanism: Renovate bumps home-config's fleet_agent_image pin weekly and the play applies it, so a week and a day
+: "${FLEET_IMAGE_MAX_AGE_S:=691200}"
 STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
 READY_DIR="$STORE/lease-ready"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
@@ -101,6 +104,21 @@ behind() {
   jq -r --arg pub "$pub" --arg priv "$priv" '.findings[] | select(.type == "BEHIND")
     | (if .repo == "public" then $pub else $priv end) as $p
     | "\($p) is behind origin/main (\(.detail)): dotfiles-autopull --now \($p)"' <<<"$drift"
+  image_behind
+}
+
+# image_behind -> one line when the public dotfiles is a fleet-agent image's snapshot (no .git, and
+# the image's ~/.fleet-agent-rev, "<commit> <UTC build time>") older than FLEET_IMAGE_MAX_AGE_S.
+# dotfiles-drift skips a tree with no .git, so without this an image peer read current at any age.
+image_behind() {
+  local stamp="$HOME/.fleet-agent-rev" rev at built age
+  [ ! -e "$PUB/.git" ] && [ -r "$stamp" ] || return 0
+  read -r rev at <"$stamp" || true
+  built=$(date -u -d "$(sed -E 's/^([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z$/\1-\2-\3 \4:\5:\6 UTC/' <<<"$at")" +%s 2>/dev/null) ||
+    { echo "cannot read the fleet-agent image's build time from $stamp ('$at')"; return 0; }
+  age=$(( $(date +%s) - built ))
+  (( age <= FLEET_IMAGE_MAX_AGE_S )) ||
+    echo "$PUB is the fleet-agent image's snapshot of ${rev:-?}, built $(( age / 86400 ))d ago: bump home-config's fleet_agent_image pin, then re-run the fleet-worker play"
 }
 
 # clone_shape -> one line per fault in each stowed dotfiles checkout's shape, with the command that fixes

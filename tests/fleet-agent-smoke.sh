@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # fleet-agent-smoke.sh <image>: prove a fleet-agent image is a worker, the way fleet-dispatch sees one.
-# Starts it with fleet-agent up on throwaway volumes, waits for sshd, then runs fleet-dispatch's own
-# readiness probe (probe_hosts) over fleet-hosts.sh's own ssh path (_fh_ssh). A fresh node must read
+# Starts it with fleet-agent up on throwaway volumes, waits for systemd to finish booting (sshd and the
+# user's lingering manager, which runs the lease units), then runs fleet-dispatch's own readiness probe
+# (probe_hosts) over fleet-hosts.sh's own ssh path (_fh_ssh). A fresh node must read
 # not ready with no claude in its kit (the negative control: no peer store, no account token); the same
 # node with placeholder tokens and a peer store must read ready with claude in its kit. Run by
 # .github/workflows/fleet-agent.yml; never touches the fleet-agent-home volume or a real login.
@@ -37,9 +38,36 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 
 FLEET_AGENT_NAME=$run FLEET_AGENT_KEYS=$work/key.pub FLEET_AGENT_PORT=$port FLEET_AGENT_IMAGE=$image \
   "$repo/.local/bin/fleet-agent" up
-# sshd prints this line once the entrypoint's sync is done and it accepts connections.
-timeout 300 grep -m1 -q 'Server listening' < <(docker logs -f "$run" 2>&1) ||
-  { docker logs "$run" | tail -40; echo "smoke: sshd never came up" >&2; exit 1; }
+# The entrypoint prints this once its sync is done, just before it execs systemd.
+timeout 300 grep -m1 -q 'fleet-agent: starting systemd' < <(docker logs -f "$run" 2>&1) ||
+  { docker logs "$run" | tail -40; echo "smoke: the entrypoint never reached systemd" >&2; exit 1; }
+
+# booted <systemctl args...>: wait for that manager to finish booting, and print its state. `is-system-
+# running --wait` waits on the boot itself, but exits at once (offline) while the manager's bus is not
+# up yet, and no event says when it is: so one bounded retry, BOOT_POLL_S apart.
+BOOT_POLL_S=2 BOOT_TRIES=60
+booted() {
+  local state i
+  for ((i = 0; i < BOOT_TRIES; i++)); do
+    state=$(docker exec "$@" is-system-running --wait 2>/dev/null) || true
+    case "$state" in running | degraded) echo "$state"; return 0 ;; esac
+    sleep "$BOOT_POLL_S"
+  done
+  echo "${state:-no answer}"
+  return 1
+}
+user_ctl=(-u kblack0610 -e XDG_RUNTIME_DIR=/run/user/1000 "$run" systemctl --user)
+state=$(booted "$run" systemctl) ||
+  { docker logs "$run" | tail -40; echo "smoke: systemd never finished booting ($state)" >&2; exit 1; }
+echo "smoke: systemd $state"
+docker exec "$run" systemctl is-active --quiet ssh.service ||
+  { docker exec "$run" systemctl status ssh.service --no-pager >&2 || true; echo "smoke: ssh.service is not active" >&2; exit 1; }
+# The user lingers, so its manager starts at boot with no login: that manager runs the lease units.
+state=$(booted "${user_ctl[@]}") ||
+  { docker exec "$run" systemctl status user@1000.service --no-pager >&2 || true; echo "smoke: the user manager never came up ($state)" >&2; exit 1; }
+echo "smoke: user manager $state"
+docker exec "${user_ctl[@]}" is-enabled --quiet fleet-lease.timer ||
+  { echo "smoke: fleet-lease.timer is not enabled in the user manager" >&2; exit 1; }
 
 # shellcheck source=../.local/lib/fleet-hosts.sh
 . "$repo/.local/lib/fleet-hosts.sh"
@@ -70,17 +98,19 @@ check_probe fresh 0 no
 on_node fleet-node signin | sed 's/^/  signin: /' || true
 
 # Placeholder sign-ins, the shape `claude-acct token push` and `store-sync join` leave: a token copy per
-# account (no rbw in the image, so claude-acct reads the copy) and the peer-store mark.
+# account (no rbw in the image, so claude-acct reads the copy) and the peer-store mark. The no-lease
+# marker goes first, as the fleet-worker play writes it before a join: with a peer mark and no marker,
+# the running fleet-lease.timer would try to take the lease.
 docker exec -u kblack0610 "$run" sh -c '
   dir=${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/tokens
-  mkdir -p "$dir" ~/.agent/.sync && chmod 700 "$dir" && touch ~/.agent/.sync/peer
+  mkdir -p "$dir" ~/.agent/.sync && chmod 700 "$dir" && touch ~/.agent/.sync/no-lease ~/.agent/.sync/peer
   while read -r name _; do
     case "$name" in "" | "#"*) continue ;; esac
     printf "sk-ant-oat01-smoke-%s" "$name" >"$dir/$name"
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv agent-panel agent-web hub wt fleet-dispatch; do
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl agent-panel agent-web hub wt fleet-dispatch; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
-  claude --version; tmux -V; pnpm --version; uv --version'
+  claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client'
 echo "smoke: ok"
