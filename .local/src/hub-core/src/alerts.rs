@@ -115,10 +115,10 @@ impl Alert {
 
     /// Fill the hues of this row and each alert under it, once its state is final.
     fn settle(&mut self) {
-        self.sev_level = if matches!(self.sev.as_str(), "urgent" | "high") {
-            Tone::Bad
-        } else {
-            Tone::Neutral
+        self.sev_level = match sev_hue(&self.sev) {
+            Level::Red => Tone::Bad,
+            Level::Warn => Tone::Warn,
+            _ => Tone::Neutral,
         };
         self.state_level = vocab::tone(Self::TONES, &self.state).unwrap_or(Tone::Ok);
         self.pages.iter_mut().for_each(Alert::settle);
@@ -128,21 +128,14 @@ impl Alert {
         self.state == "error"
     }
 
-    /// The hue this row gives the tab (rule 5). A watch that cannot check is amber and any other
-    /// red row is red, but an Alertmanager rule says its own: critical is broken, a warning
-    /// needs a look and info is neither.
+    /// The hue this row gives the tab (rule 5): its severity's (`sev_hue`) for a watch, an
+    /// Alertmanager rule and a machinery row alike. A watch that cannot check is amber, whatever
+    /// it pages at.
     pub(crate) fn hue(&self) -> Level {
         if self.error() {
             return Level::Warn;
         }
-        if self.source != ALERTMANAGER {
-            return Level::Red;
-        }
-        match self.sev.as_str() {
-            "urgent" | "high" => Level::Red,
-            "normal" => Level::Warn,
-            _ => Level::Ok,
-        }
+        sev_hue(&self.sev)
     }
 
     /// True when the overview (Home's Alerts card, and the phone widget's with it) shows this
@@ -322,9 +315,8 @@ pub struct Counts {
 pub struct Alerts {
     /// When it was read, epoch seconds.
     pub at: i64,
-    /// The tab's hue: red while anything trips (an Alertmanager row only at critical), amber
-    /// when only errors or Alertmanager warnings fire, no data when nothing does but a firing
-    /// source could not be read, else ok.
+    /// The tab's hue: the worst row's (`Alert::hue`: a high or urgent row red, a normal one or an
+    /// error amber), no data when nothing fires but a firing source could not be read, else ok.
     pub level: Level,
     /// `cc:domain_status`, in Home's strip order.
     pub health: Vec<Chip>,
@@ -561,6 +553,16 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
         a.since.unwrap_or(i64::MAX),
         a.what.full().to_string(),
     )
+}
+
+/// The hue a severity gives a firing row (rule 5): urgent and high are broken, normal needs a
+/// look, low and none are neither.
+fn sev_hue(sev: &str) -> Level {
+    match sev {
+        "urgent" | "high" => Level::Red,
+        "normal" => Level::Warn,
+        _ => Level::Ok,
+    }
 }
 
 /// An Alertmanager rule's `severity` in the watches' words: `critical` pages (ntfy-critical)

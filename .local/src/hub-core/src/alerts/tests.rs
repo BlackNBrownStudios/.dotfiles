@@ -246,6 +246,41 @@ fn one_trip_sorts_first_and_turns_the_tab_red() {
 }
 
 #[test]
+fn a_tripped_watch_takes_its_severitys_hue() {
+    let a = join(
+        &infra(&[]),
+        Ok(vec![
+            watch("urgent-one", "TRIP", "urgent", None),
+            watch("high-one", "TRIP", "high", None),
+            watch("normal-one", "TRIP", "normal", None),
+            watch("low-one", "TRIP", "low", None),
+        ]),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    let hue = |w: &str| a.firing.iter().find(|r| r.what == w).unwrap().hue();
+    assert_eq!(hue("urgent-one"), Level::Red);
+    assert_eq!(hue("high-one"), Level::Red);
+    // Under the old rule every tripped watch was red.
+    assert_eq!(hue("normal-one"), Level::Warn);
+    assert_eq!(hue("low-one"), Level::Ok);
+    assert_eq!(a.level, Level::Red);
+    // A normal trip alone is amber on the tab, and its severity cell is amber too.
+    let a = join(
+        &infra(&[]),
+        Ok(vec![watch("normal-one", "TRIP", "normal", None)]),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    assert_eq!(a.level, Level::Warn);
+    assert_eq!(a.firing[0].sev_level, Tone::Warn);
+}
+
+#[test]
 fn an_error_alone_is_amber() {
     let mut ws = ok_watches();
     ws.push(watch("echo", "ERROR", "high", None));
