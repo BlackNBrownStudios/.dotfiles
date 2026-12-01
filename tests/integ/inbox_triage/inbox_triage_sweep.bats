@@ -297,13 +297,13 @@ keyed_row_left() {
 # A daily quota holds a line and never demotes it (ar-6777): 11-28/29 sent 137 such lines to
 # improvements.md and left 114 more in the inbox, never asked again.
 @test "daily cap: a line past its board's cap is held in its inbox, a repeat of it with it, asked again only once the board has room (ar-6777)" {
-  sed -i '1i intake_daily_cap = 0' "$HOME/.config/notes/config.toml"
+  settings set intake.daily_cap 0 >/dev/null
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): an empty state that reads nicer #agent #from/ef56ab78\n' ''
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
     '{"n": 2, "action": "dup", "line": 1}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  assert_output --partial 'scratch: held, its board has room for 0 new agent rows today (intake_daily_cap)'
+  assert_output --partial 'scratch: held, its board has room for 0 new agent rows today (intake.daily_cap)'
   assert_output --partial 'left 2, refused 0'
   assert_output --partial 'improvements 0, held 2'
   [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "the cap demoted the line"
@@ -315,7 +315,7 @@ keyed_row_left() {
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a held line was asked with no room"
   # Room opens: both are asked again, the line is filed and its repeat joins it.
-  sed -i 's/^intake_daily_cap = 0$/intake_daily_cap = 10/' "$HOME/.config/notes/config.toml"
+  settings set intake.daily_cap 10 >/dev/null
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the held lines were not asked again once the board had room"
@@ -326,12 +326,12 @@ keyed_row_left() {
 }
 
 @test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {
-  sed -i '1i intake_daily_cap = 1' "$HOME/.config/notes/config.toml"
+  settings set intake.daily_cap 1 >/dev/null
   sheet '- [ ] chore(ui): a nicer empty state and lobby list #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "chore(ui): a nicer lobby list #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  assert_output --partial 'scratch: held, its board has room for 1 new agent rows today (intake_daily_cap)'
+  assert_output --partial 'scratch: held, its board has room for 1 new agent rows today (intake.daily_cap)'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a line held for 2 rows was asked again with room for 1"
