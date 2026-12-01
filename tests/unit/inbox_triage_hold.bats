@@ -47,3 +47,22 @@ setup() {
   assert_output --partial 'intake gate: no evidenced fault'
   [ ! -e "$LOG/left" ] || fail "held with room left: $(cat "$LOG/left")"
 }
+
+@test "a queue session's plan phase or story row is work already on the board: no quota holds it (ar-7103)" {
+  # The real door_held, its door spent: only agent_new can let the line by.
+  DOOR_ALLOWANCE=1
+  door_room() { echo 0; }
+  door_urgent_re() { echo 'no-urgent-reason'; }
+  file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 0; }
+  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  for o in plan agent-queue; do
+    file_routed inbox "fix(x): phase #from/q1 #origin/$o #agent" "fix(x): phase #origin/$o" scratch '' 0 --lane agent
+  done
+  [ ! -e "$LOG/left" ] || fail "held: $(cat "$LOG/left")"
+  run grep -c . "$LOG/filed"
+  assert_output 2
+  # NEGATIVE CONTROL: another origin, or one only spelled like it, is new work the cap holds.
+  file_routed inbox 'fix(x): a line #origin/planned #agent' 'fix(x): a line #origin/planned' scratch '' 0 --lane agent || true
+  run cat "$LOG/left"
+  assert_output --regexp '^held: (door|cap) '
+}

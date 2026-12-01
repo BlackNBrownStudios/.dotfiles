@@ -34,10 +34,13 @@ cap_full() { local r; r="$(cap_room "$1")"; [ -n "$r" ] && [ "$r" -lt "$2" ]; }
 
 # agent_new <text> <file args>...: whether this filing writes new agent rows, the rows the board's
 # daily cap and the door's allowance count: not the person's words (--want), not a dup (--dup, it
-# joins an open row and files none), and on the agent board.
+# joins an open row and files none), not work already on the board (a queue session's plan phase or
+# story row, whose outbox line notes tagged #origin/plan or #origin/agent-queue; notes passes it by
+# the cap too, followup_refusal), and on the agent board.
 agent_new() {
   local text="$1" a; shift
   for a in "$@"; do [ "$a" = --want ] || [ "$a" = --dup ] && return 1; done
+  [[ ! "$text" =~ (^|[[:space:]])#origin/(plan|agent-queue)([[:space:]]|$) ]] || return 1
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
 }
 
