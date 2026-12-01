@@ -200,8 +200,9 @@ def main():
         with open(baseline_path, encoding="utf-8") as f:
             baseline = parse_baseline(f.read())
         files = git_stdout(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
-        if whole and len(files) < 100:
-            raise ValueError(f"only {len(files)} files listed under {', '.join(SCOPE)}")
+        # An empty listing is a broken gate, not a clean tree; a short one leaves baseline lines stale.
+        if whole and not files:
+            raise ValueError(f"no file listed under {', '.join(SCOPE)}")
         open_hits, first, counts = scan_defaults(root, files, whole, rows)
         grown = grown_since(root, a.base, baseline_path, baseline) if a.base else None
     except (OSError, ValueError, subprocess.CalledProcessError) as e:

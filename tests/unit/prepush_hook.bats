@@ -173,11 +173,14 @@ have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  mkdir -p "$W/tests/fixtures/settings"
+  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
   cp "$REPO/.local/lib/test-pick.sh" "$REPO/.local/lib/uncomment.sh" "$W/.local/lib/"
+  # the real baseline's lines for the files copied in, so the policy-default lint passes them as the tree does
+  awk '$1 == ".local/lib/test-pick.sh" || $1 == ".local/lib/uncomment.sh"' "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"
   : >"$W/tests/broad.txt"
   printf '@test "x" { true; }\n' >"$W/tests/unit/x.bats"
   printf '#!/usr/bin/env bash\n[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0\n' >"$W/.local/src/tmux/fleet.sh"

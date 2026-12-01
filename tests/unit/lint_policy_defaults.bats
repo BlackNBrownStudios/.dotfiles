@@ -114,7 +114,6 @@ lint() {
   mkdir -p "$r/tests" "$r/.local/bin"
   cp "$LINT" "$r/tests/"
   cp "$REG" "$r/reg.json"
-  for i in $(seq 1 100); do echo "x=$i" >"$r/.local/bin/f$i"; done
   echo 'a="${OLD_CAP:-1}"' >"$r/.local/bin/f1"
   echo '.local/bin/f1 OLD_CAP' >"$r/tests/policy-defaults.baseline"
   git -C "$r" init -q
