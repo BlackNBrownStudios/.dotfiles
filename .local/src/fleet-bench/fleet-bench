@@ -621,8 +621,8 @@ def shown_eta: if . == null then null else .cal_eta_epoch // .eta_epoch end;
 def eta_cell: if .late_min != null then "late \(.late_min * 60 | dur)" else (.eta | shown_eta | hm) end;
 # the one arithmetic of a session ETA, on an estimate (a sample.sh new_estimates line): the seconds a
 # phase takes as the estimate shows it (calibrated when a factor was applied) and as measured (raw),
-# both read off its own eta_epoch, so cmd_eta, schedule and the sessions cell never rebuild it from
-# the floored per_phase_min
+# both read off its own eta_epoch, so cmd_eta and schedule never rebuild it from the floored
+# per_phase_min. An estimate with no phases left has no pace: its phase_s is 0
 def phase_s: (shown_eta - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
 def phase_raw_s: (.eta_epoch - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
 # the pace of the first candidate [label, per-phase minutes] with $minb or more measured phases, else
@@ -658,7 +658,7 @@ def phase_minutes:
   | [range(1; $s | length) | ($s[.].epoch - $s[. - 1].epoch) / 60 / ($s[.].to - $s[.].from)];
 def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;
 # live rows (latest_live) in -> each session with phases left and a measured pace, every open
-# phase given a p50 end (per-phase minutes x the estimate factor) and a slow end (x $slow, the
+# phase given a p50 end (phase_s of its estimate) and a slow end (phase_raw_s x $slow, the
 # last window scored ratio), in plan order. A session past its ETA has its current phase due
 # now and the rest after it. $names maps session_id to the open phase names of its plan.
 def schedule($t; $slow; $names):

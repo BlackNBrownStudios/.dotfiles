@@ -191,7 +191,9 @@ cmd_eta() {
       eta: (.eta.cal_eta // .eta.eta // null), eta_epoch: (.eta | shown_eta),
       raw_eta_epoch: (.eta.eta_epoch // null), factor: (.eta.factor // null), late_min,
       phase_since_epoch, phase_active_base,
-      phase_min: (if .eta == null then null else .eta | phase_s / 60 | floor end),
+      phase_min: (if .eta == null then null
+                  elif .eta.phases_total > .eta.phases_done then (.eta | phase_s | round) / 60 | floor
+                  else .eta.per_phase_min end),
       basis: (.eta | basis_label)}'
     return
   fi
