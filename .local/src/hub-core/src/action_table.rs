@@ -157,8 +157,8 @@ const VALUE_MAX: usize = 200;
 
 fn valid(kind: Kind, v: &str) -> bool {
     match kind {
-        Kind::Target => v.len() <= VALUE_MAX && !v.chars().any(char::is_control),
-        Kind::Word => v.len() <= VALUE_MAX && sa::is_word(v),
+        Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
+        Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
     }
 }
 
@@ -183,7 +183,7 @@ fn checked(def: &Def, args: &Args) -> Result<Args, String> {
             Some(v) if valid(p.kind, v) => {
                 out.insert(p.name.to_string(), v.to_string());
             }
-            Some(_) => return Err(format!("{} is not a valid {}", p.name, def.name)),
+            Some(_) => return Err(format!("{}: {} is not valid", def.name, p.name)),
         }
     }
     Ok(out)
@@ -267,7 +267,7 @@ mod tests {
             .contains("no param 'sudo'"));
         assert!(go(&args(&[("target", "lab/x\n:1")]))
             .unwrap_err()
-            .contains("not a valid"));
+            .contains("target is not valid"));
         let mv = find("move").unwrap();
         assert_eq!(
             run(&mv, &args(&[("target", "lab/x:1")]), true, &ctx).unwrap_err(),

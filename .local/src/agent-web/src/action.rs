@@ -5,7 +5,8 @@
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::post;
+use axum::{Json, Router};
 use hub_core::action_table::{self, Args, Ctx};
 use hub_core::session_actions::System;
 use serde::Deserialize;
@@ -21,7 +22,12 @@ pub struct Body {
     params: Args,
 }
 
-pub async fn run(
+/// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
+pub fn routes() -> Router<Shared> {
+    Router::new().route("/api/action/{name}", post(run))
+}
+
+async fn run(
     State(s): State<Shared>,
     UrlPath(name): UrlPath<String>,
     Json(b): Json<Body>,

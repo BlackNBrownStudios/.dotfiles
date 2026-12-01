@@ -512,7 +512,8 @@ mod tests {
         // main.rs routes most; a tab's own `routes()` (settings.rs) is merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
-            include_str!("settings.rs")
+            include_str!("settings.rs"),
+            include_str!("action.rs")
         ));
         for (method, path) in &found {
             assert!(
