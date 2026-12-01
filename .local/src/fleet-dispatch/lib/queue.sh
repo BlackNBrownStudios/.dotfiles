@@ -305,7 +305,7 @@ preempt_victims() {
         and ((.session // "") | index(":")) != null))
     | sort_by([(if (.weight // "light") == "heavy" then 2 else 1 end) >= $u,
                ({"high": 1, "normal": 2, "low": 3}[.priority // "high"] // 1), (.started // "")]) | reverse
-    | .[] | (.session | index(":")) as $i | "\(.slug) \(.session[:$i]) \(.session[$i + 1:])"' 2>/dev/null
+    | .[] | (.session | index(":")) as $i | "\(.slug) \(.session[:$i]) \(.session[$i + 1:]) \(.sessions // "")"' 2>/dev/null
   return 0
 }
 
@@ -328,9 +328,9 @@ preempt_for() {
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   free=${UNITS_FREE:-0}; [ "$free" -ge 0 ] || free=0
   [ "$need" -gt "$free" ] || return 1
-  while read -r v server sess; do
+  while read -r v server sess sids; do
     [ -n "$sess" ] || continue
-    ! parked "$sess" && session_live "$sess" "$server" || continue
+    ! parked "$sess" "$sids" && session_live "$sess" "$server" || continue
     if preempted_lately "$v"; then say "preempt spares $v: preempted under ${DISPATCH_PREEMPT_REST}m ago"; continue; fi
     tried=1
     if [ "$DRY" = 1 ]; then say "would preempt $v ($server/$sess) for $kind $slug"; return 1; fi

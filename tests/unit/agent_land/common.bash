@@ -82,6 +82,8 @@ case "$1 $2" in
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
+# recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
+'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
