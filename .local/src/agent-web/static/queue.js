@@ -436,12 +436,11 @@ function qFlow() {
     (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
 }
 // The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar
-// chip carry them), each in its level's hue and one line, with the page that shows its cause.
-const flowClass = (level) => (level === "red" ? "bad" : level === "warn" ? "warn" : "");
+// chip carry them), each in its tone's hue and one line, with the page that shows its cause.
 // A line whose Do is a runner's pass carries that runner (`run`): its Run now sits on the line.
 // Under them, the dispatch verbs that act on every item at once.
 const qBanners = () => qst.flow.map((l) =>
-  `<div class="cline qverdict ${flowClass(l.level)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+  `<div class="cline qverdict ${toneClass(l.tone)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
   `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`).join("") +
   `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
 

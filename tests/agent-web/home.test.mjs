@@ -307,8 +307,8 @@ test("Proposals is one row per stream with its count and ages; a click searches 
 });
 
 const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off target: Outcome", all_ok: false, rows: [
-  { question: "Cost", level: "ok", parts: ["$12.54 per merged item"] },
-  { question: "Outcome", level: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
+  { question: "Cost", tone: "ok", parts: ["$12.54 per merged item"] },
+  { question: "Outcome", tone: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
 ], ...o });
 
 test("Vitals sits under the cards and above Needs you, a row per question, the off ones marked", () => {
@@ -320,7 +320,7 @@ test("Vitals sits under the cards and above Needs you, a row per question, the o
 });
 
 test("an unread vital is dim, so it never looks like a healthy row", () => {
-  const rows = [{ question: "Cost", level: "nodata", parts: ["? per merged item"] }];
+  const rows = [{ question: "Cost", tone: "neutral", parts: ["? per merged item"] }];
   assert.match(draw(home({ vitals: vitals({ rows }) })), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
 });
 
@@ -333,8 +333,8 @@ test("Vitals folds to its head when all are on target, and shows nothing until i
 });
 
 // Cards as hub_core::cards serializes them: a link is its href.
-const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", level: "ok", bar: [{ level: "ok", n: 2 }, { level: "red", n: 1 }],
-  parts: [{ label: "Working", value: "2", level: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
+const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }],
+  parts: [{ label: "Working", value: "2", tone: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
 // The page's cards, read from hub-core (hub_core::cards::ORDER, Needs you first, without Main red: agent-web cards.rs PAGE_SKIPS).
 const TABS = [...readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8").match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => t !== "red");
 const cards = () => TABS.map((t) => card(t));
@@ -356,14 +356,14 @@ test("the cards lead Home, one per tab, each title opening its tab with what it 
 });
 
 test("a look-first row opens its record, and is pilled only when it is not ok", () => {
-  const first = [{ text: "trader-x", sub: "stalled 3h", level: "red", link: "#sessions/trader-x" }, { text: "binks", sub: "", level: "ok", link: null }];
+  const first = [{ text: "trader-x", sub: "stalled 3h", tone: "bad", link: "#sessions/trader-x" }, { text: "binks", sub: "", tone: "ok", link: null }];
   const html = drawCards([card("sessions", { lists: [{ head: "Where to look first", rows: first }] })]);
   assert.match(html, /<div class="kl"><div class="kfh">Where to look first<\/div><a class="kf" href="#sessions\/trader-x"><span><b>trader-x<\/b><small>stalled 3h<\/small><\/span><em class="bad">broken<\/em><\/a>/);
   assert.match(html, /<a class="kf" href="#sessions"><span><b>binks<\/b><\/span><\/a>/, "no record: the row opens the tab, and an ok row has no pill");
 });
 
 test("a card whose read failed says NO DATA and why, never an all-clear", () => {
-  const html = drawCards([card("alerts", { big: "-", unit: "no data", level: "nodata", bar: [], parts: [], error: "Prometheus: down" })]);
+  const html = drawCards([card("alerts", { big: "-", unit: "no data", tone: "neutral", bar: [], parts: [], error: "Prometheus: down" })]);
   assert.match(html, /<div class="kbig ">-<span class="ku">no data<\/span><\/div><div class="kbar" title="no data"><i><\/i><\/div><div class="cline warn">Prometheus: down<\/div>/);
   assert.doesNotMatch(html, /kbig ok/);
 });
