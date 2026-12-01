@@ -111,7 +111,7 @@ function settingsItem(it) {
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
     (it.stale ? ` <span class="pill warn">stale</span>` : "");
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
+    ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens a PR in each repo that holds its default (its conf, or its registry row and the fixture), and ends the override once the last merges`) : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +

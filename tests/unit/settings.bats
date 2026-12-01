@@ -639,7 +639,7 @@ ROWS
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
   local fj="$SANDBOX/fj.git" d="$SANDBOX/fjrepo"
   mkdir -p "$d" "$SANDBOX/stubbin"
-  sed 's/^DISPATCH_TARGET_PRESENT=.*/DISPATCH_TARGET_PRESENT="0"/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
+  sed 's/^DISPATCH_TARGET_PRESENT=.*/DISPATCH_TARGET_PRESENT="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
   printf '#!/usr/bin/env bash\nc=${!#}; c=${c%%%% *}; exec git "${c#git-}" "%s"\n' "$fj" > "$SANDBOX/stubbin/fj-ssh"
   printf '#!/bin/sh\ncat > /dev/null\nprintf "%%s\\n" "$@" > "%s/curl.args"\necho "{\\"html_url\\": \\"https://forge.test/o/fjrepo/pulls/7\\"}"\n' "$SANDBOX" > "$SANDBOX/stubbin/fj-curl"
   chmod +x "$SANDBOX/stubbin/fj-ssh" "$SANDBOX/stubbin/fj-curl"
@@ -655,7 +655,7 @@ ROWS
   assert_success
   assert_output --partial "in 1 PR(s), https://forge.test/o/fjrepo/pulls/7;"
   wt="$SANDBOX/wts/fjrepo-promote-dispatch-target-present"
-  grep -qx 'DISPATCH_TARGET_PRESENT="9"' "$wt/fleet-dispatch.conf"
+  grep -qx 'DISPATCH_TARGET_PRESENT="9"  # why' "$wt/fleet-dispatch.conf"
   git -C "$fj" rev-parse --verify -q settings-promote-dispatch-target-present
   # the PR went to the Forgejo pulls API of that repo, with the branch, base and After deploy line
   grep -qx "https://forge.test/api/v1/repos/o/fjrepo/pulls" "$SANDBOX/curl.args"

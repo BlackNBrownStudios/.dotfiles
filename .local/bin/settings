@@ -348,13 +348,17 @@ json_line_edit() {
 }
 
 # conf_line_edit FILE NAME VALUE [ADD] -> FILE with its NAME= line set to VALUE in the quotes the line
-# had (double quotes when it had none and VALUE needs them); with ADD, a NAME= line is appended when
+# had (double quotes when it had none and VALUE needs them), what follows the value (a comment) kept; with ADD, a NAME= line is appended when
 # it has none. Prints why and fails when there is no line to set, or VALUE cannot sit in a sourced conf.
 conf_line_edit() {
     [[ "$3" != *[\"\'\$\`\\]* ]] || { echo "the value '$3' has a quote, \$, \` or \\, which a sourced conf would read differently"; return 1; }
     awk -v n="$2" -v v="$3" -v add="${4:-}" '
         function q(c) { return (c == "\"" || c == "'\''") ? c : (v ~ /^[A-Za-z0-9_.,:\/+@%-]*$/ ? "" : "\"") }
-        !done && index($0, n "=") == 1 { c = q(substr($0, length(n) + 2, 1)); print n "=" c v c; done = 1; next }
+        !done && index($0, n "=") == 1 {
+            r = substr($0, length(n) + 2); c = substr(r, 1, 1)
+            if (c == "\"" || c == "'\''") { e = index(substr(r, 2), c); t = e ? substr(r, e + 2) : "" }
+            else { e = match(r, /[ \t]/); t = e ? substr(r, e) : "" }
+            c = q(c); print n "=" c v c t; done = 1; next }
         {print}
         END { if (!done && add) { c = q(""); print n "=" c v c }; exit !(done || add) }' "$1" > "$1.new" ||
         { rm -f "$1.new"; echo "it has no $2= line"; return 1; }
@@ -419,11 +423,11 @@ cmd_promote() {
     slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
     branch="settings-promote-$slug"
     title="feat(settings): $key $val, was $cur (settings promote)"
-    if ((dry)); then promote_dry_run; return 0; fi
     # shellcheck source=../lib/session-outcomes.sh
     . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
     local -A FJ=() REMOTE=() BASE=()
-    promote_forges
+    promote_forges "$dry"
+    if ((dry)); then promote_dry_run; return 0; fi
     PROMOTE_OPENED=""
     for top in "${REPOS[@]}"; do
         n=$((n + 1))
@@ -448,7 +452,7 @@ promote_plan() {
         printf '%s|%s|%s\n' "$op" "$(settings_conf_name "$key")" "$(settings_conf_file "$key")"
         return
     fi
-    if [[ -v _SC_PATH[$grp] ]]; then
+    if [[ -n "${_SC_DIR[$grp]:-}" ]]; then
         [[ -z "${_SC_JSON[$grp]:-}" ]] || die "$key has no value in the $grp json conf to change: add it there by PR, then settings end $key"
         op=conf arg=$grp
     fi
@@ -502,15 +506,16 @@ promote_dry_run() {
 # promote_wt TOP -> the worktree the promote's branch of TOP is cut in
 promote_wt() { printf '%s/%s-promote-%s' "${SETTINGS_WORKTREES:-$HOME/.worktrees}" "$(basename "$1" | sed 's/^\.//')" "$slug"; }
 
-# promote_forges -> FJ, REMOTE and BASE of each repo, read before anything is cut: a Forgejo repo
-# (so_forge_remote) is its listed remote, its token read; a GitHub one is origin
+# promote_forges DRY -> FJ, REMOTE and BASE of each repo, read before anything is cut (a dry run too, so
+# it fails where the real one would): a Forgejo repo (so_forge_remote) is its listed remote, its token
+# read unless DRY is 1; a GitHub one is origin
 promote_forges() {
     local top r rc
     for top in "${REPOS[@]}"; do
         rc=0; r=$(so_forge_remote "$top") || rc=$?
         case $rc in
             0) REMOTE[$top]=${r%% *} FJ[$top]=${r#* }
-               so_forgejo_auth "${FJ[$top]}" || die "$SO_FORGEJO_ERR" ;;
+               [[ "$1" == 1 ]] || so_forgejo_auth "${FJ[$top]}" || die "$SO_FORGEJO_ERR" ;;
             1) REMOTE[$top]=origin FJ[$top]="" ;;
             *) die "$top is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists" ;;
         esac
@@ -559,7 +564,7 @@ promote_open() {
         if ! r=$(so_forgejo_get "$fj" pulls -X POST -H 'Content-Type: application/json' --data-binary \
             "$(jq -nc --arg t "$title" --arg b "$body" --arg h "$branch" --arg base "${base#*/}" '{title: $t, body: $b, head: $h, base: $base}')") ||
             ! url=$(jq -er .html_url <<< "$r"); then
-            promote_fail "cannot open the PR on $fj: $branch is pushed from $wt; open it with the forgejo-ops Pull requests recipe"
+            promote_fail "cannot open the PR on $fj ($(jq -r '.message // empty' <<< "$r" 2> /dev/null || printf '%s' "$r")): $branch is pushed from $wt; open it with the forgejo-ops Pull requests recipe"
         fi
     else
         url=$(cd "$wt" && gh pr create --title "$title" --body "$body") ||
