@@ -60,7 +60,7 @@ SW
   load_kinds
   assert_equal "${KIND_ON[feat]}" false
   assert_equal "${KIND_ON[design]}" true
-  assert_equal "$(jq -c '[.feat.enabled, .design.enabled, .fix.enabled]' <<<"$KINDS_DOC")" '[false,true,true]'
+  assert_equal "$(settings_json_overlay kinds "$DISPATCH_KINDS" | jq -c '[.feat.enabled, .design.enabled, .fix.enabled]')" '[false,true,true]'
   # the file is the default and stays as it was
   assert_equal "$(jq -c '[.feat.enabled, .design.enabled]' "$DISPATCH_KINDS")" '[true,false]'
 }

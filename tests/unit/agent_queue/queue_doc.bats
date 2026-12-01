@@ -77,7 +77,7 @@ doc_states() {
   body=$(section Admission)
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^AQ_EX_HELD=([0-9]+)$/\1/p' "$AQ")" ]
   grep -qF 'The cap is the setting `queue.cap`' <<<"$body"
-  grep -qF 'AQ_CAP="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"' "$PUB/.local/src/agent-queue/lib/admission.sh"
+  grep -qF 'cap="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"' "$PUB/.local/src/agent-queue/lib/admission.sh"
 }
 
 @test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {

@@ -106,13 +106,13 @@ tag_of() {
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
-  local k r l e on x c
+  local k r l e on x c doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it (settings_json_overlay); skip_exits reads
-  # the same doc, so a kind turned off by hand takes its exit in the same pass.
-  KINDS_DOC=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
+  # The file with each live kinds.<kind>.enabled setting laid over it (settings_json_overlay), as skip_exits
+  # reads it, so a kind turned off by hand takes its exit in the same pass.
+  doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
   while IFS=$'\t' read -r k r l e on x c; do
@@ -122,7 +122,7 @@ load_kinds() {
     to_entries[] | [.key, (.value.rank // 1), (.value.label // "" | d), (.value.entry // "" | d), (.value.enabled // false),
       (.value.exit // "" | d),
       (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end)]
-    | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$KINDS_DOC")
+    | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
 }
 
 # load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json `tier3`

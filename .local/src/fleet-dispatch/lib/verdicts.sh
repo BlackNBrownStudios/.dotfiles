@@ -280,11 +280,10 @@ skip_exits() {
   local -A gated=()
   while IFS= read -r id; do [ -z "$id" ] || gated[$id]=1; done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing")
     | (.tags_cased // .tags // [])[] | select(startswith("after/")) | .[6:]' <<<"$board")
-  # A row of a kind kinds.json turns off (not epic) never reaches the judge, so it has no verdict: it
+  # A row of a kind kinds.json or its kinds.*.enabled setting turns off (not epic) never reaches the judge, so it has no verdict: it
   # takes the human exit as rule `kind`, its line `-` (no verdict to hold), unless it is a parent or its
   # latest verdict already carries an exit, of any rule (a drop that failed: no second copy).
-  load_kinds   # KINDS_DOC: the registry with the live kinds.*.enabled settings, as fill reads it
-  local kinds; kinds=$(jq -ce 'objects' <<<"$KINDS_DOC" 2>/dev/null) ||
+  local kinds; kinds=$(settings_json_overlay kinds "$DISPATCH_KINDS" | jq -ce 'objects' 2>/dev/null) ||
     { say "skip_exits: no kind registry at $DISPATCH_KINDS: no kind exit this pass"; kinds='{}'; }
   # The size exit reads no verdict, so it keeps to the projects the judge covers, and reads each row's
   # exit and failure from the raw verdicts (exits_size_state).

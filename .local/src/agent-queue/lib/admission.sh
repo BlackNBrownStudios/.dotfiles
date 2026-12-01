@@ -2,24 +2,23 @@
 # agent-queue lib/admission.sh: Intake admission and its guards: make_room and admit with their log (the admission verb), board and cap holds, overflow rows, the work-machine and client guards, and job admission.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# aq_cap -> sets AQ_CAP once: AGENT_QUEUE_CAP (a test's, a hand run's), else the setting queue.cap
+# aq_cap -> the queue cap: AGENT_QUEUE_CAP (a test's, a hand run's), else the setting queue.cap
 # (.local/src/docs/settings.md); 0 is no cap. Exit 1 when neither is a whole number: settings_get has named
 # the fault, and each caller says what it does without a cap.
 aq_cap() {
-  [ -z "$AQ_CAP" ] || return 0
-  AQ_CAP="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"
-  [[ "$AQ_CAP" =~ ^[0-9]+$ ]] && return 0
-  [ -z "$AQ_CAP" ] || echo "agent-queue: the queue cap '$AQ_CAP' is not a whole number (AGENT_QUEUE_CAP, else settings get queue.cap)" >&2
-  AQ_CAP=''
+  local cap
+  cap="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"
+  [[ "$cap" =~ ^[0-9]+$ ]] && { printf '%s\n' "$cap"; return 0; }
+  [ -z "$cap" ] || echo "agent-queue: the queue cap '$cap' is not a whole number (AGENT_QUEUE_CAP, else settings get queue.cap)" >&2
   return 1
 }
 
-# admission_now -> "<runnable> <cap>": the queued items, and the cap. The queue holds only work that
+# admission_now <cap> -> "<runnable> <cap>": the queued items, and the cap. The queue holds only work that
 # can start (a gate waits on its board row, cmd_add), so every queued item counts.
 admission_now() {
   local runnable
   runnable="$(snap_json . queued | jq 'length')" || return 1
-  printf '%s %s\n' "$runnable" "$AQ_CAP"
+  printf '%s %s\n' "$runnable" "$1"
 }
 
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
@@ -40,16 +39,16 @@ admission_now() {
 # that the same pull-after already queued (AQ_ROOM_KEEP, its slugs), so rows behind one close do not
 # push each other out.
 make_room() {
-  local now r l victim="" cands c f pr=0 top=''
-  aq_cap || return 0   # admit, next, says the add goes in unchecked
-  [ "$AQ_CAP" != 0 ] || return 0
+  local now r l victim="" cands c f pr=0 top='' cap
+  cap=$(aq_cap) || return 0   # admit, next, says the add goes in unchecked
+  [ "$cap" != 0 ] || return 0
   { [ "$1" = urgent ] && admission_exempt aq-room-urgent && top=1; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red && top=1; } ||
     { dispatch_after && admission_exempt aq-room-pull-after; } || return 0
   [ -n "$top" ] || pr="$(prio_rank "$1" || echo 1)"
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0
-  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
+  now="$(admission_now "$cap")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
   cands="$(collect queued | jq -r --argjson pr "$pr" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " '
     ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
     | [.[] | select(.priority != "urgent" and (.row // "") != "")
@@ -78,10 +77,10 @@ admission_since() { now_utc "$AQ_HELD_DAYS days ago"; }
 # why on stderr, logs the hold and returns 1. An unreadable queue admits with a warning: the check
 # never blocks work on its own fault. The log keeps the window only, since a filer retries.
 admit() {
-  local from=$1 priority=$2 tags=$3 project=$4 slug=$5 title=$6 now r l
-  aq_cap || { echo "agent-queue: admission could not read its cap, so this add goes in unchecked" >&2; return 0; }
-  [ "$AQ_CAP" != 0 ] || return 0
-  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
+  local from=$1 priority=$2 tags=$3 project=$4 slug=$5 title=$6 now r l cap
+  cap=$(aq_cap) || { echo "agent-queue: admission could not read its cap, so this add goes in unchecked" >&2; return 0; }
+  [ "$cap" != 0 ] || return 0
+  now="$(admission_now "$cap")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
     { echo "agent-queue: admission could not read the queue, so this add goes in unchecked" >&2; return 0; }
   [ "$r" -ge "$l" ] || return 0
   admission_log "$from" "$project" "$slug" "$title" "$r" "$l" cap
@@ -149,10 +148,10 @@ admission_exemptions() {
 # --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
-  local json='' now r l since held=0 boarded=0 returned=0 day=''
+  local json='' now r l since held=0 boarded=0 returned=0 day='' cap
   case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
-  aq_cap || die "the queue cap could not be read"
-  now="$(admission_now)" || die "the queue could not be read"
+  cap=$(aq_cap) || die "the queue cap could not be read"
+  now="$(admission_now "$cap")" || die "the queue could not be read"
   read -r r l <<<"$now"
   since="$(admission_since)"
   if [ -s "$AQ_ADMISSION_LOG" ]; then
@@ -167,12 +166,12 @@ cmd_admission() {
       "$AQ_ADMISSION_LOG" 2>/dev/null | paste -sd' ')
   fi
   if [ -n "$json" ]; then
-    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson on "$([ "$AQ_CAP" != 0 ] && echo true || echo false)" \
+    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
       --argjson day "${day:-null}" \
       '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
   else
     printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work in %s days\n' \
-      "$([ "$AQ_CAP" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$AQ_HELD_DAYS"
+      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$AQ_HELD_DAYS"
   fi
 }
 

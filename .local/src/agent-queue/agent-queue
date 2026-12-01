@@ -288,7 +288,7 @@ AQ_TWIN_SIG=USR1
 # again (id-like-to-setup-abundant-seahor-p8).
 AQ_EX_FINISHED=4
 
-# Admission: the queue holds at most AQ_CAP items, every queued one counted, since each can start (a gated
+# Admission: the queue holds at most the cap's items (aq_cap), every queued one counted, since each can start (a gated
 # add queues nothing: its board row takes the gate, cmd_add). The board is the ranked backlog, the queue the
 # ready buffer dispatch pulls from, so an add over the cap leaves its board row un-started with its
 # rank and its whole brief, and dispatch promotes it as the queue drains. A hold writes no item, logs
@@ -314,7 +314,6 @@ AQ_EX_SIMILAR=7
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
-AQ_CAP=''   # set once by aq_cap, when an admission check first needs it
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
 # Provisional, confidence low (rules.jsonl): 120 takes a low item to high at 240m, inside the 420m
 # step_age_p90_queued_max with the 7m dwell p50 of the high tier to spare. Revisit when queued age p90
