@@ -619,6 +619,19 @@ def kind: sub("\\(.*"; "");
 def shown_eta: if . == null then null else .cal_eta_epoch // .eta_epoch end;
 # the ETA column of a live row: the time, or how late it is once that time has passed
 def eta_cell: if .late_min != null then "late \(.late_min * 60 | dur)" else (.eta | shown_eta | hm) end;
+# the one arithmetic of a session ETA, on an estimate (a sample.sh new_estimates line): the seconds a
+# phase takes as the estimate shows it (calibrated when a factor was applied) and as measured (raw),
+# both read off its own eta_epoch, so cmd_eta and schedule never rebuild it from the floored
+# per_phase_min. An estimate with no phases left has no pace: its phase_s is 0
+def phase_s: (shown_eta - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
+def phase_raw_s: (.eta_epoch - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
+# the pace of the first candidate [label, per-phase minutes] with $minb or more measured phases, else
+# the default: {m, basis}. One rule for a session (session, then project) and an agent-queue item
+# (project, then fleet).
+def pace_pick($minb; $def; $cands):
+  (first($cands[] | {label: .[0], v: .[1]} | .n = (.v | length) | if .n >= $minb then . else empty end) // null) as $c
+  | if $c == null then {m: $def, basis: "default"}
+    else {m: ($c.v | median), basis: "\($c.label)(\($c.n))"} end;
 def basis_label: if . == null then null
   else .basis + (if .factor != null then " x\(.factor) (n=\(.factor_n))" else "" end) end;
 # scores in -> one object per basis kind: how far its raw ETAs ran, and the calibration factor
@@ -645,20 +658,19 @@ def phase_minutes:
   | [range(1; $s | length) | ($s[.].epoch - $s[. - 1].epoch) / 60 / ($s[.].to - $s[.].from)];
 def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;
 # live rows (latest_live) in -> each session with phases left and a measured pace, every open
-# phase given a p50 end (per-phase minutes x the estimate factor) and a slow end (x $slow, the
+# phase given a p50 end (phase_s of its estimate) and a slow end (phase_raw_s x $slow, the
 # last window scored ratio), in plan order. A session past its ETA has its current phase due
 # now and the rest after it. $names maps session_id to the open phase names of its plan.
 def schedule($t; $slow; $names):
   map(select((.finished | not) and .phases_total != null and .phases_done != null and .eta != null)
     | (.phases_total - .phases_done) as $left | select($left > 0)
-    | . as $r | ($r.eta.per_phase_min * 60) as $m
-    | ($m * ($r.eta.factor // 1)) as $P | ($m * $slow) as $S
+    | . as $r | ($r.eta | phase_s) as $P | (($r.eta | phase_raw_s) * $slow) as $S
     | ([$r.eta.made_epoch + $P, $t] | max) as $p1 | ([$r.eta.made_epoch + $S, $t] | max) as $s1
     | ($names[$r.session_id] // []) as $nm
     | {session_id, target, project, bucket, phases_done, phases_total, left: $left, late_min,
        basis: ($r.eta | basis_label),
        phases: [range(0; $left) | {name: ($nm[.] // "phase \($r.phases_done + . + 1)"),
-                                   p50: ($p1 + . * $P | floor), slow: ($s1 + . * $S | floor)}]}
+                                   p50: ($p1 + . * $P | round), slow: ($s1 + . * $S | round)}]}
     | . + {finish_p50: .phases[-1].p50, finish_slow: .phases[-1].slow});
 def fleet_finish: {median_p50: (map(.finish_p50) | median | if . == null then null else floor end),
   p90_p50: (map(.finish_p50) | pct(0.9)), last_p50: (map(.finish_p50) | max),
