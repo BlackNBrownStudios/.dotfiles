@@ -43,7 +43,7 @@ const SESSION_ID: Param = Param {
     kind: Kind::Word,
     required: true,
 };
-const REASON: Param = Param {
+const SPIN_REASON: Param = Param {
     name: "reason",
     kind: Kind::Arg,
     required: false,
@@ -114,7 +114,7 @@ pub(super) const ROWS: &[Def] = &[
         ..row(
             ("spin-down", "Spin down", "hold dispatch and pause the agentctl runners for a planned reboot; nothing is parked or killed, and Spin up undoes it"),
             Confirm::Twice,
-            &[REASON],
+            &[SPIN_REASON],
             &["session-snapshot down"],
             |_, a, _| {
                 let mut v = vec!["session-snapshot", "down"];
