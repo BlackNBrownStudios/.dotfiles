@@ -483,9 +483,8 @@ main() {
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
-    exits) shift; skip_exits "$@" ;;
+    exits) shift; skip_exits "$@" ;; drain) shift; cmd_drain "$@" ;;   # one line: main() is at its shape-grow limit
     stale) shift; ask_stale_skips "$@" ;;
-    drain) shift; cmd_drain "$@" ;;
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
