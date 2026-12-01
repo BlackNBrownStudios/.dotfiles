@@ -965,7 +965,7 @@ jobs:
       # No long function or file grows and no copy is added (.local/bin/shape-grow, whose header holds
       # the rules; .config/shape-grow/copy.conf and size.conf at the base tune them). A pull request
       # only: it measures what the merge adds to the base tip. The body comes from the API when the
-      # step runs, not from the event, so a re-run after adding a "Split:" or "Dup:" line sees it;
+      # step runs, not from the event, so a re-run after adding a "Dup:" line sees it;
       # agent-land checks that each such row is open and names what it covers. A body that cannot
       # be read counts as empty, so a PR with nothing to escape still passes.
       - name: copy and shape (shape-grow)
@@ -976,7 +976,7 @@ jobs:
         run: |
           set -o pipefail
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" \
-            | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Split: or Dup: line counts"; : >.git/pr-body; }
+            | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Dup: line counts"; : >.git/pr-body; }
           tests/docker.sh --run .local/bin/shape-grow --body .git/pr-body HEAD^1 HEAD
       # gitleaks over the lines the pull request adds (tests/secret-scan.sh, whose header holds the rule).
       # A pull request only: a push to main is the squash of a head this step already scanned.
