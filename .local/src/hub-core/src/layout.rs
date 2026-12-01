@@ -76,8 +76,8 @@ pub const TABS: [Tab; 14] = [
         title: "Log",
         question: "What happened?",
         sections: &[
-            "work", "day", "history", "actions", "changes", "rundowns", "verdicts", "ranked",
-            "forecast",
+            "work", "day", "history", "actions", "changes", "intake", "rundowns", "verdicts",
+            "ranked", "forecast",
         ],
         // One inner tab per record. The day's history is its day picker, so it rides with Day.
         // The forecast sits with Ranked: both say how the week's sessions ran, and both are
@@ -102,6 +102,11 @@ pub const TABS: [Tab; 14] = [
                 id: "changes",
                 title: "Changes",
                 sections: &["changes"],
+            },
+            Inner {
+                id: "intake",
+                title: "Intake",
+                sections: &["intake"],
             },
             Inner {
                 id: "rundowns",
@@ -466,6 +471,8 @@ pub const FOLD_ROWS: usize = 50;
 /// one-line rows with no `+N` key, so it keeps `FOLD_ROWS`. Why each size:
 /// - Work's rows clamp at two lines (54 px at most, so 40 rows and the head stay near 2,550 px);
 ///   Work was 9,365 px at 200 rows (2026-11-12).
+/// - Intake's rows hold the line and a trail of step chips that wraps on a phone: 30 rows drew
+///   3,338 px (2026-12-01), so 20.
 /// - A rundown is a card: Rundowns was 6,362 px unpaged (2026-11-12).
 /// - Judges holds two tables of two-line rows, the answer judge's and the dispatch judge's, each
 ///   paged here: at 20 each the fixture drew 2,707 px (2026-11-18), so 18.
@@ -480,6 +487,7 @@ pub const FOLD_ROWS: usize = 50;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("work", 40),
+    ("intake", 20),
     ("rundowns", 30),
     ("verdicts", 18),
     ("flows", 30),

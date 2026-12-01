@@ -3,7 +3,8 @@
 //! The session counts come from the state document (`fleet-sessions`), the run units from
 //! the last dispatch pass's `headroom.json`, the timers from `jobs::timer_starts`, and the shepherd's
 //! last pass from `fleet-shepherd stats`. Nothing here judges: a timer that is not on turns its
-//! part amber and offers [`start`], which only ever starts one of the two named here.
+//! part amber and offers the action table's `runners-reload`, which re-arms an enabled runner's
+//! timer (`agentctl reload`; a runner switched off stays off, as Settings says).
 
 use std::collections::HashMap;
 
@@ -11,31 +12,25 @@ use chrono::{Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::session_actions::{argv, Runner};
+use crate::session_actions::Runner;
 use crate::session_table::{is_live, is_machine, is_unlinked, read_state};
 
-/// The timers the header watches: its name in the header and on the Start button, the timer
-/// unit, and the service that timer starts.
-const TIMERS: [(&str, &str, &str); 2] = [
-    (
-        "dispatch",
-        "agentctl-fleet-dispatch.timer",
-        "agentctl@fleet-dispatch.service",
-    ),
-    (
-        "shepherd",
-        "agentctl-shepherd.timer",
-        "agentctl@shepherd.service",
-    ),
+/// The timers the header watches: its name in the header, and the service that timer starts.
+const TIMERS: [(&str, &str); 2] = [
+    ("dispatch", "agentctl@fleet-dispatch.service"),
+    ("shepherd", "agentctl@shepherd.service"),
 ];
 
-/// One piece of the header line. Both surfaces draw `text`; `warn` is amber, `start` names the
-/// timer this part's Start button enables, and `confirm` is what its confirm says.
+/// The action-table row a stopped timer's part offers.
+const RELOAD: &str = "runners-reload";
+
+/// One piece of the header line. Both surfaces draw `text`; `warn` is amber, `action` names the
+/// action-table row this part's button runs, and `confirm` is what its confirm says.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
     pub text: String,
     pub warn: bool,
-    pub start: Option<&'static str>,
+    pub action: Option<&'static str>,
     pub confirm: String,
 }
 
@@ -97,9 +92,9 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
     )
 }
 
-/// `<name> on<last>, next HH:MM`, or amber with a Start when its timer has no next start.
+/// `<name> on<last>, next HH:MM`, or amber with a Reload when its timer has no next start.
 fn timer_part(
-    (name, _, service): (&'static str, &str, &str),
+    (name, service): (&'static str, &str),
     timers: Option<&HashMap<String, i64>>,
     last: &str,
 ) -> Part {
@@ -117,9 +112,9 @@ fn timer_part(
         None => Part {
             text: format!("{name} timer stopped{last}"),
             warn: true,
-            start: Some(name),
+            action: Some(RELOAD),
             confirm: format!(
-                "Start the {name} timer? It will enable it, so its passes run on schedule again."
+                "Reload the runners? agentctl reload re-arms the {name} timer, so its passes run on schedule again; if {name} is switched off in Settings it stays off."
             ),
         },
     }
@@ -224,16 +219,6 @@ pub fn read_fleet(runner: &dyn Runner) -> Capacity {
     )
 }
 
-/// Enable and start one of the two timers. Any other name is refused, and nothing here stops one.
-pub fn start(runner: &dyn Runner, name: &str) -> Result<String, String> {
-    let (_, unit, _) = TIMERS
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .ok_or_else(|| format!("no timer {name}"))?;
-    runner.run(&argv(&["systemctl", "--user", "enable", "--now", unit]))?;
-    Ok(format!("{name} timer started"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,7 +254,7 @@ mod tests {
     fn on() -> HashMap<String, i64> {
         TIMERS
             .iter()
-            .map(|(_, _, s)| (s.to_string(), 1_800_000_000))
+            .map(|(_, s)| (s.to_string(), 1_800_000_000))
             .collect()
     }
 
@@ -289,11 +274,11 @@ mod tests {
             c.parts[0].text,
             "4 live: 2 hand, 1 dispatched (2/40 run units, 3 per pass), 1 other"
         );
-        assert!(c.parts.iter().all(|p| !p.warn && p.start.is_none()));
+        assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
     }
 
     #[test]
-    fn a_stopped_timer_is_amber_and_offers_start() {
+    fn a_stopped_timer_is_amber_and_offers_the_reload_row() {
         let mut timers = on();
         timers.insert("agentctl@shepherd.service".into(), 0);
         let c = build(
@@ -304,10 +289,14 @@ mod tests {
             },
         );
         assert!(c.parts[1].text.starts_with("dispatch on, next "));
-        assert_eq!(c.parts[1].start, None);
+        assert_eq!(c.parts[1].action, None);
         assert_eq!(c.parts[2].text, "shepherd timer stopped");
         assert!(c.parts[2].warn);
-        assert_eq!(c.parts[2].start, Some("shepherd"));
+        assert_eq!(c.parts[2].action, Some(RELOAD));
+        assert!(
+            crate::action_table::find(RELOAD).is_some(),
+            "the row a stopped timer offers is in the action table"
+        );
     }
 
     #[test]
@@ -319,15 +308,15 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert_eq!(c.parts[1].start, Some("dispatch"));
-        assert_eq!(c.parts[2].start, Some("shepherd"));
+        assert_eq!(c.parts[1].action, Some(RELOAD));
+        assert_eq!(c.parts[2].action, Some(RELOAD));
     }
 
     #[test]
     fn timers_that_could_not_be_read_offer_nothing() {
         let c = build(&[], Sources::default());
         assert_eq!(c.parts[1].text, "dispatch timer unknown");
-        assert!(c.parts.iter().all(|p| !p.warn && p.start.is_none()));
+        assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
     }
 
     #[test]
@@ -369,7 +358,7 @@ mod tests {
         );
         assert!(c.parts[2].warn);
         assert!(c.parts[2].text.ends_with(", stuck"));
-        assert_eq!(c.parts[2].start, None);
+        assert_eq!(c.parts[2].action, None);
     }
 
     #[test]
@@ -429,23 +418,5 @@ mod tests {
         assert!(c.parts[0].text.contains("run units unknown"));
         assert!(c.errors.iter().any(|e| e.starts_with("headroom.json: ")));
         assert!(c.errors.iter().any(|e| e.starts_with("fleet-shepherd: ")));
-    }
-
-    #[test]
-    fn start_enables_only_the_named_timers() {
-        let f = Fake::default();
-        assert_eq!(start(&f, "shepherd").unwrap(), "shepherd timer started");
-        assert_eq!(
-            f.calls.borrow()[0],
-            [
-                "systemctl",
-                "--user",
-                "enable",
-                "--now",
-                "agentctl-shepherd.timer"
-            ]
-        );
-        assert!(start(&f, "sshd").is_err());
-        assert_eq!(f.calls.borrow().len(), 1);
     }
 }

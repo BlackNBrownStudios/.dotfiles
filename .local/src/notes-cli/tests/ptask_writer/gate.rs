@@ -113,7 +113,7 @@ impl Home {
     }
 }
 
-/// Ten distinct rows from the machine filer `fleet-bench`, so none twins another or needs a shortlist.
+/// Ten distinct rows from the ingest runner `inbox-triage`, so none twins another or needs a shortlist.
 fn fill_the_day(h: &Home) {
     for (i, w) in [
         "the export stalls",
@@ -132,7 +132,7 @@ fn fill_the_day(h: &Home) {
     {
         ok(&add_as(
             h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
+            &[("AGENTCTL_NAME", "inbox-triage")],
             &[],
             &format!("fix(a{i}): {w} #size/s"),
         ));
@@ -145,12 +145,12 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     h.gate();
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the eleventh row of a machine filer and a hand session's evidenced fault are
+    // NEGATIVE CONTROL: the eleventh row of the ingest runner and a hand session's evidenced fault are
     // all held, with the cap named and nothing written.
     let held = [
         add_as(
             &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
+            &[("AGENTCTL_NAME", "inbox-triage")],
             &[],
             "fix(z1): the eleventh breaks #size/s",
         ),
@@ -163,14 +163,14 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         // a high reason is a fault, not an urgent red
         add_as(
             &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
+            &[("AGENTCTL_NAME", "inbox-triage")],
             &["--why", "red-main"],
             "check(z4): main is red #high #size/s",
         ),
         // and an urgent red is held all the same
         add_as(
             &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
+            &[("AGENTCTL_NAME", "inbox-triage")],
             &["--why", "outage"],
             "fix(z5): the board is down #urgent #size/s",
         ),
@@ -189,11 +189,11 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         "nothing more filed: {}",
         h.board()
     );
-    // A retry of the same row (fleet-bench tries its red every pass) is held again, and the record
+    // A retry of the same row (triage tries its line every sweep) is held again, and the record
     // keeps one refusal for it.
     let again = add_as(
         &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
+        &[("AGENTCTL_NAME", "inbox-triage")],
         &[],
         "fix(z1): the eleventh breaks #size/s",
     );
@@ -201,7 +201,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     // A row that twins an open one joins it (exit 3): it is no new row, so the cap is not asked.
     let twin = add_as(
         &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
+        &[("AGENTCTL_NAME", "inbox-triage")],
         &[],
         "fix(a0): the export stalls #size/s",
     );
@@ -212,7 +212,8 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         String::from_utf8_lossy(&twin.stderr)
     );
     // Only the person's own words are admitted on the full day, and work already on the board: a
-    // story row, the board's copy of an item already started, and a plan's phase.
+    // story row, the board's copy of an item already started, and a plan's phase, each from the
+    // hand session that runs agent-queue (a queue item's goes to the outbox).
     ok(&add_as(
         &h,
         &[HAND],
@@ -222,7 +223,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     ok(&add_from(
         &h,
         "agent-queue",
-        &[("AGENT_QUEUE_ITEM", "ar-9")],
+        &[HAND],
         &["--agent"],
         &["--origin", "agent-queue"],
         "chore(w3): a story row of an item already started #size/s",
@@ -230,10 +231,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     ok(&add_from(
         &h,
         "agent-queue",
-        &[
-            ("AGENT_QUEUE_ITEM", "ar-9"),
-            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-        ],
+        &[HAND, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
         &["--agent"],
         &["--origin", "plan"],
         "feat(w5): a plan phase past the cap #size/s",
@@ -252,14 +250,14 @@ fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
     for (i, w) in ["the export stalls", "menus flicker"].iter().enumerate() {
         ok(&add_as(
             &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
+            &[("AGENTCTL_NAME", "inbox-triage")],
             &[],
             &format!("fix(a{i}): {w} #size/s"),
         ));
     }
     let o = add_as(
         &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
+        &[("AGENTCTL_NAME", "inbox-triage")],
         &[],
         "fix(a9): saves truncate #size/s",
     );
@@ -276,7 +274,7 @@ fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
     off.daily_cap(0);
     let o = add_as(
         &off,
-        &[("AGENTCTL_NAME", "fleet-bench")],
+        &[("AGENTCTL_NAME", "inbox-triage")],
         &[],
         "fix(z1): the first breaks #size/s",
     );
@@ -300,12 +298,12 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     let h = Home::new("gate-cap-free");
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the next machine row and hand row are held by the cap alone: the gate is
+    // NEGATIVE CONTROL: the next ingest row and hand row are held by the cap alone: the gate is
     // off for demo, so a hand row with no reason is no evidence-gate refusal.
     let held = [
         add_as(
             &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
+            &[("AGENTCTL_NAME", "inbox-triage")],
             &[],
             "fix(z1): the twelfth breaks #size/s",
         ),
@@ -323,10 +321,7 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     ok(&add_from(
         &h,
         "agent-queue",
-        &[
-            ("AGENT_QUEUE_ITEM", "ar-9"),
-            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-        ],
+        &[HAND, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
         &["--agent"],
         &["--origin", "plan"],
         "feat(z2): a plan phase past the cap #size/s",

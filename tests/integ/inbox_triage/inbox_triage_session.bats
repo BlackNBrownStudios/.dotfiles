@@ -598,7 +598,7 @@ propose() {
   propose 'epic(audio): a mixer the player can tune #plan/mixer'
   answer '{"n": 1, "action": "file", "rows": ["epic(ui): a pause menu the player can open mid-match"], "why": "new"}' \
     '{"n": 2, "action": "file", "rows": ["epic(audio): a mixer the player can tune"], "why": "new"}'
-  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-triage.service"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'refused 1'
   [ "$(grep -c '^- \[ \] epic(' "$SHEET")" = 1 ] || fail "a second epic was filed: $(cat "$SHEET")"

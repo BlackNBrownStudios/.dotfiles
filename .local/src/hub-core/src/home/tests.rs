@@ -130,11 +130,11 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
     let text = |k: Kind| h.needs.iter().find(|n| n.kind == k).unwrap().text.clone();
     assert_eq!(
             text(Kind::Budget),
-            "dream stopped at its daily budget: day $10.20 of $10. To go on today: agentctl budget dream raise <usd>."
+            "dream stopped at its daily budget: day $10.20 of $10. To go on today: Raise today on its card in Home (agent-web)."
         );
     assert_eq!(
             text(Kind::Hold),
-            "Hold critical, held 2d by human: lockdown. Release it once its work is done: agent-hold release critical (agent-hold show critical)."
+            "Hold critical, held 2d by human: lockdown. Release it once its work is done: Release on its card in Home or Settings (agent-web)."
         );
     assert_eq!(
         text(Kind::Night),

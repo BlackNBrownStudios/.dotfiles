@@ -50,8 +50,8 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             archive::run(prof, log, month.as_deref(), dry_run, backfill)?;
             0
         }
-        Cmd::Backlog { name, add } => {
-            backlog::run(prof, log, &name, add)?;
+        Cmd::Backlog { name, add, task } => {
+            backlog::run(prof, log, &name, add, task.as_deref())?;
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
@@ -212,21 +212,26 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
         Some(FocusCmd::Add { text }) => focus::add(prof, log, &text.join(" ")),
         Some(FocusCmd::Done { query }) => focus::done(prof, log, &query.join(" ")),
         Some(FocusCmd::Rm { query }) => focus::rm(prof, log, &query.join(" ")),
-        Some(FocusCmd::Ingest { query }) => focus::ingest(prof, log, &query.join(" ")),
+        Some(FocusCmd::Ingest { query, exact }) => {
+            focus::ingest(prof, log, &focus::pick(prof, &query.join(" "), exact)?)
+        }
         Some(FocusCmd::Mv {
             query,
+            exact,
             to,
             tag,
             untag,
         }) => focus_move::mv(
             prof,
             log,
-            &query.join(" "),
+            &focus::pick(prof, &query.join(" "), exact)?,
             to.as_deref(),
             tag.as_deref(),
             untag,
         ),
-        Some(FocusCmd::Start { query }) => focus_sweep::start(prof, log, &query.join(" ")),
+        Some(FocusCmd::Start { query, exact }) => {
+            focus_sweep::start(prof, log, &focus::pick(prof, &query.join(" "), exact)?)
+        }
         Some(FocusCmd::Sweep) => focus_sweep::sweep(prof, log),
     }
 }

@@ -34,7 +34,10 @@ cap_full() { local r; r="$(cap_room "$1")"; [ -n "$r" ] && [ "$r" -lt "$2" ]; }
 # agent_new <text> <file args>...: whether this filing writes new agent rows, the rows the board's
 # daily cap counts: not the person's words (`--want human`; a machine channel, `--want outbox` or
 # `ask`, is no one's want and counts, MACHINE_WANTS in notes-cli shape.rs), not a dup (--dup, it
-# joins an open row and files none), and on the agent board.
+# joins an open row and files none), not work already on the board (a queue session's plan phase or
+# story row, whose outbox line notes tagged #origin/plan or #origin/agent-queue, while its admission
+# row notes-cap-plan or notes-cap-story is active, the rows notes' followup_refusal reads too), and on
+# the agent board.
 agent_new() {
   local text="$1" a prev=''; shift
   for a in "$@"; do
@@ -42,6 +45,11 @@ agent_new() {
     case "$prev:$a" in --want:outbox | --want:ask) ;; --want:*) return 1 ;; esac
     prev="$a"
   done
+  if [[ "$text" =~ (^|[[:space:]])#origin/(plan|agent-queue)([[:space:]]|$) ]]; then
+    local row=notes-cap-story
+    [ "${BASH_REMATCH[2]}" != plan ] || row=notes-cap-plan
+    ! admission_exempt "$row" || return 1
+  fi
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
 }
 
