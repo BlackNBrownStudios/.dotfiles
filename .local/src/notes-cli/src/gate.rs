@@ -683,6 +683,9 @@ mod tests {
         let mut story = ev("added", "agent-runtime", "", row);
         story.origin = Some(ingest::ORIGIN_STORY.into());
         assert!(!count(&on, &story) && count(&off(admission::CAP_STORY), &story));
+        let mut phase = ev("added", "agent-runtime", "", row);
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        assert!(!count(&on, &phase) && count(&off(admission::CAP_PLAN), &phase));
         let mut own = ev("added", "agent-runtime", "", row);
         own.by = "human".into();
         assert!(!count(&on, &own) && count(&off(admission::CAP_PERSON), &own));

@@ -15,7 +15,7 @@ mod gate;
 mod hand;
 #[path = "ptask_writer/judged.rs"]
 mod judged;
-use caller::{as_person, as_writer, fake_caller};
+use caller::as_writer;
 
 struct Home(PathBuf);
 
@@ -147,7 +147,7 @@ impl Home {
                     std::env::var("PATH").unwrap_or_default()
                 ),
             );
-        as_person(&mut c);
+        as_writer(&mut c, &[]);
         c
     }
 

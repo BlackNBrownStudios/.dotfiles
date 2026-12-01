@@ -38,11 +38,3 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     }
     c.env("AGENT_CALLER_FAKE", fake_caller(env)).env("AGENT_ADMISSION_FILE", ADMISSION_FILE);
 }
-
-/// `c` run as a person at a terminal: no queue item, session or runner in its environment.
-pub fn as_person(c: &mut Command) {
-    for k in ["AGENT_QUEUE_ITEM", "CLAUDE_CODE_SESSION_ID", "AGENTCTL_NAME"] {
-        c.env_remove(k);
-    }
-    as_writer(c, &[]);
-}
