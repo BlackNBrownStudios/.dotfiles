@@ -42,8 +42,23 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `label`, `description` | the hub's name and help text for the key |
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
+| `who` | who may set or end it: `human` (an agent session is refused) or `any`; see "Who may set a key" |
+| `rule` | the id of the `rules.jsonl` row that says why the key has its `who`, or for a locked row why it is locked |
+| `type: "locked"` | a safety switch shown on the page and changed only by a PR: it has `reason`, `file` (the code that holds it) and `rule`, and no `conf`, `default`, `who` or bounds |
 
-Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs. The case that compares the two needs the private checkout (`SETTINGS_PRIVATE_REPO`) and skips without it, so the private repo's CI (the `queue-doc` workflow) runs it and fails when they differ. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
+A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs. The case that compares the two needs the private checkout (`SETTINGS_PRIVATE_REPO`) and skips without it, so the private repo's CI (the `queue-doc` workflow) runs it and fails when they differ. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
+
+## Who may set a key
+
+An agent session may not set or end a `who: human` key: the human sets it on agent-web's Settings page, and an agent that wants it moved asks with `agent-ask post`. A `who: human` key is a budget or a cap that bounds the fleet itself: pace, the runner budgets, the notify buzz budget, intake, the queue and propose caps, the kinds, and the dispatch targets, floors and caps. The rest are `who: any`, which any caller may set: runner ENABLED and runner tunables, the CI nodes, classes, and the dispatch timings, retries and display sizes. The rows `settings-who-human` and `settings-who-any` in `rules.jsonl` carry this rule.
+
+`settings set` and `settings end` (`settings_refusal`, `.local/lib/settings.sh`) take an agent session to be any caller with one of `SETTINGS_AGENT_ENV` set (`CLAUDE_CODE_SESSION_ID`, `CLAUDECODE`, `CODEX_THREAD_ID`, `GEMINI_CLI`, `OPENCODE`, `AGENT_QUEUE_ITEM`). agent-web's audited path is the human's, so it may set a `who: human` key even when agent-web itself runs under one of them. Each refusal goes to history as op `refused` with `by` naming the variable (`CLAUDECODE=1`), so `settings history KEY` shows what an agent tried.
+
+A locked key is refused to everyone, agent-web included: `settings get` prints nothing for it, a hand-written override row of it is ignored, and the page shows its reason, file and rule with no editor. Changing one is a PR to its `file`, under its invariant `rules.jsonl` row.
+
+## Coverage
+
+Every switch the fleet runs on has a registry row, settable or locked, or an entry in the registry's `pending` list. `pending` holds the surfaces whose phase has not landed yet, and it only shrinks. `tests/unit/settings_coverage.bats` checks the public surfaces: each hook in `.claude/settings.json` and `.config/codex/hooks.json`, each walker-guards `GUARDS` entry and each stop-checks.d and stop-post.d script, as `hook.<name>`. `settings_registry.bats` checks the private ones with the private checkout: each `agents/*.conf` line (`runner.<id>.<NAME>`, `dispatch.<NAME>` for fleet-dispatch's prefixed lines) and each `kpi-thresholds` bar (`kpi.<name>`). A row covers the conf line its default resolves to, whatever its group. Each case also fails on a pending entry that no longer matches a surface without a row. A new switch therefore needs a row; a pending entry is only for a surface whose plan phase is still open.
 
 ## Runners
 
@@ -52,6 +67,8 @@ Every key is settable. A new setting is a registry row by PR to the private repo
 - `agentctl load_agent` (every verb, `reload` included) lays `runner.<id>.ENABLED` over the conf's `ENABLED`, and `agentctl enable|disable <id>` sets that override (ending it when the conf already says the same) and reloads, so the timer follows. `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too; fleet-bench's runner counts read it the same way (`settings_runner_enabled`).
 - `agentctl-run`'s `budget_conf` lays an override over the conf's budget lines, so a raise or cut applies to the next call.
 - The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, so a runner that reads its budget or tunable from its environment sees the override too. `settings env GROUP.ID` prints an `export NAME=value` for each key with a live override and nothing for the rest; it exits 1, naming the file, on a malformed row.
+- A runner's own tunables are rows of the same group, read by the script with `settings_get` and never given a second default in code or in the environment: `runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL` (`fleet-shepherd ghost-runs`), `runner.inbox-plan.INBOX_PLAN_MAX` and `INBOX_PLAN_REVIEW_MAX`, `runner.inbox-triage.INBOX_SWEEP_QUIET`. A script that needs one reads the key with `settings_require` (`settings_get`, but exit 1 when nothing readable comes back), and a missing conf line is an error, so a test writes the line (`agent_conf_set` in `tests/helpers/sandbox.bash`) rather than exporting a variable.
+- `notify.buzzes_per_day_max` (`agent-notify`'s daily buzz budget) is a row of the `notify` group whose conf is the `kpi` entry of `confs`, the `kpi-thresholds` file: its line is the KPI target, and an override moves the budget, not the target. Its reader (`agent-notify`'s `buzz_budget`) reads it only when a high or urgent FYI page is about to buzz, and an unreadable value means no budget, with a line on stderr.
 
 A window on `ENABLED` (`settings set runner.dream.ENABLED no --for 4h`) turns a runner off for four hours: the start check refuses from the moment it begins, and `agentctl reload` removes the timer (the verbs and `store-sync` run one). Nothing runs at the window's end, so the timer comes back when `dotfiles-autopull`'s `reload --if-stale` next sees it lag (`timers_lag` lists an armed timer of an off runner and an unarmed one of an on runner alike). `agentctl enable` while a window holds says so and changes nothing.
 
@@ -138,6 +155,10 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | claude-acct exits 1 with "a pace.BURN_OVER_PCT row in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row; it stops readers the way a bad conf line does | `settings end pace.BURN_OVER_PCT` drops it |
+| `settings set` says "KEY is who: human, and this is an agent session" | an agent session (one of `SETTINGS_AGENT_ENV` set) tried to move a human key | ask the human with `agent-ask post`; they set it on the Settings page. A key agents keep needing may become `who: any` by a PR to its row and its rule |
+| `settings set` or `settings get` says "KEY is locked" | the key is a safety switch | change it by a PR to the `file` its row names; no override reads |
+| `settings_coverage.bats` or `settings_registry.bats` names a surface with "no registry row and no pending entry" | a new hook, stop script, conf line or KPI bar | add its registry row (and the fixture copy); a pending entry only while its plan phase is open |
+| The same tests say "pending X ... delete it" | a row now covers the surface, or the surface is gone | delete the entry from `pending` in both copies |
 | `settings set` says "it overlaps the ... window" | windows of one key never overlap | `settings end <KEY> @<from>` for the old one, then set the new one |
 | `settings set` says "'KEY' is not a setting in ..." | a typo, or a key with no row (the names carry their group: `pace.WAKE_BUDGET`) | `settings` lists every key; a new one is a registry row by PR |
 | A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |

@@ -30,10 +30,23 @@ seed_runner_confs() {
     id=${k#runner.}; key=${id#*.}; id=${id%%.*}
     [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
   done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
+  # the kpi conf's one line (the buzz budget), the KPI thresholds file
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'buzzes_per_day_max=15\n' >> "$HOME/.config/agentctl/kpi-thresholds"
 }
 
 H=3600
 K=pace.BURN_OVER_PCT
+
+@test "settings_require: the value in force, or exit 1 with the reason when settings_get has none" {
+  assert_equal "$(settings_require $K)" "$DEFAULT"
+  run settings_require not.a_setting
+  assert_failure 1
+  assert_output --partial 'no readable value for not.a_setting'
+  printf '%s|junk|0||test\n' "$K" >> "$SETTINGS_OVERRIDES"
+  run settings_require $K
+  assert_failure 1
+}
 
 @test "settings_get: a window in force beats the standing override, which beats the conf line; an ended window falls back by itself" {
   assert_equal "$(settings_get $K)" "$DEFAULT"

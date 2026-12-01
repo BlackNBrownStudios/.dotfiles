@@ -87,7 +87,7 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
 # cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
 @test "every runner row names a runner and a conf key of its type," {
   run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
-    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$")) then empty else "not a known runner key" end),
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR|FLEET_SHEPHERD_GHOST_CANCEL|INBOX_PLAN_MAX|INBOX_PLAN_REVIEW_MAX|INBOX_SWEEP_QUIET)$")) then empty else "not a known runner key" end),
         (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
         (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
       ][] | "\($r.key): \(.)"' "$REG"
@@ -124,17 +124,28 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   [[ -z "$bad" ]] || fail "$bad"
 }
 
+@test "every runner row that is not a budget or ENABLED row names a line its conf has" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" k id name bad=""
+  while IFS= read -r k; do
+    id=${k#runner.}; id=${id%%.*}; name=${k##*.}
+    grep -q "^$name=" "$dir/$id.conf" 2>/dev/null || bad+="$k: $id.conf has no $name line"$'\n'
+  done < <(jq -r '.settings[] | select(.conf == "runner" and (.key | test("\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$") | not)) | .key' "$REG")
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
 @test "each row's default is of its type and inside its bounds" {
   local k why bad="" runner_confs=1
   # a runner row's default is its runner's conf line, and those confs are private: without the checkout
   # the rows are checked for shape only (above)
   if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then
-    export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+    export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
   else runner_confs=0; fi
   # classes.on and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
   export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   while IFS= read -r k; do
-    [[ "$runner_confs" == 1 || "$k" != runner.* ]] || continue
+    # the kpi conf (the KPI thresholds file) is private too
+    [[ "$runner_confs" == 1 || ( "$k" != runner.* && "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" != kpi ) ]] || continue
     # a locked row has no default: it is never set
     ! settings_locked "$k" || continue
     why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
@@ -151,26 +162,35 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
 
 # The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line and every
 # KPI bar has a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending
-# runner or kpi entry still matches a line with no row, so the list only shrinks. A conf line is runner.<id>.<NAME>,
-# but fleet-dispatch.conf's prefixed lines are the dispatch group's; a kpi-thresholds line is kpi.<name>.
+# runner or kpi entry still matches a line with no row, so the list only shrinks.
+
+# private_surfaces -> one line per private switch, `<key> <file>:<name>`: each agents/*.conf line as
+# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>) and each kpi-thresholds bar as
+# kpi.<name>. The key is what a pending entry names; the file:name is what a row's conf resolves to.
 private_surfaces() {
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl" c id k pre
   pre=$(jq -r '.confs.dispatch.prefix' "$REG")
   for c in "$dir"/agents/*.conf; do
     id=$(basename "$c" .conf)
     for k in $(grep -oE '^[A-Z_][A-Z0-9_]*=' "$c" | tr -d =); do
-      if [[ "$id" == fleet-dispatch && "$k" == "$pre"* ]]; then echo "dispatch.${k#"$pre"}"
-      else echo "runner.$id.$k"; fi
+      if [[ "$id" == fleet-dispatch && "$k" == "$pre"* ]]; then echo "dispatch.${k#"$pre"} $c:$k"
+      else echo "runner.$id.$k $c:$k"; fi
     done
   done
-  grep -oE '^[a-z][a-z0-9_]*=' "$dir/kpi-thresholds" | tr -d = | sed 's/^/kpi./'
+  for k in $(grep -oE '^[a-z][a-z0-9_]*=' "$dir/kpi-thresholds" | tr -d =); do echo "kpi.$k $dir/kpi-thresholds:$k"; done
 }
 
 @test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local s p bad="" uncovered=""
-  while IFS= read -r s; do
-    if settings_has "$s"; then continue; fi
+  export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+  local s at k p bad="" uncovered="" rows
+  # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
+  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key
+  rows=$(while IFS= read -r k; do
+    if [[ -n "$(settings_conf_name "$k")" ]]; then echo "$(settings_conf_file "$k"):$(settings_conf_name "$k")"; fi
+  done < <(settings_keys))
+  while read -r s at; do
+    if settings_has "$s" || grep -qxF -- "$at" <<<"$rows"; then continue; fi
     uncovered+="$s"$'\n'
     settings_covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
   done < <(private_surfaces | sort -u)
