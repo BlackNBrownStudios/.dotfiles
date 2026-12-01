@@ -359,13 +359,11 @@ function addTask(lane, text) {
   });
 }
 
-// The action table's notes rows, read once; a failed read draws no capture bar and no `...`
-// until the tab is opened again.
-let actsAsked = false;
+// The action table's notes rows, through ui.js `actionTable` (read once a session). A failed read
+// draws no capture bar and no `...`, and is tried again when the tab is next opened.
 async function loadActs() {
-  if (actsAsked) return;
-  actsAsked = true;
-  try { fcs.acts = (await api("/api/action")).filter((a) => a.on === "daily" || a.on === "focus"); } catch { fcs.acts = []; actsAsked = false; }
+  if (fcs.acts) return;
+  try { fcs.acts = (await actionTable()).filter((a) => a.on === "daily" || a.on === "focus"); } catch { return; }
   redraw();
 }
 // The focus verbs act on today's note, so only the page read as `daily` offers them.
@@ -410,16 +408,17 @@ function didLine(out) {
 // reads the note again and says what it printed or why it refused. True when it ran.
 async function runAction(name, params) {
   const a = (fcs.acts || []).find((x) => x.name === name);
-  if (!a) return false;
-  if (refusedBusy()) return false;
-  if (a.confirm !== "no" && !confirm(`${a.label}: ${a.describe}?`)) return false;
-  if (a.confirm === "twice" && !confirm(`Sure? ${a.label} cannot be undone here.`)) return false;
-  let out = null, err = null;
-  fcs.busy = true; fcs.undo = null;
-  try { out = (await post("/api/action/" + encodeURIComponent(name), { ...params, confirm: a.confirm !== "no" })).output; } catch (e) { err = e.message; }
-  fcs.busy = false; fcs.menu = null;
+  if (!a || refusedBusy()) return false;
+  const q = `${a.label}: ${a.describe}?`;
+  const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
+  let res = null, err = null;
+  fcs.busy = true;
+  try { res = await actRun(name, params, ask); } catch (e) { err = e.message; }
+  fcs.busy = false;
+  if (!res && !err) return false;
+  fcs.undo = null; fcs.menu = null;
   await refreshFocus();
-  fcs.err = err; fcs.did = err ? null : didLine(out);
+  fcs.err = err; fcs.did = err ? null : didLine(res.output);
   redraw();
   return !err;
 }

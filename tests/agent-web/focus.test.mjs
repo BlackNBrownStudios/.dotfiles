@@ -474,7 +474,7 @@ test("a stale row is refused by the CLI and shown, a declined confirm sends noth
   draw(live, { acts: ACTS });
   sent = acting(200, { action: "zettel-create", output: "/n/zettel/20261130T1200-an-idea.md\n" });
   assert.equal(await run(`runAction("zettel-create", { target: "an idea" })`), true);
-  assert.deepEqual(sent[0].body, { target: "an idea", confirm: false });
+  assert.deepEqual(sent[0].body, { target: "an idea" });
   assert.match(box("d-note").innerHTML, /<span class="muted">\/n\/zettel\/20261130T1200-an-idea.md<\/span><a class="btn sm" href="#daily\/zettel\/20261130T1200-an-idea">Open<\/a>/);
   run("fcs.acts = null; fcs.did = null;");
 });

@@ -35,7 +35,11 @@ fn notes(args: &[&str], tail: &str) -> Vec<Step> {
     let mut argv = sa::argv(&["notes"]);
     argv.extend(sa::argv(args));
     argv.extend(sa::argv(&["--", tail]));
-    vec![Step { argv, check: true }]
+    vec![Step {
+        argv,
+        check: true,
+        ok: &[],
+    }]
 }
 
 fn capture(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
@@ -48,6 +52,7 @@ fn backlog(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(vec![Step {
         argv: sa::argv(&["notes", "backlog", "--add", &task]),
         check: true,
+        ok: &[],
     }])
 }
 

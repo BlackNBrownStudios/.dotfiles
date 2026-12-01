@@ -2,7 +2,8 @@
 //! params, confirm and command, so this route only names the row, hands it the request's params
 //! and answers with what it printed; an unknown name or a refused param is a 400 and writes
 //! nothing. A `do` row is a POST (audited, `audit::ROUTES`); a `view` row, a read, is a GET with
-//! its params in the query, and each method refuses the other kind.
+//! its params in the query, and each method refuses the other kind. `GET /api/action` lists the
+//! rows, so a page asks the confirm a row words.
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
@@ -30,29 +31,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/action/{name}", post(run).get(view))
 }
 
-/// The table as a page draws it: each row's name, words, confirm, record and params, so a
-/// button and its prompt say what the table says and the page keeps no copy of them.
-async fn list() -> Json<serde_json::Value> {
-    Json(serde_json::Value::Array(
-        action_table::table().iter().map(described).collect(),
-    ))
-}
-
-fn described(d: &action_table::Def) -> serde_json::Value {
-    serde_json::json!({
-        "name": d.name,
-        "label": d.label,
-        "describe": d.describe,
-        "kind": d.kind(),
-        "danger": d.danger,
-        "confirm": d.confirm,
-        "on": d.on,
-        "params": d.params.iter().map(|p| serde_json::json!({
-            "name": p.name,
-            "kind": p.kind,
-            "required": p.required,
-        })).collect::<Vec<_>>(),
-    })
+async fn list() -> Json<Vec<action_table::Def>> {
+    Json(action_table::table())
 }
 
 /// The row named `name` when it is of the kind the method serves, else a 400.
@@ -124,7 +104,7 @@ mod tests {
 
     #[test]
     fn a_row_is_described_in_the_words_the_page_keys_on() {
-        let d = described(&action_table::find("focus-move").unwrap());
+        let d = serde_json::to_value(action_table::find("focus-move").unwrap()).unwrap();
         assert_eq!(d["on"], "focus");
         assert_eq!(d["confirm"], "once");
         let kinds: Vec<_> = d["params"]
@@ -143,7 +123,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            described(&action_table::find("inbox-capture").unwrap())["on"],
+            serde_json::to_value(action_table::find("inbox-capture").unwrap()).unwrap()["on"],
             "daily"
         );
     }
