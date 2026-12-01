@@ -135,10 +135,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
 
 /// An add's `--priority` and `--after`, or why they are refused.
 fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
-    let after: Vec<&str> = after
-        .split([' ', ','])
-        .filter(|t| !t.is_empty())
-        .collect();
+    let after: Vec<&str> = after.split([' ', ',']).filter(|t| !t.is_empty()).collect();
     if !after.iter().all(|t| is_slug(t)) {
         return Err("after is item slugs or row ids");
     }
