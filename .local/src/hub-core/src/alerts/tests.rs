@@ -265,7 +265,8 @@ fn a_tripped_watch_takes_its_severitys_hue() {
     assert_eq!(hue("high-one"), Level::Red);
     // Under the old rule every tripped watch was red.
     assert_eq!(hue("normal-one"), Level::Warn);
-    assert_eq!(hue("low-one"), Level::Ok);
+    // A firing watch is never green: low and unlabelled read amber.
+    assert_eq!(hue("low-one"), Level::Warn);
     assert_eq!(a.level, Level::Red);
     // A normal trip alone is amber on the tab, and its severity cell is amber too.
     let a = join(
@@ -278,6 +279,19 @@ fn a_tripped_watch_takes_its_severitys_hue() {
     );
     assert_eq!(a.level, Level::Warn);
     assert_eq!(a.firing[0].sev_level, Tone::Warn);
+    // Negative control: only a low and an unlabelled trip fire, and the tab is not green.
+    let a = join(
+        &infra(&[]),
+        Ok(vec![
+            watch("low-one", "TRIP", "low", None),
+            watch("bare", "TRIP", "", None),
+        ]),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    assert_eq!((a.level, a.counts.unfixed), (Level::Warn, 2));
 }
 
 #[test]
@@ -982,6 +996,20 @@ fn a_project_card_counts_its_watches_and_the_ones_firing_and_a_fleet_wide_watch_
         project_badge(&ws, "dotfiles").unwrap().level,
         crate::releases::Level::Warn,
         "an error alone is amber"
+    );
+    ws[0].state = "TRIP".into();
+    ws[0].severity = "normal".into();
+    ws[2].state = "OK".into();
+    assert_eq!(
+        project_badge(&ws, "dotfiles").unwrap().level,
+        crate::releases::Level::Warn,
+        "a normal trip is amber"
+    );
+    ws[1].state = "TRIP".into();
+    assert_eq!(
+        project_badge(&ws, "dotfiles").unwrap().level,
+        crate::releases::Level::Bad,
+        "a high trip beside it is red"
     );
 }
 

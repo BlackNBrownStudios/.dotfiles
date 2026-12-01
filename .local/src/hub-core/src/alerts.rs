@@ -128,14 +128,15 @@ impl Alert {
         self.state == "error"
     }
 
-    /// The hue this row gives the tab (rule 5): its severity's (`sev_hue`) for a watch, an
-    /// Alertmanager rule and a machinery row alike. A watch that cannot check is amber, whatever
-    /// it pages at.
+    /// The hue this row gives the tab (rule 5): its severity's (`sev_hue`). A firing watch is
+    /// never green, so a low or unlabelled one is amber, as is one that cannot check; an
+    /// Alertmanager info rule is the only firing row with no hue.
     pub(crate) fn hue(&self) -> Level {
-        if self.error() {
-            return Level::Warn;
+        match sev_hue(&self.sev) {
+            Level::Ok if self.source != ALERTMANAGER => Level::Warn,
+            _ if self.error() => Level::Warn,
+            l => l,
         }
-        sev_hue(&self.sev)
     }
 
     /// True when the overview (Home's Alerts card, and the phone widget's with it) shows this
@@ -556,7 +557,7 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
 }
 
 /// The hue a severity gives a firing row (rule 5): urgent and high are broken, normal needs a
-/// look, low and none are neither.
+/// look, low and none are neither (a firing watch still floors at amber, `Alert::hue`).
 fn sev_hue(sev: &str) -> Level {
     match sev {
         "urgent" | "high" => Level::Red,
@@ -936,7 +937,7 @@ fn reasons(watches: &[Watch]) -> BTreeMap<String, String> {
 }
 
 /// A project card's count line over `watches`: how many carry `project:` and how many of them
-/// are tripped or failing. None when no watch names the project, so a project nothing watches
+/// are tripped or failing, red only when a tripped one pages high or urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
 /// shows no line rather than "0 watches".
 pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases::Badge> {
     let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
@@ -950,9 +951,12 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
                 if mine.len() == 1 { "" } else { "es" },
                 trip + error
             )),
-            level: if trip > 0 {
+            level: if mine
+                .iter()
+                .any(|w| w.state == "TRIP" && sev_hue(&w.severity) == Level::Red)
+            {
                 crate::releases::Level::Bad
-            } else if error > 0 {
+            } else if trip + error > 0 {
                 crate::releases::Level::Warn
             } else {
                 crate::releases::Level::Ok
