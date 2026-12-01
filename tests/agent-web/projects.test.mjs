@@ -978,8 +978,9 @@ test("the list's project names are links to their pages, and a click on one is l
 // hub_core::departments' grid, as /api/coverage sends it.
 const coverage = () => ({
   rows: [
-    { key: "bnb/demo", profile: "bnb", name: "demo", type: "game", stage: "beta", cells: { product: "off", engineering: "off", ops: "off", design: "off", analytics: "off", marketing: "off", legal: "red", support: "amber", money: "ok" } },
-    { key: "personal/home-config", profile: "personal", name: "home-config", type: "infra", stage: "beta", cells: { engineering: "ok", ops: "amber" } },
+    { key: "bnb/demo", profile: "bnb", name: "demo", type: "game", stage: "beta", cells: { product: "off", engineering: "off", ops: "off", design: "off", analytics: "off", marketing: "off", legal: "red", support: "amber", money: "ok" },
+      tones: { product: "neutral", engineering: "neutral", ops: "neutral", design: "neutral", analytics: "neutral", marketing: "neutral", legal: "bad", support: "warn", money: "ok" } },
+    { key: "personal/home-config", profile: "personal", name: "home-config", type: "infra", stage: "beta", cells: { engineering: "ok", ops: "amber" }, tones: { engineering: "ok", ops: "warn" } },
   ],
   head: "1 red  |  2 amber  |  8 off", says: [], red: 1, amber: 2, off: 8, failing: 1,
   departments: [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]],

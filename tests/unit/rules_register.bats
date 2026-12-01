@@ -737,6 +737,18 @@ real_register() { [ -s "$REAL" ] || skip "no register at $REAL"; }
   assert_output '[["agent-late",true,"dotfiles #30"],["agent-early",true,null],["human-gate",false,null]]'
 }
 
+# The briefing prints the line as it is, and its lint caps a line at 200 characters (ar-3865).
+@test "rules --new --line: names fit the 200-character briefing line, bare ids when a plan name is too long" {
+  for i in 1 2 3 4 5 6 7; do
+    gate_row "hook-shared-state-guard-$i" 'agent:plan pasted-content-id-4fbe-no-jazzy-gem P7 (x)'
+  done
+  run "$SUBJECT" rules --new --since 2026-11-20 --until 2026-11-20 --line
+  assert_success
+  [ "${#output}" -le 200 ]
+  assert_output --regexp '^7 gates added on 2026-11-20, 7 by an agent without your ask: hook-shared-state-guard-7, .*, and [0-9]+ more\. List: '
+  refute_output --partial 'pasted-content'
+}
+
 @test "rules --new: --days ends today; a window with no new gate prints no line, and bad input is a usage error (negative control)" {
   gate_row today-gate 'agent:#5' "$(jq -nc --arg d "$(date +%F)" '{added: $d}')"
   gate_row old-gate 'agent:#1' '{"added": "2020-01-01"}'

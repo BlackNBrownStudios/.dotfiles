@@ -20,12 +20,34 @@ pub(crate) fn briefing(p: &Profile, day: &str) -> (std::path::PathBuf, String) {
 /// The day log's file stem under today's refs dir. Written by `day-log`.
 pub(super) const SHIPPED: &str = "shipped";
 
+/// The channels comms-lint grades, whose `[channel.morning] max_lines` caps `## Morning`.
+const CHANNELS: &str = include_str!("../../../../../.config/comms-lint/channels.toml");
+/// The lines `## Morning` always writes: outbox, inbox, briefing, shipped, knowledge.
+const MORNING_FIXED: usize = 5; // mechanism: the count of lines morning_section writes
+
+/// The briefing's Needs you items `## Morning` copies: what `[channel.morning] max_lines` leaves
+/// after its fixed lines.
+pub(super) fn morning_items() -> usize {
+    let max = toml::from_str::<toml::Table>(CHANNELS)
+        .ok()
+        .and_then(|t| {
+            t.get("channel")?
+                .get("morning")?
+                .get("max_lines")?
+                .as_integer()
+        })
+        .expect("channels.toml has [channel.morning] max_lines");
+    usize::try_from(max)
+        .unwrap_or(0)
+        .saturating_sub(MORNING_FIXED)
+}
+
 /// `## Morning`: what happened while you were away, below Notes and Focus. It leads with the
 /// two intake links, the outbox to post to and the inbox page saying what the sweep did with
 /// each line, count-free so a sweep never rewrites the note. Then the briefing's link and its
-/// "Needs you" items (its headline is the line under the title, `briefing_line`), YESTERDAY's
-/// day log headline (today's log is a partial day until it ends), then what the knowledge
-/// engine compiled since the last note listed it.
+/// top `morning_items()` "Needs you" items (its headline is the line under the title,
+/// `briefing_line`), YESTERDAY's day log headline (today's log is a partial day until it
+/// ends), then what the knowledge engine compiled since the last note listed it.
 pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> String {
     let today_s = today.format("%Y-%m-%d").to_string();
     let (briefing, link) = briefing(p, &today_s);
@@ -42,18 +64,7 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
     let inbox = config::wikilink(&p.root, &status::page_path(&p.root, status::Feed::Inbox));
     s.push_str(&format!("- Inbox: [[{inbox}]]\n"));
     match fs::read_to_string(&briefing) {
-        Ok(text) => {
-            s.push_str(&format!("- Briefing: [[{link}]]\n"));
-            for item in md::section_lines(&text, "Needs you").unwrap_or_default() {
-                let Some(body) = item.strip_prefix("- ") else {
-                    continue;
-                };
-                let body = body.trim();
-                if !body.is_empty() && body != "nothing" {
-                    s.push_str(&format!("  - {body}\n"));
-                }
-            }
-        }
+        Ok(text) => s.push_str(&briefing_lines(&link, &text)),
         Err(_) => s.push_str("- Briefing: not written yet\n"),
     }
     // Yesterday's day log, as one line: its first sentence is the count of what merged. Today's
@@ -78,6 +89,29 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
         Err(_) => s.push_str("- Shipped: not written yet\n"),
     }
     s.push_str(&crate::knowledge::morning_lines(p, prev_note, today));
+    s
+}
+
+/// The briefing's link line and its top `morning_items()` Needs you items as sent; the rest are
+/// counted on the link line, never re-cut.
+fn briefing_lines(link: &str, text: &str) -> String {
+    let lines = md::section_lines(text, "Needs you").unwrap_or_default();
+    let items: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("- "))
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && *b != "nothing")
+        .collect();
+    let shown = morning_items();
+    let more = items.len().saturating_sub(shown);
+    let mut s = if more > 0 {
+        format!("- Briefing: [[{link}]], {more} more there\n")
+    } else {
+        format!("- Briefing: [[{link}]]\n")
+    };
+    for body in items.iter().take(shown) {
+        s.push_str(&format!("  - {body}\n"));
+    }
     s
 }
 
