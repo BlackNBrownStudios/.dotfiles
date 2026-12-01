@@ -250,12 +250,13 @@ apply_merge_drivers() {
   # rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.
   [ "$(g config --get merge.directoryRenames)" = false ] || g config merge.directoryRenames false
-  local d drivers=(item note lesson plan ask overrides lease derived)
+  local d drivers=(item note lesson ask overrides lease derived)
+  [ "$STORE_NAME" = agent ] && drivers+=(plan)
   [ "$STORE_NAME" = notes ] && drivers+=(board ids)
   for d in "${drivers[@]}"; do
     want="$me merge-$d %O %A %B %P"
     [ "$d" = board ] && want="$me --store notes merge-$d %O %A %B %P"
-    [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" || return 1; rm -f "$CONFLICT" "$CONFLICT"-*; }
+    [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" && rm -f "$CONFLICT" "$CONFLICT"-*; }
   done
 }
 
@@ -791,7 +792,7 @@ remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null
 # - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
 #   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
 #   furthest state wins whole (done > running > queued), as a close does above; a waiting or review
-#   copy, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
+#   copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
@@ -866,7 +867,7 @@ settle_closes() {
 # A side that left it where the base had it loses to the move, merged (ar-4101); two moves settle to
 # the furthest state, whole (ar-7188).
 move_winner() {
-  local ref="$1" mb="$2" base="$3" hp rp bp rh rr q
+  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q
   shift 3
   hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
   [ "$hp" != "$rp" ] || return 1
@@ -876,7 +877,9 @@ move_winner() {
   if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
   elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
   else
-    rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && [ "$rh" != "$rr" ] || return 1
+    # Both moves go forward from the base; a requeue (back from running, waiting or review) is a decision.
+    rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
+    [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
     if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi
   fi
 }

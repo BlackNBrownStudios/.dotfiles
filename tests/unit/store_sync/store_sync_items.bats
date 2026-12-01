@@ -607,6 +607,40 @@ EOF
   run on h --now
   assert_failure
   assert_output --partial 'queue/running/z.md'
+  # Negative control: a requeue (running back to queued) beside a close is a decision, not a settle.
+  ITEM=y
+  peer k; queue_item k; move_item k running 'host: k'; on k --now >/dev/null; peer m
+  mkdir -p "$SANDBOX/k/queue/queued" "$SANDBOX/m/queue/done/2026-11-30"
+  mv "$SANDBOX/k/queue/running/y.md" "$SANDBOX/k/queue/queued/y.md"
+  printf -- '---\nslug: y\nstatus: ok\n---\ntask\n' > "$SANDBOX/m/queue/done/2026-11-30/y.md"
+  rm "$SANDBOX/m/queue/running/y.md"
+  on k --now >/dev/null
+  run on m --now
+  assert_failure
+  assert_output --partial 'y.md'
+}
+
+@test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
+  cd "$SANDBOX"
+  plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
+  # Ours replaced P2 with P4 while theirs ticked P1: P2 stays gone, P4 stays.
+  plan '- [ ] P1 one\n- [ ] P2 two words\n' '- [ ] P1 one\n- [ ] P4 x\n' '- [x] P1 one (#1)\n- [ ] P2 two words\n'
+  assert_output "$(printf -- '- [x] P1 one (#1)\n- [ ] P4 x')"
+  # Uneven phase counts, a rewritten tail on both sides: one P3 line, the dropped P4 goes.
+  plan '- [-] P3 three: started\n- [ ] P4 x\n' '- [x] P3 three (#13)\n- [ ] P4 x\n' '- [x] P3 three (#13, live)\n'
+  assert_output '- [x] P3 three (#13, live)'
+  # P1 never pairs with P10.
+  plan '- [ ] P1 a\n- [ ] P10 b\n' '- [x] P1 a (#1)\n- [ ] P10 b\n- [ ] P11 c\n' '- [ ] P1 a\n- [x] P10 b (#10)\n'
+  assert_output "$(printf -- '- [x] P1 a (#1)\n- [x] P10 b (#10)\n- [ ] P11 c')"
+  # A phase with no P<n> pairs by prefix: the tick wins over the start.
+  plan '- [ ] fix(x): do it\n' '- [x] fix(x): do it (#5)\n' '- [-] fix(x): do it: running\n'
+  assert_output '- [x] fix(x): do it (#5)'
+  plan '## Results\n- P0\n' '## Results\n- P0\n- P1: mine\n' '## Results\n- P0\n- P5: a\n\n  detail\n'
+  assert_output "$(printf -- '## Results\n- P0\n- P1: mine\n- P5: a\n\n  detail')"
+  # Negative control: a binary side settles nothing.
+  printf 'a\0b' > b; printf 'a\0c' > o; printf 'a\0d' > t
+  run "$BIN" merge-plan b o t plans/x.md
+  assert_failure
 }
 
 @test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
