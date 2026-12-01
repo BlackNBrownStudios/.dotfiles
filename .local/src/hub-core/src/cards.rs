@@ -265,7 +265,7 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     c.unit = "live sessions".into();
     let look = ["NEEDS", "STALLED"]
         .into_iter()
-        .flat_map(|b| live.iter().filter(move |r| r.bucket == b));
+        .flat_map(|b| live.iter().filter(move |r| !r.done && r.bucket == b));
     c.first(look.map(|r| {
         let level = if r.bucket == "NEEDS" {
             Level::Red

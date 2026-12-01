@@ -2,7 +2,7 @@
 # Waybar module: the agents chip (custom/ai-agents), the one overview of live agent sessions.
 # The bar is the robot, the fleet total and each non-zero part of it, "<robot> 31  ~12 !6 x4 <check>3 c4":
 # ~ working (amber), ! waiting on the human and x stuck (yellow), the check mark ready to close (LANDED
-# or DONE, green), c chat (the human's own idle conversations) and ? any other bucket (dim). The parts
+# or DONE, green), c chat (the human's own idle conversations) and + any other bucket (dim; ? stays the unread mark). The parts
 # are the Sessions card's, which split every live session with no overlap, so they always sum to the
 # total; a part at 0 is not shown. The robot is the fleet's health: red when every fleet_sessions.prom is
 # older than STATE_LATE_SECS, amber with a STALLED session, no session numbers or a stale file beside a
@@ -108,7 +108,7 @@ $n_wait|!|waiting on you|$C_YEL
 $n_stalled|x|stuck|$C_YEL
 $n_ready|$READY|ready to close|$C_GRN
 $n_chat|c|chat|$C_DIM
-$n_other|?|other|$C_DIM
+$n_other|+|other|$C_DIM
 EOP
   tip="$title $total = ${tip_parts:-none}."
 else

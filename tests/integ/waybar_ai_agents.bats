@@ -128,7 +128,7 @@ plain() { jq -r .tooltip <<< "$output" | (. "$REPO_ROOT/.config/waybar/pango.sh"
     lab/uc-agent-2:1=LANDED:300 lab/uc-agent-3:1=DONE:400 lab/uc-agent-4:1=PARKED:50 hub/dotfiles:5=CHAT:70
   run "$MODULE"
   assert_success
-  assert_equal "$(text)" "$(bar "$G" 7 "$Y:~2" "$Y:!1" "$G:${CK}2" "$D:c1" "$D:?1")"
+  assert_equal "$(text)" "$(bar "$G" 7 "$Y:~2" "$Y:!1" "$G:${CK}2" "$D:c1" "$D:+1")"
   assert_equal "$(class)" ok
   local args=() i
   for i in $(seq 1 40); do args+=("lab/uc-agent-1$i:1=WORKING:5"); done
@@ -453,7 +453,7 @@ Ready to close 1 (1 done); also 1 chat"
     razer@lab/dotfiles-agent-5:1=CHAT:300 lab/uc-agent-6:1=PARKED:50
   barfeed -
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$Y" 7 "$Y:~1" "$Y:!1" "$Y:x1" "$G:${CK}1" "$D:c2" "$D:?1")"
+  assert_equal "$(text)" "$(bar "$Y" 7 "$Y:~1" "$Y:!1" "$Y:x1" "$G:${CK}1" "$D:c2" "$D:+1")"
   run tip
   assert_line --index 0 --partial "7 = "
 }
