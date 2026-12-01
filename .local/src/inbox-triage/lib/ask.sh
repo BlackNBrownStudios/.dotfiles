@@ -186,7 +186,7 @@ file_line() {
 # and never fails the filing; the row stands as filed.
 link_item() {
   local p="$1" slug id prof out
-  slug="$(sed -n 's/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/\1/p' <<<"$2" | head -n 1)"
+  slug="$(sed -n '/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/{s//\1/p;q;}' <<<"$2")"
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$2")"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
