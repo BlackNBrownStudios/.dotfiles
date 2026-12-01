@@ -209,6 +209,13 @@ human_merge_set() {
   HM=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: "\(.[0])\t\(.[1])", value: .[2]}) | from_entries' <<<"$hm")
 }
 
+# HUMAN_ROW_JQ: human_skip_row($d; $n) -> skip_exits' record for a human-lane row whose current verdict is $d (none: no record).
+# A human-lane skip takes `hold` whatever its rule (skip_exit_pick): the row is already on the person's sheet, which
+# every other exit would send it to, and the hold keeps its skip from expiring, so the judge reads the row again only
+# when it changes. Its `planned` field is false: a plan exit is never taken.
+HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
+  "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" end;
+'
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row.
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
@@ -296,7 +303,7 @@ skip_exits() {
   rows=$(jq -r --argjson prules "$(policy_rules)" --argjson n "$DISPATCH_DETAIL_CHARS" \
       --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
       --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-      --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ"'
     ($v | map(select((.lane == "agent" or .lane == "human") and .verdict == "skip" and .exit == null and usable($prules)))
        | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | ($v | map(select(.lane == "agent" and .exit != null))
@@ -307,9 +314,7 @@ skip_exits() {
     | .rows[]? | select(.state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
         and (bench_keyed | not) and (.lane == "agent" or (.lane == "human" and (.type // "") != "epic" and ($parents[.id] | not))))
     | $by["\(.project)\t\(.lane)\t\(.id)"] as $d
-    | if .lane == "human" then
-        if $d != null then "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" else empty end
-      elif $hm["\(.project)\t\(.id)"] != null and (.type // "") != "epic" and ($parents[.id] | not)
+    | if .lane == "human" then human_skip_row($d; $n) elif $hm["\(.project)\t\(.id)"] != null and (.type // "") != "epic" and ($parents[.id] | not)
           and (.project as $pj | $elig | index($pj)) != null
           and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
           and ($ss.rows["\(.project)\t\(.id)"].exit | IN(null, "plan")) then
@@ -333,15 +338,10 @@ skip_exits() {
     [ "$line" = - ] || [ "$(row_sig "$raw")" = "$line" ] || continue
     [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
-    # A human-lane skip is already on the person's sheet, which every other exit would send it to: it is
-    # held there, so its skip stops expiring and the judge reads the row again only when it changes.
-    if [ "$(jq -r '.lane' <<<"$d")" = human ]; then e=hold gate=''
-    else
-      e=$(skip_exit_pick ids "$rule" "$id" "$body" "$d" "$planned" "$dsig" "$line")
-      [ -n "$e" ] || continue
-      gate=${e#*$'\t'}; e=${e%%$'\t'*}
-      [ "$e" != human ] || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
-    fi
+    e=$(skip_exit_pick ids "$rule" "$id" "$body" "$d" "$planned" "$dsig" "$line")
+    [ -n "$e" ] || continue
+    gate=${e#*$'\t'}; e=${e%%$'\t'*}
+    [ "$e" != human ] || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
     if [ "$e" = plan ] && [ "$room" -le 0 ]; then
       [ -z "$dry" ] || { printf 'plan-wait\t%s\t%s\t%s\n' "$p" "$id" "$rule"; n[plan-wait]=$(( ${n[plan-wait]:-0} + 1 )); }
       continue
@@ -428,6 +428,7 @@ spent_plan_lines() {
 # exit instead. A plan exit already spent on the row is `hold`: a second plan would not help, and the row
 # stays on the agent board. A too-big row is the exception: still L after its plan, it takes the human exit.
 skip_exit_pick() {
+  [ "$(jq -r '.lane' <<<"$5")" != human ] || { printf 'hold\t\n'; return; }
   local -n _ids=$1
   local rule=$2 id=$3 body=$4 d=$5 planned=$6 dsig=$7 line=$8 e='' gate=''
   if [ "$rule" = waits ]; then
