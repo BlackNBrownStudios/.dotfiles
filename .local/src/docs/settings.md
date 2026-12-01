@@ -67,7 +67,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | `queue.cap` | its row | agent-queue's `aq_cap` (admission, make_room); `AGENT_QUEUE_CAP` wins |
 | `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
 | `intake.daily_cap` | its row | `notes` gate (`intake_daily_cap` runs `settings get intake.daily_cap`) |
-| `intake.open` | its row (`open`) | `notes` gate (`intake_open` runs `settings get intake.open`), before the per-project tag and the cap: `paused` refuses every agent row on every board, `agent-queue` story rows included; `--want human` passes |
+| `intake.open` | its row (`open`) | `notes` gate (`intake_open` runs `settings get intake.open`), before the per-project tag and the cap: `paused` refuses every new agent row on every board; `--want human`, an `agent-queue` story row of an item already started and a plan phase pass (`admission.json` `notes-cap-story`, `notes-cap-plan`) |
 
 Four dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PROFILES`, `DISPATCH_ROLLUP_BOARD` and `DISPATCH_ROLLUP_TAGS` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row and every kinds.json kind has its `enabled` row. `settings promote` refuses these groups: the dispatch conf is not in this repo and the JSON confs have no line to write, so a value worth keeping is a PR to the file itself, then `settings end KEY`.
 

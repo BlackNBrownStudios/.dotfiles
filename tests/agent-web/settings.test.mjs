@@ -510,3 +510,21 @@ test("a refused fleet switch shows the server's words under the switch", async (
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /id="set-msg-intake">Could not send to settings \(HTTP 400\): settings: intake.open is not a registry key/);
 });
+
+test("Open keeps ending past a refused row and names the hand command; with nothing endable it says so", async () => {
+  const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" })] });
+  show(intakePage(closed));
+  let n = 0;
+  answer = () => (n++ === 0 ? refuse("settings: the window already ended") : done);
+  asked = [];
+  click({ intake: "open" });
+  await tick(); await tick(); await tick(); await tick();
+  assert.equal(asked.filter(([u]) => u === "/api/settings/end").length, 2);
+  assert.match(box.innerHTML, /1 of 2 overrides were not ended[^<]*settings end intake\.open/);
+  show(intakePage(INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [] })));
+  answer = () => done;
+  click({ intake: "open" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /No override of intake\.open can be ended here; end it by hand: settings end intake\.open/);
+});

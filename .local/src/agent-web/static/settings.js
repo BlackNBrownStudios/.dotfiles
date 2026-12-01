@@ -169,7 +169,7 @@ function settingsIntakeSwitch(it, ik) {
   if (!it) return errPanel(`${INTAKE_KEY} is not in the settings registry, so the fleet switch cannot be drawn: run settings get ${INTAKE_KEY}`, { card: true });
   const closed = it.value_text === "paused", busy = sset.busy === it.key;
   const state = it.source === "unreadable" ? `<span class="bad">unreadable</span>`
-    : closed ? `<span class="bad">Closed: every board refuses new agent rows</span>` : `<span class="ok">Open</span> <span class="muted">each board follows its own switch and the daily cap</span>`;
+    : closed ? `<span class="bad">Closed: every board refuses new agent rows</span> <span class="muted">(story rows and plan phases already started still pass)</span>` : `<span class="ok">Open</span> <span class="muted">each board follows its own switch and the daily cap</span>`;
   const btn = `<button class="btn ${closed ? "primary" : "danger"}" data-intake="${closed ? "open" : "close"}"${busy ? " disabled" : ""}>${busy ? "Working..." : closed ? "Open intake" : "Close intake"}</button>`;
   const today = ik.error ? `<span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span>` : `<span class="muted">today${ik.date ? ` (${esc(ik.date)})` : ""}: ${esc(intakeCounts(ik))}</span>`;
   return `<div class="panel set-form"><div class="set-row"><b>Fleet intake</b> ${state}${it.source === "default" ? "" : ` <span class="muted">${esc(it.source_text)}, by ${esc(it.by)}</span>`}</div>` +
@@ -470,7 +470,16 @@ async function settingsIntakeFlip(to) {
   settingsRender();
   try {
     if (to === "close") await post("/api/settings/set", { key, value: "paused", from: "", until: "" });
-    else for (const r of it.schedule.filter((x) => x.can_end)) await post("/api/settings/end", r.start != null ? { key, from: r.start } : { key });
+    else {
+      const rows = it.schedule.filter((x) => x.can_end), failed = [];
+      for (const r of rows) {
+        try { await post("/api/settings/end", r.start != null ? { key, from: r.start } : { key }); }
+        catch (e) { failed.push(e.message); }
+      }
+      const hint = `end it by hand: settings end ${key}`;
+      if (!rows.length) sset.msg[key] = `No override of ${key} can be ended here; ${hint}`;
+      else if (failed.length) sset.msg[key] = `${failed.length} of ${rows.length} overrides were not ended (${failed.join("; ")}); the rest were; ${hint}`;
+    }
     delete sset.hist[key];
   } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
