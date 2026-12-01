@@ -91,6 +91,23 @@ _ask() {  # _ask <agent> <status>
   assert [ ! -e "$d/held_why" ]
 }
 
+# ar-7123: fleet-liveness pages on a bad streak, so the streak is the contract it reads.
+@test "bad_streak counts FAILED and STALLED passes in a row from bad_since, and WORKED, NOOP or BLOCKED ends it" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner" v
+  for v in WORKED NOOP BLOCKED; do
+    proof_outcome demo-runner FAILED "judge died"
+    assert_equal "$(cat "$d/bad_streak")" 1
+    echo 1000 > "$d/bad_since"
+    proof_outcome demo-runner STALLED "plan instead of work"
+    assert_equal "$(cat "$d/bad_streak")" 2
+    assert_equal "$(cat "$d/bad_since")" 1000
+    proof_outcome demo-runner "$v" "pass $v"
+    assert [ ! -e "$d/bad_streak" ]
+    assert [ ! -e "$d/bad_since" ]
+  done
+}
+
 # 2026-11-26/27 (ar-4387): run-floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"

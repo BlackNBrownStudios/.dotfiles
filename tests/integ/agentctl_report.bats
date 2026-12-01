@@ -272,6 +272,21 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_output --regexp '^\[[0-9T:+-]+\] outcome=STALLED why: exited without reporting an outcome \(result=exit-code exit=1\)$'
 }
 
+@test "a STALLED promotion counts toward the bad streak, and a reported pass clears it (ar-7123)" {
+  local d="$AGENTCTL_STATE_DIR/probe"
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$d/bad_streak")" 1
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$d/bad_streak")" 2
+  assert [ -s "$d/bad_since" ]
+  # Negative control: a pass the runner reported (proof_report WORKED) ends the streak.
+  AGENTCTL_STATE_DIR="$AGENTCTL_STATE_DIR" bash -c '. "$1"; proof_report probe WORKED' _ "$REPO_ROOT/.local/lib/agent-proof.sh"
+  assert [ ! -e "$d/bad_streak" ]
+  assert [ ! -e "$d/bad_since" ]
+}
+
 @test "a runner's own verdict survives the stop envelope" {
   # The whole point: the engine only fills the gap. A runner that DID report must
   # not have its answer overwritten with STALLED.

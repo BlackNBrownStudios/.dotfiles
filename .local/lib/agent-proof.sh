@@ -206,6 +206,19 @@ proof_report() {
     WORKED) proof_hold_end "$name" ;;
     NOOP) [ "${PROOF_HELD_KEEP:-0}" = 1 ] || proof_hold_end "$name" ;;
   esac
+  # The bad streak: bad_streak counts the FAILED and STALLED passes in a row, bad_since is the
+  # first one's epoch. Any other verdict ends it. fleet-liveness pages on a streak, not one pass,
+  # because last-outcome changes only on the runner's next pass: a daily runner whose fix merged
+  # stayed red for 12h with the fault already gone (#3686, ar-7123).
+  case "$verdict" in
+    FAILED|STALLED)
+      local streak
+      streak="$(cat "$dir/bad_streak" 2>/dev/null)"
+      [[ "$streak" =~ ^[0-9]+$ ]] || streak=0
+      printf '%s' "$((streak + 1))" > "$dir/bad_streak" 2>/dev/null || true
+      [ -s "$dir/bad_since" ] || date +%s > "$dir/bad_since" 2>/dev/null || true ;;
+    *) rm -f "$dir/bad_streak" "$dir/bad_since" ;;
+  esac
   printf '[%s] outcome=%s %s\n' "$(date -Is)" "$verdict" "$detail" >> "$dir/activity.log" 2>/dev/null || true
 }
 
