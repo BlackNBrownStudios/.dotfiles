@@ -12,7 +12,7 @@
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -79,10 +79,6 @@ struct RawConfig {
     /// list here replaces it whole, and an empty one turns the gate off.
     #[serde(default)]
     intake_gated: Option<Vec<String>>,
-    /// The most new agent rows any project's board takes in a local day ([`intake_daily_cap`],
-    /// `gate.rs`), gated or not. Absent = [`DAILY_CAP`]; 0 takes no row.
-    #[serde(default)]
-    intake_daily_cap: Option<u32>,
 }
 
 /// One `[project_type.<type>]` table. Both keys are optional.
@@ -155,20 +151,67 @@ pub fn intake_gated() -> Vec<String> {
         .unwrap_or_else(|| GATED.iter().map(|s| s.to_string()).collect())
 }
 
-/// The new agent rows each project's board takes a local day: the human's 2026-11-25 words, "cap it
-/// very low, i really want to get through our current work before any more comes in", and "lets
-/// make sure rows dont come in aggressively" (every board, not only the gated one). Provisional,
-/// one `rules.jsonl` row (anchor `const DAILY_CAP`).
-const DAILY_CAP: u32 = 10;
+/// `intake.daily_cap`: the most new agent rows any project's board takes in a local day
+/// (`gate.rs`), gated or not; only the human's own words pass it, and 0 takes none. Its default is
+/// its row in the settings registry and a live override lays over it (`settings set
+/// intake.daily_cap N`, the Settings tab), so this asks the one reader, the `settings` CLI
+/// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default. Read
+/// once a process: a filing checks it on each row, and the CLI is short-lived.
+pub fn intake_daily_cap() -> Result<u32> {
+    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    const KEY: &str = "intake.daily_cap";
+    if let Some(cap) = CAP.get() {
+        return Ok(*cap);
+    }
+    // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
+    // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
+    #[cfg(test)]
+    let cap = settings_fixture_default(KEY);
+    #[cfg(not(test))]
+    let cap = settings_cli_int(KEY)?;
+    Ok(*CAP.get_or_init(|| cap))
+}
 
-/// `intake_daily_cap`: the most new agent rows any project's board takes in a local day
-/// (`gate.rs`), gated or not; only the human's own words pass it. The config's own number when it
-/// has one (0 = none at all), else [`DAILY_CAP`].
-pub fn intake_daily_cap() -> u32 {
-    load_raw()
-        .ok()
-        .and_then(|(raw, _)| raw.intake_daily_cap)
-        .unwrap_or(DAILY_CAP)
+/// `settings get KEY` as a whole number; a value that cannot be read is an error, never a default.
+#[cfg_attr(test, allow(dead_code))]
+fn settings_cli_int(key: &str) -> Result<u32> {
+    let out = std::process::Command::new("settings")
+        .args(["get", key])
+        .output()
+        .with_context(|| {
+            format!("cannot run `settings get {key}` (is ~/.local/bin/settings on PATH?)")
+        })?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        bail!(
+            "`settings get {key}` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    text.trim().parse().with_context(|| {
+        format!(
+            "`settings get {key}` printed {:?}, not a whole number",
+            text.trim()
+        )
+    })
+}
+
+#[cfg(test)]
+const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
+
+/// The `default` of `key`'s row in the fixture registry, an int setting.
+#[cfg(test)]
+fn settings_fixture_default(key: &str) -> u32 {
+    let doc: serde_json::Value =
+        serde_json::from_str(SETTINGS_FIXTURE).expect("the fixture parses");
+    let rows = doc["settings"]
+        .as_array()
+        .expect("the fixture has settings");
+    let row = rows
+        .iter()
+        .find(|r| r["key"] == key)
+        .expect("the fixture has the key");
+    row["default"].as_u64().expect("an int default") as u32
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
@@ -784,7 +827,6 @@ fn builtin_default() -> RawConfig {
         project_type: HashMap::new(),
         ingest_bypass: None,
         intake_gated: None,
-        intake_daily_cap: None,
     }
 }
 

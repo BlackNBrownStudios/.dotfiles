@@ -225,7 +225,7 @@ fn step(argv: &[&str]) -> Step {
 pub const STOP_WAIT_SECS: u32 = 10;
 
 /// A name that can sit in an argv without being read as an option or a path.
-fn is_word(s: &str) -> bool {
+pub(crate) fn is_word(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('-')
         && s.chars()

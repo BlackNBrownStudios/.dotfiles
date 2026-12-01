@@ -15,7 +15,7 @@
 //! ([`verify_gap`]; ar-6520), a hand session's own tool and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
-//! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
+//! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
@@ -248,7 +248,7 @@ fn admitted(events: &[Event], project: &str) -> usize {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
 }
@@ -274,14 +274,13 @@ pub(crate) fn cap_refusal(
     if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
-    let cap = crate::config::intake_daily_cap() as usize;
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
-    let taken = admitted(&events, project) + pending;
     let why = if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
-        cap_why(project, taken, cap)
+        let cap = crate::config::intake_daily_cap()? as usize;
+        cap_why(project, admitted(&events, project) + pending, cap)
     };
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
@@ -326,12 +325,12 @@ fn capped_projects(events: &[Event]) -> Vec<String> {
 /// `notes ingest cap`: the last `days` local days, oldest first and today last, of every project
 /// with a board the cap touched: new agent rows admitted ([`counts_toward_cap`]) and rows the cap
 /// refused ([`CAPPED`]). A day an ungated board did neither has no line.
-pub fn cap_days(p: &Profile, days: i64) -> Vec<DayCap> {
+pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
     let events = ingest::recent(p, days.max(1));
     let projects = capped_projects(&events);
     let gated = crate::config::intake_gated();
     let today = chrono::Local::now().date_naive();
-    let cap = crate::config::intake_daily_cap();
+    let cap = crate::config::intake_daily_cap()?;
     let mut out = Vec::new();
     for back in (0..days.max(1)).rev() {
         let date = (today - chrono::Duration::days(back))
@@ -361,7 +360,7 @@ pub fn cap_days(p: &Profile, days: i64) -> Vec<DayCap> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -714,7 +713,7 @@ mod tests {
         assert_eq!(cap_why("agent-runtime", 9, 10), None);
         let w = cap_why("agent-runtime", 10, 10).expect("row 11 is held");
         assert!(
-            w.contains("10 new agent rows") && w.contains("intake_daily_cap"),
+            w.contains("10 new agent rows") && w.contains("intake.daily_cap"),
             "{w}"
         );
         assert!(w.contains("notes improve agent-runtime"), "{w}");

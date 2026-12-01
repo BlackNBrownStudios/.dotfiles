@@ -9,6 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
@@ -93,6 +94,18 @@ pub const ROUTES: &[Route] = &[
         "POST",
         "/api/session/{target}/{action}",
         |f| format!("session.{}", audit::past(s(f, "action"))),
+        &["target"],
+        &["account"],
+    ),
+    route(
+        "POST",
+        "/api/action/{name}",
+        |f| {
+            action_table::find(s(f, "name")).map_or_else(
+                || "action.refused".into(),
+                |d| action_table::audit_action(&d),
+            )
+        },
         &["target"],
         &["account"],
     ),
@@ -513,7 +526,8 @@ mod tests {
         // main.rs routes most; a tab's own `routes()` (settings.rs) is merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
-            include_str!("settings.rs")
+            include_str!("settings.rs"),
+            include_str!("action.rs")
         ));
         for (method, path) in &found {
             assert!(
@@ -550,6 +564,17 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("session.plan-approved", "hub:agent-4", &Value::Null)
         );
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/move",
+            br#"{"target":"hub:agent-4","account":"bnb","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("session.moved", "hub:agent-4")
+        );
+        assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
         let e = entry(
             "ken",
             &Method::POST,
