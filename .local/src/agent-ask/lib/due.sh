@@ -111,8 +111,8 @@ told_at_post() {
 }
 
 # judge_guarded <file> <reason>: judge the ask behind AGENT_ASK_JUDGE_TIMEOUT. A call the guard
-# ends leaves the ask an error verdict with <reason>, unless the judge wrote one first. The old
 # verdict goes first, since cmd_judge keeps `judge` until it writes the next one; a switched-off judge
+# keeps it (cmd_judge returns before it drops anything).
 # keeps it (cmd_judge puts it back after the refused call).
 judge_guarded() {
   rm -f -- "$1.first"
