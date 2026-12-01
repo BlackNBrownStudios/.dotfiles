@@ -12,7 +12,7 @@
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 SETTINGS_OVERRIDES="${SETTINGS_OVERRIDES:-$HOME/.agent/settings/overrides}"
 SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
-# a conf path in the registry is relative to this repo's root (settings promote cuts its PR from it)
+# a conf path in the registry is relative to this repo's root, which also holds the registry's fixture (settings promote changes both)
 SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"
 # a standing override older than this many days is stale: it has outlived the reason it was set, and
 # is a second default beside the conf line until `settings promote` folds it in or `settings end` drops
@@ -88,11 +88,17 @@ settings_window_max_days() { _settings_ready && printf '%s' "$_ST_DAYS"; }
 # (a stowed private file, such as fleet-dispatch.conf).
 settings_conf_file() {
     settings_has "$1" || return 0
-    local c=${_ST_CONF[$1]} env rest dir
-    [[ -n "$c" ]] || return 0
+    [[ -z "${_ST_CONF[$1]}" ]] || settings_conf_path "${_ST_CONF[$1]}" "$1"
+}
+
+# settings_conf_path CONF KEY -> the file of registry conf CONF that holds KEY, as settings_conf_file
+# reads it; for a row with its own default, the file of its group's conf is where `settings promote`
+# writes the line that becomes its default
+settings_conf_path() {
+    local c=$1 env rest dir
     env=${_SC_ENV[$c]:-}
     if [[ -n "${_SC_DIR[$c]:-}" ]]; then
-        rest=${1#*.}; dir=${_SC_DIR[$c]}
+        rest=${2#*.}; dir=${_SC_DIR[$c]}
         [[ -n "$env" && -n "${!env:-}" ]] && dir=${!env}
         dir=${dir/#\~/$HOME}
         printf '%s/%s' "$dir" "${_SC_FILE[$c]//\{id\}/${rest%.*}}"
@@ -107,10 +113,14 @@ settings_conf_file() {
 # .feat.enabled). Empty for a key whose default is its registry row.
 settings_conf_name() {
     settings_has "$1" || return 0
-    local c=${_ST_CONF[$1]} name=${1#*.}
-    [[ -n "$c" ]] || return 0
-    [[ -z "${_SC_DIR[$c]:-}" ]] || name=${1##*.}
-    printf '%s%s' "${_SC_PREFIX[$c]:-}" "$name"
+    [[ -z "${_ST_CONF[$1]}" ]] || settings_conf_key "${_ST_CONF[$1]}" "$1"
+}
+
+# settings_conf_key CONF KEY -> KEY's name in registry conf CONF, as settings_conf_name reads it
+settings_conf_key() {
+    local name=${2#*.}
+    [[ -z "${_SC_DIR[$1]:-}" ]] || name=${2##*.}
+    printf '%s%s' "${_SC_PREFIX[$1]:-}" "$name"
 }
 
 # settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
