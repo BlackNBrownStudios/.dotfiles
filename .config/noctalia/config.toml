@@ -6,7 +6,7 @@
 
 # The waybar chips, each a dotfiles-chips widget naming its module in config.base, grouped by job
 # (waybar keeps config.desktop's order); Noctalia's own widgets stand in for waybar's
-# built-ins. Noctalia clips each side to half the bar, so the fleet and host pods stay in
+# built-ins. Noctalia clips the start side where the end side begins, so the fleet and host pods stay in
 # start: with every chip in end, timebox through ci fell off a 1920 px screen, and with the
 # host pod in end it ran past the half. The clock is last in end, clear of the left pods.
 # The bar itself is clear and each group of chips sits in its own pod (a capsule group),
@@ -26,6 +26,8 @@ capsule = true
 capsule_fill = "surface_container_high"
 capsule_border = "on_surface_variant"
 capsule_padding = 10.0
+# The default end margin left ~110 px blank at each end while the start pods clipped off.
+margin_ends = 8
 
 [[bar.default.capsule_group]]
 id = "live"

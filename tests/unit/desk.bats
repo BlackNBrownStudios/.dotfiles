@@ -538,7 +538,7 @@ EOF
   assert_success
   # The two streams interleave in any order, and the last line is the state after both.
   last="$(tail -n 1 <<<"$output")"
-  assert_equal "$(jq -r .text <<<"$last")" " 2 agents, 2 health"
+  assert_equal "$(jq -r .text <<<"$last")" " 4"
   assert_equal "$(jq -r .tooltip <<<"$last")" $'8 Notifications\nAgents 2, Health 2'
   assert_equal "$(jq -r .alt <<<"$last")" notification
   [ ! -e "$FX/run/desk/notify-a2.id" ]
@@ -568,7 +568,7 @@ EOF
   run timeout 20 "$DESK" notify bell
   assert_success
   # No NotificationClosed: all three Agents pages from :1.7 still count.
-  assert_equal "$(jq -r .text <<<"$output")" " 3 agents, 2 health"
+  assert_equal "$(jq -r .text <<<"$output")" " 5"
 }
 
 @test "notify show passes on the clicked action of a --wait popup, and a / in a tag stays out of the path" {

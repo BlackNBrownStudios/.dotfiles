@@ -11,7 +11,7 @@
 #   desk notify close|close-all|history|dnd
 #   desk notify show <tag> <notify-send args>   one popup per tag, replaced in place; prints a --wait click
 #   desk notify drop <tag>        close that tag's popup
-#   desk notify bell              swaync's bell stream, its text the waiting pages by group
+#   desk notify bell              swaync's bell stream, its text how many pages wait
 #   desk chip <module-id> [run|stream]   a waybar chip for the Noctalia bar: how to run
 #                                 it, one run's output, or its stream kept running
 #   desk panel <custom/chip|panel-id> [context]   toggle a bar panel: a chip's dropdown or a
@@ -187,8 +187,9 @@ notify_drop() {
         --method org.freedesktop.Notifications.CloseNotification "$id" >/dev/null 2>&1 || true
 }
 
-# The bell (custom/notify under swaync) is swaync's own stream with its text set to the waiting
-# pages by group, "3 agents, 2 health": the kept ids counted by the app name show recorded
+# The bell (custom/notify under swaync) is swaync's own stream with its text set to how many pages
+# wait, " 5", and its hover to them by group, "Agents 3, Health 2" (the words overflowed the bar at
+# 65 pages): the kept ids counted by the app name show recorded
 # (agent-notify names its pages Agents, Health or Needs you, the panel's groups). swaync hands
 # out no list over D-Bus, only a count, so the bell forgets a kept id when the notifier signals
 # NotificationClosed for it: the panel's dismiss and clear-all send it, a popup that times out
@@ -245,7 +246,7 @@ notify_bell_line() {  # SWAYNC_JSON: that line with the group text and a tooltip
         ($g | split("\n") | map(select(. != "") | split("\t") | {n: (.[0] | tonumber), app: .[1]})
             | sort_by(-.n, .app)) as $gs
         | if ($gs | length) == 0 then .text = ""
-          else .text = " " + ($gs | map("\(.n) \(.app | ascii_downcase)") | join(", "))
+          else .text = " \([$gs[].n] | add)"
              | .tooltip = ((.tooltip // "") + "\n" + ($gs | map("\(.app) \(.n)") | join(", ")))
           end' <<<"$1"
 }
