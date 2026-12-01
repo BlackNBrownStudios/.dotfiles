@@ -131,7 +131,7 @@ def parse_baseline(text):
     return out
 
 
-def scan(root, files, whole, rows):
+def scan_defaults(root, files, whole, rows):
     """(open, first line, counts): open counts each (file, NAME) default with no row and no marker."""
     tracked = set(files) if whole else set()
     open_hits, first = collections.Counter(), {}
@@ -178,7 +178,7 @@ def grown_since(root, base, baseline_path, baseline):
     return baseline - before
 
 
-def fail(head, items):
+def report_failure(head, items):
     print(f"policy-defaults: FAILED - {head}:", file=sys.stderr)
     for item in items:
         print(f"  {item}", file=sys.stderr)
@@ -202,7 +202,7 @@ def main():
         files = git_stdout(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
         if whole and len(files) < 100:
             raise ValueError(f"only {len(files)} files listed under {', '.join(SCOPE)}")
-        open_hits, first, counts = scan(root, files, whole, rows)
+        open_hits, first, counts = scan_defaults(root, files, whole, rows)
         grown = grown_since(root, a.base, baseline_path, baseline) if a.base else None
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"policy-defaults: refusing to pass - cannot read the inputs: {e}", file=sys.stderr)
@@ -220,13 +220,13 @@ def main():
     new = open_hits - baseline
     stale = collections.Counter({k: v for k, v in (baseline - open_hits).items() if whole or k[0] in scanned})
     if new:
-        fail("a hard-coded policy default with no settings row of its tool and no mechanism: marker",
+        report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker",
              [f"{f}:{first[(f, name)]}: {name}" + (f" ({k} more than the baseline)" if baseline[(f, name)] else "") for (f, name), k in sorted(new.items())])
         print("  Read it from a settings row (settings_get), or mark it '# mechanism: <why it is no operator choice>'. See tests/lint-policy-defaults.py.", file=sys.stderr)
     if stale:
-        fail("a baseline line no default needs any more (the baseline only shrinks, delete it)", [f"{f} {name}" for (f, name) in sorted(stale.elements())])
+        report_failure("a baseline line no default needs any more (the baseline only shrinks, delete it)", [f"{f} {name}" for (f, name) in sorted(stale.elements())])
     if grown:
-        fail(f"the baseline grew against {a.base} (a new default gets a row or a mechanism: marker)", [f"{f} {name}" for (f, name) in sorted(grown.elements())])
+        report_failure(f"the baseline grew against {a.base} (a new default gets a row or a mechanism: marker)", [f"{f} {name}" for (f, name) in sorted(grown.elements())])
     if new or stale or grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
