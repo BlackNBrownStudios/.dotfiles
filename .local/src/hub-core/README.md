@@ -14,7 +14,7 @@ Each module's first `//!` line says what it reads and for which part; this map o
 |---|---|
 | Home | `home`, `cards`, `vitals`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `briefing` |
 | Daily and Reports | `focus`, `outbox`, `reports`, `proposals` |
-| Log | `actions`, `worklog`, `outcomes`, `audit` |
+| Log | `actions`, `worklog`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline` |
 | Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `fleet` |
 | Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
