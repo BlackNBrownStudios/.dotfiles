@@ -5,7 +5,7 @@
 # watch_sev <name> -> the level of its trip now, else the severity in its manifest (sentinel-watch.sh
 # watch_trip_level): a probe's `page:` level (alertmanager-fleet) outranks the manifest's fallback. It
 # sets a row's priority only; the patience below stays the manifest's severity (watch_severity).
-# watch_rank <level> sets WRANK, with no fork: a watch level is its own scale on the priority words
+# watch_rank <level> <var> sets the caller's <var> to the level's rank, with no fork: a watch level is its own scale on the priority words
 # (priorities.json), so it takes the level's rank, capped at high (a red is never urgent on its own),
 # and low's for a level that is no word.
 # watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait at high.
@@ -13,22 +13,23 @@
 watch_sev() { watch_trip_level "$TRIAGE_WATCHES/$1.yaml" "$TRIAGE_WATCH_STATE"; }
 
 watch_rank() {
-  local i r='' high='' low=''
+  local -n _watch_rank=$2
+  local i hit='' high='' low=''
   for i in "${!PRIO_WORDS[@]}"; do
     case ${PRIO_WORDS[i]} in high) high=$i ;; low) low=$i ;; esac
-    [ "${PRIO_WORDS[i]}" != "$1" ] || r=$i
+    [ "${PRIO_WORDS[i]}" != "$1" ] || hit=$i
   done
-  WRANK=${r:-$low}
-  [ "$WRANK" -ge "$high" ] || WRANK=$high
+  _watch_rank=${hit:-$low}
+  [ "$_watch_rank" -ge "$high" ] || _watch_rank=$high
 }
 
 watch_after() {
-  local WRANK
-  watch_rank "$1"
-  if [ "${PRIO_WORDS[WRANK]}" = high ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
+  local rank
+  watch_rank "$1" rank
+  if [ "${PRIO_WORDS[rank]}" = high ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
 }
 
-watch_pri() { local WRANK; watch_rank "$1"; echo "#${PRIO_WORDS[WRANK]}"; }
+watch_pri() { local rank; watch_rank "$1" rank; echo "#${PRIO_WORDS[rank]}"; }
 
 # watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`). Its state is kept for when
 # it resumes, but it is no live red: `watch-companion-loop list` shows it PAUSED, and triage neither
