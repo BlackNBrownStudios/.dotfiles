@@ -1106,6 +1106,8 @@ fleet-dispatch	settle_answered_gates	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	follow_moved_gates	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	repose_ask	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	reconcile_plans	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	plan_filed_mark	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	plans_filed_today	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	plan_file_loose	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	plan_fix_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	epic_verify_task	.local/src/fleet-dispatch/lib/reconcile.sh
