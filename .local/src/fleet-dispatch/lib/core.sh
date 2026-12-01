@@ -57,9 +57,21 @@ stage_of() {
   lab_head_tag "$page" $LAB_STAGES
 }
 
-# dispatchable <stage>: agents build from dev on; a draft is still a concept, and no stage is
-# a question for the human, so neither gets a session.
+# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row
+# dispatches, stage_scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
+
+# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
+# rollup row (stage_rollup_row) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
+stage_scope() {
+  dispatchable "$1" && return 0
+  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
+}
+
+# stage_rollup_row <row text> -> rc 0 for the row project-stage-check files for a stage's gaps,
+# `chore(stage): meet the <target> stage standard` (stages.md, "Requirements").
+stage_rollup_row() { [[ "${1#- \[ \] }" == 'chore(stage): meet the '*' stage standard'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
