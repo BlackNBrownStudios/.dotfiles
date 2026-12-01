@@ -299,6 +299,11 @@ outcome() {
   assert_failure
   assert_output --partial 'alpha: 3 starts in a row skipped on the fleet lease holder with no pause on'
   assert_output --partial 'alpha.stderr.log'
+  # A count left from before a run that was not a skip reads nothing.
+  show agentctl@alpha.service Result success
+  run "$AGENTCTL_BIN" liveness
+  refute_output --partial 'starts in a row skipped'
+  show agentctl@alpha.service Result exec-condition
   # The pause skips every start on purpose; on another machine the lease skips a singleton.
   pause_for 600
   run "$AGENTCTL_BIN" liveness
