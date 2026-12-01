@@ -9,6 +9,8 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
+  agent_conf_set ask-judge PRECEDENTS 30
 }
 
 post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }

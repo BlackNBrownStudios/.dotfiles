@@ -3,13 +3,14 @@
 //! and answers with what it printed; an unknown name or a refused param is a 400 and writes
 //! nothing. A `do` row is a POST (audited, `audit::ROUTES`); a `view` row, a read, is a GET with
 //! its params in the query, and each method refuses the other kind. `GET /api/action` lists the
-//! rows, so a page draws a row's button and asks the confirm it words (`static/actbar.js`).
+//! rows, so a page draws a row's button and asks the confirm it words (`static/actbar.js`), and
+//! `GET /api/sessions/snapshot` is the read beside the fleet's spin-down and up rows.
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx, Def};
+use hub_core::action_table::{self, Args, Ctx, Def, SnapshotStatus};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
@@ -29,11 +30,21 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/action", get(rows))
         .route("/api/action/{name}", post(run).get(view))
+        .route("/api/sessions/snapshot", get(snapshot))
 }
 
 /// Every row's name, words, confirm, record and params: what a button draws.
 async fn rows() -> Json<Vec<Def>> {
     Json(action_table::table())
+}
+
+/// `session-snapshot status`: whether the fleet is down for a planned reboot, and its words.
+async fn snapshot() -> ApiResult<Json<SnapshotStatus>> {
+    tokio::task::spawn_blocking(|| action_table::snapshot_status(&System))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(Json)
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
 /// The row named `name` when it is of the kind the method serves, else a 400.

@@ -106,10 +106,10 @@ pub const ROUTES: &[Route] = &[
                 |d| action_table::audit_action(&d),
             )
         },
-        &["profile", "target", "line"],
+        &["profile", "target", "line", "session_id"],
         &[
             "account", "hours", "queue", "stage", "promise", "level", "server", "why", "to", "tag",
-            "untag", "usd", "reason",
+            "untag", "usd", "label", "fact", "reason",
         ],
     ),
     route(
@@ -505,11 +505,12 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        // main.rs routes most; a tab's own `routes()` (settings.rs) is merged into it.
+        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs) is merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
             include_str!("settings.rs"),
-            include_str!("action.rs")
+            include_str!("action.rs"),
+            include_str!("outbox.rs")
         ));
         for (method, path) in &found {
             assert!(

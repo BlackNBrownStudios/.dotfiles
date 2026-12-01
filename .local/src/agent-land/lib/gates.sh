@@ -333,19 +333,19 @@ unlisted_repo() {
 # (its first "Item:" line, as own_item reads it) refuses the landing as a recorded one does: the item is split,
 # so this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since
 # recording it in full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949,
-# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). GitHub search only:
-# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet. The search is
-# GraphQL: on a spent budget the gh wrapper waits for its reset (ar-6683), so a land no longer dies on it.
+# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). pr_open_naming
+# reads GitHub's search (a PR opened under a minute ago may not be indexed yet; on a spent GraphQL budget the
+# gh wrapper waits for its reset, ar-6683) and lists the owner's open Forgejo PRs, which GitHub cannot see.
 split_gate() {
   [ "$partial" -eq 0 ] && [[ "$pr_ref" == */*#* ]] || return 0
   local hits open ref
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
-    die "split: gh search prs for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
+    die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" '.[]
     | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
     | .repository.nameWithOwner + "#" + (.number | tostring) | select(ascii_downcase != $me)' <<<"$hits" 2>&1) ||
-    die "split: reading gh search prs for $item: $(lastline "$open")"
+    die "split: reading the open-PR search for $item: $(lastline "$open")"
   [ -n "$open" ] || return 0
   ref=${open%%$'\n'*}
   # gate: al-split-gate

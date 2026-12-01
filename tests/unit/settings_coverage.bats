@@ -3,7 +3,7 @@
 # registry's `pending` list, the surfaces still waiting on their phase (plan deep-bubbling-barto P11 to
 # P15), which only shrinks. This file checks the public surfaces: each hook wired in .claude/settings.json
 # and .config/codex/hooks.json, each GUARDS entry of walker-guards.py, and each stop-checks.d and
-# stop-post.d script. The private ones (agents/*.conf lines, kpi-thresholds bars) and each row's rule in
+# stop-post.d script, and each cap token in the claude-acct sources file (a source.<name>.<opt> row). The private ones (agents/*.conf lines, kpi-thresholds bars) and each row's rule in
 # rules.jsonl are settings_registry.bats's, which the private repo's CI runs. Usage: settings.md, "Coverage".
 
 bats_require_minimum_version 1.5.0
@@ -29,6 +29,12 @@ hook_surfaces() {
     ls "$h/stop-checks.d" "$h/stop-post.d" | grep -E '\.(sh|py)$'
   } | sed -E 's#.*/##; s/\.(sh|py)$//; s/^[0-9]+-//; s/_/-/g; s/^/hook./' \
     | grep -vxE 'hook\.(walker-guards|pre-stop-checks)' | sort -u
+}
+
+# source_caps FILE -> source.<name>.<opt> for each cap token on each line of a claude-acct sources
+# file: the tokens claude-acct takes from settings (run_rpm, parent and host are no caps)
+source_caps() {
+  awk '!/^#/ && NF > 3 { for (i = 4; i <= NF; i++) { split($i, t, "="); if (t[1] ~ /^(reserve|max_live|rpm|rpd|run_usd|alert|priority)$/) print "source." $1 "." t[1] } }' "$1" | sort -u
 }
 
 # has_row KEY -> exit 0 when a registry row is KEY or under it; a guard's row may drop the -guard
@@ -73,4 +79,28 @@ uncovered() {
     grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$open" || bad+="pending $p is no surface without a row: delete it"$'\n'
   done < <(jq -r '.pending[] | select(startswith("hook."))' "$SETTINGS_REGISTRY")
   [[ -z "$bad" ]] || fail "$bad"
+}
+
+@test "each cap in the claude-acct sources file is a source.<name>.<opt> row, and each source row a cap still there" {
+  local caps rows
+  caps=$(source_caps "$REPO_ROOT/.config/claude-acct/sources")
+  [ "$(wc -l <<<"$caps")" -gt 10 ] || fail "the sources scan found too few caps: $caps"
+  rows=$(settings_keys source | sort -u)
+  run comm -3 <(echo "$caps") <(echo "$rows")
+  assert_success
+  assert_output ''
+}
+
+@test "negative control: a planted cap with no row is named, and so is a row whose cap is gone" {
+  local caps rows
+  cp "$REPO_ROOT/.config/claude-acct/sources" "$SANDBOX/sources"
+  sed -i '/^nim /s/$/ rpd=99/' "$SANDBOX/sources"
+  caps=$(source_caps "$SANDBOX/sources")
+  rows=$(settings_keys source | sort -u)
+  run comm -23 <(echo "$caps") <(echo "$rows")
+  assert_output 'source.nim.rpd'
+  sed -i '/^go /s/ run_usd=[^ ]*//' "$SANDBOX/sources"
+  caps=$(source_caps "$SANDBOX/sources")
+  run comm -13 <(echo "$caps") <(echo "$rows")
+  assert_output 'source.go.run_usd'
 }

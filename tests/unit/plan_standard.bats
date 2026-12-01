@@ -22,6 +22,7 @@ setup() {
 JSON
   for p in agame anapp aninfra untyped gig; do mkdir -p "$HOME/work/$p"; done
   unset PROJECT_MAP_FILE
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
 }
 
 # base -> a plan that passes the base standard.
@@ -485,4 +486,20 @@ SH
   run gate aninfra ''
   assert_success
   assert_output ''
+}
+
+@test "hook.plan-standard.MODE: report logs the gaps under the hook's name and lets the plan through, off skips the gate" {
+  bad="$(base; printf '\nRun with /one-shot, one phase after another in this session.\n'; phases 2)"
+  printf 'hook.plan-standard.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  run gate untyped "$bad"
+  assert_success; assert_output ''
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
+  rm -f "$SETTINGS_HOOK_REPORT"
+  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run gate untyped "$bad"
+  assert_success; assert_output ''
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  rm -f "$SETTINGS_OVERRIDES"
+  run gate untyped "$bad"
+  assert_output --partial 'plan-standard: 1 gap'
 }

@@ -99,7 +99,10 @@ function abPress(key, d) {
     if (!r) return;
     delete AB.msg[key];
     AB.armed[key] = { name: r.name, twice: false };
-    if (r.confirm === "no") { abRun(key); return; }
+    // A row that asks nothing runs on the press, unless it needs a param the record does not
+    // give: then it arms, so the reader can type it (Add label).
+    const typed = r.params.some((p) => p.required && !(p.name in AB.bars[key].fixed));
+    if (r.confirm === "no" && !typed) { abRun(key); return; }
   } else if (d.abgo !== undefined) {
     const a = AB.armed[key], r = a && abRow(a.name);
     if (r && r.confirm === "twice" && !a.twice) a.twice = true;

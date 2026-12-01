@@ -125,6 +125,21 @@ load 'common'
   jq -e '.name == "codex-core" and (.room.reasons | index("reserve") | not)' <<<"$output" >/dev/null || fail "codex-core at 75% is held by a reserve: $output"
 }
 
+@test "sources: a source.<name>.<opt> override wins over the sources line, and a bad one stops the read naming it" {
+  src_setup
+  rollout 75 10 84
+  run --separate-stderr "$ACCT" room --source codex --json
+  jq -e '.name == "codex" and (.room.reasons | index("reserve") | not)' <<<"$output" >/dev/null || fail "fixture: codex at 75% is already held by its reserve=5: $output"
+  echo "source.codex.reserve|30|$NOW||test" >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ACCT" room --source codex --json
+  assert_failure 1
+  jq -e '.name == "codex" and (.room.reasons | index("reserve"))' <<<"$output" >/dev/null || fail "the reserve=30 override did not hold codex at 75%: $output"
+  echo "source.codex.max_live|lots|$NOW||test" >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ACCT" status --json
+  assert_failure 1
+  [[ "$stderr" == *source.codex.max_live* ]] || fail "a bad override was not named: $stderr"
+}
+
 @test "sources: a key at its cap has no room" {
   src_setup
   budget sk-lazer key 10 100
