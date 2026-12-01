@@ -301,7 +301,7 @@ const press = (attrs) => {
 test("Sentinel's and the pager's controls are the table's rows, each posted with its confirm after the asks it words", async () => {
   ctx.actionRowsSet = ACTION_ROWS;
   run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
-  const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: "Sentinel: spend" }];
+  const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
   const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170" })];
   const page = data({ pending, firing: mine, rows: mine });
   // Each run refreshes the page, so the read answers with the same alerts.

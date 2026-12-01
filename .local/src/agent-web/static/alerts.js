@@ -172,7 +172,7 @@ const alertsHistory = (d, html) => innerWrap("alerts", "history",
 // Sentinel's loop resends on each pass; Resend now runs that flush at once.
 function alertsPending(p) {
   if (!p.length) return alActMsg("flush", "");
-  const rows = p.map((x) => `<tr><td class="n">${esc(x.at)}</td><td class="muted">${esc(x.priority)}</td><td class="wrap">${esc(x.title)}</td></tr>`).join("");
+  const rows = p.map((x) => `<tr><td class="n">${esc(x.at)}</td><td class="muted">${esc(x.priority)}</td><td class="wrap">${esc(shownFull(x.title))}</td></tr>`).join("");
   return `<div class="panel"><div class="set-row"><span class="warn">${p.length} page${p.length === 1 ? "" : "s"} waiting for ntfy</span> ${alActButton("flush", "")}</div>${alActMsg("flush", "")}` +
     `<table class="tbl"><tr><th class="n" data-role="glance">raised</th><th data-role="glance">priority</th><th data-role="lead">page</th></tr>${rows}</table></div>`;
 }

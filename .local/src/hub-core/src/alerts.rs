@@ -342,14 +342,14 @@ pub struct Alerts {
 }
 
 /// One page or clear waiting in agent-notify's spool for ntfy, as `agent-notify pending` lists it.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Pending {
     /// When it was raised, as agent-notify wrote it (RFC 3339).
     pub at: String,
     /// The page's priority, or `-` for a clear.
     pub priority: String,
     /// The page's title, or `clear <title>` for a delete of its card.
-    pub title: String,
+    pub title: Shown,
 }
 
 /// `agent-notify pending`'s lines, `<at>\t<priority>\t<title>`; a line of another shape is skipped.
@@ -361,7 +361,7 @@ pub fn parse_pending(out: &str) -> Vec<Pending> {
             (!at.is_empty()).then(|| Pending {
                 at: at.into(),
                 priority: priority.into(),
-                title: title.into(),
+                title: Shown::name(title),
             })
         })
         .collect()

@@ -1062,8 +1062,8 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
     let p = parse_pending(out);
     assert_eq!(p.len(), 2, "{p:?}");
     assert_eq!(p[0].priority, "high");
-    assert_eq!(p[0].title, "Sentinel: spend");
-    assert_eq!(p[1].title, "clear Needs you");
+    assert_eq!(p[0].title.full(), "Sentinel: spend");
+    assert_eq!(p[1].title.full(), "clear Needs you");
 
     struct Says(Result<String, String>);
     impl crate::session_actions::Runner for Says {
