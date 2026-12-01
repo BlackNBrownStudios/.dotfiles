@@ -675,7 +675,7 @@ json_rows() {
       model: (if (.[69] // "-") == "-" then null else .[69] end),
       # The harness agent-panel found running (claude, codex, opencode, agy); hub-core prefers the one of the queue item.
       harness: (if (.[70] // "-") == "-" then null else .[70] end),
-      # A NIGHTLY row the shepherd leaves until then (epoch), in its column 43: the run ledger row of a rate limit, or a one-run red's settle (main_rows, ar-7198).
+      # A NIGHTLY row the shepherd leaves until then (epoch), in its column 43: the run ledger row of a rate limit, or the settle of a one-run red (main_rows, ar-7198).
       wait_until: (if .[0] != "NIGHTLY" or (.[43] // "-") == "-" then null else .[43] | tonumber end)} | '"$CLOSE_JQ"
 }
 
