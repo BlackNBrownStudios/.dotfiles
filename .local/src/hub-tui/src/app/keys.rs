@@ -564,6 +564,7 @@ impl App {
     /// A request's word on Reports or Settings: the inner tab it names. On Reports a past day is
     /// Archive and any other word Today; on Settings a word naming none leaves it as it is.
     pub(super) fn name_inner(&mut self, q: &str) {
+        self.scroll = 0;
         if self.tab == Tab::Reports {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             self.on.reports = reportstab::inner_of(q, &today);

@@ -34,11 +34,12 @@ pub fn read(runner: &dyn hub_core::session_actions::Runner) -> Read {
 /// the exit code is 1 when that part's read failed.
 pub fn print(section: Option<&str>, p: Palette, w: usize, out: &mut impl std::io::Write) -> i32 {
     let on = shown(section.unwrap_or_default());
-    let r = read(&hub_core::session_actions::System);
-    for l in lines(Some(&r), on, p, w) {
+    // Apps is a pointer, so it reads nothing.
+    let r = (on != "apps").then(|| read(&hub_core::session_actions::System));
+    for l in lines(r.as_ref(), on, p, w) {
         let _ = writeln!(out, "{}", crate::fit::plain(&l));
     }
-    i32::from(failed_read(&r, on))
+    i32::from(r.is_some_and(|r| failed_read(&r, on)))
 }
 
 /// Whether the read the inner tab `on` draws failed.
@@ -47,7 +48,6 @@ fn failed_read(r: &Read, on: &str) -> bool {
     match on {
         "intake" => r.page.error.is_some() || r.page.intake.error.is_some(),
         "projects" => r.page.projects.error.is_some(),
-        "apps" => false,
         "switches" => l.pause.error.is_some() || l.mode.error.is_some() || l.holds.error.is_some(),
         "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
@@ -162,7 +162,17 @@ fn intake(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
             out.push(failed(why, p, w));
             out.push(Line::raw(""));
         }
-        None => out.extend(groups(page, true, p, w)),
+        None => match groups(page, true, p, w) {
+            g if g.is_empty() => {
+                out.push(failed(
+                    "No intake or queue group in the settings registry.",
+                    p,
+                    w,
+                ));
+                out.push(Line::raw(""));
+            }
+            g => out.extend(g),
+        },
     }
     out.extend(intake_projects(page, p, w));
     out
@@ -714,6 +724,18 @@ mod tests {
         );
         // the control: a project with nothing set and nothing counted is no row
         assert!(!s.contains("home/quiet"), "{s}");
+        assert!(!s.contains("No intake or queue group"), "{s}");
+        // A registry with no cap group says so on Intake instead of drawing none.
+        let s = text(&lines(
+            Some(&read_of(page())),
+            "intake",
+            Palette::default(),
+            120,
+        ));
+        assert!(
+            s.contains("No intake or queue group in the settings registry"),
+            "{s}"
+        );
     }
 
     #[test]
