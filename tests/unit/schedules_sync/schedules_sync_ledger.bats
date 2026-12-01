@@ -478,6 +478,7 @@ lrow() {
   SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"
   assert_failure 1
   assert_output --partial 'the proxy in front of Forgejo refused it 4 time(s)'
+  assert_output --partial 'the CrowdSec bouncer: a banned IP, or a stale decision sync'
   run grep -c 'actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 4
   run grep -c 'pulls?state=all&sort=recentupdate&limit=50&page=1 |' "$FJD/calls"
