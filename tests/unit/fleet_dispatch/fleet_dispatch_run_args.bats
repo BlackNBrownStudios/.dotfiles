@@ -38,3 +38,9 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
   [ -z "$(qitem running mine)" ] || fail "run --nope started the queued item"
 }
+
+@test "--help lists every verb of the header, down to its last one" {
+  run cmd_run --help
+  assert_success
+  assert_output --partial 'fleet-dispatch run-log'
+}

@@ -324,7 +324,7 @@ run_args() {
     case "$a" in
       --dry-run) DRY=1 ;;
       -h | --help) usage; return 1 ;;
-      *) echo "fleet-dispatch run: unknown flag: $a" >&2; usage >&2; return 2 ;;
+      *) echo "fleet-dispatch run: unknown flag: $a" >&2; usage 19 >&2; return 2 ;;
     esac
   done
 }

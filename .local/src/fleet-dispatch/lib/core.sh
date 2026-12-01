@@ -420,8 +420,9 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
-# usage -- the header of the fleet-dispatch script: its verbs, one a line.
-usage() { sed -n '2,48p' "$SPLIT_DIR/fleet-dispatch"; }
+# usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
+# the first `lines`: --help prints all of it, an error path the first 19 as before.
+usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
 
 main() {
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
@@ -506,6 +507,6 @@ main() {
     run-log) shift; cmd_run_log "$@" ;;
     backfill-end) shift; cmd_backfill_end "$@" ;;
     -h | --help) usage ;;
-    *) usage >&2; return 2 ;;
+    *) usage 19 >&2; return 2 ;;
   esac
 }
