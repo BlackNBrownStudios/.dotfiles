@@ -567,7 +567,7 @@ mod tests {
         let v = serde_json::to_value(find("spin-down").unwrap()).unwrap();
         assert_eq!(v["confirm"], "twice");
         assert_eq!(v["on"], "fleet");
-        assert_eq!(v["params"][0]["kind"], "line");
+        assert_eq!(v["params"][0]["kind"], "arg");
         assert!(v.get("build").is_none());
     }
 }
