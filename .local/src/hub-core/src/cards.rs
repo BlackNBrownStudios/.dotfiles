@@ -225,12 +225,14 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
 
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first.
 pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
-    use crate::session_table::Source;
+    use crate::session_table::{live_bucket, Source};
     // The fleet's own sessions (the shepherd) are no one's task: fleet-sessions' `.counts`, which
     // Home's "need you" header reads, leave them out, so this card does too (one number per fact).
+    // A parked session (held by the budget, or a window fleet-sessions has no row for yet) is in
+    // the table but not at work, so the headline leaves it out like every other `is_live` count.
     let live: Vec<_> = rows
         .iter()
-        .filter(|r| r.source == Source::Live && !r.machine)
+        .filter(|r| r.source == Source::Live && !r.machine && live_bucket(&r.bucket))
         .collect();
     // The parts split the live rows with no overlap, so they always sum to the big number: a
     // finished row is Ready to close whatever its bucket, every other row is its bucket's part, and
