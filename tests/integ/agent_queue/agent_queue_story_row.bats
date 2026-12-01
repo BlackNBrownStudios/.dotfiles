@@ -245,6 +245,59 @@ notes --profile work ptask level run lv-8'
   assert_output 0
 }
 
+@test "link gives an item with no row its story row and marks it by the item's state; a done ok item's closes, a PR's too (ar-7103)" {
+  # inbox-triage links a story row it filed from the outbox this way: the item ran with none.
+  story_notes
+  "$AQ" add --project level --from canary --tags canary --slug norow "check(canary): no row" >/dev/null
+  [ -z "$(field "$(item queued norow)" row)" ]
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" link norow level:lv-2 profile=bnb
+  assert_success
+  [ "$(field "$(item queued norow)" row)" = level:lv-2 ]
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes --profile bnb ptask level --agent start lv-2'
+  "$AQ" add --project level --from canary --tags canary --running --slug live "check(canary): live" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  "$AQ" link live level:lv-3 profile=bnb >/dev/null
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes --profile bnb ptask level --agent run lv-3'
+  # Landed before its row was filed: the landing found no row to close, so the link closes it.
+  "$AQ" add --project level --from canary --tags canary --running --slug shipped "check(canary): shipped" >/dev/null
+  "$AQ" set shipped pr=o/r#4 merged=abc123 >/dev/null
+  "$AQ" move shipped done --status ok >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" link shipped level:lv-5 profile=bnb
+  assert_success; assert_line 'shipped: board row lv-5 closed'
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes --profile bnb ptask level --agent done lv-5 --proof item:shipped'
+  # NEGATIVE CONTROL: a failed item's new row stays open, for the work it did not do.
+  "$AQ" add --project level --from canary --tags canary --running --slug lost "check(canary): lost" >/dev/null
+  "$AQ" move lost done --status failed >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  "$AQ" link lost level:lv-6 profile=bnb >/dev/null
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
+@test "link refuses an item that already works a row, and set row= stays a record that marks nothing (negative control, ar-7103)" {
+  story_notes
+  "$AQ" add --project level --from canary --tags canary --running --slug owned "check(canary): owned" >/dev/null
+  "$AQ" link owned level:lv-2 profile=bnb >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" link owned level:lv-7 profile=bnb
+  assert_failure
+  assert_output --partial 'owned already works row level:lv-2'
+  [ "$(field "$(item running owned)" row)" = level:lv-2 ]
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # agent-land and credit-backfill write the row's state themselves before they record it.
+  "$AQ" add --project level --from canary --tags canary --running --slug plain "check(canary): plain" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  "$AQ" set plain row=level:lv-8 lane=agent profile=bnb >/dev/null
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "an item closed ok with no PR closes its row on the item; one with a PR leaves it to agent-land" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null

@@ -219,8 +219,8 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 });
 
 test("the Projects group draws each project's switches and a pick posts the one field", async () => {
-  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33 };
-  const h = show(page([item()], { projects: { error: null, rows: [row] } }));
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
+  const h = show(page([item()], { projects: { error: null, rows: [row], focus_hours: [2, 8, 24] } }));
   assert.match(h, /id="sec-settings-projects">Projects <span class="n">1<\/span>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
   assert.match(h, /data-pp="personal\/demo" data-pf="intake">.*<option value="paused" selected>/);
@@ -234,18 +234,18 @@ test("the Projects group draws each project's switches and a pick posts the one 
 });
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
-const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, ...o });
+const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
 const live = (o = {}) => ({
   holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: false, rows: [] },
   pause: { error: null, paused: false, since: "", reason: shown(""), level: "" },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
-  watches: { error: null, tripped: 0, paused: 0, rows: [watchRow()] },
+  watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
 });
 const showLive = (l) => {
   nowLive = l; now = page([item()]);
   run("st.tab = 'settings'; st.arg = ''");
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "" } });
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "" });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -319,7 +319,7 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
 });
 
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
-  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }));
+  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }));
   assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
   assert.match(h, /paused \(was OK\)/);
   lclick("watch-pause", "disk");
@@ -331,6 +331,54 @@ test("a watch's pause asks first and its resume does not, each posting the name 
   lclick("watch-resume", "lag");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/watch", JSON.stringify({ name: "lag", paused: false })]);
+});
+
+test("a red watch takes a quarantine with a span and a reason, and a quarantined one ends it", async () => {
+  const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
+  const held = watchRow({ name: "lag", state: "TRIP", level: "bad", can_quarantine: true, quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: shown("waits on the vendor") } });
+  const calm = watchRow({ name: "ok-one" });
+  let h = showLive(live({ watches: { error: null, tripped: 2, paused: 0, quarantined: 1, hours: [4, 24, 72, 168], rows: [red, held, calm] } }));
+  assert.match(h, /2 tripped, 0 paused, 1 quarantined/);
+  assert.equal(h.match(/data-qopen="disk"/g).length, 1, "only the red, unquarantined watch offers one");
+  assert.doesNotMatch(h, /data-qopen="ok-one"/);
+  assert.match(h, /quarantined until Tue 1 Dec 14:30 by human/);
+  assert.match(h, /TRIP\/Q/, "a quarantined red is marked");
+  assert.match(h, /data-lk="unquarantine" data-la="lag"/);
+  click({ qopen: "disk" });
+  h = box.innerHTML;
+  assert.match(h, /<option value="168">7 days<\/option>/);
+  assert.match(h, /data-lf="qWhy"/);
+  fire("input", { type: "input", target: { dataset: { lf: "qHours" }, value: "72" } });
+  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "  waits on the upstream fix " } });
+  lclick("quarantine", "disk");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/quarantine", JSON.stringify({ name: "disk", hours: 72, why: "waits on the upstream fix" })]);
+  assert.equal(run("sset.qopen"), "", "the form closes once it was taken");
+  asked = [];
+  lclick("unquarantine", "lag");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/settings/unquarantine", JSON.stringify({ name: "lag" })]);
+  // Negative control: a refusal stays under the watches, and the form stays open with its words.
+  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }));
+  click({ qopen: "disk" });
+  answer = () => refuse("say what the red waits on");
+  lclick("quarantine", "disk");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /say what the red waits on/);
+  assert.equal(run("sset.qopen"), "disk");
+});
+
+test("a project's focus is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
+  const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
+  const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
+  const h = show(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /data-pp="personal\/demo" data-pf="prio">.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
+  assert.match(h, /data-pp="personal\/calm" data-pf="prio"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
+  const pick = (name, value) => fire("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
+  const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/projects/prio"); };
+  assert.deepEqual(await sent("calm", "focus:8"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus", hours: 8 })]);
+  assert.deepEqual(await sent("calm", "focus"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus" })]);
+  assert.deepEqual(await sent("demo", "normal"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "demo", prio: "normal" })]);
 });
 
 test("a refused write shows the server's words under its section, and a section that cannot be read says so", async () => {
