@@ -151,6 +151,7 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 fn once_queue(a: &mut App, section: Option<String>) {
     a.tab = Tab::Queue;
     a.pipeline = Some(hub_core::pipeline::read());
+    a.stages = hub_core::stage_switch::Stages::read();
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'queue candidates'` opens the fold, as the tab request does.

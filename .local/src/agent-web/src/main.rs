@@ -1145,13 +1145,15 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The pipeline line (hub_core::flow::Rail) over the live queue and fleet-bench's snapshot.
+/// The pipeline line (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot and the stage
+/// registry with its holds.
 async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let queue = s.queue.queue().await;
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
-        let line =
-            hub_core::flow::Rail::build(Some(&queue), Some(&read), chrono::Utc::now().timestamp());
+        let stages = hub_core::stage_switch::Stages::read();
+        let now = chrono::Utc::now().timestamp();
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
     })
     .await

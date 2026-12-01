@@ -3,7 +3,7 @@
 //! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
 //! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
 //! write against. The notes gate takes the `intake` stage's switch from it, its `hold` (`intake_held`).
-//! It reads `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
+//! It reads `agent_core::stages::file()`: `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
 //! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/stages/stages.json`;
 //! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
 //! check a write against, so `ingest record` refuses it and `log --steps` fails, each saying why: a
@@ -136,17 +136,6 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     })
 }
 
-/// The registry file: `$AGENT_STAGES_FILE`, else the overlay's.
-fn file() -> String {
-    std::env::var("AGENT_STAGES_FILE")
-        .ok()
-        .filter(|f| !f.is_empty())
-        .unwrap_or_else(|| {
-            let home = std::env::var("HOME").unwrap_or_default();
-            format!("{home}/.config/agentctl/stages.json")
-        })
-}
-
 /// The registry every reader uses, loaded once, or why it could not be read.
 pub fn registry() -> Result<&'static Registry, &'static str> {
     static REG: OnceLock<Result<Registry, String>> = OnceLock::new();
@@ -155,11 +144,11 @@ pub fn registry() -> Result<&'static Registry, &'static str> {
         if std::env::var_os("AGENT_STAGES_FILE").is_none() {
             return Ok(Registry::fixture());
         }
-        let f = file();
+        let f = agent_core::stages::file();
         std::fs::read_to_string(&f)
             .map_err(|e| e.to_string())
             .and_then(|t| parse(&t))
-            .map_err(|e| format!("the stage registry {f} is unreadable ({e}): the overlay's .config/agentctl/stages.json"))
+            .map_err(|e| format!("the stage registry {} is unreadable ({e}): the overlay's .config/agentctl/stages.json", f.display()))
     })
     .as_ref()
     .map_err(String::as_str)

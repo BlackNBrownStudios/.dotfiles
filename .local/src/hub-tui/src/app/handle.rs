@@ -352,6 +352,7 @@ impl App {
                     self.read_runner();
                 }
             }
+            Msg::Stages(s) => self.stages = *s,
             Msg::Pipeline(r) => {
                 self.pipeline = Some(r);
                 if self.pipeline_read.done() {

@@ -542,15 +542,24 @@ const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", ap
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
 const settingsLive = {
+  stages: {
+    error: null, states: [],
+    rows: [
+      { stage: "intake", from: "want", to: "backlog", path: "want -> agent backlog", hold: "intake", tag: null, held: null },
+      { stage: "promote", from: "backlog", to: "queued", path: "agent backlog -> up next", hold: "promote", tag: null, held: null },
+      { stage: "dispatch", from: "queued", to: "running", path: "up next -> running", hold: "dispatch", tag: null, held: { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" } },
+      { stage: "land", from: "review", to: "done", path: "on a PR -> done 24h", hold: "land", tag: null, held: null },
+    ],
+  },
   holds: {
-    error: null, hours: [1, 4, 12, 24], dispatch_held: true,
+    error: null, hours: [1, 4, 12, 24],
     rows: [
       { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" },
       { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
     ],
   },
   pause: { error: null, paused: true, since: "Mon 30 Nov 07:00", reason: shown("note", "rebooting the workstation"), level: "warn" },
-  mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "human", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
+  mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
   watches: {
     error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24, 72, 168],
     rows: [

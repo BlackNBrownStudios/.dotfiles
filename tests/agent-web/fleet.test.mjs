@@ -516,12 +516,17 @@ test("a runner with no runs says no run in 14 days, not an error", async () => {
 test("an unknown runner shows the server's words, and a judge page carries the moved judge section", async () => {
   const miss = await openPage("nope", {});
   assert.match(miss, /<div class="panel down">Could not read fleet \(HTTP 404\): no runner named nope/);
-  const disp = { counts_24h: { dispatch: 2, skip: 5 }, counts_7d: { dispatch: 9, skip: 30 }, log_24h: { started: 2, reaped: 1 }, partial: false,
-    recent: [{ ts: 1793942000, project: "dotfiles", key: "fix the thing", verdict: "dispatch", tier: 2, clear: true, reason: "clear and small" }] };
+  const disp = { counts_24h: { dispatch: 2, skip: 5 }, counts_7d: { dispatch: 9, skip: 30 }, log_24h: { started: 2, reaped: 1, filled: 4 }, partial: false,
+    recent: [{ ts: 1793942000, project: "dotfiles", lane: "human", key: "fix the thing", verdict: "skip", exit: "hold", tier: 2, clear: true, reason: "clear and small" },
+      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: "before lane and exit" }] };
   const h = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(h, /<h2 class="sec">Dispatch judge<\/h2>/);
   assert.match(h, /<span class="tl">STARTED<\/span><span class="tv">2<\/span>/);
+  assert.match(h, /<span class="tl">FILLED<\/span><span class="tv">4<\/span>/);
   assert.match(h, /clear and small/);
+  // A held human-lane skip shows its lane and exit; a record from before them reads "-" in both.
+  assert.match(h, /<td>human<\/td><td>fix the thing<\/td><td><span class="chip sm"[^>]*>skip<\/span><\/td><td>hold<\/td>/);
+  assert.match(h, /<td>-<\/td><td>an old record<\/td><td><span class="chip sm"[^>]*>dispatch<\/span><\/td><td>-<\/td>/);
   const j = await openPage("ask-judge", { "ask-judge": runnerPage("ask-judge", { extras: { kind: "ask-judge", judge } }) });
   assert.match(j, /<h2 class="sec">Answer judge<\/h2>/);
   assert.match(j, /<span class="tl">AGREE<\/span>/);

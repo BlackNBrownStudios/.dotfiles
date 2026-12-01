@@ -1,5 +1,6 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
-//! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`), the
+//! page reads it and calls that writer instead of keeping a registry row. Each pipeline stage's switch
+//! (one row per stage of the stage registry, `stage_switch`), holds (`agent-hold`), the
 //! fleet pause (`agentctl pause|resume`), the machine mode (`machine-mode`) and a Sentinel watch's
 //! pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`). Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
@@ -16,9 +17,6 @@ use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::at;
 use crate::vocab::Level;
 
-/// The hold dispatch's gate reads: the full stop of new sessions (`agent-hold set dispatch`).
-/// Any resource may be held (`action_table`'s `hold-set`); this is the one the page names.
-pub const DISPATCH: &str = "dispatch";
 /// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
 pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
 /// A pause this old is a forgotten one: `agentctl liveness` reports it at the same age.
@@ -42,6 +40,8 @@ pub struct Paths {
     /// Sentinel's manifests, and the state its loop writes.
     pub watches: PathBuf,
     pub state: PathBuf,
+    /// The stage registry (`agent_core::stages::file`).
+    pub stages: PathBuf,
 }
 
 impl Paths {
@@ -53,6 +53,7 @@ impl Paths {
                 .join("PAUSED"),
             watches,
             state,
+            stages: agent_core::stages::file(),
         }
     }
 }
@@ -78,8 +79,6 @@ pub struct HoldRow {
 pub struct Holds {
     pub error: Option<String>,
     pub rows: Vec<HoldRow>,
-    /// Whether `dispatch` is held now, which decides Hold or Release on its row.
-    pub dispatch_held: bool,
     /// What a hold lasts, in hours, for the picker.
     pub hours: Vec<u32>,
 }
@@ -116,8 +115,6 @@ pub struct Mode {
     pub window: String,
     /// The mode the clock runs in this part.
     pub clock_mode: String,
-    /// Who holds `dispatch`, empty when nobody does.
-    pub dispatch_held_by: String,
     /// The id of the hand switch `machine-mode undo` can still take back, empty when none can.
     #[serde(default)]
     pub undo_at: String,
@@ -167,6 +164,8 @@ pub struct Watches {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Live {
+    /// Each stage's switch: its hold, shown and set per stage.
+    pub stages: crate::stage_switch::Stages,
     pub holds: Holds,
     pub pause: Pause,
     pub mode: Mode,
@@ -200,7 +199,6 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         .collect();
     Holds {
         error: None,
-        dispatch_held: rows.iter().any(|r| r.resource == DISPATCH),
         rows,
         hours: HOLD_HOURS.to_vec(),
     }
@@ -359,8 +357,10 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
 
 /// Read every switch: each section is its own store, so a failure is that section's error.
 pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
+    let holds = holds_of(paths, now);
     Live {
-        holds: holds_of(paths, now),
+        stages: crate::stage_switch::Stages::of(agent_core::stages::read_at(&paths.stages), &holds),
+        holds,
         pause: pause_of(paths, now),
         mode: mode_of(runner),
         watches: watches_of(paths, now),

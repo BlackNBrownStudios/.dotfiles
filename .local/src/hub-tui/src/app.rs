@@ -472,6 +472,8 @@ pub enum Msg {
     InfraPage(Box<InfraPage>),
     /// The pipeline summary from `agent_chain_*` (hub_core::pipeline); Ok(None) when absent.
     Pipeline(Result<Option<hub_core::pipeline::Pipeline>, String>),
+    /// The stage registry joined to the holds, read beside the pipeline for the flow strip's arrows.
+    Stages(Box<hub_core::stage_switch::Stages>),
     /// The machinery's actions over the last `logtab::ACTIONS_HOURS`, for Log's Actions section.
     Actions(Box<hub_core::actions::Gathered>),
     /// Log's Work table, every project's done and not done.
@@ -621,6 +623,8 @@ pub struct App {
     pub fleet: Option<hub_core::fleet::Fleet>,
     /// The Queue tab's pipeline line: None until the first read.
     pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
+    /// The flow strip's states and stages, each stage held or running; empty until the first read.
+    pub stages: hub_core::stage_switch::Stages,
     /// Sessions' Runners table: `/` query, `f` state, `s`/`S` sort, `x` clear (datatable), and
     /// the row j/k pick and Enter opens, an index into `fleettab::shown`.
     pub fleet_table: DataTable,
@@ -850,6 +854,7 @@ impl App {
             cv: crate::coststab::CostsView::default(),
             fleet: None,
             pipeline: None,
+            stages: Default::default(),
             focus: None,
             daily_outbox: false,
             fleet_table: DataTable::default(),

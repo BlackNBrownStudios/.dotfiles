@@ -231,8 +231,12 @@ impl App {
         );
         if line_key && !typing && !k.modifiers.contains(KeyModifiers::CONTROL) {
             if let Some(q) = &self.queue {
-                let rail =
-                    hub_core::flow::Rail::build(Some(q), self.pipeline.as_ref(), jobs::now());
+                let rail = hub_core::flow::Rail::build(
+                    Some(q),
+                    self.pipeline.as_ref(),
+                    &self.stages,
+                    jobs::now(),
+                );
                 match self.qv.line.key(k.code, &rail) {
                     flowline::Took::No => {}
                     flowline::Took::Moved => return true,

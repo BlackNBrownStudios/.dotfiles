@@ -4,6 +4,7 @@
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf
+.local/src/agent-core  tests/fixtures/stages/stages.json
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
@@ -18,6 +19,7 @@
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .local/bin/comms-lint
 .local/src/hub-core    tests/fixtures/fix-human-stamp.tsv
+.local/src/hub-core    tests/fixtures/stages/stages.json
 .local/src/hub-core    tests/fixtures/agent-board.tsv
 .local/src/notes-cli   .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/notes-cli   .local/lib/plan-phases.sh
