@@ -1,10 +1,9 @@
 //! `<project>/playtest.md` - the things to play and tick off, beside the project sheet.
 //!
 //! Its own file because a playtest row is a different kind of row: one concrete scene or mode
-//! to play and what to look for. Kept as sheet rows they grew into 3 KB catch-alls. The file is
-//! only worth having while every row stays that small, so `add` refuses anything that is not
-//! one short ASCII line (a multi-part playtest is several rows), and `notes ptask <p>
-//! --playtest` is the only writer: agents never hand-edit it.
+//! to play and what to look for. Nothing files a new row any more: the playtest lane was retired
+//! on 2026-12-01 (the human plays features directly), so the verbs left only list, tick and drop
+//! the rows a file still holds.
 //!
 //! Rows sit under `## <game>` headings and are read through the same `md` section helpers and
 //! open-task predicate as the sheet, so `list`, `done`, `rm` and the board count agree.
@@ -24,20 +23,9 @@ use chrono::NaiveDate;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Longest check text `add` accepts. Longer is a catch-all in the making.
-const MAX_CHARS: usize = 200;
-
-/// The heading a check goes under when `--game` is not given.
-const DEFAULT_GAME: &str = "General";
-
-/// A `ptask --playtest` verb, already narrowed by `main` to the four this file supports.
+/// A `ptask --playtest` verb, already narrowed by `main` to the three this file supports.
 pub enum Op {
     List,
-    Add {
-        game: Option<String>,
-        pr: Option<u64>,
-        text: String,
-    },
     Done {
         proof: Option<String>,
         unverified: Option<String>,
@@ -70,7 +58,6 @@ pub fn run(p: &Profile, log: &Logger, name: &str, op: Op) -> Result<i32> {
             }
             Ok(0)
         }
-        Op::Add { game, pr, text } => add_in(log, &dir, &project, game.as_deref(), pr, &text),
         Op::Done {
             proof,
             unverified,
@@ -87,33 +74,6 @@ pub fn run(p: &Profile, log: &Logger, name: &str, op: Op) -> Result<i32> {
             Some(md::add_marker(&md::set_checkbox(l, 'x'), &stamp))
         }),
     }
-}
-
-/// The head a new playtest.md starts with: the title and the one rule every row follows.
-pub(crate) fn header(project: &str) -> String {
-    format!(
-        "# Playtest\n\nOne row is one thing to play and check off: the scene or mode, and what \
-         to look for. Written with `notes ptask {project} --playtest add`.\n"
-    )
-}
-
-/// `text` trimmed, or the reason it cannot be one row. `what` names the field in the error.
-fn checked<'a>(what: &str, text: &'a str) -> Result<&'a str> {
-    let why = if text.trim().is_empty() {
-        "it is empty"
-    } else if text.contains(['\n', '\r']) {
-        "it is more than one line"
-    } else if text.trim().chars().count() > MAX_CHARS {
-        "it is over 200 characters"
-    } else if !text.is_ascii() {
-        "it is not plain ASCII"
-    } else {
-        return Ok(text.trim());
-    };
-    bail!(
-        "playtest {what} refused: {why}. One row is one thing to play and check off; a \
-         multi-part playtest is several rows, one `--playtest add` each."
-    )
 }
 
 /// The `## ` headings of the file, first occurrence of each name, in file order. Every reader
@@ -163,59 +123,6 @@ fn list_rows(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `content` with `row` appended at the foot of `## game`, opening that heading at the end of
-/// the file when it is absent. Heading match is `md::section_span`'s, so case-insensitive.
-fn insert_row(content: &str, game: &str, row: &str) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let Some(span) = md::section_span(&lines, game) else {
-        return format!("{}\n\n## {game}\n{row}\n", content.trim_end());
-    };
-    let at = span
-        .clone()
-        .rev()
-        .find(|&i| !lines[i].trim().is_empty())
-        .map_or(span.start, |i| i + 1);
-    let mut out: Vec<&str> = lines;
-    out.insert(at, row);
-    format!("{}\n", out.join("\n"))
-}
-
-/// `add`: refuse first, so a refused check writes nothing; then create the file and heading
-/// as needed and append the row.
-fn add_in(
-    log: &Logger,
-    dir: &Path,
-    project: &str,
-    game: Option<&str>,
-    pr: Option<u64>,
-    text: &str,
-) -> Result<i32> {
-    let text = checked("check", text)?;
-    let game = match game {
-        Some(g) => checked("--game", g)?,
-        None => DEFAULT_GAME,
-    };
-    // The PR goes in the marker comment, where every sheet keeps its `pr:` and `done` adds
-    // its proof, so one reader finds it on any row.
-    let mut row = format!("- [ ] {text}");
-    if let Some(n) = pr {
-        row = md::add_marker(&row, &format!("pr:{n}"));
-    }
-    let file = path(dir);
-    let content = if file.exists() {
-        fs::read_to_string(&file)?
-    } else {
-        header(project)
-    };
-    write_swept(dir, project, &insert_row(&content, game, &row))?;
-    log.info(
-        "ptask",
-        &format!("playtest added to {} ({project})", file.display()),
-    );
-    println!("{row}");
-    Ok(0)
-}
-
 /// `done`: the sheet's own evidence gate (`--proof` or `--unverified`), stamped on the row.
 fn done_in(
     log: &Logger,
@@ -242,7 +149,7 @@ where
 {
     let file = path(dir);
     if !file.exists() {
-        bail!("'{project}' has no playtest.md yet - add a check with `notes ptask {project} --playtest add \"...\"`");
+        bail!("'{project}' has no playtest.md");
     }
     let content = fs::read_to_string(&file)?;
     // Words on two open checks act on neither (nc-47), as the sheet verbs do.
@@ -812,105 +719,6 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let log = Logger::new(dir.join("log/journal.log"), false);
         (dir, log)
-    }
-
-    #[test]
-    fn add_creates_the_file_the_heading_and_the_row() {
-        let (dir, log) = scratch("create");
-        assert_eq!(
-            add_in(
-                &log,
-                &dir,
-                "dodginballs",
-                None,
-                None,
-                "arena: spawn 4 bots, none clip"
-            )
-            .unwrap(),
-            0
-        );
-        let got = fs::read_to_string(path(&dir)).unwrap();
-        assert!(
-            got.starts_with("# Playtest\n\nOne row is one thing to play"),
-            "{got}"
-        );
-        assert!(
-            got.contains("`notes ptask dodginballs --playtest add`"),
-            "{got}"
-        );
-        assert!(
-            got.ends_with("\n\n## General\n### No PR\n- [ ] arena: spawn 4 bots, none clip\n"),
-            "{got}"
-        );
-
-        add_in(
-            &log,
-            &dir,
-            "dodginballs",
-            Some("Dodgeball"),
-            Some(812),
-            "menu: back exits",
-        )
-        .unwrap();
-        add_in(
-            &log,
-            &dir,
-            "dodginballs",
-            Some("general"),
-            None,
-            "lobby: two pads join",
-        )
-        .unwrap();
-        let got = fs::read_to_string(path(&dir)).unwrap();
-        // a second row lands at the foot of its existing heading, not a second heading
-        assert_eq!(got.matches("## General").count(), 1, "{got}");
-        assert!(
-            got.contains(
-                "## General\n### No PR\n- [ ] arena: spawn 4 bots, none clip\n- [ ] lobby: two pads join\n"
-            ),
-            "{got}"
-        );
-        assert!(
-            got.contains("## Dodgeball\n### PR 812\n- [ ] menu: back exits <!-- pr:812 -->\n"),
-            "{got}"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn add_refuses_what_is_not_one_short_ascii_line() {
-        for (bad, why) in [
-            ("", "empty"),
-            ("   ", "empty"),
-            ("play the arena\nthen the menu", "more than one line"),
-            (&"x".repeat(201) as &str, "over 200"),
-            ("arena: the ball \u{2014} clips", "ASCII"),
-        ] {
-            let e = checked("check", bad).unwrap_err().to_string();
-            assert!(e.contains(why), "{bad:?}: {e}");
-            assert!(e.contains("several rows"), "{e}");
-        }
-        assert_eq!(checked("check", &"x".repeat(200)).unwrap().len(), 200);
-        assert!(checked("--game", "Dodge\nball").is_err());
-    }
-
-    // NEGATIVE CONTROL: a refusal must leave an existing file byte-identical.
-    #[test]
-    fn a_refused_add_writes_nothing() {
-        let (dir, log) = scratch("refuse");
-        add_in(&log, &dir, "demo", None, None, "arena: one round").unwrap();
-        let before = fs::read(path(&dir)).unwrap();
-        assert!(add_in(&log, &dir, "demo", None, None, "a\nb").is_err());
-        assert!(add_in(&log, &dir, "demo", None, None, "caf\u{e9}").is_err());
-        assert!(add_in(&log, &dir, "demo", Some(""), None, "fine text").is_err());
-        assert_eq!(fs::read(path(&dir)).unwrap(), before);
-
-        // and with no file yet, a refusal does not create one
-        let (empty, log2) = scratch("refuse-none");
-        assert!(add_in(&log2, &empty, "demo", None, None, "").is_err());
-        assert!(!path(&empty).exists());
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(&empty);
     }
 
     const FILE: &str = "\

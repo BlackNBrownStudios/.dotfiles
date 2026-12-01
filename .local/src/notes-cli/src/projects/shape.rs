@@ -283,7 +283,6 @@ pub(super) fn scaffold_missing(
                 continue;
             }
             "ideas.md" => ideas_template(name),
-            "playtest.md" => crate::playtest::header(name),
             other => {
                 let stem = Path::new(other).file_stem().unwrap_or_default();
                 format!("# {name} - {}\n", stem.to_string_lossy())
