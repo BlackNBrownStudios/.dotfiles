@@ -119,10 +119,10 @@ fi
 if [ "$tier" = notes ] || [ "$tier" = ui ]; then
   # The binary the job builds: notes-cli for notes, agent-panel for ui, each with every crate and
   # input it builds from (the rust pick's own closure over rust-inputs.txt and path dependencies).
-  crate=.local/src/notes-cli
-  [ "$tier" = notes ] || crate=.local/src/agent-panel
+  crate=.local/src/notes-cli bin=notes
+  [ "$tier" = notes ] || crate=.local/src/agent-panel bin=agent-panel
   crates=$(PICK_CHANGED=$changed "$DIR/pick.sh" rust "$base" 2>/dev/null) || full "the rust pick failed"
-  grep -qxF "$crate" <<<"$crates" && full "the change can reach the ${crate##*/} binary"
+  grep -qxF "$crate" <<<"$crates" && full "the change can reach the $bin binary"
 fi
 
 # shellcheck source=../.local/lib/test-pick.sh
