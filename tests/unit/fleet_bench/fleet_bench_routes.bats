@@ -226,12 +226,14 @@ load 'common'
   : > "$TRIAGE_ROUTES"
   watch runners TRIP -25200 high; printf "fault: '^([^:]+):'\n" >> "$TRIAGE_WATCHES/runners.yaml"
   watch plain TRIP -25200 high
-  causes() { "$SUBJECT_TRIAGE" triage --causes | awk -F'\t' -v k="check(watch): $1" '$2 == k { sub(/.*cause:/, "", $1); sub(/ .*/, "", $1); print $1 }'; }
+  causes() { "$SUBJECT_TRIAGE" triage --causes | awk -F'\t' -v k="check(watch): $1 tripped since" '$2 == k { sub(/.*cause:/, "", $1); sub(/ .*/, "", $1); print $1 }'; }
   red() { printf 'TRIP exit 1 (want 0)\n%s\n' "$1" > "$TRIAGE_WATCH_STATE/runners.out"; }
   red 'alpha: FAILED'; a=$(causes runners)
   red 'alpha: FAILED again'; a2=$(causes runners)
   red 'beta: STALLED'; b=$(causes runners)
-  [ -n "$a" ] && [ "$a" = "$a2" ] && [ "$a" != "$b" ]
+  [ -n "$a" ]
+  [ "$a" = "$a2" ]
+  [ "$a" != "$b" ]
   # A watch with no fault:, or evidence its ERE does not match, keeps the watch's own cause.
   [ "$(causes plain)" = "$(printf 'check(watch):plain' | sha256sum | cut -c1-8)" ]
   red 'nothing to match'
@@ -240,7 +242,9 @@ load 'common'
   route '^check\(watch\): (runners) tripped' agent - 'fix it'
   red 'alpha: FAILED'; a=$(causes runners)
   red 'beta: FAILED'; b=$(causes runners)
-  [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]
+  [ -n "$a" ]
+  [ -n "$b" ]
+  [ "$a" != "$b" ]
   [ "$a" != "$(printf 'check(watch):runners' | sha256sum | cut -c1-8)" ]
 }
 
