@@ -311,14 +311,55 @@ function keepTyping(sel, draw) {
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 const toBottom = (el) => { el.scrollTop = el.scrollHeight; };
 
-// Replace a board's HTML without moving the reader: the scroll position and which folds are
-// open survive (each <details data-k> is remembered in `open`, when given).
+// Replace a board's HTML without moving the reader. Three rules keep a board still (ui.md):
+//  - the folds: each <details data-k> is remembered in the `open` map its root was painted with,
+//    by the one document-level toggle listener below, so a fold opened since the last paint is
+//    drawn open by the next build, on every tab, with no listener of its own;
+//  - unchanged html is not painted again, so the scroll, the folds and a draft in an input all stay;
+//  - a native select in use (focused, not yet picked) holds its root's paint, and the pending html
+//    draws on the select's focusout, because a repaint closes an open dropdown.
+// A text input is not held (a frozen page while typing): its tab restores the value and caret.
+const PAINT_OPEN = new WeakMap(); // root el -> the fold map it was painted with
+const PAINT_LAST = new WeakMap(); // root el -> { html, first }: what it shows, and its first node then
+const PAINT_HELD = new Map(); // root el -> { html, open }: the paint a select in use is holding
+const PAINT_PICKED = new WeakSet(); // selects that changed since they took focus: their dropdown is shut
+const selectIn = (el) => {
+  const a = typeof document !== "undefined" && document.activeElement;
+  return a && a.tagName === "SELECT" && !PAINT_PICKED.has(a) && el.contains(a) ? a : null;
+};
 function paint(el, html, open) {
+  if (open) PAINT_OPEN.set(el, open);
+  const map = PAINT_OPEN.get(el);
+  if (selectIn(el)) { PAINT_HELD.set(el, { html, open }); return; }
+  PAINT_HELD.delete(el);
+  const last = PAINT_LAST.get(el);
+  // The first node guards a root another writer replaced since: only this paint's own result is skipped.
+  if (last && last.html === html && last.first === el.firstChild) return;
   const y = el.scrollTop;
-  if (open) el.querySelectorAll("details[data-k]").forEach((d) => { open[d.dataset.k] = d.open; });
+  if (map) el.querySelectorAll("details[data-k]").forEach((d) => { map[d.dataset.k] = d.open; });
   el.innerHTML = html;
   el.scrollTop = y;
+  PAINT_LAST.set(el, { html, first: el.firstChild });
   stripInView(el);
+}
+if (typeof document !== "undefined" && document.addEventListener) {
+  // toggle does not bubble; a capture listener sees every fold open and close. The nearest painted
+  // root above the fold owns it, so a root inside another (a pane in a page) keeps its own map.
+  document.addEventListener("toggle", (e) => {
+    const d = e.target, k = d.dataset && d.dataset.k;
+    if (!k || !d.matches || !d.matches("details")) return;
+    for (let n = d.parentNode; n; n = n.parentNode) {
+      const m = PAINT_OPEN.get(n);
+      if (m) { m[k] = d.open; return; }
+    }
+  }, true);
+  document.addEventListener("change", (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.add(e.target); }, true);
+  document.addEventListener("focusin", (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.delete(e.target); }, true);
+  document.addEventListener("focusout", (e) => {
+    if (!e.target || e.target.tagName !== "SELECT") return;
+    PAINT_PICKED.delete(e.target);
+    for (const [el, p] of [...PAINT_HELD]) if (el.contains(e.target)) { PAINT_HELD.delete(el); paint(el, p.html, p.open); }
+  }, true);
 }
 // A phone shows a few of an inner tab strip's tabs (Infra has six), so a repaint scrolls the open
 // one into its strip; the strip is new html each paint and starts scrolled to its left end.
