@@ -559,6 +559,9 @@ stage_row_real() {
   printf '[tool.ruff]\n[tool.pytest.ini_options]\n[tool.mypy]\n' > "$REPO/pyproject.toml"
   run "$CHECK" shooter
   assert_output --regexp 'PASS +dev +Typecheck, lint and unit tests'
+  printf '[tool.ruff]\n[tool.pytest.ini_options]\n[tool.ty.rules]\n' > "$REPO/pyproject.toml"
+  run "$CHECK" shooter
+  assert_output --regexp 'PASS +dev +Typecheck, lint and unit tests'
   rm "$REPO/pyproject.toml"
 
   mkdir -p "$REPO/app/src/test"
