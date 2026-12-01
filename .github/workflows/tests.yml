@@ -837,8 +837,8 @@ jobs:
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
   # test. So the weights job runs tests/pick.sh notes and this job skips when it picks nothing (no
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
-  # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli and
-  # project-map match main's restores that one file and skips the shared restore and the build.
+  # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
+  # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
   # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
