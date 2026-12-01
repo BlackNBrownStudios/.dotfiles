@@ -221,7 +221,7 @@ for a in $AREAS; do
            # A runner's row waits in the outbox (ar-7103 P5, #4300): the add prints `inboxed <slug> -> inbox`
            # and no row id, and inbox-triage files the board row. There is no row to follow, so the pass is
            # filed with no ROWF line; the next night's add lands on the same outbox line or its open twin.
-           if [ -z "${rid:-}" ] && grep -qxF "inboxed $slug -> inbox" <<<"$out"; then
+           if [ -z "${rid:-}" ] && grep -qF "inboxed $slug -> " <<<"$out"; then
                filed+=("sent $slug to the outbox, inbox-triage files its board row"); continue
            fi
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }

@@ -246,6 +246,11 @@ STUB
   run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
   assert_output WORKED
   [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an inboxed pass kept a row line"
+  # the next night adds to the same outbox line: still not FAILED
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
 }
 
 @test "negative control: exit 5 with neither a held line nor an inboxed line still fails the night" {
