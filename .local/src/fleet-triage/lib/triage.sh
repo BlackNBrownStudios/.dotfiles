@@ -106,7 +106,7 @@ board_upsert() {
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
         # The board's daily cap (intake_daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
-        4) say "$p: no fault at #low, so inbox-triage judges it from the outbox" ;;
+        4) say "$p: sent to the outbox, where inbox-triage files it" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
@@ -255,7 +255,7 @@ triage_twins() {
 # is keyed by the row, so a row closed and filed again within agent-notify's dedupe window
 # (a watch that trips, clears and trips) does not page again: up to 6 pages a row on 2026-11-18.
 triage_human() {
-  local key text pri route sheet have why n=0
+  local key text pri route sheet have why rc n=0
   grep -q $'\thuman:' <<<"$1" || { echo 0; return 0; }
   upsert_lock_take || { say "triage: $UPSERT_LOCK_WHY: the human sheet rows wait for the next pass"; echo 0; return 0; }
   while IFS=$'\t' read -r key text pri route _; do
@@ -264,7 +264,9 @@ triage_human() {
     row_open "$have" "$key" && continue
     [[ $text == *'#size/'* ]] || text+=" #size/s"
     why=$(upsert_why "$key" "$pri")
-    $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || continue
+    rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || rc=$?
+    # 4: the row waits in the outbox for inbox-triage; the human is still paged, since the red needs them now.
+    case "$rc" in 0 | 4) ;; *) continue ;; esac
     $TRIAGE_NOTIFY_CMD -t 'Needs you' -d "needs:$sheet:$key" "$sheet sheet: $key" >/dev/null 2>&1
     n=$((n + 1))
   done <<<"$1"
