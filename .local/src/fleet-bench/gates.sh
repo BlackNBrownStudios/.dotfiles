@@ -66,7 +66,8 @@ rules_new() {
             + (if $k > $n then ", and \($k - $n) more" else "" end)
             + ". List: fleet-bench rules --new \($list).";
           # How many names fit the briefing line (channels.toml [channel.briefing] max_line 200).
-          def fit($names): [range(1; $k + 1) | select(line($names; .) | length <= 200)] | max // 0;
+          def fits($names; $n): line($names; $n) | length <= 200;
+          def fit($names): [range(1; $k + 1) | select(fits($names; .))] | max // 0;
           # Names with their PR or plan, or bare ids when those show more; at least one either way.
           ($a | map(.id)) as $ids
         | (if fit($full) >= fit($ids) then $full else $ids end) as $names
