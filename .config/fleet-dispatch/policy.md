@@ -29,15 +29,15 @@ Each row comes with its project's stage, its lane and its tagged tier:
 
 ## Stage
 
-- `prod` (live users): bugs and small fixes only. No new features, no flags turned on, nothing touching production data.
+- `prod` (live users): bugs and small fixes only. No new features, no flags turned on, nothing touching production data. A private target row is the `stage-limit` exception's, never this one's.
 - `beta`: bugs, and small features that are fully described in the row.
 - `alpha`: judged as `beta`; `too-big` and `unclear` decide size and clarity, not the stage.
-- (stage-scope) The row is more than its project's stage allows above.
+- (stage-limit) The row is more than its project's stage allows above. One exception at every stage, `prod` too: a row whose whole change is a private preview, alpha or internal target, touching no production data or traffic, is allowed: its own new host, namespace or overlay (and its rollout) that only its own people reach, with no edit to the live app's manifests, base, ingress, certificates or namespace. A row that edits any of those is judged by its stage; size, clarity, tier and the skips below still decide the rest, and a step that writes DNS, a secret or production data is still prod-write. Why: kbp-49 and kbp-50 add the portfolio's private preview and were skipped as prod features (ask VrW5JU, 2026-11-30).
 
 ## Always skip
 
 A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit its rule names (`skip_exits`), so pick the rule that names the real blocker.
-- plan: `unclear`, `bundle`, `too-big`, `multi-area`, `stage-scope`, `question`, `tier-above` and `unknown` tag the row `#plan`, and inbox-plan splits or rewrites it.
+- plan: `unclear`, `bundle`, `too-big`, `multi-area`, `stage-limit`, `question`, `tier-above` and `unknown` tag the row `#plan`, and inbox-plan splits or rewrites it.
 - human: `needs-person`, `release`, `prod-write`, `compliance`, `personal` and `design` move the row off the agent lane: an `#urgent`, `#high`, bare or `#requested` row to the human sheet, a `#low` one to `improvements.md`.
 - `waits`: an `#after/<row>` or `#pr/<owner>/<repo>/<N>` gate on the row or PR your reason names, when the row otherwise fits; else plan. Name the row id or `owner/repo#N` in the reason when you know it.
 
@@ -67,7 +67,7 @@ A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit
 - `agent_only`: true only if no step needs the human (see Always skip). Filing an agent-ask is the session's own step: a `check(watch): ` or `check(alert): ` row triage filed on an `alert` route (its note opens on agent work and one ask for the human's part) is agent_only: the session files that part as one ask recorded on its item, which is that part's done state, so `design` and `needs-person` do not skip it for that part.
 - `verdict`: `dispatch` only when size is `S` or `M`, clear is true, agent_only is true, area is one word and your tier is no higher than the row's `tier`. Otherwise `skip`.
 - `reason`: one short sentence a human can scan, naming the deciding fact.
-- `rule`: the id, written without its parentheses (`stage-scope`, never `(stage-scope)`), of the one rule that decided the verdict, from the rules below and above.
+- `rule`: the id, written without its parentheses (`stage-limit`, never `(stage-limit)`), of the one rule that decided the verdict, from the rules below and above.
 
 ## Rules for the verdict
 
