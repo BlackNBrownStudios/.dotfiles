@@ -67,7 +67,8 @@ file_row() {
   if [ "$DRY" = 1 ]; then printf 'would file [%s] %s\n' "$board" "$text"; return 0; fi
   notes ptask "$board" "${lane[@]}" add --want ask "${why[@]}" "$text" >/dev/null 2>&1
   local rc=$?
-  [ "$rc" = 0 ] || [ "$rc" = 3 ]
+  # 3 joined an open twin; 4 sent it to the outbox, where inbox-triage files it.
+  [ "$rc" = 0 ] || [ "$rc" = 3 ] || [ "$rc" = 4 ]
 }
 
 # board_of <project> -> its board, or nothing (project-name.sh's project_board)

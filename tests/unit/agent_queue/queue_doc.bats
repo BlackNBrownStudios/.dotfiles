@@ -189,11 +189,12 @@ intake_files() {
   printf '#!/usr/bin/env bash\n"$NOTES" ptask p --agent add -- "$t" || exit 1\n' > "$root/.local/bin/exits"
   printf '#!/usr/bin/env bash\nnotes ptask p --agent add -- "$t" || rc=$?\ncase $rc in 0|3|4) ;; esac\n' > "$root/.local/bin/reads"
   printf '#!/usr/bin/env bash\nnotes ptask p --agent add -- "$t" || true\n' > "$root/.local/bin/ignores"
-  printf '#!/usr/bin/env bash\nout=$(notes ptask p add -- "$t") || return 1   # exit4-ok: a direct filer, it needs the id\n' > "$root/.local/bin/marked"
+  printf '#!/usr/bin/env bash\nout=$(notes ptask p add -- "$t") || return 1   # exit4-ok: no escape any more\n' > "$root/.local/bin/marked"
+  printf '#!/usr/bin/env bash\nif ! row="$(notes ptask p add -- "$t")"; then return 1; fi\n' > "$root/.local/bin/ifnot"
   printf '#!/usr/bin/env bash\nagent-queue add --project x "y" || die "no"\n' > "$root/.local/bin/queue-add"
   run perl "$PUB/tests/helpers/intake_callers.pl" --exit4 "$root"
   assert_success
-  assert_output $'.local/bin/dies:2\n.local/bin/exits:2\n.local/bin/fails:2'
+  assert_output $'.local/bin/dies:2\n.local/bin/exits:2\n.local/bin/fails:2\n.local/bin/ifnot:2\n.local/bin/marked:2'
 }
 
 @test "Intake channels: the writer classes name the caller notes-cli derives and the runner name it reads, and the section is the one that says it" {

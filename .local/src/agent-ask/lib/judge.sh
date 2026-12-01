@@ -308,7 +308,7 @@ capability_unkeyed() {
 # and is cancelled. Prints what was filed on stderr, nothing on stdout. Fails, filing no hold,
 # when the sheet row cannot be added (no sheet for the project), and the ask stays the human's.
 route_physical() {
-  local f="$1" id project profile board q hold row rid
+  local f="$1" id project profile board q hold row rid rc=0
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
   board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
   q="$(board_text "$(field "$f" question)")"
@@ -321,13 +321,16 @@ route_physical() {
     echo "agent-ask post: a physical action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
-  if ! row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "chore($project): $q (agent-ask $id; when done: agent-hold release $hold)" 2>/dev/null)"; then
+  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "chore($project): $q (agent-ask $id; when done: agent-hold release $hold)" 2>/dev/null)" || rc=$?
+  # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
+  if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
     echo "agent-ask post: a physical action, but no row could be added to the $project sheet; the ask stays with the human" >&2
     return 1
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
+  [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
   if ! close_ask cancelled "$id" "routed at post: a physical action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true

@@ -5,10 +5,9 @@
 # and a hint with a <placeholder> argument are skipped, and so is notes-cli, which implements the writer.
 #
 # intake_callers.pl --exit4 <root>: the `file:line` of each `ptask add` that dies on a nonzero exit
-# (`|| die`, `|| fail`, `|| exit [N]`, `|| return [N]`, on the add's own line). The writer's exit 4 means "sent to the outbox", which
-# is filed, so a caller that must not fail on it lists the exits it takes (`case $?` or `|| rc=$?`);
-# QUEUE.md "Intake channels" ("a caller reads exit 4 as filed"). A direct filer that needs the row's id marks its
-# line `# exit4-ok: <why>`.
+# (`|| die`, `|| fail`, `|| exit [N]`, `|| return [N]`, or an `if !` around it, on the add's own line). The writer's exit 4
+# means "sent to the outbox", which is filed, so a caller lists the exits it takes (`case $?` or `|| rc=$?`);
+# QUEUE.md "Intake channels" ("a caller reads exit 4 as filed"). There is no escape: every automated writer may get 4.
 use strict;
 use warnings;
 use File::Find;
@@ -24,7 +23,7 @@ my $sh   = qr/(?:^|[;&|({]|\$\(|\b(?:then|do|else)\b)\s*$env$cmd/;
 my $argv = qr/"ptask"[^#]*"add"|argv\(&\["add"|"ptask", &w\.project|"agent-queue"\s*,\s*"add"/;
 
 my $ptask = qr/ptask|_board|\$NOTES|\$BENCH_NOTES_CMD|\bnp\s/;
-my $dies  = qr/\|\|\s*(?:die|fail|exit|return)\b(?!\s+0)/;
+my $dies  = qr/\|\|\s*(?:die|fail|exit|return)\b(?!\s+0)|^\s*(?:if|elif|while|until)\s+!\s/;
 
 my %seen;
 find({ no_chdir => 1, wanted => sub {
@@ -36,7 +35,7 @@ find({ no_chdir => 1, wanted => sub {
         next if $l =~ /<[a-z][a-z0-9 -]*>/;
         if ($exit4) {
             (my $at = "$f:$.") =~ s{^\Q$root\E/}{};
-            $seen{$at} = 1 if $l =~ $sh && $l =~ $ptask && $l =~ $dies && $l !~ /# exit4-ok:/;
+            $seen{$at} = 1 if $l =~ $sh && $l =~ $ptask && $l =~ $dies;
             next;
         }
         if ($l =~ $argv) { $seen{$f} = 1; last }
