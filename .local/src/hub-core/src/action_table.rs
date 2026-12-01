@@ -15,7 +15,8 @@
 //! phase of the agent-web epic's rows (P4: [`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P7: the project, setting
-//! and lease rows; P10: the intake view), each `do` row with the CLI it replaces in `cli`.
+//! and lease rows; P8: the notes capture rows, `notes`; P10: the intake view), each `do` row with
+//! the CLI it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -24,7 +25,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
-use crate::settings_live::{self, HoldReq, Holds, ReleaseReq};
+use crate::settings_live::{self, Holds};
+
+mod notes;
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
@@ -60,6 +63,10 @@ pub enum Record {
     Setting,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
+    /// The Daily tab's capture bar.
+    Daily,
+    /// One open task row of today's `## Focus`.
+    Focus,
     /// The intake: the outbox, the project inboxes, the daily cap and the inbox-* runners. One per
     /// fleet, so no target.
     Intake,
@@ -101,6 +108,11 @@ pub enum Kind {
     Pr,
     /// A positive number of hours, a fraction allowed (`notes projects --hours` reads an f64).
     Hours,
+    /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
+    /// read it): no control character but a tab.
+    Line,
+    /// A switch: present as `1`, else absent.
+    Flag,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -133,19 +145,8 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// The KIND of `~/.config/agentctl/agents/<name>.conf` (agentctl's own default, oneshot, when the
-/// conf names none), or None when there is no such conf.
-pub fn conf_kind(name: &str) -> Option<String> {
-    let paths = crate::fleet::Paths::from_env();
-    let text = std::fs::read_to_string(paths.agents.join(format!("{name}.conf"))).ok()?;
-    let home = std::env::var("HOME").unwrap_or_default();
-    let kind = crate::fleet::parse_conf(name, &text, &home, &paths.jobs.agentctl).kind;
-    Some(if kind.is_empty() {
-        "oneshot".into()
-    } else {
-        kind
-    })
-}
+mod conf;
+pub use conf::conf_kind;
 
 /// What a row does: the commands that own the verb, or a read-only status a surface prints.
 #[derive(Clone, Copy)]
@@ -835,18 +836,14 @@ mod hold_rows;
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
-    t.extend([
-        hold_rows::batch_take(),
-        hold_rows::hold_set(),
-        hold_rows::hold_release(),
-        hold_rows::budget_raise(),
-    ]);
+    t.extend(hold_rows::rows());
     t.extend(agentctl_rows());
     t.extend(dispatch_rows());
     t.extend(shepherd_rows());
     t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
     t.push(intake_view());
+    t.extend(notes::rows());
     t
 }
 
@@ -861,7 +858,8 @@ pub fn audit_action(def: &Def) -> String {
 }
 
 const VALUE_MAX: usize = 200;
-/// A due line can be long, and `fleet-shepherd skip` refuses one cut short.
+/// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
+/// tags and marker comment runs past `VALUE_MAX` too.
 const TEXT_MAX: usize = 2000;
 
 fn valid(kind: Kind, v: &str) -> bool {
@@ -870,15 +868,11 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Target => line(VALUE_MAX),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
         Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
-        Kind::Number => {
-            let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
-            let digits = || whole.chars().chain(frac.chars());
-            v.len() <= 8
-                && !whole.is_empty()
-                && !frac.is_empty()
-                && digits().all(|c| c.is_ascii_digit())
-                && digits().any(|c| c != '0')
+        Kind::Number => hold_rows::is_amount(v),
+        Kind::Line => {
+            v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
         }
+        Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
         // Plain decimal hours; notes owns the range (`commit_window`).
         Kind::Hours => {
@@ -1105,7 +1099,7 @@ mod tests {
             ("flush", &[], "agent-notify flush"),
         ];
         for (name, a, want) in cases {
-            assert_eq!(ran_steps(name, a), Ok(vec![want.to_string()]), "{name}");
+            assert_eq!(ran(name, a), Ok(vec![want.to_string()]), "{name}");
         }
         assert_eq!(audit_action(&find("recheck").unwrap()), "watch.rechecked");
         assert_eq!(audit_action(&find("sentinel-run").unwrap()), "sentinel.ran");
@@ -1158,9 +1152,9 @@ mod tests {
             &[("target", "spend"), ("pr", "kb/dotfiles#1 --why")],
         ];
         for a in bad {
-            assert!(ran_steps("resolve", a).is_err(), "{a:?}");
+            assert!(ran("resolve", a).is_err(), "{a:?}");
         }
-        assert!(ran_steps("flush", &[("target", "x")])
+        assert!(ran("flush", &[("target", "x")])
             .unwrap_err()
             .contains("no param 'target'"));
     }
@@ -1276,7 +1270,7 @@ mod tests {
         assert_eq!(names.len(), t.len(), "two rows share a name");
     }
 
-    fn ran_steps(name: &str, a: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    fn ran(name: &str, a: &[(&str, &str)]) -> Result<Vec<String>, String> {
         let fake = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
             gather,
@@ -1296,11 +1290,11 @@ mod tests {
     #[test]
     fn a_sprint_lock_runs_notes_projects_commit_with_its_hours_and_queue() {
         assert_eq!(
-            ran_steps("sprint-lock", &on_dot(&[("hours", "4.5")])).unwrap(),
+            ran("sprint-lock", &on_dot(&[("hours", "4.5")])).unwrap(),
             ["notes projects --commit dotfiles --profile personal --hours 4.5"]
         );
         assert_eq!(
-            ran_steps(
+            ran(
                 "sprint-lock",
                 &on_dot(&[("hours", "24"), ("queue", "next")])
             )
@@ -1308,7 +1302,7 @@ mod tests {
             ["notes projects --commit dotfiles --profile personal --hours 24 --queue"]
         );
         assert_eq!(
-            ran_steps(
+            ran(
                 "sprint-lock",
                 &on_dot(&[("hours", "24"), ("queue", "v0.5.5")])
             )
@@ -1323,14 +1317,11 @@ mod tests {
             ("hours", "1e3"),
             ("hours", "+4"),
         ] {
-            assert!(
-                ran_steps("sprint-lock", &on_dot(&[bad])).is_err(),
-                "{bad:?}"
-            );
+            assert!(ran("sprint-lock", &on_dot(&[bad])).is_err(), "{bad:?}");
         }
-        assert!(ran_steps("sprint-lock", &on_dot(&[("hours", "4"), ("queue", "soon")])).is_err());
+        assert!(ran("sprint-lock", &on_dot(&[("hours", "4"), ("queue", "soon")])).is_err());
         assert!(
-            ran_steps("sprint-lock", &[("target", "dotfiles"), ("hours", "4")])
+            ran("sprint-lock", &[("target", "dotfiles"), ("hours", "4")])
                 .unwrap_err()
                 .contains("needs profile")
         );
@@ -1339,49 +1330,49 @@ mod tests {
     #[test]
     fn stage_target_and_release_run_their_notes_projects_flag() {
         assert_eq!(
-            ran_steps("stage", &on_dot(&[("stage", "beta")])).unwrap(),
+            ran("stage", &on_dot(&[("stage", "beta")])).unwrap(),
             ["notes projects --stage dotfiles --profile personal --set beta"]
         );
         assert_eq!(
-            ran_steps("target", &on_dot(&[("promise", "v0.6.0 2026-12-20")])).unwrap(),
+            ran("target", &on_dot(&[("promise", "v0.6.0 2026-12-20")])).unwrap(),
             ["notes projects --target dotfiles --profile personal --set v0.6.0 2026-12-20"]
         );
         assert_eq!(
-            ran_steps("target", &on_dot(&[("promise", "none")])).unwrap(),
+            ran("target", &on_dot(&[("promise", "none")])).unwrap(),
             ["notes projects --target dotfiles --profile personal --set none"]
         );
         for bad in ["v0.6 2026-12-20", "v0.6.0 2026-13-01", "v0.6.0", "--set x"] {
             assert!(
-                ran_steps("target", &on_dot(&[("promise", bad)])).is_err(),
+                ran("target", &on_dot(&[("promise", bad)])).is_err(),
                 "{bad}"
             );
         }
         assert_eq!(
-            ran_steps("version-release", &DOT).unwrap(),
+            ran("version-release", &DOT).unwrap(),
             ["notes projects --release dotfiles --profile personal"]
         );
         assert_eq!(
-            ran_steps("version-release", &on_dot(&[("level", "minor")])).unwrap(),
+            ran("version-release", &on_dot(&[("level", "minor")])).unwrap(),
             ["notes projects --release dotfiles --profile personal --minor"]
         );
-        assert!(ran_steps("version-release", &on_dot(&[("level", "force")])).is_err());
-        assert!(ran_steps("stage", &on_dot(&[("stage", "--force")])).is_err());
+        assert!(ran("version-release", &on_dot(&[("level", "force")])).is_err());
+        assert!(ran("stage", &on_dot(&[("stage", "--force")])).is_err());
         assert_eq!(find("version-release").unwrap().confirm, Confirm::Twice);
     }
 
     #[test]
     fn promote_and_renew_run_their_one_cli() {
         assert_eq!(
-            ran_steps("promote", &[("target", "pace.PACE_SLACK_PCT")]).unwrap(),
+            ran("promote", &[("target", "pace.PACE_SLACK_PCT")]).unwrap(),
             ["settings promote pace.PACE_SLACK_PCT"]
         );
-        assert!(ran_steps("promote", &[("target", "-x")]).is_err());
+        assert!(ran("promote", &[("target", "-x")]).is_err());
         assert_eq!(
-            ran_steps("renew", &[]).unwrap(),
+            ran("renew", &[]).unwrap(),
             ["fleet-lease renew", "fleet-lease status"]
         );
         assert_eq!(find("renew").unwrap().confirm, Confirm::Once);
-        assert!(ran_steps("renew", &[("target", "x")]).is_err());
+        assert!(ran("renew", &[("target", "x")]).is_err());
     }
 
     /// The CLI verbs that change something and that the human may be told to run: a hint naming
@@ -1426,6 +1417,13 @@ mod tests {
         "claude-acct unpark",
         "claude-acct move",
         "sessions resume",
+        "notes inbox add",
+        "notes backlog --add",
+        "notes zettel new",
+        "notes meeting new",
+        "notes focus start",
+        "notes focus mv",
+        "notes focus ingest",
     ];
 
     /// The controls a hint still names with no row, each with the phase of the agent-web epic

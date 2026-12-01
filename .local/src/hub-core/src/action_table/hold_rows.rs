@@ -2,6 +2,12 @@
 //! hints the web's own controls replace (P2).
 
 use super::*;
+use crate::settings_live::{HoldReq, ReleaseReq};
+
+/// The four rows.
+pub(super) fn rows() -> [Def; 4] {
+    [batch_take(), hold_set(), hold_release(), budget_raise()]
+}
 
 const HOURS: Param = Param {
     name: "hours",
@@ -21,7 +27,7 @@ const USD: Param = Param {
 
 /// The `agent-ask batch --take` the briefing offers: each pending ask of the day's batch answered
 /// with its recommendation, as the one reply the human gives.
-pub(super) fn batch_take() -> Def {
+fn batch_take() -> Def {
     Def {
         name: "batch-take",
         label: "Take all picks",
@@ -38,7 +44,7 @@ pub(super) fn batch_take() -> Def {
 }
 
 /// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day.
-pub(super) fn hold_set() -> Def {
+fn hold_set() -> Def {
     Def {
         name: "hold-set",
         label: "Hold",
@@ -77,7 +83,7 @@ pub(super) fn hold_set() -> Def {
 }
 
 /// `agent-hold release <resource>` for a hold in force that is not a claim.
-pub(super) fn hold_release() -> Def {
+fn hold_release() -> Def {
     Def {
         name: "hold-release",
         label: "Release",
@@ -107,7 +113,7 @@ pub(super) fn hold_release() -> Def {
 }
 
 /// `agentctl budget <runner> raise <usd>`: lifts the runner's day cap for the rest of today.
-pub(super) fn budget_raise() -> Def {
+fn budget_raise() -> Def {
     Def {
         name: "budget-raise",
         label: "Raise today",
@@ -129,4 +135,15 @@ pub(super) fn budget_raise() -> Def {
             ])])
         }),
     }
+}
+
+/// Digits with at most one decimal point and some non-zero digit: a dollar amount to raise by.
+pub(super) fn is_amount(v: &str) -> bool {
+    let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
+    let digits = || whole.chars().chain(frac.chars());
+    v.len() <= 8
+        && !whole.is_empty()
+        && !frac.is_empty()
+        && digits().all(|c| c.is_ascii_digit())
+        && digits().any(|c| c != '0')
 }
