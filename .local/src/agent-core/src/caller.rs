@@ -1,0 +1,663 @@
+//! Who is calling: the one derivation of a caller's kind, from what the caller cannot rewrite.
+//!
+//! A process cannot choose its cgroup, its ancestors, or the environment its claude ancestor was
+//! started with, so those three decide; the caller's own environment and flags never do. This stops
+//! an accident (a stray export, an inherited flag), not malice: the nearest claude decides, so a
+//! hostile session can still start a claude of its own. Every
+//! tool that asks "is this the human, a session or a machine" (agent-queue admission, agent-land's
+//! `--admin`, the notes writer, agent-ask, agent-hold) asks `agent-panel caller --json`, which
+//! calls [`derive`]. Epic ar-6688 P2 deleted the ten copies of this test that read
+//! `CLAUDE_CODE_ENTRYPOINT`, `AGENT_QUEUE_ITEM`, `AGENT_QUEUE_PULL` and the parent's argv.
+//!
+//! The kinds, in the order they are decided:
+//! - a claude ancestor decides first. With a queue item (`AGENT_QUEUE_ITEM` in claude's own
+//!   environ) it is a `session`, unless the item's origin is `hand` or `resume` (a session the
+//!   human opened) and claude is interactive, which is `human`. With no item it is `human` when
+//!   interactive and `machine` when headless (`CLAUDE_CODE_ENTRYPOINT` `sdk-*`: `claude -p`).
+//! - no claude ancestor: a systemd service unit (any `.service` cgroup leaf that is not
+//!   `user@N.service`) is a `machine`, except a unit named in [`HUMAN_UNITS`] (the hub's web
+//!   server, which acts on the human's click); otherwise the caller is `human`, at a terminal.
+//! - a fleet tool ancestor nearer than any claude refines it: under `fleet-dispatch` a machine or
+//!   session is `dispatch`, under `agent-land` a machine or session is `land`. A human running
+//!   either by hand stays `human`.
+//! - no `/proc` or cgroup to read (macOS): `unknown`, which no tool treats as more than a
+//!   board-only machine; it never falls back to trusting the environment.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::account::env_of;
+
+/// Units that carry the human's own action: agent-web's Start, Answer and Add buttons.
+pub const HUMAN_UNITS: &[&str] = &["agent-web.service"];
+
+/// The fleet tools whose children are a distinct kind of caller.
+const TOOLS: &[(&str, Kind)] = &[
+    ("fleet-dispatch", Kind::Dispatch),
+    ("agent-land", Kind::Land),
+];
+
+/// How far up the process tree a caller is searched for.
+const MAX_HOPS: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Human,
+    Session,
+    Dispatch,
+    Land,
+    Machine,
+    Unknown,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Human => "human",
+            Kind::Session => "session",
+            Kind::Dispatch => "dispatch",
+            Kind::Land => "land",
+            Kind::Machine => "machine",
+            Kind::Unknown => "unknown",
+        }
+    }
+}
+
+/// The derived caller, as `agent-panel caller --json` prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caller {
+    pub kind: Kind,
+    /// The queue item the claude ancestor works on; empty with none.
+    #[serde(default)]
+    pub item: String,
+    /// The claude ancestor's session id; empty with none.
+    #[serde(default)]
+    pub session: String,
+    /// Whether a claude ancestor exists at all.
+    #[serde(default)]
+    pub claude: bool,
+    /// The claude ancestor runs headless (`claude -p`, entrypoint `sdk-*`).
+    #[serde(default)]
+    pub headless: bool,
+    /// The nearest fleet tool between the caller and its claude ancestor (or the root): `fleet-dispatch`,
+    /// `agent-land` or empty.
+    #[serde(default)]
+    pub tool: String,
+    /// The systemd service unit the caller runs in, empty outside one.
+    #[serde(default)]
+    pub unit: String,
+    /// The item's origin (`hand`, `resume`, `dispatch`, ...) when it was read.
+    #[serde(default)]
+    pub origin: String,
+}
+
+fn stat_of(proc_root: &Path, pid: u32) -> Option<(String, u32)> {
+    let raw = fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
+    let open = raw.find('(')?;
+    let close = raw.rfind(')')?;
+    let comm = raw.get(open + 1..close)?.to_string();
+    let ppid = raw
+        .get(close + 1..)?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some((comm, ppid))
+}
+
+fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
+    fs::read(proc_root.join(pid.to_string()).join("cmdline"))
+        .unwrap_or_default()
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+fn base(arg: &str) -> &str {
+    arg.rsplit('/').next().unwrap_or(arg)
+}
+
+/// The cgroup path of `pid` (the unified hierarchy's line), `None` with no cgroup file.
+fn cgroup_of(proc_root: &Path, pid: u32) -> Option<String> {
+    let raw = fs::read_to_string(proc_root.join(pid.to_string()).join("cgroup")).ok()?;
+    raw.lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .map(str::to_string)
+}
+
+/// The service unit a cgroup path ends in, `user@N.service` (the user manager itself) excluded.
+fn service_unit(cgroup: &str) -> String {
+    let leaf = cgroup.rsplit('/').next().unwrap_or("");
+    if leaf.ends_with(".service") && !(leaf.starts_with("user@")) {
+        leaf.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Claude's own record of process `pid`: `<CLAUDE_CONFIG_DIR or ~/.claude>/sessions/<pid>.json`, else `null`.
+fn session_record(proc_root: &Path, pid: u32, home: &Path) -> serde_json::Value {
+    let dir = env_of(proc_root, pid, "CLAUDE_CONFIG_DIR");
+    let dir = if dir.is_empty() {
+        home.join(".claude")
+    } else {
+        PathBuf::from(dir)
+    };
+    fs::read_to_string(dir.join("sessions").join(format!("{pid}.json")))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// An item's `origin:` front-matter value, from every queue state dir but `done` (the live ones);
+/// a finished or unknown item is an agent's.
+fn item_origin(queue_dir: &Path, slug: &str) -> String {
+    if slug.is_empty() || slug.contains('/') {
+        return String::new();
+    }
+    let suffix = format!("-{slug}.md");
+    let Ok(states) = fs::read_dir(queue_dir) else {
+        return String::new();
+    };
+    for state in states.flatten().filter(|s| s.file_name() != "done") {
+        let Ok(rd) = fs::read_dir(state.path()) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if !e.file_name().to_string_lossy().ends_with(&suffix) {
+                continue;
+            }
+            let text = fs::read_to_string(e.path()).unwrap_or_default();
+            return text
+                .lines()
+                .skip(1)
+                .take_while(|l| *l != "---")
+                .find_map(|l| l.strip_prefix("origin:"))
+                .map(|v| v.trim().to_string())
+                .unwrap_or_default();
+        }
+    }
+    String::new()
+}
+
+/// The caller that started process `start` (normally this process), read from `proc_root`.
+pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -> Caller {
+    let queue_dir = home.join(".agent").join("queue");
+    let mut c = Caller {
+        kind: Kind::Unknown,
+        item: String::new(),
+        session: String::new(),
+        claude: false,
+        headless: false,
+        tool: String::new(),
+        unit: String::new(),
+        origin: String::new(),
+    };
+    let Some(cgroup) = cgroup_of(proc_root, start) else {
+        return c;
+    };
+    if stat_of(proc_root, start).is_none() {
+        return c;
+    }
+    c.unit = service_unit(&cgroup);
+    let mut tool_kind: Option<Kind> = None;
+    let mut claude_pid = None;
+    let mut pid = start;
+    for _ in 0..MAX_HOPS {
+        let Some((comm, ppid)) = stat_of(proc_root, pid) else {
+            break;
+        };
+        let argv = argv_of(proc_root, pid);
+        if comm == "claude" || argv.first().is_some_and(|a| base(a) == "claude") {
+            claude_pid = Some(pid);
+            break;
+        }
+        if c.tool.is_empty() {
+            // A script runs as `bash /path/tool args`, a binary as `/path/tool args`.
+            let named = argv.iter().take(2).map(|a| base(a));
+            for n in named {
+                if let Some((name, k)) = TOOLS.iter().find(|(t, _)| *t == n) {
+                    c.tool = (*name).to_string();
+                    tool_kind = Some(*k);
+                    break;
+                }
+            }
+        }
+        if ppid <= 1 || ppid == pid {
+            break;
+        }
+        pid = ppid;
+    }
+    let human_unit = human_units.iter().any(|u| *u == c.unit);
+    let mut kind = match claude_pid {
+        Some(cp) => {
+            c.claude = true;
+            c.item = env_of(proc_root, cp, "AGENT_QUEUE_ITEM");
+            // Claude exports its session id to the tools it runs, not to itself: its own record,
+            // `<config dir>/sessions/<pid>.json`, names it and how it was started.
+            let rec = session_record(proc_root, cp, home);
+            c.session = Some(env_of(proc_root, cp, "CLAUDE_CODE_SESSION_ID"))
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    rec.get("sessionId")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let entry = Some(env_of(proc_root, cp, "CLAUDE_CODE_ENTRYPOINT"))
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    rec.get("entrypoint")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            c.headless = entry.starts_with("sdk-");
+            if c.item.is_empty() {
+                if c.headless {
+                    Kind::Machine
+                } else {
+                    Kind::Human
+                }
+            } else {
+                c.origin = item_origin(&queue_dir, &c.item);
+                if !c.headless && matches!(c.origin.as_str(), "hand" | "resume") {
+                    Kind::Human
+                } else {
+                    Kind::Session
+                }
+            }
+        }
+        None if !c.unit.is_empty() && !human_unit => Kind::Machine,
+        None => Kind::Human,
+    };
+    if let Some(t) = tool_kind {
+        if kind != Kind::Human
+            && (t == Kind::Land || kind == Kind::Machine || kind == Kind::Session)
+        {
+            kind = t;
+        }
+    }
+    c.kind = kind;
+    c
+}
+
+/// The caller of this process on this machine: `/proc`, `~/.agent/queue`, the built-in human units.
+/// Built with the `fixtures` feature (a dependent crate's `cargo test`, never a release), a test names
+/// the caller in `AGENT_CALLER_FAKE` as the JSON `agent-panel caller --json` prints.
+pub fn current() -> Caller {
+    #[cfg(feature = "fixtures")]
+    if let Some(c) = std::env::var("AGENT_CALLER_FAKE")
+        .ok()
+        .and_then(|j| serde_json::from_str(&j).ok())
+    {
+        return c;
+    }
+    derive(
+        &PathBuf::from("/proc"),
+        std::process::id(),
+        &crate::session::home(),
+        HUMAN_UNITS,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fx {
+        dir: tempdir::Dir,
+    }
+
+    mod tempdir {
+        use std::path::{Path, PathBuf};
+        pub struct Dir(PathBuf);
+        impl Dir {
+            pub fn new(tag: &str) -> Dir {
+                let p = std::env::temp_dir().join(format!("caller-{tag}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&p);
+                std::fs::create_dir_all(&p).unwrap();
+                Dir(p)
+            }
+            pub fn path(&self) -> &Path {
+                &self.0
+            }
+        }
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    impl Fx {
+        fn new(tag: &str) -> Fx {
+            Fx {
+                dir: tempdir::Dir::new(tag),
+            }
+        }
+        fn proc(&self) -> PathBuf {
+            self.dir.path().join("proc")
+        }
+        fn queue(&self) -> PathBuf {
+            self.dir.path().join(".agent").join("queue")
+        }
+        /// One process: its comm, parent, argv, cgroup and environment.
+        fn add(&self, pid: u32, comm: &str, ppid: u32, argv: &[&str], cgroup: &str, env: &[&str]) {
+            let d = self.proc().join(pid.to_string());
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("stat"), format!("{pid} ({comm}) S {ppid} 0 0 0\n")).unwrap();
+            fs::write(d.join("cmdline"), argv.join("\0")).unwrap();
+            fs::write(d.join("cgroup"), format!("0::{cgroup}\n")).unwrap();
+            fs::write(d.join("environ"), env.join("\0")).unwrap();
+        }
+        fn item(&self, state: &str, slug: &str, origin: &str) {
+            let d = self.queue().join(state);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(
+                d.join(format!("20261130-000000-{slug}.md")),
+                format!("---\nslug: {slug}\norigin: {origin}\n---\nbody\n"),
+            )
+            .unwrap();
+        }
+        fn run(&self, start: u32) -> Caller {
+            derive(&self.proc(), start, self.dir.path(), HUMAN_UNITS)
+        }
+    }
+
+    const SCOPE: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/agent-x-1.scope";
+    const SVC: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/agentctl@x.service";
+
+    #[test]
+    fn a_terminal_with_no_claude_is_the_human() {
+        let f = Fx::new("term");
+        f.add(10, "zsh", 1, &["zsh"], SCOPE, &[]);
+        f.add(
+            11,
+            "agent-panel",
+            10,
+            &["agent-panel", "caller"],
+            SCOPE,
+            &[],
+        );
+        assert_eq!(f.run(11).kind, Kind::Human);
+    }
+
+    #[test]
+    fn an_environment_claim_decides_nothing() {
+        // The caller's own environ says item and pull; only the claude ancestor's counts.
+        let f = Fx::new("claim");
+        f.add(10, "zsh", 1, &["zsh"], SCOPE, &[]);
+        f.add(
+            11,
+            "agent-panel",
+            10,
+            &["agent-panel", "caller"],
+            SCOPE,
+            &[
+                "AGENT_QUEUE_PULL=dispatch",
+                "AGENT_QUEUE_ITEM=x",
+                "CLAUDE_CODE_ENTRYPOINT=sdk-cli",
+            ],
+        );
+        assert_eq!(f.run(11).kind, Kind::Human);
+    }
+
+    #[test]
+    fn a_dispatched_claude_is_a_session_with_its_item() {
+        let f = Fx::new("sess");
+        f.add(
+            5,
+            "claude",
+            1,
+            &["claude", "--model", "x"],
+            SCOPE,
+            &[
+                "AGENT_QUEUE_ITEM=ar-1",
+                "CLAUDE_CODE_ENTRYPOINT=cli",
+                "CLAUDE_CODE_SESSION_ID=abc",
+            ],
+        );
+        f.add(6, "bash", 5, &["bash"], SCOPE, &[]);
+        f.add(7, "agent-panel", 6, &["agent-panel"], SCOPE, &[]);
+        f.item("running", "ar-1", "dispatch");
+        let c = f.run(7);
+        assert_eq!(
+            (c.kind, c.item.as_str(), c.session.as_str()),
+            (Kind::Session, "ar-1", "abc")
+        );
+        assert_eq!(c.origin, "dispatch");
+    }
+
+    #[test]
+    fn a_hand_started_item_is_the_humans_session_only_when_interactive() {
+        let f = Fx::new("hand");
+        f.add(
+            5,
+            "claude",
+            1,
+            &["claude"],
+            SCOPE,
+            &["AGENT_QUEUE_ITEM=h-1", "CLAUDE_CODE_ENTRYPOINT=cli"],
+        );
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        f.item("running", "h-1", "hand");
+        assert_eq!(f.run(7).kind, Kind::Human);
+        let g = Fx::new("hand-headless");
+        g.add(
+            5,
+            "claude",
+            1,
+            &["claude", "-p"],
+            SCOPE,
+            &["AGENT_QUEUE_ITEM=h-1", "CLAUDE_CODE_ENTRYPOINT=sdk-cli"],
+        );
+        g.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        g.item("running", "h-1", "hand");
+        assert_eq!(g.run(7).kind, Kind::Session);
+    }
+
+    #[test]
+    fn a_waiting_or_review_item_still_has_its_origin() {
+        for state in ["waiting", "review"] {
+            let f = Fx::new(state);
+            f.add(
+                5,
+                "claude",
+                1,
+                &["claude"],
+                SCOPE,
+                &["AGENT_QUEUE_ITEM=h-1", "CLAUDE_CODE_ENTRYPOINT=cli"],
+            );
+            f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+            f.item(state, "h-1", "hand");
+            assert_eq!(f.run(7).kind, Kind::Human, "{state}");
+        }
+    }
+
+    #[test]
+    fn a_finished_item_is_an_agents() {
+        let f = Fx::new("done");
+        f.add(
+            5,
+            "claude",
+            1,
+            &["claude"],
+            SCOPE,
+            &["AGENT_QUEUE_ITEM=h-1", "CLAUDE_CODE_ENTRYPOINT=cli"],
+        );
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        f.item("done", "h-1", "hand");
+        assert_eq!(f.run(7).kind, Kind::Session);
+    }
+
+    #[test]
+    fn the_session_id_and_entrypoint_come_from_claudes_own_record() {
+        let f = Fx::new("rec");
+        f.add(
+            5,
+            "claude",
+            1,
+            &["claude"],
+            SCOPE,
+            &["AGENT_QUEUE_ITEM=ar-1"],
+        );
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        let sd = f.dir.path().join(".claude").join("sessions");
+        fs::create_dir_all(&sd).unwrap();
+        fs::write(
+            sd.join("5.json"),
+            r#"{"pid":5,"sessionId":"abc-123","entrypoint":"sdk-cli"}"#,
+        )
+        .unwrap();
+        let c = f.run(7);
+        assert_eq!(
+            (c.session.as_str(), c.headless, c.kind),
+            ("abc-123", true, Kind::Session)
+        );
+    }
+
+    #[test]
+    fn a_claude_with_no_item_is_human_unless_headless() {
+        let f = Fx::new("noitem");
+        f.add(
+            5,
+            "claude",
+            1,
+            &["claude"],
+            SCOPE,
+            &["CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_SESSION_ID=s"],
+        );
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        let c = f.run(7);
+        assert_eq!((c.kind, c.claude, c.headless), (Kind::Human, true, false));
+        let g = Fx::new("noitem-sdk");
+        g.add(
+            5,
+            "claude",
+            1,
+            &["claude", "-p"],
+            SVC,
+            &["CLAUDE_CODE_ENTRYPOINT=sdk-cli"],
+        );
+        g.add(7, "agent-panel", 5, &["agent-panel"], SVC, &[]);
+        let c = g.run(7);
+        assert_eq!((c.kind, c.headless), (Kind::Machine, true));
+    }
+
+    #[test]
+    fn a_service_unit_is_a_machine_but_the_hub_acts_for_the_human() {
+        let f = Fx::new("svc");
+        f.add(10, "bash", 1, &["bash", "/x/agentctl-run"], SVC, &[]);
+        f.add(11, "agent-panel", 10, &["agent-panel"], SVC, &[]);
+        let c = f.run(11);
+        assert_eq!(
+            (c.kind, c.unit.as_str()),
+            (Kind::Machine, "agentctl@x.service")
+        );
+        let g = Fx::new("hub");
+        let hub = "/user.slice/user-1000.slice/user@1000.service/app.slice/agent-web.service";
+        g.add(10, "agent-web", 1, &["agent-web"], hub, &[]);
+        g.add(11, "agent-panel", 10, &["agent-panel"], hub, &[]);
+        assert_eq!(g.run(11).kind, Kind::Human);
+    }
+
+    #[test]
+    fn the_user_manager_is_no_unit() {
+        assert_eq!(
+            service_unit("/user.slice/user-1000.slice/user@1000.service"),
+            ""
+        );
+        assert_eq!(
+            service_unit("/user.slice/user-1000.slice/user@1000.service/app.slice/a.scope"),
+            ""
+        );
+    }
+
+    #[test]
+    fn dispatch_and_land_refine_a_machine_or_session_never_the_human() {
+        let f = Fx::new("tool");
+        f.add(
+            10,
+            "bash",
+            1,
+            &["/bin/bash", "/h/.local/bin/fleet-dispatch", "run"],
+            SVC,
+            &[],
+        );
+        f.add(11, "agent-panel", 10, &["agent-panel"], SVC, &[]);
+        let c = f.run(11);
+        assert_eq!(
+            (c.kind, c.tool.as_str()),
+            (Kind::Dispatch, "fleet-dispatch")
+        );
+        let g = Fx::new("land-session");
+        g.add(
+            5,
+            "claude",
+            1,
+            &["claude"],
+            SCOPE,
+            &["AGENT_QUEUE_ITEM=ar-1", "CLAUDE_CODE_ENTRYPOINT=cli"],
+        );
+        g.add(
+            6,
+            "bash",
+            5,
+            &["bash", "/h/.local/bin/agent-land", "12"],
+            SCOPE,
+            &[],
+        );
+        g.add(7, "agent-panel", 6, &["agent-panel"], SCOPE, &[]);
+        g.item("running", "ar-1", "dispatch");
+        assert_eq!(g.run(7).kind, Kind::Land);
+        let h = Fx::new("hand-start");
+        h.add(10, "zsh", 1, &["zsh"], SCOPE, &[]);
+        h.add(
+            11,
+            "bash",
+            10,
+            &["bash", "/h/.local/bin/fleet-dispatch", "start", "x"],
+            SCOPE,
+            &[],
+        );
+        h.add(12, "agent-panel", 11, &["agent-panel"], SCOPE, &[]);
+        assert_eq!(h.run(12).kind, Kind::Human);
+    }
+
+    #[test]
+    fn a_tool_above_its_claude_does_not_refine_it() {
+        // dispatch launched this claude: the claude's own calls are the session's.
+        let f = Fx::new("above");
+        f.add(
+            2,
+            "bash",
+            1,
+            &["bash", "/h/.local/bin/fleet-dispatch", "run"],
+            SVC,
+            &[],
+        );
+        f.add(
+            5,
+            "claude",
+            2,
+            &["claude"],
+            SVC,
+            &["AGENT_QUEUE_ITEM=ar-1", "CLAUDE_CODE_ENTRYPOINT=cli"],
+        );
+        f.add(7, "agent-panel", 5, &["agent-panel"], SVC, &[]);
+        f.item("running", "ar-1", "dispatch");
+        let c = f.run(7);
+        assert_eq!((c.kind, c.tool.as_str()), (Kind::Session, ""));
+    }
+
+    #[test]
+    fn no_proc_is_unknown_never_the_environment() {
+        let f = Fx::new("noproc");
+        assert_eq!(f.run(11).kind, Kind::Unknown);
+    }
+}

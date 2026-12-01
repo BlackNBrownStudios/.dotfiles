@@ -166,12 +166,44 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   # No machine known to hold the lease is a fault: maybe no machine runs the lane.
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'error'
-  # The lease held here: some other start condition skipped it.
+  # The lease held here and no pause: the gate failed, and the detail counts the skips.
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
-  assert_equal "$(field detail)" 'a start condition skipped it'
+  assert_equal "$(field detail)" 'skipped on the lease holder (1 in a row)'
   : > "$AGENTCTL_STATE_DIR/PAUSED"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'paused'
+}
+
+@test "skip_streak counts skips on the lease holder with no pause; a start, a pause or another holder ends it" {
+  local sf="$AGENTCTL_STATE_DIR/alpha/skip_streak" i
+  for i in 1 2 3; do SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop; done
+  assert_equal "$(cat "$sf")" 3
+  "$AGENTCTL_BIN" report --name alpha --lifecycle start
+  [ ! -e "$sf" ]
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_equal "$(cat "$sf")" 1
+  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [ ! -e "$sf" ]
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  : > "$AGENTCTL_STATE_DIR/PAUSED"
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [ ! -e "$sf" ]
+  # Negative control: a runner switched off is skipped by its own check, not a failed gate.
+  rm "$AGENTCTL_STATE_DIR/PAUSED"
+  printf 'NAME=alpha\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/alpha.conf"
+  SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [ ! -e "$sf" ]
+  assert_equal "$(field detail)" 'a start condition skipped it'
+}
+
+@test "pause and resume each leave one timestamped line in pause.log; a resume with no pause leaves none" {
+  "$AGENTCTL_BIN" resume
+  [ ! -e "$AGENTCTL_STATE_DIR/pause.log" ]
+  "$AGENTCTL_BIN" pause hot box
+  "$AGENTCTL_BIN" resume
+  run cat "$AGENTCTL_STATE_DIR/pause.log"
+  assert_line --index 0 --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ pause hot box$'
+  assert_line --index 1 --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ resume$'
 }
 
 @test "--lifecycle stop preserves what the runner last said it was doing" {
@@ -270,6 +302,32 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_success
   run tail -1 "$AGENTCTL_STATE_DIR/probe/activity.log"
   assert_output --regexp '^\[[0-9T:+-]+\] outcome=STALLED why: exited without reporting an outcome \(result=exit-code exit=1\)$'
+}
+
+@test "a STALLED promotion counts toward the bad streak, and a reported pass clears it (ar-7123)" {
+  local d="$AGENTCTL_STATE_DIR/probe"
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$d/bad_streak")" 1
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$d/bad_streak")" 2
+  # Negative control: a pass the runner reported (proof_report WORKED) ends the streak.
+  AGENTCTL_STATE_DIR="$AGENTCTL_STATE_DIR" bash -c '. "$1"; proof_report probe WORKED' _ "$REPO_ROOT/.local/lib/agent-proof.sh"
+  assert [ ! -e "$d/bad_streak" ]
+}
+
+# The start seed overwrites last-outcome with PENDING, so a FAILED from before the count existed is
+# carried there as one bad pass; the runner's next bad pass is its second.
+@test "a start carries a bad verdict with no streak on file as one bad pass (ar-7123)" {
+  local d="$AGENTCTL_STATE_DIR/probe"
+  mkdir -p "$d"
+  printf FAILED > "$d/last-outcome"
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  assert_equal "$(cat "$d/last-outcome")" PENDING
+  assert_equal "$(cat "$d/bad_streak")" 1
+  "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$d/bad_streak")" 2
 }
 
 @test "a runner's own verdict survives the stop envelope" {

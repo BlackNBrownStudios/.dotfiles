@@ -67,10 +67,12 @@ case "${1:-}" in
       --release)
         [ -f "$FIX/roll.fail" ] && { echo "roll failed: no Version: line" >&2; exit 1; }
         froze="$(cat "$FIX/roll.frozen" 2>/dev/null)"
-        # `--family <file>`: the tag family it was handed, kept as roll.family for the test
+        # `--family <file>` and `--merges <file>`: the tag family and the PR merges it was
+        # handed, kept as roll.family and roll.merges for the test
         a=("$@")
         for i in "${!a[@]}"; do
           [ "${a[$i]}" = --family ] && cat "${a[$((i + 1))]}" > "$FIX/roll.family"
+          [ "${a[$i]}" = --merges ] && cat "${a[$((i + 1))]}" > "$FIX/roll.merges"
         done
         printf 'released %s: v1.0.0 -> v1.0.1%s\n' "${3:-x}" "${froze:+ (froze $froze)}"
         # `roll.window`: the `window ...` lines the real verb prints after a cut with a snapshot
@@ -133,8 +135,11 @@ case "${1:-}" in
   # `notes row parse`: each stdin line looked up in row.parse (text TAB type TAB area TAB title
   # TAB ok), else untyped. A lookup table, never the grammar: that lives in notes-cli alone.
   # `notes row types`: the row.types fixture, else a short made-up list.
+  # `notes row id`: the id of each stdin line that ends in an `<!-- id:<id> -->` marker, the stub's
+  # stand-in for md::row_id on the row lines its fixtures print.
   row)
     case "${2:-}" in
+      id) sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p' ;;
       parse)
         while IFS= read -r l; do
           hit="$(awk -F'\t' -v l="$l" '$1 == l { print $2 "\t" $3 "\t" $4 "\t" $5; exit }' "$FIX/row.parse" 2>/dev/null)"

@@ -9,6 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
@@ -98,10 +99,18 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/sessions/timer/{name}/start",
-        |_| "timer.started".into(),
-        &["name"],
-        &[],
+        "/api/action/{name}",
+        |f| {
+            action_table::find(s(f, "name")).map_or_else(
+                || "action.refused".into(),
+                |d| action_table::audit_action(&d),
+            )
+        },
+        &["profile", "target", "line", "session_id"],
+        &[
+            "account", "hours", "queue", "stage", "promise", "level", "server", "why", "to", "tag",
+            "untag", "usd", "label", "fact", "reason",
+        ],
     ),
     route(
         "POST",
@@ -154,20 +163,13 @@ pub const ROUTES: &[Route] = &[
         &["name"],
         &["profile", "prio", "hours"],
     ),
-    route(
-        "POST",
-        "/api/projects/intake",
-        |_| "project.intake-set".into(),
-        &["name"],
-        &["profile", "intake"],
-    ),
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
         "POST",
         "/api/queue",
         |_| "queue.added".into(),
         &["project"],
-        &["task", "priority", "mode", "tags"],
+        &["task", "priority", "mode", "tags", "after", "row"],
     ),
     route(
         "POST",
@@ -185,17 +187,80 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/pace/set",
-        |_| "pace.set".into(),
+        "/api/settings/set",
+        |_| "settings.set".into(),
         &["key"],
         &["value", "from", "until"],
     ),
     route(
         "POST",
-        "/api/pace/end",
-        |_| "pace.ended".into(),
+        "/api/settings/end",
+        |_| "settings.ended".into(),
         &["key"],
         &["from"],
+    ),
+    route(
+        "POST",
+        "/api/settings/project",
+        |_| "settings.project-set".into(),
+        &["name"],
+        &["profile", "field", "value"],
+    ),
+    route(
+        "POST",
+        "/api/settings/pause",
+        |_| "fleet.paused".into(),
+        &[],
+        &["reason"],
+    ),
+    route(
+        "POST",
+        "/api/settings/resume",
+        |_| "fleet.resumed".into(),
+        &[],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/mode",
+        |_| "machine.mode".into(),
+        &["mode"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/watch",
+        |f| {
+            if f.get("paused") == Some(&Value::Bool(false)) {
+                "watch.resumed"
+            } else {
+                "watch.paused"
+            }
+            .into()
+        },
+        &["name"],
+        &["paused"],
+    ),
+    route(
+        "POST",
+        "/api/settings/quarantine",
+        |_| "watch.quarantined".into(),
+        &["name"],
+        &["hours", "why"],
+    ),
+    route(
+        "POST",
+        "/api/settings/unquarantine",
+        |_| "watch.unquarantined".into(),
+        &["name"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/apps/set",
+        |_| "settings.flag_flipped".into(),
+        &["app", "name"],
+        &["value"],
     ),
     route("POST", SIGNIN_KEY, |_| "signin.started".into(), &[], &[]),
     route("POST", "/logout", |_| "signin.ended".into(), &[], &[]),
@@ -413,7 +478,8 @@ async fn record(e: Entry) {
 mod tests {
     use super::*;
 
-    /// `(method, path)` for each mutating method a `.route("<path>", ...)` line in `src` names.
+    /// `(method, path)` for each mutating method a `.route("<path>", ...)` line in `src` names, with or
+    /// without an `axum::routing::` prefix.
     fn mutating_routes(src: &str) -> Vec<(String, String)> {
         let mut out = vec![];
         for chunk in src.split(".route(").skip(1) {
@@ -424,6 +490,7 @@ mod tests {
                 continue;
             };
             let handlers = handlers.split("))").next().unwrap_or("");
+            let handlers = handlers.replace("routing::", "");
             for m in ["post", "put", "patch", "delete"] {
                 let at_start = handlers
                     .trim_start_matches([',', ' ', '\n'])
@@ -438,7 +505,13 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        let found = mutating_routes(include_str!("main.rs"));
+        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs) is merged into it.
+        let found = mutating_routes(concat!(
+            include_str!("main.rs"),
+            include_str!("settings.rs"),
+            include_str!("action.rs"),
+            include_str!("outbox.rs")
+        ));
         for (method, path) in &found {
             assert!(
                 ROUTES.iter().any(|r| r.method == method && r.path == path),
@@ -463,6 +536,21 @@ mod tests {
     }
 
     #[test]
+    fn a_project_action_names_its_profile_and_project() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/sprint-lock",
+            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("project.sprint-locked", "personal dotfiles")
+        );
+        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
+    }
+
+    #[test]
     fn a_request_names_its_action_target_and_what_was_asked() {
         let e = entry(
             "ken",
@@ -474,6 +562,17 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("session.plan-approved", "hub:agent-4", &Value::Null)
         );
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/move",
+            br#"{"target":"hub:agent-4","account":"bnb","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("session.moved", "hub:agent-4")
+        );
+        assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
         let e = entry(
             "ken",
             &Method::POST,
@@ -502,6 +601,21 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("note.saved", "status/inbox", &Value::Null)
         );
+    }
+
+    #[test]
+    fn a_notes_action_names_the_row_it_acts_on_and_where_it_goes() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/focus-move",
+            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("note.focus-moved", "- [ ] a")
+        );
+        assert_eq!(e.to, serde_json::json!({"to": "work"}));
     }
 
     #[test]

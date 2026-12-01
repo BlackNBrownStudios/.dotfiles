@@ -284,7 +284,7 @@ dot_origin() {
 @test "ready with an unknown argument is a usage error, not a full check" {
   run "$FLEET_NODE" ready bogus
   assert_failure 2
-  assert_output --partial 'usage: fleet-node ready [claude]'
+  assert_output --partial 'usage: fleet-node ready [claude|tools]'
 }
 
 @test "an unknown verb is a usage error" {
@@ -425,4 +425,80 @@ stub_store_sync() {
   run "$FLEET_NODE" peers
   assert_failure 1
   assert_line 'bad: its record does not parse'
+}
+
+# tools_all -> every need of the tools lease present: rbw unlocked, codex, the age key, both admin contexts.
+tools_all() {
+  # Unlocked, and holding a setup token for every claude-acct account.
+  printf '#!/bin/sh\ncase "$1" in unlocked) exit 0 ;; get) echo sk-ant-oat01-fake ;; *) exit 1 ;; esac\n' >"$SANDBOX/bin/rbw"
+  mkdir -p "$HOME/.codex" "$HOME/.config/sops/age"
+  echo '{}' >"$HOME/.codex/auth.json"
+  echo 'AGE-SECRET-KEY-1X' >"$HOME/.config/sops/age/keys.txt"
+  export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
+  export FLEET_TOOLS_CONTEXTS_FILE="$SANDBOX/tools-contexts"
+  printf '# the admin contexts\nhome-k3s\nprod-ctx\n' >"$FLEET_TOOLS_CONTEXTS_FILE"
+  # Both contexts for `config get-contexts`, yes for every can-i the ready check asks.
+  printf '#!/bin/sh\nif [ "$1" = config ]; then printf "home-k3s\\nprod-ctx\\n"; else echo yes; fi\n' >"$SANDBOX/bin/kubectl"
+  chmod +x "$SANDBOX/bin/kubectl"
+}
+
+@test "tools names each need of the tools lease a worker lacks, and nothing when every one is there" {
+  export FLEET_TOOLS_CONTEXTS_FILE="$SANDBOX/tools-contexts"
+  printf 'home-k3s\nprod-ctx\n' >"$FLEET_TOOLS_CONTEXTS_FILE"
+  run "$FLEET_NODE" tools
+  assert_failure 1
+  assert_output --partial 'rbw is locked'
+  assert_output --partial 'sign in to codex'
+  assert_output --partial 'the sops age key is missing'
+  assert_output --partial 'no admin kubeconfig context home-k3s'
+  assert_output --partial 'no admin kubeconfig context prod-ctx'
+  tools_all
+  run "$FLEET_NODE" tools
+  assert_success
+  assert_output ''
+}
+
+@test "one missing admin context is the only line tools prints" {
+  tools_all
+  printf '#!/bin/sh\nprintf "home-k3s\\n"\n' >"$SANDBOX/bin/kubectl"
+  run "$FLEET_NODE" tools
+  assert_failure 1
+  assert_output --partial 'no admin kubeconfig context prod-ctx'
+  refute_output --partial 'rbw'
+  assert_equal "${#lines[@]}" 1
+}
+
+@test "ready tools is ready plus the tools lease's needs" {
+  lease_ready_all
+  run "$FLEET_NODE" ready
+  assert_success
+  run "$FLEET_NODE" ready tools
+  assert_failure 1
+  assert_output --partial 'the sops age key is missing'
+  tools_all
+  run "$FLEET_NODE" ready tools
+  assert_success
+}
+
+@test "publish records tools_ready, and peers --tools counts only a machine that has the tools" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.ready, .tools_ready, (.tools_needs | length > 0)]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,false,true]'
+  run "$FLEET_NODE" peers --tools
+  assert_failure 1
+  assert_line 'node1: lease-ready, not tools-ready: rbw is locked: rbw unlock'
+  assert_line --partial '0 tools-ready of 1 peers'
+  tools_all
+  rm "$HOME/.agent/lease-ready/node1"
+  run "$FLEET_NODE" publish
+  assert_success
+  run "$FLEET_NODE" peers --tools
+  assert_success
+  assert_line 'node1: lease-ready and tools-ready'
+  run "$FLEET_NODE" peers --tools --names
+  assert_output node1
 }

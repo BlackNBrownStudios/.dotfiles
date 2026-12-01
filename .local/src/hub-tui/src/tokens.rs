@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 
 use crate::fit::{clip_line, Cell, Table};
 use crate::fmt::{clock, pct, Palette};
-use hub_core::display::fmt::{dur_secs, usd_opt};
+use agent_core::fmt::{dur_secs, usd_opt};
 
 /// The tokens fold: `u` folds or opens it, `U` switches its window, `i` opens the next row that
 /// has parts, at any depth, and past the last closes it. None is the default, open (dashboards
@@ -89,7 +89,7 @@ pub fn tokens(
     let (mark, verb) = if open { ("-", "folds") } else { ("+", "opens") };
     let week = format!(
         "  7d {}, tool output {}",
-        hub_core::display::fmt::tokens(Some(t.week.context as f64)),
+        agent_core::fmt::tokens(Some(t.week.context as f64)),
         pct(Some(t.week.carried_share))
     );
     let mut head = vec![
@@ -118,8 +118,8 @@ pub fn tokens(
         Line::styled(
             format!(
                 "  {label}: {} context, {}/response, tool output {}  ({}, {read}{partial})",
-                hub_core::display::fmt::tokens(Some(s.context as f64)),
-                hub_core::display::fmt::tokens(Some(s.per_response as f64)),
+                agent_core::fmt::tokens(Some(s.context as f64)),
+                agent_core::fmt::tokens(Some(s.per_response as f64)),
                 pct(Some(s.carried_share)),
                 t.date.get(5..).unwrap_or(&t.date),
             ),
@@ -225,7 +225,7 @@ pub fn langfuse(
                 f.gateway_calls,
                 f.gateway_errors,
                 classes(&f.gateway_error_classes),
-                hub_core::display::fmt::tokens(Some(f.gateway_tokens as f64)),
+                agent_core::fmt::tokens(Some(f.gateway_tokens as f64)),
             ),
             p.dim(),
         ),
@@ -299,13 +299,9 @@ fn token_table(tools: &[Share], part: &[String], p: Palette, w: usize) -> Vec<Li
             rows.push(vec![
                 format!("{}{mark}{}", "    ".repeat(depth), r.name).into(),
                 r.calls.to_string().into(),
-                format!(
-                    "{} ch",
-                    hub_core::display::fmt::tokens(Some(r.chars as f64))
-                )
-                .into(),
+                format!("{} ch", agent_core::fmt::tokens(Some(r.chars as f64))).into(),
                 format!("{:.1}%", r.share * 100.0).into(),
-                hub_core::display::fmt::tokens(Some(r.carried_tokens as f64)).into(),
+                agent_core::fmt::tokens(Some(r.carried_tokens as f64)).into(),
                 match (r.timed, r.ms) {
                     (0, _) => "-".into(),
                     (_, 0..1000) => ms(r.ms),

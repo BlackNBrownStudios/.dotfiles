@@ -19,7 +19,6 @@ import shlex
 
 import hooklib
 
-MAX_LINES = 2000
 CHUNK = 1 << 16
 MAX_SCAN = 8 << 20  # bytes; a file with few newlines is not scanned past this, inside the 5s hook timeout
 BINARY_EXT = {
@@ -46,8 +45,10 @@ CAT_MSG = (
 
 
 def long_text(path):
-    """The file's line count when it is a text file over MAX_LINES lines, else 0."""
-    if os.path.splitext(path)[1].lower() in BINARY_EXT or not os.path.isfile(path):
+    """The file's line count when it is a text file over hook.large-read-guard.MAX_LINES lines, else 0
+    (the guard allows the read when the registry cannot say how many)."""
+    max_lines = hooklib.hook_value("hook.large-read-guard.MAX_LINES")
+    if not max_lines or os.path.splitext(path)[1].lower() in BINARY_EXT or not os.path.isfile(path):
         return 0
     lines = scanned = 0
     with open(path, "rb") as f:
@@ -61,8 +62,8 @@ def long_text(path):
                 return 0
             first = False
             lines += buf.count(b"\n")
-            if lines > MAX_LINES:
-                return MAX_LINES
+            if lines > max_lines:
+                return max_lines
     return 0
 
 
@@ -158,4 +159,4 @@ def decide(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(decide)
+    hooklib.run(decide, "large-read-guard")

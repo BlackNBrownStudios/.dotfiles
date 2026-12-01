@@ -353,8 +353,8 @@ rollup_events() {
 # title, whichever pair it names. A trainee or runs row's title ends in its cause, so a cause that spreads to
 # a second pair joins the row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv
 # (cause TAB UTC time; a stamp older than the window is dropped), so the next night counts only newer events.
-# fleet-dispatch is a direct filer, so the row goes on the board; it goes through the queue and review like
-# any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
+# fleet-dispatch is a runner, so the row waits in the outbox (exit 4, said as filed) until inbox-triage files
+# it; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
 # outcome (rollup_done): WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.
@@ -475,7 +475,7 @@ cmd_direct_land() {
   [ -z "$bad" ] || { direct_back "its diff touches hook or CI paths ($bad), which a direct run may not"; return; }
   # The board's trailing tags (#pts/3 #size/s) are no part of a commit or PR title.
   title=$(item_headline "$it" | sed -E 's/([[:space:]]+#[^[:space:]]+)+[[:space:]]*$//')
-  key=$(cut -d$'\x1f' -f4 <<<"$(item_row "$it")")
+  key=$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")
   # The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
   git commit -q -m "$title" -m "Direct: $drc" || { direct_back "the commit failed (the repo's hooks)"; return; }
   git push -q -u origin "$branch" || { direct_back "the push of $branch failed"; return; }
@@ -491,7 +491,7 @@ cmd_direct_land() {
     say "direct-land: #$pr waits on a second agent's review; $slug is in review"; return 0
   fi
   # agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
-  [ "$(gh pr view "$pr" --json state -q .state 2>/dev/null)" != MERGED ] ||
+  [ "$(so_pr_view "$pr" "$PWD" state .state 2>/dev/null)" != MERGED ] ||
     { say "direct-land: #$pr merged, but agent-land failed after it; $slug stays running: agent-land $pr --item $slug records it"; return 1; }
   gh pr close "$pr" --delete-branch --comment "agent-land refused or failed this direct run of $drc; the row goes back to the queue, on claude." >/dev/null ||
     say "direct-land: could not close #$pr"
@@ -619,7 +619,7 @@ item_rollout() {
 }
 
 # canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
-# queued by `fleet-triage canary queue --max N` as dispatch's own pull (AGENT_QUEUE_PULL=dispatch, so
+# queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
 # agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
 # instead of sitting in the queue whole (the cap and the queue age count every queued item). They start
 # in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
@@ -647,7 +647,7 @@ canary_top_up() {
   # A Claude lane's canary of a project whose share is full would wait in queued/ (SHARE_JQ), so the top-up leaves those projects out of its Claude lanes.
   local off=() full; full=$(jq -r '[.projects // {} | to_entries[] | select(.value.full) | .key] | join(",")' <<<"$SHARE_STATE" 2>/dev/null) || full=
   if [ -n "$full" ]; then off=(--off-claude "$full"); note+=", Claude lanes skip the full share of $full"; fi
-  out=$(AGENT_QUEUE_PULL=dispatch fleet-triage canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
+  out=$(fleet-triage canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"

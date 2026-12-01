@@ -27,7 +27,7 @@ cmd_validate() {
   vslug=$(validate_item_slug "$slug" "$head")
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
+  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
@@ -128,6 +128,15 @@ fix_human_escalated() {
   return 1
 }
 
+# human_merges_pr <item json> <owner> <color> -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
+# pr_owner human (agent-land workflow_gate), or any one of a `legal-pr` item (a privacy or terms draft, which the human
+# approves before it merges, ask VrW5JU): its pr_owner reads fix after a fix-ci run, so the stamp alone would let a
+# lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing.
+human_merges_pr() {
+  { [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]; } ||
+    { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' <<<"$1" >/dev/null; }
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -167,10 +176,10 @@ own_parked_pr() {
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
-  # A green PR that changes .github/workflows is the human's to merge (agent-land workflow_gate stamps
+  # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
   # the base in and parks it here again.
-  [ "$color" != green ] || [ "$(jq -r '.pr_owner // ""' <<<"$it")" != human ] || return 0
+  ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
@@ -295,7 +304,7 @@ cmd_adopt_prs() {
     head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
       { logline "adopt-prs: PR $ref is stranded, but gh did not read its head; the next probe tries again"; continue; }
     rc=0
-    out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 agent-queue add \
+    out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
     # admit's own line, since its exits are not the cap's alone: 5 is also a similar-rows shortlist, 6 any
     # board refusal. Only a full queue stops the pass; any other refusal is this PR's.

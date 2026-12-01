@@ -191,7 +191,7 @@ collect_item() {
             | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qrow" 2>/dev/null)
       irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")" ;;
   esac
-  # A done item's merged PRs are the session's landed ones when its transcript names no merged PR, none
+  # A landed item's (outcome landed) merged PRs are the session's landed ones when its transcript names no merged PR, none
   # open and every state known. A landing train merges a member's commits through its own train/* PR and
   # closes the member, so the transcript names only the closed member while agent-land records the train
   # PR on the item (ar-1324: ucp-342 #2166 closed, train #2178 merged, 2026-11-10, read STALLED). The item
@@ -200,7 +200,7 @@ collect_item() {
   if [ "$landed" = - ] && [ "$irel" = moved ] \
      && jq -e 'all(.state != null and .state != "OPEN")' <<<"$prs" >/dev/null 2>&1; then
     landed="$(jq -rn --arg s "$islug" --arg sid "$sid" --arg me "${target%%/*}:$tsess" '
-      [inputs | select(.slug == $s and .state == "done" and (.status // "") == "ok")
+      [inputs | select(.slug == $s and .outcome == "landed")
         | (.sessions // "" | split(" ") | map(select(. != ""))) as $ss
         | select(($ss | any(. == $sid)) or ($ss == [] and (.session // "") == $me))
         | (.pr // "" | split(" ") | map(select(. != ""))) as $p | (.merged // "" | split(" ") | map(select(. != ""))) as $m
@@ -350,7 +350,7 @@ collect_wait() {
   { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qrow" "$islugs" "$mh")
   if [ "$host" = - ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr < <(queue_wait_of "$cwd" "$cpid" "$gd"); fi
   if [ "$g" = 1 ] && [ "$gd" != - ] && [ -n "$FLEET_QUEUE_LABEL" ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then
-    qdepth="$(queue_depth "$gd")"; qdepth="${qdepth:--}"
+    qdepth="$(pr_queue_depth "$gd")"; qdepth="${qdepth:--}"
   fi
   wait_on="$(train_lapse "$wait_on" "$land_wait" "$host" "$qwait" "$ojob" "$gd")"
 }
@@ -497,7 +497,8 @@ nightly_item_owners() {
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
 # escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
 # on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
-# Its nudged and escalated cells read that ledger, as every row's do.
+# Its nudged and escalated cells read that ledger, as every row's do. A red a later run may already have
+# cleared waits for that run until main_health's settle epoch, its wait_until (ar-7198).
 # A repo whose run ledger is down for a cause every repo shares (main_health's `ledger`: a GitHub rate
 # limit, no sync pass) has no row of its own (its sessions' rows keep their last cells, branch_runs'
 # blind_row): the pass has one row instead, id main-run-ledger, naming the cause, a rate limit's
@@ -506,21 +507,21 @@ nightly_item_owners() {
 # itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
 # 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
 main_rows() {
-  local f slug st wfs sha repo kind sid reason owners down="" cause reset until=-
+  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=-
   nightly_item_owners >> "$CACHE/owners"
   for f in "$CACHE"/main_*; do
     [ -f "$f" ] || continue
-    kind=""
+    kind="" settle=-
     IFS=$'\t' read -r st wfs sha repo kind < "$f"
     slug="${f##*/main_}"; sid="main-$slug"
     case "$st" in
-      RED) reason="$repo red: $wfs" ;;
+      RED) reason="$repo red: $wfs" settle="${kind:--}" ;;
       UNKNOWN) if [ "$kind" = ledger ]; then down="${down:+$down, }$repo"; continue; fi
                reason="$repo main CI unreadable (the run ledger has no fresh sync of it)" ;;
       *) continue ;;
     esac
     owners="$(awk -F'\t' -v s="$slug" '$1 == s && !seen[$2]++ { print $2 }' "$CACHE/owners" 2>/dev/null | paste -sd, -)"
-    nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" -
+    nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
   done
   [ -n "$down" ] || return 0
   cause="$(sed -n '1s/^ledger down: //p' "$CACHE/ledger_down" 2>/dev/null)"

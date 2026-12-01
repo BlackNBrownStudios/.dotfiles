@@ -15,12 +15,12 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::display::fmt::plural;
 use crate::links::{Kind, Link};
 use crate::release_graph::Shipment;
 use crate::release_page::{core, cut_of};
 use crate::releases::{App, Level, Releases};
 use crate::version_page;
+use agent_core::fmt::plural;
 
 /// One version of the project.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]

@@ -46,7 +46,7 @@ manifest CRUD; the running service does the watching.
   `~/.local/state/watch-companion/<name>.state`.
 - Runbook (schema, probe types, cost model): `~/.config/agentctl/SENTINEL.md`.
 - Templates: copy the nearest live manifest of the same probe kind in `~/.agent/watches/`; `~/.config/agentctl/sentinel-watches.examples/` keeps only the bake-watch (`pmp-bake.yaml`).
-- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` (the runner's FAILED outcome), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
+- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` once the runner's FAILED or STALLED outcome holds for two passes in a row (one bad pass pages nothing, since its verdict stands until the next pass even after a fix lands), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
 
 ## Hard constraints (read first, non-negotiable)
 
@@ -83,9 +83,11 @@ Picking the probe (deterministic-first):
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
 `expiry`: a duration like `60m` from `created` or an ISO timestamp for a temporary ask, `null` for a standing watch (`--strict` refuses a missing, bare or `~` expiry).
 
-A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, and `fleet-triage triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
+A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `fleet-triage triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
 
 A watch whose trip has one known fix sets `row: <type>(<area>)`, such as `row: fix(tests)`: triage then files each trip as `<type>(<area>): <name> flipped red <day>, expected: ...` in place of `check(watch): <name> tripped since`, one row a trip (a pass on the same trip refreshes it, a new trip files a new one), and its triage-routes line matches that shape (`^fix\(tests\): <name> flipped red`). `--strict` checks the shape; a value of another shape files the plain `check(watch)` row.
+
+A watch that many unrelated faults trip sets `fault: '<ERE>'`, whose first capture group on its probe's first red line joins the red's triage cause, so each fault gets its own fix ladder and spent ask (fleet-liveness `'^([^:]+):'`, one cause a runner; ar-7122). Its rules are in the docstring of `.local/bin/sentinel-manifest`.
 
 A standing watch's Command Center domain is its `system:`: home-config's `apps/monitoring/prometheus-rules-command-center.yaml` (`~/dev/home/home-config`, Forgejo) groups watches by the `mqtt_system_<id>` gauge below, one domain per system, so a new watch lands in its system's domain with no edit there. A tripped watch is down and turns the health heart red, unless its manifest says `bookkeeping: true` or `severity: low`, which can only warn (weight 1). A watch that must warn and is neither is a name in a `cc:watch_warn_only` group of that file, with a case in `apps/monitoring/tests/command-center.test.yaml`, as its own home-config PR opened beside this one. That rules file is the only home for a warn-only name, and a manifest field is the only other thing that caps a weight. A watch with no `system:` lands in `other`, down on its first trip unless one of those caps applies.
 
@@ -180,8 +182,10 @@ watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`
 
-`pause`: rename `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml` glob skips it; state is
-preserved). `resume`: rename back. Use for muting a noisy watch without losing its definition.
+`watch-companion-loop pause NAME` renames `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml`
+glob skips it; state is preserved); `resume NAME` renames it back. Use it for muting a noisy watch
+without losing its definition. It is the one writer: the Settings tab's Watches group calls it, so
+never rename by hand. A watch already in the asked state exits 0, an unknown name 2.
 
 ## How other agents register watches
 

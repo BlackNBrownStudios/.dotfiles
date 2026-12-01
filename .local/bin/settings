@@ -16,16 +16,38 @@
 #                                                 ends now; ahead: it is removed); no FROM ends the
 #                                                 standing one
 #   settings history KEY [--json]                 every set and end of KEY, oldest first
+#   settings stale                                the standing overrides older than stale_days (14): exit 1
+#                                                 when there is one, 0 when none, 2 when it cannot be read
+#   settings promote KEY [--dry-run]              fold KEY's standing override into its default, in each
+#                                                 repo that holds it (a conf line, a json conf, the
+#                                                 registry row and its public fixture): a branch, a
+#                                                 worktree, a PR; the last body ends the override once
+#                                                 merged
+#   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
+#                                                 key with an override or window in force: how a runner
+#                                                 started by its unit takes a live budget or tunable
+#   settings kpi FILE                             FILE's kpi-thresholds bars as name=value lines, each with
+#                                                 its live kpi.<name> override laid over: for a reader
+#                                                 that is not shell (comms-lint)
+#   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
+#                                                 GROUP.* key with an override or window in force: how a reader
+#                                                 that holds the defaults itself (model-lane, over lanes.yaml)
+#                                                 takes the live layer in one read; the conf name is the key's dot
+#                                                 path in a json or yaml conf
 #
 # KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
 # type inside its registry bounds. A window beats the standing override; when it ends, the standing
-# one or the default is back with no timer.
+# one or the default is back with no timer. A standing override left past stale_days is a second
+# default: stale lists it, promote makes it the default, end drops it (the settings-stale watch
+# calls stale).
 # Usage and troubleshooting: .local/src/docs/settings.md.
 set -euo pipefail
 
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the one reader of a default branch
 
 die() { echo "settings: $*" >&2; exit 1; }
 usage() { sed -n '/^#   settings/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
@@ -59,14 +81,34 @@ actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else ec
 # log_or_warn OP KEY VALUE FROM UNTIL BY -> settings_log, warning when the history was not written
 log_or_warn() { settings_log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
 
+# refuse_unless_allowed KEY VALUE BY -> nothing when BY may change KEY (settings_refusal); else log the
+# refusal to the history, by agent-web or else the agent session it came from, and die with why
+refuse_unless_allowed() {
+    local why who=$3
+    why=$(settings_refusal "$1" "$3") && return 0
+    [[ "$3" == agent-web ]] || who=$(settings_agent_session || echo "$3")
+    log_or_warn refused "$1" "$2" "" "" "$who"
+    die "$why"
+}
+
 # known KEY -> die unless the registry has KEY
 known() {
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
 }
 
+# list_line KEY -> KEY, value, source and default, US-separated, as cmd_list reads them; exit 1 when
+# the value is unreadable. A locked row has no value: it is shown, with its reason and file, never read.
+list_line() {
+    local US=$'\x1f' v src d
+    if settings_locked "$1"; then echo "$1${US}${US}locked$US"; return 0; fi
+    v=$(settings_get "$1") src=$(settings_source "$1") d=$(settings_default "$1")
+    echo "$1$US$v$US${src:-malformed}$US$d"
+    [[ -n "$v" ]]
+}
+
 cmd_list() {
-    local json=0 group="" k v src d rc=0 lines="" US=$'\x1f'
+    local json=0 group="" k line v src d rc=0 lines="" US=$'\x1f'
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json=1; shift ;;
@@ -76,13 +118,12 @@ cmd_list() {
     done
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     while IFS= read -r k; do
-        v=$(settings_get "$k") src=$(settings_source "$k") d=$(settings_default "$k")
-        [[ -n "$v" ]] || rc=1
-        lines+="$k$US$v$US${src:-malformed}$US$d"$'\n'
+        line=$(list_line "$k") || rc=1
+        lines+="$line"$'\n'
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
-        jq -Rn --argjson now "$NOW" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
+        jq -Rn --argjson now "$NOW" --argjson stale "$SETTINGS_STALE_DAYS" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
             --arg group "$group" --rawfile rows <(live_rows) '
             def num: if . == "" then null else tonumber? // null end;
             def typed($t): if . == "" or . == null then null
@@ -96,8 +137,8 @@ cmd_list() {
                    value: ($f[1] | typed($m.type)), default: ($f[3] | typed($m.type)),
                    source: ($f[2] | split(" ")[0]), until: ($f[2] | split(" ")[1] // "" | num),
                    min: $m.min, max: $m.max, values: $m.values, scope: $m.scope, reader: $m.reader,
-                   description: $m.description}] as $settings
-            | {now: $now, window_max_days: $reg[0].window_max_days, overrides: $file, settings: $settings,
+                   description: $m.description, who: $m.who, rule: $m.rule, file: $m.file, reason: $m.reason}] as $settings
+            | {now: $now, window_max_days: $reg[0].window_max_days, stale_days: $stale, overrides: $file, settings: $settings,
                schedule: [$rows | split("\n")[] | select(. != "") | split("|")
                  | select($group == "" or (.[0] | startswith($group + ".")))
                  | . as $r | {key: .[0], value: (.[1] | typed($meta[$r[0]].type // "")), from: (.[2] | num),
@@ -108,9 +149,9 @@ cmd_list() {
                              elif .from > $now then "upcoming" else "in_force" end)]
                  | sort_by(.key, .from)}' <<< "${lines%$'\n'}"
     else
-        printf '%-28s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
+        printf '%-40s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
         while IFS=$US read -r k v src d; do
-            printf '%-28s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
+            printf '%-40s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
         done <<< "${lines%$'\n'}"
         local r f u by
         r=$(live_rows | awk -F'|' -v g="$group" 'g == "" || index($1, g ".") == 1' | sort -t'|' -k1,1 -k3,3n)
@@ -135,6 +176,7 @@ range_text() {
     local min=${_ST_MIN[$1]} max=${_ST_MAX[$1]}
     case "${_ST_TYPE[$1]}" in
         int|float) [[ -z "$min$max" ]] || echo "${min:-any} to ${max:-any}" ;;
+        locked) echo "PR to ${_ST_FILE[$1]}" ;;
         bool) echo "true, false" ;;
         enum|list) echo "${_ST_VALUES[$1]//,/, }" ;;
     esac
@@ -227,9 +269,10 @@ cmd_set() {
         esac
     done
     known "$key"
+    by=$(actor)
+    refuse_unless_allowed "$key" "$value" "$by"
     why=$(settings_check "$key" "$value") || die "$why"
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
-    by=$(actor)
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
         settings_write put_standing "$key" "$value" "$by" || exit 1
@@ -255,8 +298,10 @@ cmd_end() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
     local key=$1 from="" by
     known "$key"
-    [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     by=$(actor)
+    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
+    ! _settings_in_force "$key" > /dev/null 2>&1 || refuse_unless_allowed "$key" "" "$by"
+    [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     settings_write drop_row "$key" "$from" || exit 1
     log_or_warn end "$key" "" "$from" "" "$by"
     echo "$key: $(settings_get "$key") now ($(source_text "$(settings_source "$key")"))"
@@ -277,14 +322,330 @@ cmd_history() {
         # US separates the fields, as in cmd_list: read collapses runs of a tab IFS, so an empty
         # field would shift the columns
         jq -r --arg k "$key" 'select(.key == $k) | [.at, .op, .value, .from, .until, .by] | map(. // "" | tostring) | join("\u001f")' "$SETTINGS_HISTORY" \
-            | sort -n | while IFS=$'\x1f' read -r t op v f u by; do
+            | sort -sn | while IFS=$'\x1f' read -r t op v f u by; do
                 case "$op" in
                     set) if [[ -n "$u" ]]; then printf '%s  set %s from %s until %s, by %s\n' "$(at "$t")" "$v" "$(at "$f")" "$(at "$u")" "$by"
                          else printf '%s  set %s standing, by %s\n' "$(at "$t")" "$v" "$by"; fi ;;
                     end) printf '%s  end%s, by %s\n' "$(at "$t")" "${f:+ of the window from $(at "$f")}" "$by" ;;
+                    refused) printf '%s  refused %s, by %s\n' "$(at "$t")" "$( [[ -n "$v" ]] && echo "set $v" || echo end)" "$by" ;;
                 esac
             done
     fi
+}
+
+# cmd_stale -> each stale standing override, its age and the two ways out; exit 1 when there is one
+cmd_stale() {
+    [[ $# -eq 0 ]] || usage
+    local rows k v f d rc=0
+    [[ ! -e "$SETTINGS_OVERRIDES" || -r "$SETTINGS_OVERRIDES" ]] || { echo "settings: cannot read $SETTINGS_OVERRIDES" >&2; exit 2; }
+    rows=$(settings_stale "$NOW")
+    while IFS='|' read -r k v f d; do
+        [[ -n "$k" ]] || continue
+        echo "$k $v: standing since $(at "$f") ($d days, over $SETTINGS_STALE_DAYS); settings promote $k folds it into its default, settings end $k drops it"
+        rc=1
+    done <<< "$rows"
+    return "$rc"
+}
+
+# json_value KEY VALUE OLD -> VALUE as compact JSON of KEY's type: a list as an array when OLD (the
+# JSON it replaces) is one, else as a string
+json_value() {
+    jq -cn --arg v "$2" --arg t "${_ST_TYPE[$1]}" --argjson old "${3:-null}" '
+        if $t | IN("int", "float", "bool") then $v | fromjson
+        elif ($old | type) == "array" then $v | split(",") else $v end'
+}
+
+# json_line_edit FILE ANCHOR FIELD TEXT CHECK [JQ ARG...] -> FILE with `"FIELD": <value>` on the first
+# line at or after the first one that matches ANCHOR (a regex) replaced by TEXT, every other byte as it was. The result must be
+# the JSON that CHECK (a jq program over the old file, given the JQ ARGs) makes of it, or the file is
+# left as it was and it prints why and fails: a layout with no one line to change is refused, never
+# rewritten whole (jq would reformat every line of kinds.json and the registry).
+json_line_edit() {
+    local file=$1 anchor=$2 field=$3 text=$4 check=$5 err
+    shift 5
+    err=$(jq -Rsj --arg a "$anchor" --arg f "$field" --arg n "$text" '
+        split("\n") as $l
+        | (first($l | to_entries[] | select(.value | test($a)) | .key) // null) as $i
+        | if $i == null then error("no line of it matches \($a)") else
+          (first(range($i; $l | length) | select($l[.] | test("\"\($f)\":"))) // null) as $j
+          | if $j == null then error("no line from \($i + 1) on holds \"\($f)\"") else
+            [$l[$j] | match("\"\($f)\": *(\"([^\"\\\\]|\\\\.)*\"|true|false|null|-?[0-9][-+.eE0-9]*|\\[[^\\]]*\\])"; "g")] as $m
+            | if ($m | length) != 1 then error("its line \($j + 1) has \($m | length) \"\($f)\" values, not one")
+              else $l[:$j] + [$l[$j][:$m[0].offset] + $n + $l[$j][$m[0].offset + $m[0].length:]] + $l[$j + 1:] | join("\n") end
+          end end' "$file" 2>&1 > "$file.new") || { rm -f "$file.new"; echo "${err#jq: error (at *): }"; return 1; }
+    if ! cmp -s <(jq -S . "$file.new" 2> /dev/null) <(jq -S "$check" "$@" "$file"); then
+        rm -f "$file.new"
+        echo "the one-line change does not make the JSON it should (its layout is not one entry a line)"
+        return 1
+    fi
+    mv -f "$file.new" "$file"
+}
+
+# conf_line_edit FILE NAME VALUE [ADD] -> FILE with its NAME= line set to VALUE in the quotes the line
+# had (double quotes when it had none and VALUE needs them), what follows the value (a comment) kept; with ADD, a NAME= line is appended when
+# it has none. Prints why and fails when there is no line to set, or VALUE cannot sit in a sourced conf.
+conf_line_edit() {
+    [[ "$3" != *[\"\'\$\`\\]* ]] || { echo "the value '$3' has a quote, \$, \` or \\, which a sourced conf would read differently"; return 1; }
+    awk -v n="$2" -v v="$3" -v add="${4:-}" '
+        function q(c) { return (c == "\"" || c == "'\''") ? c : (v ~ /^[A-Za-z0-9_.,:\/+@%-]*$/ ? "" : "\"") }
+        !done && index($0, n "=") == 1 {
+            r = substr($0, length(n) + 2); c = substr(r, 1, 1)
+            if (c == "\"" || c == "'\''") { e = index(substr(r, 2), c); t = e ? substr(r, e + 2) : "" }
+            else { e = match(r, /[ \t]/); t = e ? substr(r, e) : "" }
+            c = q(c); print n "=" c v c t; done = 1; next }
+        {print}
+        END { if (!done && add) { c = q(""); print n "=" c v c }; exit !(done || add) }' "$1" > "$1.new" ||
+        { rm -f "$1.new"; echo "it has no $2= line"; return 1; }
+    mv -f "$1.new" "$1"
+}
+
+# promote_edit FILE OP ARG KEY VALUE -> FILE with one promote edit made (OP as cmd_promote lists them);
+# prints why and fails, leaving FILE as it was, when it cannot be made
+promote_edit() {
+    local f=$1 op=$2 arg=$3 key=$4 val=$5 old jv pa anchor
+    case "$op" in
+        line) conf_line_edit "$f" "$arg" "$val" ;;
+        line+) conf_line_edit "$f" "$arg" "$val" add ;;
+        json)
+            # ARG is a dot path, an array's element named by its `name` (SETTINGS_JQ_PATH); the line is the
+            # first to hold the field at or after the step before it: its element's "name", its object's key
+            pa=$(jq -c --arg p "$arg" "$SETTINGS_JQ_PATH"' path_of(.; $p)' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
+            old=$(jq -c --argjson p "$pa" 'if $p == null then null else getpath($p) end' "$f")
+            [[ "$old" != null ]] || { echo "it has no value at .$arg"; return 1; }
+            jv=$(json_value "$key" "$val" "$old")
+            anchor="\"${arg##*.}\":"
+            if [[ "$arg" == *.* ]]; then
+                anchor=${arg%.*}; anchor=${anchor##*.}
+                if [[ "$(jq -r '.[-2] | type' <<< "$pa")" == number ]]; then anchor="\"name\": *\"$anchor\""; else anchor="\"$anchor\":"; fi
+            fi
+            json_line_edit "$f" "$anchor" "${arg##*.}" "\"${arg##*.}\": $jv" 'setpath($p; $v)' --argjson p "$pa" --argjson v "$jv" ;;
+        default)
+            old=$(jq -c --arg k "$key" '.settings[] | select(.key == $k) | .default' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
+            jv=$(json_value "$key" "$val" "${old:-null}")
+            json_line_edit "$f" "\"key\": \"${key//./\\.}\"" default "\"default\": $jv" \
+                '.settings |= map(if .key == $k then .default = $v else . end)' --arg k "$key" --argjson v "$jv" ;;
+        conf)
+            json_line_edit "$f" "\"key\": \"${key//./\\.}\"" default "\"conf\": \"$arg\"" \
+                '.settings |= map(if .key == $k then del(.default) + {conf: $c} else . end)' --arg k "$key" --arg c "$arg" ;;
+    esac
+}
+
+# cmd_promote KEY [--dry-run] -> a PR in each repo that holds KEY's default, writing its standing
+# override in as the default. The default stays in git, so this changes it the way every change to one
+# goes: a branch cut from the trunk in its own worktree, a commit, a push, a PR (gh on GitHub, the
+# Forgejo API through so_forgejo_get for a Forgejo-canonical repo, the private one). The override stays
+# in force until the PR merges; the last PR's body carries `After deploy: settings end KEY`, which drops
+# it then. Where the default lives decides the edits, each in the file its readers read (through the
+# stow link, so the repo is the checkout that file is in):
+#   line   a conf line (pace.conf, fleet-dispatch.conf, a runner's conf), in its quotes
+#   json   a value of a json conf (kinds.json, classes.json), on its own line
+#   default  a registry row's own default (intake, queue, propose, ci), in the private registry and its
+#            byte-identical public fixture: two PRs, the fixture's first, as the private CI compares the
+#            registry with public main's fixture
+#   line+ and conf  a row with its own default in a group with a conf (runner): the row stands for the
+#            line its readers fall back from (ENABLED yes, budget.sh's BUDGET_DEFAULT_*), so the line
+#            is added and the row names the conf in place of its default (settings_registry.bats: a row
+#            has a conf exactly when the conf has the line)
+cmd_promote() {
+    [[ $# -ge 1 && $# -le 2 ]] || usage
+    local key=$1 dry=0 val cur plan checked slug branch title top n=0 url why
+    if [[ $# -eq 2 ]]; then [[ "$2" == --dry-run ]] || usage; dry=1; fi
+    known "$key"
+    # a promote makes an override the default, so who may set the key may promote it; not logged as a
+    # refused set or end, which it is not
+    why=$(settings_refusal "$key" "$(actor)") || die "$why"
+    val=$(live_rows | awk -F'|' -v k="$key" '$1 == k && $4 == "" {v = $2} END {print v}')
+    [[ -n "$val" ]] || die "$key has no standing override to promote (a window ends by itself; settings set $key <value> lays one)"
+    cur=$(settings_default "$key")
+    [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
+    plan=$(promote_plan "$key") || exit 1
+    local -a P EDITS REPOS
+    mapfile -t P <<< "$plan"
+    checked=$(promote_check "$key" "$val" "${P[@]}") || exit 1
+    mapfile -t EDITS <<< "$checked"
+    mapfile -t REPOS < <(cut -d'|' -f3 <<< "$checked" | awk '!seen[$0]++')
+    slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
+    branch="settings-promote-$slug"
+    title="feat(settings): $key $val, was $cur (settings promote)"
+    # shellcheck source=../lib/session-outcomes.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
+    local -A FJ=() REMOTE=() BASE=()
+    promote_forges "$dry"
+    if ((dry)); then promote_dry_run; return 0; fi
+    PROMOTE_OPENED=""
+    for top in "${REPOS[@]}"; do
+        n=$((n + 1))
+        url=$(promote_open "$top" "${REPOS[n]:-}") || exit 1
+        PROMOTE_OPENED+="${PROMOTE_OPENED:+ }$url"
+    done
+    echo "$key: $val is the default in ${#REPOS[@]} PR(s), $PROMOTE_OPENED; settings end $key runs when the last merges (its After deploy line)"
+}
+
+# The steps of cmd_promote. Each reads its key, val, cur, slug, branch, title, EDITS, REPOS, FJ,
+# REMOTE and BASE, the locals cmd_promote sets before it calls the step.
+
+# promote_fail MSG -> die with MSG, naming the PRs this promote already opened, so none is lost
+promote_fail() { die "$1${PROMOTE_OPENED:+ (already open: $PROMOTE_OPENED)}"; }
+
+# promote_plan KEY -> the edits that make KEY's default its standing override, one `op|arg|file` line
+# each (op as cmd_promote lists them), the fixture's file first
+promote_plan() {
+    local key=$1 conf=${_ST_CONF[$1]} grp=${1%%.*} op=default arg="" reg fix
+    if [[ -n "$conf" ]]; then
+        case "${_SC_FORM[$conf]:-}" in
+            json) op=json ;;
+            yaml) die "$key's default is a value in $(settings_conf_file "$key"), a yaml conf, which promote does not write yet: change it there by PR, then settings end $key" ;;
+            opts) die "$key's default is a token on a line of $(settings_conf_file "$key"), which promote does not write yet: change it there by PR, then settings end $key" ;;
+            *) op=line ;;
+        esac
+        printf '%s|%s|%s\n' "$op" "$(settings_conf_name "$key")" "$(settings_conf_file "$key")"
+        return
+    fi
+    if [[ -n "${_SC_DIR[$grp]:-}" ]]; then
+        [[ -z "${_SC_FORM[$grp]:-}" ]] || die "$key has no value in the $grp ${_SC_FORM[$grp]} conf to change: add it there by PR, then settings end $key"
+        op=conf arg=$grp
+    fi
+    reg=$(readlink -f "$SETTINGS_REGISTRY")
+    fix=$SETTINGS_REPO/tests/fixtures/settings/settings.json
+    if [[ -e "$fix" && "$(readlink -f "$fix")" != "$reg" ]]; then
+        cmp -s "$fix" "$reg" || die "$fix is not $reg byte for byte, so a promote would carry their drift: bring them in step first (settings_registry.bats)"
+        printf '%s|%s|%s\n' "$op" "$arg" "$fix"
+    fi
+    printf '%s|%s|%s\n' "$op" "$arg" "$reg"
+    [[ "$op" != conf ]] || printf 'line+|%s|%s\n' "$(settings_conf_key "$grp" "$key")" "$(settings_conf_path "$grp" "$key")"
+}
+
+# promote_check KEY VALUE PLAN-LINE... -> each edit as `op|arg|top|rel`, top the checkout its file is in
+# and rel its path there, once the edit is made on a scratch copy: a refusal stops it before anything is cut
+promote_check() {
+    local key=$1 val=$2 line op arg file f top rel tmp r
+    shift 2
+    for line; do
+        IFS='|' read -r op arg file <<< "$line"
+        f=$(readlink -f "$file")
+        [[ -f "$f" ]] || die "$key's default is in $file, which is not there"
+        top=$(git -C "$(dirname "$f")" rev-parse --show-toplevel 2> /dev/null) ||
+            die "$file is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end $key"
+        rel=${f#"$top"/}
+        tmp=$(mktemp) || die "no scratch file"
+        cp "$f" "$tmp"
+        r=$(promote_edit "$tmp" "$op" "$arg" "$key" "$val") || { rm -f "$tmp"; die "cannot promote $key in $rel: $r"; }
+        rm -f "$tmp"
+        printf '%s|%s|%s|%s\n' "$op" "$arg" "$top" "$rel"
+    done
+}
+
+# promote_dry_run -> each edit and PR cmd_promote would make
+promote_dry_run() {
+    local e op arg etop rel top
+    for e in "${EDITS[@]}"; do
+        IFS='|' read -r op arg etop rel <<< "$e"
+        case "$op" in
+            line) echo "$rel: $arg=$cur -> $arg=$val" ;;
+            line+) echo "$rel: adds $arg=$val (the line its readers fell back from, $cur)" ;;
+            json) echo "$rel: .$arg $cur -> $val" ;;
+            default) echo "$rel: $key default $cur -> $val" ;;
+            conf) echo "$rel: $key default $cur -> conf $arg" ;;
+        esac
+    done
+    for top in "${REPOS[@]}"; do echo "PR in $(basename "$top"): $title"; done
+    echo "after it merges: settings end $key"
+}
+
+# promote_wt TOP -> the worktree the promote's branch of TOP is cut in
+promote_wt() { printf '%s/%s-promote-%s' "${SETTINGS_WORKTREES:-$HOME/.worktrees}" "$(basename "$1" | sed 's/^\.//')" "$slug"; }
+
+# promote_forges DRY -> FJ, REMOTE and BASE of each repo, read before anything is cut (a dry run too, so
+# it fails where the real one would): a Forgejo repo (so_forge_remote) is its listed remote, its token
+# read unless DRY is 1; a GitHub one is origin
+promote_forges() {
+    local top r rc
+    for top in "${REPOS[@]}"; do
+        rc=0; r=$(so_forge_remote "$top") || rc=$?
+        case $rc in
+            0) REMOTE[$top]=${r%% *} FJ[$top]=${r#* }
+               [[ "$1" == 1 ]] || so_forgejo_auth "${FJ[$top]}" || die "$SO_FORGEJO_ERR" ;;
+            1) REMOTE[$top]=origin FJ[$top]="" ;;
+            *) die "$top is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists" ;;
+        esac
+        BASE[$top]=$(MERGE_PROOF_REMOTE=${REMOTE[$top]} merge_proof_ref "$top") || die "cannot tell $top's default branch"
+        [[ ! -e "$(promote_wt "$top")" ]] || die "$(promote_wt "$top") is already there: an earlier promote of $key is open (merge or reap it)"
+    done
+}
+
+# promote_body NEXT -> the PR body of one repo; NEXT is the repo whose PR comes after it, empty for the
+# last, which alone ends the override once merged
+promote_body() {
+    printf 'settings promote: %s has been %s as a standing override, and its default is %s. This makes %s the default.' "$key" "$val" "$cur" "$val"
+    if [[ -n "$1" ]]; then
+        printf '\n\nThe other half is the branch %s of %s, whose PR changes the file its readers read. Land this one first: that repo'"'"'s CI compares its registry with this repo'"'"'s main (tests/unit/settings_registry.bats).' "$branch" "$(basename "$1")"
+    else
+        [[ -z "$PROMOTE_OPENED" ]] || printf '\n\nIt lands after %s, the half its CI compares with.' "$PROMOTE_OPENED"
+        printf '\n\nAfter deploy: settings end %s' "$key"
+    fi
+}
+
+# promote_undo TOP WT MSG -> TOP's promote branch and worktree removed, so a retry starts clean; dies with MSG
+promote_undo() {
+    git -C "$1" worktree remove --force "$2" > /dev/null 2>&1
+    git -C "$1" branch -D "$branch" > /dev/null 2>&1
+    promote_fail "$3"
+}
+
+# promote_open TOP NEXT -> the URL of TOP's PR: a branch cut from its trunk in its own worktree, its
+# edits, a commit, a push, and the PR (the Forgejo API for a Forgejo repo, else gh)
+promote_open() {
+    local top=$1 wt base=${BASE[$1]} remote=${REMOTE[$1]} fj=${FJ[$1]} e op arg etop rel r body url
+    wt=$(promote_wt "$top")
+    git -C "$top" fetch -q "$remote" "${base#*/}" || promote_fail "cannot fetch $base"
+    git -C "$top" worktree add -q -b "$branch" "$wt" "$base" ||
+        promote_fail "cannot cut $branch from $base in $top (a branch of that name is left from an earlier promote: delete it)"
+    for e in "${EDITS[@]}"; do
+        IFS='|' read -r op arg etop rel <<< "$e"
+        [[ "$etop" == "$top" ]] || continue
+        r=$(promote_edit "$wt/$rel" "$op" "$arg" "$key" "$val") || promote_undo "$top" "$wt" "cannot promote $key in $rel at $base: $r"
+        git -C "$wt" add -- "$rel"
+    done
+    git -C "$wt" commit -q -m "$title" || promote_undo "$top" "$wt" "nothing to commit: $base already has $key at $val"
+    git -C "$wt" push -q -u "$remote" "$branch" || promote_undo "$top" "$wt" "cannot push $branch to $remote: nothing was opened in $top, run it again"
+    body=$(promote_body "$2")
+    if [[ -n "$fj" ]]; then
+        if ! r=$(so_forgejo_get "$fj" pulls -X POST -H 'Content-Type: application/json' --data-binary \
+            "$(jq -nc --arg t "$title" --arg b "$body" --arg h "$branch" --arg base "${base#*/}" '{title: $t, body: $b, head: $h, base: $base}')") ||
+            ! url=$(jq -er .html_url <<< "$r"); then
+            promote_fail "cannot open the PR on $fj ($(jq -r '.message // empty' <<< "$r" 2> /dev/null || printf '%s' "$r")): $branch is pushed from $wt; open it with the forgejo-ops Pull requests recipe"
+        fi
+    else
+        url=$(cd "$wt" && gh pr create --title "$title" --body "$body") ||
+            promote_fail "cannot open the PR: $branch is pushed from $wt; open it by hand with gh pr create there"
+    fi
+    printf '%s' "$url"
+}
+
+# cmd_env GROUP.ID -> an export line for each key of GROUP.ID.* that is not on its default, nothing
+# for the rest (the runner's conf stays the default); exit 1 when a row of one is malformed
+cmd_env() {
+    [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*\.[A-Za-z0-9_-]+$ ]] || usage
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    local k v rc=0
+    while IFS= read -r k; do
+        [[ "$k" == "$1".* ]] || continue
+        v=$(settings_override "$k") || { rc=1; continue; }
+        [[ -z "$v" ]] || printf 'export %s=%q\n' "${k##*.}" "$v"
+    done < <(settings_keys)
+    return "$rc"
+}
+
+# cmd_overrides GROUP -> the live layer of GROUP, for a reader that holds its defaults; exit 1, naming the row,
+# on a malformed override of one, which stops the reader as a bad conf line would
+cmd_overrides() {
+    [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*$ ]] || usage
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    local rows k v
+    rows=$(settings_overrides "$1") || exit 1
+    while IFS=$'\t' read -r k v; do
+        [[ -z "$k" ]] || printf '%s\t%s\t%s\t%s\n' "$k" "$v" "$(settings_conf_name "$k")" "${_ST_TYPE[$k]}"
+    done <<< "$rows"
 }
 
 case "${1:-}" in
@@ -293,5 +654,10 @@ case "${1:-}" in
     set) shift; cmd_set "$@" ;;
     end) shift; cmd_end "$@" ;;
     history) shift; cmd_history "$@" ;;
+    stale) shift; cmd_stale "$@" ;;
+    promote) shift; cmd_promote "$@" ;;
+    env) shift; cmd_env "$@" ;;
+    kpi) shift; [[ $# == 1 ]] || usage; settings_kpi_lines "$1" ;;
+    overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac

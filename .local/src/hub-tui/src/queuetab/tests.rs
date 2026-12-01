@@ -34,6 +34,7 @@ pub fn fixture() -> Queue {
                 level: Level::Warn,
                 text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
                 act: "See the fleet-pace skill".into(),
+                run: "",
                 to: String::new(),
             }],
             ..Default::default()
@@ -667,7 +668,7 @@ fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
         "{:?}",
         v.said
     );
-    // One step up the four words: low -> normal (queue::PRIORITIES).
+    // One step up the four words: low -> normal (priority::words).
     assert_eq!(
         press(&mut v, &q, &[], '+'),
         Ask::Bump("night-sweep".into(), "normal")

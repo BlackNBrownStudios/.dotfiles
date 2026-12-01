@@ -585,7 +585,7 @@ esac'
 @test "ghost-runs: with cancels on, the dry run's ghost is cancelled, force-cancelled when cancel is refused, and kept runs stay" {
   ghost_setup
   run "$SH" ghost-runs
-  export FLEET_SHEPHERD_GHOST_CANCEL=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
   rm -f "$HOME/gh.calls"
   run "$SH" ghost-runs
   assert_success
@@ -611,7 +611,8 @@ esac'
 
 @test "ghost-runs: a ghost GitHub refuses both cancels on is read again and deleted; a refused delete is cancel-failed and tried again (ask 44Ljyz)" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
   run "$SH" ghost-runs
   assert_success
   assert_line 'ghost-runs: deleted https://github.com/o/r/actions/runs/1 (48h)'
@@ -646,7 +647,8 @@ esac'
 
 @test "ghost-runs: a delete GitHub answers 403 is undeletable, logged once and not asked about again inside the age (ask VBMlNu: hold)" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1 STUB_DELETE_FAILED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1 STUB_DELETE_FAILED=1
   local refused='delete: gh: Could not delete the workflow run (HTTP 403)'
   run "$SH" ghost-runs
   assert_line "ghost-runs: undeletable https://github.com/o/r/actions/runs/1 (48h; $refused)"
@@ -675,7 +677,8 @@ esac'
 
 @test "ghost-runs: a ghost that takes a job before the delete is kept, and one GitHub stops answering about is asked again; neither is deleted" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
   STUB_AFTER_FORCE=job run "$SH" ghost-runs
   assert_success
   assert_line 'ghost-runs: kept https://github.com/o/r/actions/runs/1 (1 jobs)'
@@ -696,7 +699,8 @@ esac'
 
 @test "ghost-runs: a cancel refused for another reason is cancel-failed, logged once and tried again; GitHub down judges nothing" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_DENIED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_DENIED=1
   run "$SH" ghost-runs
   # GitHub's refusal is in the verdict line, the ledger and the one log line (ar-244).
   assert_line 'ghost-runs: cancel-failed https://github.com/o/r/actions/runs/1 (48h; gh: Forbidden (HTTP 403))'
@@ -729,8 +733,9 @@ esac'
   assert_output 'ghost-runs: GitHub did not answer, asked again next run: https://github.com/o/r/actions/runs/1 (run unreadable) https://github.com/o/r/actions/runs/2 (run unreadable) https://github.com/o/r/actions/runs/3 (run unreadable)'
   [ ! -s "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" ]
   # A value that is not 0 or 1 says so and runs dry.
-  FLEET_SHEPHERD_GHOST_CANCEL=yes run "$SH" ghost-runs
-  assert_line "ghost-runs: FLEET_SHEPHERD_GHOST_CANCEL is 'yes', not 0 or 1, so this is a dry run"
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL yes
+  run "$SH" ghost-runs
+  assert_line "ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run"
   assert_line 'ghost-runs: would-cancel https://github.com/o/r/actions/runs/1 (48h)'
 }
 
@@ -798,7 +803,8 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   # The park names its owner, so unpark --all and the pace line leave it to the human it pages.
   assert_equal "$(cat "$HOME/park.calls")" 'lab/w-agent-1:1 --why budget'
   grep -q 'budget: parked lab/w-agent-1:1 (q1 spent \$13, 1x its \$12 s budget, STALLED)' "$FLEET_SHEPHERD_DIR/log.md"
-  assert_equal "$(grep -c 'lab/w-agent-1:1 parked at its budget' "$HOME/pages")" 1
+  # The title leads with what happened, the tmux target after it (comms-lint item-id, ar-3865).
+  assert_equal "$(grep -c 'Session parked at its budget: lab/w-agent-1:1' "$HOME/pages")" 1
   grep -q 'claude-acct unpark lab/w-agent-1:1' "$HOME/pages"
   export STUB_COST='{"s-now":25}'   # resumed and spent a second budget: the next checkpoint parks again
   run checked
@@ -813,6 +819,7 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   run checked
   assert_equal "$(parks)" 2
   grep -q 'budget: lab/w-agent-1:1 (q1 spent \$80, 3x its \$25 unsized budget, WORKING) parks once its turn ends' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'Session past its budget: lab/w-agent-1:1' "$HOME/pages"
   unset STUB_PARK_BUSY
   run checked
   assert_equal "$(parks)" 3

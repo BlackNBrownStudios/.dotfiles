@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/integ/agent_queue/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/integ/agent_queue/agent_queue_*.bats loads (the file was two halves, agent_queue.bats and agent_queue_part2.bats, before ar-6688 split them by concern).
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -13,7 +13,7 @@ setup() {
   # The wall clock never decides a test: holds read this hour (a test that needs another sets its own).
   export AGENT_QUEUE_NOW=12:00
   # Fixtures add as dispatch's pull; the board-only tests unset it to be an agent or a filer.
-  export AGENT_QUEUE_PULL=dispatch
+  export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   REPO="$SANDBOX/repos/game"
   git init -q "$REPO"
   # Two games in the game repo (level, arena), a repo whose work counts on its owner (tools ->
@@ -112,13 +112,16 @@ teardown() {
 # `ptask ... propose` prints propose.out, else its words unchanged; propose.rc makes it refuse.
 # `ptask ... done` fails once done.rc exists (no open row), `ptask ... run` once run.rc does; `ptask ... list` prints list.out, or fails with list.rc.
 # `log ... --action reopened` prints reopened.jsonl (the row's reopen events), or fails once log.rc exists.
+# `row id` hands its stdin to the shared stub's (helpers/stubs/notes, copied in as notes-shared).
 story_notes() {
   jq '.trackers.level.lab = "bnb" | .trackers.arena.lab = "bnb"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json"
   mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
+  cp "$TESTS_DIR/helpers/stubs/notes" "$SANDBOX/bin/notes-shared"
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"
 case " $* " in
+' row id ') exec notes-shared "$@" ;;
 *' log '*'--action reopened'*) [ ! -e "$NOTES_FIXTURE/log.rc" ] || exit 2; cat "$NOTES_FIXTURE/reopened.jsonl" 2>/dev/null; exit 0 ;;
 *' propose '*)
   if [ -e "$NOTES_FIXTURE/propose.rc" ]; then echo "error: unrecognized subcommand 'propose'" >&2; exit 2; fi
@@ -139,7 +142,7 @@ case " $* " in
 ' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ -s "$NOTES_FIXTURE/trace" ] || { echo "no event in the record matches" >&2; exit 1; }; cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac
 STUB
-  chmod +x "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-shared"
 }
 
 # notes_lock_probe: after story_notes, the stub appends "locked <args>: <holders>" to underlock.log for each

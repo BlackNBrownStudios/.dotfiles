@@ -75,11 +75,18 @@ pub(crate) fn current_rows(content: &str, cur: Option<V>) -> Vec<(usize, &str)> 
         .collect()
 }
 
-/// The releases open rows are aimed at past `cur`, ascending and without repeats.
-pub(crate) fn later_versions(content: &str, cur: Option<V>) -> Vec<V> {
-    let mut out: Vec<V> = open_rows(content)
+/// The open rows aimed past the open version: the complement of [`current_rows`].
+pub(crate) fn later_rows(content: &str, cur: Option<V>) -> Vec<(usize, &str)> {
+    open_rows(content)
         .into_iter()
         .filter(|(_, l)| is_later(l, cur))
+        .collect()
+}
+
+/// The releases open rows are aimed at past `cur`, ascending and without repeats.
+pub(crate) fn later_versions(content: &str, cur: Option<V>) -> Vec<V> {
+    let mut out: Vec<V> = later_rows(content, cur)
+        .into_iter()
         .filter_map(|(_, l)| target(l))
         .collect();
     out.sort_unstable();

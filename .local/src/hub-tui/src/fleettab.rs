@@ -12,9 +12,9 @@ use hub_core::fleet::{AskVerdict, Dispatch, Eval, Fleet, Judge, Registry, ASK_FI
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, clip_line, len, wrap, Table};
+use crate::fit::{cell, clip_line, len, wrap, Cell, Table};
 use crate::fmt::{clock, heading, older, pct, Palette};
-use hub_core::display::fmt::{dur_secs, tokens, usd_opt};
+use agent_core::fmt::{dur_secs, tokens, usd_opt};
 use hub_core::layout::FOLD_ROWS;
 use hub_core::shepherd::Card;
 
@@ -703,6 +703,23 @@ pub fn runner_page(
         }
         Some(Ok(r)) => r,
     };
+    let mut out = runner_summary(r, p, now, w);
+    out.extend(runner_runs(r, p, now, w));
+    out.extend(runner_status(r, p, now, w));
+    out.extend(runner_calls(r, p, w));
+
+    out.push(Line::raw(""));
+    out.push(clip_line(heading("REGISTRY", String::new(), p), w));
+    out.extend(registry(&r.registry, p, now, w));
+    out.extend(extras(&r.extras, p, now, w));
+
+    out.extend(conf(r, p, w));
+    out.extend(instructions(r, p, w));
+    out
+}
+
+/// A runner page's top: its errors, the name and lane, the description, the state line and the status detail.
+fn runner_summary(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
     for e in &r.errors {
         out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
@@ -722,6 +739,15 @@ pub fn runner_page(
             w,
         ));
     }
+    out.push(runner_state_line(r, p, now, w));
+    if let Some(x) = r.status.get("detail").filter(|x| !x.is_empty()) {
+        out.push(clip_line(Line::raw(format!("  status: {x}")), w));
+    }
+    out
+}
+
+/// The runner's state, next run, 14 day run count and 24h calls on one line.
+fn runner_state_line(r: &Runner, p: Palette, now: i64, w: usize) -> Line<'static> {
     let state = match r.running_since {
         Some(t) => format!("running since {}", clock(t, now)),
         None if !r.enabled => "off, disabled in its conf".into(),
@@ -729,7 +755,7 @@ pub fn runner_page(
     };
     let next = r.next.map_or("-".into(), |t| clock(t, now));
     let d = &r.calls.day;
-    out.push(clip_line(
+    clip_line(
         Line::from(vec![
             Span::raw(format!(
                 "  {state} | next {next} | 14d: {} runs, ",
@@ -751,12 +777,12 @@ pub fn runner_page(
             )),
         ]),
         w,
-    ));
-    if let Some(x) = r.status.get("detail").filter(|x| !x.is_empty()) {
-        out.push(clip_line(Line::raw(format!("  status: {x}")), w));
-    }
+    )
+}
 
-    out.push(Line::raw(""));
+/// The RUNS section: its heading, the runs per day and the table of the runner's last runs.
+fn runner_runs(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![Line::raw("")];
     out.push(clip_line(
         heading(
             "RUNS",
@@ -792,38 +818,10 @@ pub fn runner_page(
         };
         out.push(Line::styled(format!("  no run in 14 days{call}"), p.dim()));
     } else {
-        let rows = r
-            .runs
-            .iter()
-            .map(|j| {
-                let style = match (j.ok, j.state) {
-                    (_, hub_core::jobs::State::Running) => p.warn(),
-                    (Some(false), _) => p.bad(),
-                    (Some(true), _) => p.good(),
-                    (None, _) => p.dim(),
-                };
-                let result = if j.result.is_empty() {
-                    match j.state {
-                        hub_core::jobs::State::Running => "running",
-                        hub_core::jobs::State::Queued => "waiting",
-                        hub_core::jobs::State::Done => "done",
-                    }
-                    .to_string()
-                } else {
-                    j.result.clone()
-                };
-                vec![
-                    j.started.map_or("-".into(), |t| clock(t, now)).into(),
-                    j.secs.map_or("-".into(), |x| dur_secs(x as f64)).into(),
-                    cell(result, style),
-                    cell(j.detail.clone(), p.dim()),
-                ]
-            })
-            .collect();
         out.extend(
             Table {
                 header: vec!["STARTED", "TOOK", "RESULT", "DETAIL"],
-                rows,
+                rows: runner_run_rows(r, p, now),
                 keep: vec![0, 2, 1, 3],
                 right: vec![1],
                 ..Default::default()
@@ -832,8 +830,43 @@ pub fn runner_page(
         );
         out.extend(older(r.runs_older as usize, 0, p));
     }
+    out
+}
 
-    out.push(Line::raw(""));
+/// One table row per run: when it started, how long it took, its result and its detail.
+fn runner_run_rows(r: &Runner, p: Palette, now: i64) -> Vec<Vec<Cell>> {
+    r.runs
+        .iter()
+        .map(|j| {
+            let style = match (j.ok, j.state) {
+                (_, hub_core::jobs::State::Running) => p.warn(),
+                (Some(false), _) => p.bad(),
+                (Some(true), _) => p.good(),
+                (None, _) => p.dim(),
+            };
+            let result = if j.result.is_empty() {
+                match j.state {
+                    hub_core::jobs::State::Running => "running",
+                    hub_core::jobs::State::Queued => "waiting",
+                    hub_core::jobs::State::Done => "done",
+                }
+                .to_string()
+            } else {
+                j.result.clone()
+            };
+            vec![
+                j.started.map_or("-".into(), |t| clock(t, now)).into(),
+                j.secs.map_or("-".into(), |x| dur_secs(x as f64)).into(),
+                cell(result, style),
+                cell(j.detail.clone(), p.dim()),
+            ]
+        })
+        .collect()
+}
+
+/// The STATUS section: the status file's keys, then the activity log.
+fn runner_status(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![Line::raw("")];
     out.push(clip_line(
         heading("STATUS", "  its status file, then activity.log", p),
         w,
@@ -863,8 +896,12 @@ pub fn runner_page(
             w,
         ));
     }
+    out
+}
 
-    out.push(Line::raw(""));
+/// The CALLS section: a 24h and a 7d row of calls, errors, tokens, dollars and median latency.
+fn runner_calls(r: &Runner, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![Line::raw("")];
     let floor = if r.calls.partial { "+" } else { "" };
     out.push(clip_line(heading("CALLS", "  calls.jsonl", p), w));
     let row = |l: &str, t: &Totals, f: &str| {
@@ -887,21 +924,16 @@ pub fn runner_page(
     out.extend(
         Table {
             header: vec!["", "CALLS", "ERRORS", "TOKENS", "$", "P50"],
-            rows: vec![row("24h", d, ""), row("7d", &r.calls.week, floor)],
+            rows: vec![
+                row("24h", &r.calls.day, ""),
+                row("7d", &r.calls.week, floor),
+            ],
             keep: vec![0, 1, 2, 4, 3, 5],
             right: vec![1, 2, 3, 4, 5],
             ..Default::default()
         }
         .fit(w, p.head()),
     );
-
-    out.push(Line::raw(""));
-    out.push(clip_line(heading("REGISTRY", String::new(), p), w));
-    out.extend(registry(&r.registry, p, now, w));
-    out.extend(extras(&r.extras, p, now, w));
-
-    out.extend(conf(r, p, w));
-    out.extend(instructions(r, p, w));
     out
 }
 

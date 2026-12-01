@@ -60,7 +60,7 @@ cancel_close() {
   # the record (ar-4902: four cancels that killed their caller left no item-cancelled line). Its window
   # when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`), else
   # nothing. tmux-close spares world sessions.
-  if [ -n "$session" ] && [ "$was" != queued ] && [ -z "${AQ_RETURN_KEEP_SESSION-}" ]; then
+  if [ -n "$session" ] && [ "$was" != queued ]; then
     # Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
     # chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
     # ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
@@ -150,22 +150,53 @@ cmd_reclose() {
 # after: closed cancelled), and a cleanup that cancelled the dead ones one by one lost about 40 chains on
 # 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
+# --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
+# the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
+# caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
+# because it waits on something, and a row with no gate is promoted again on the next pass (ar-7205:
+# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate).
 cmd_return() {
-  local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--drop]"
-  local slug="${1:?$usage}" why="" ask="" drop="" f g s
+  local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]"
+  local slug="${1:?$usage}" why="" ask="" drop="" f g s t st gw
+  local -a gtags=()
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --why) why="${2:?--why needs a reason}"; shift 2 ;;
       --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      --gate) gtags+=("${2:?--gate needs a board gate tag}"); shift 2 ;;
       --drop) drop=1; shift ;;
       *) die "$usage" ;;
     esac
   done
   [ -n "$why" ] || die "a return says why: $usage"
   cancel_check "$why"
+  [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
+  local AQ_RETURN_GATES="" own=""
+  [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
+  for t in "${gtags[@]}"; do
+    t="${t#\#}"
+    # A row gated after itself waits on its own close, which never comes; its open row reads pending.
+    [ -z "$own" ] || [ "$t" != "after/${own#*:}" ] || die "cannot return $slug behind $t: that is its own row, which would wait on itself for good"
+    gw="$( (cmd_gate --json "$t") 2>/dev/null)"
+    IFS=$'\x1f' read -r st gw < <(jq -r '[.state, .why] | join("\u001f")' <<<"$gw" 2>/dev/null)
+    case "$st" in
+      pending) [[ " $AQ_RETURN_GATES " == *" $t "* ]] || AQ_RETURN_GATES+="${AQ_RETURN_GATES:+ }$t" ;;
+      clear) die "cannot return $slug behind $t: that gate is already clear${gw:+ ($gw)}, so its row would start again on the next pass; name a gate that still waits" ;;
+      dead) die "cannot return $slug behind $t: that gate can never clear${gw:+ ($gw)}" ;;
+      '') die "cannot return $slug behind $t: agent-queue gate could not read it; try again once notes answers" ;;
+      *) die "cannot return $slug behind $t: not a board gate tag (after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>)" ;;
+    esac
+  done
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  local row; row="$(item_row "$f")"
+  if [ -n "$AQ_RETURN_GATES" ] && [ -z "$row" ]; then
+    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; agent-queue requeue $slug --ask <id> | --hold <resource> waits in the queue instead"
+  fi
+  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
+    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), ask/<id> (an open ask: agent-ask post one for a blocker that has no row yet), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
+  fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
   # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.
   local -a chain=() files=()
@@ -179,14 +210,15 @@ cmd_return() {
 # the chain is only the items after that failed item, each recording <cause>, and a row's wait on the failed
 # item's row is kept (AQ_KEEP_AFTER, pending_gates): its row runs again, and they start once it lands.
 return_chain() {
-  local slug=$1 why=$2 ask=$3 drop=$4 failed=${5-} fcause=${6-} by i cause
+  local slug=$1 why=$2 ask=$3 drop=$4 failed=${5-} fcause=${6-} by i cause g
   # The failed item stays an after: of the items it returns only when it has a row to run again; without one it is settled.
   local AQ_KEEP_AFTER=""
   [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
   by="$(cancel_who)"
-  local -a rows=() profs=() lanes=()
+  local -a rows=() profs=() lanes=() taken=()
   for i in "${!chain[@]}"; do
     rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" lane)")
+    taken+=("$(item_takes "${files[i]}" | paste -sd' ')")
   done
   # An item with a board row goes back to it with its brief, so a plain return of it is not held. The
   # cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
@@ -202,6 +234,10 @@ return_chain() {
   for i in "${!chain[@]}"; do
     gt=""
     if [ -z "$drop" ] && [ -n "${rows[i]}" ]; then gt="$(return_gates "${files[i]}" " ${chain[*]} ")" || exit 1; fi
+    # The root also takes the gates its return named (cmd_return --gate), each once.
+    if [ "$i" -eq 0 ] && [ -z "$failed" ]; then
+      for g in ${AQ_RETURN_GATES-}; do [[ " $gt " == *" $g "* ]] || gt+="${gt:+ }$g"; done
+    fi
     gates+=("$gt")
   done
   for i in "${!chain[@]}"; do
@@ -217,6 +253,9 @@ return_chain() {
   local rc=0 did=un-started
   [ -z "$drop" ] || did=dropped
   for i in "${!chain[@]}"; do
+    # A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
+    # drop), unless another live item took it since (unstart_takes).
+    [ -z "${taken[i]}" ] || unstart_takes ${taken[i]} || { echo "agent-queue: ${chain[i]} is returned, but a row it took stayed started: ${taken[i]}" >&2; rc=1; }
     [ -n "${rows[i]}" ] || continue
     # The gates go on while the row is still started, so no pass can pick it open without them; a row
     # that did not take them stays started rather than open with nothing to wait on.

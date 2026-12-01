@@ -55,7 +55,7 @@ board_upsert() {
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
-    [[ "$text" == *'#size/'* ]] || text+=" #size/s"
+    row_size_default text
     # each open row on this key, board order: "id TAB doing TAB lowercased text", id empty when it
     # has no marker
     mapfile -t twins < <(awk -F'\t' -v p="${p,,}" 'index($3, p) == 1 {
@@ -104,9 +104,9 @@ board_upsert() {
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
-        # The board's daily cap (intake_daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
+        # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
-        4) say "$p: no fault at #low, so inbox-triage judges it from the outbox" ;;
+        4) say "$p: sent to the outbox, where inbox-triage files it" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
@@ -210,11 +210,24 @@ triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != 
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
+# An alert route's cause whose recorded ask stands (triage_ask_stands) takes none either, so its closed row is
+# not reopened: the ask owns the trip, as it does in triage_promote. A row still open is the item's that
+# recorded the ask, closed when it lands. An unreadable queue reads as no ask, so the row is filed.
+# Why: source-pace's row reopened on a trip after ask dQF5Hu and was started by hand (ar-6100, 2026-11-30).
 triage_filed() {
-  local line key route
+  local line key route cause items='' looked=0 ask standing=' '
   while IFS= read -r line; do
-    IFS=$'\t' read -r key _ _ route _ <<<"$line"
+    IFS=$'\t' read -r key _ _ route cause _ <<<"$line"
     case "$route" in - | script) ;; *) triage_queues "$key" "$route" || continue ;; esac
+    if [ "$route" = alert ]; then
+      [[ "$standing" != *" $cause "* ]] || continue
+      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
+      if ask=$(triage_ask_stands "$items" "$cause"); then
+        say "triage: $cause (${key:0:60}) stands on ask $ask: no row" >&2
+        standing+="$cause "
+        continue
+      fi
+    fi
     printf '%s\n' "$line"
   done <<<"$1"
 }
@@ -255,16 +268,18 @@ triage_twins() {
 # is keyed by the row, so a row closed and filed again within agent-notify's dedupe window
 # (a watch that trips, clears and trips) does not page again: up to 6 pages a row on 2026-11-18.
 triage_human() {
-  local key text pri route sheet have why n=0
+  local key text pri route sheet have why rc n=0
   grep -q $'\thuman:' <<<"$1" || { echo 0; return 0; }
   upsert_lock_take || { say "triage: $UPSERT_LOCK_WHY: the human sheet rows wait for the next pass"; echo 0; return 0; }
   while IFS=$'\t' read -r key text pri route _; do
     case "$route" in human:?*) sheet=${route#human:} ;; *) continue ;; esac
     have=$($BENCH_NOTES_CMD ptask "$sheet" list 2>/dev/null) || continue
     row_open "$have" "$key" && continue
-    [[ $text == *'#size/'* ]] || text+=" #size/s"
+    row_size_default text
     why=$(upsert_why "$key" "$pri")
-    $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || continue
+    rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || rc=$?
+    # 4: the row waits in the outbox for inbox-triage; the human is still paged, since the red needs them now.
+    case "$rc" in 0 | 4) ;; *) continue ;; esac
     $TRIAGE_NOTIFY_CMD -t 'Needs you' -d "needs:$sheet:$key" "$sheet sheet: $key" >/dev/null 2>&1
     n=$((n + 1))
   done <<<"$1"
@@ -280,8 +295,8 @@ cause_tries() {
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
-    | if any(.[]; .state == "queued" or .state == "running" or .state == "review" or .state == "waiting"
-                or (.state == "done" and (.merged // "") != "" and (settles >= $now or after_verdict)))
+    | if any(.[]; .state != "done"
+                or ((.merged // "") != "" and (settles >= $now or after_verdict)))
          or ($owned and any($tries[]; .state == "done" and .status == "ok"))
       then -1 else ($tries | length) end' <<<"$1"
 }
@@ -355,7 +370,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
 # so the watches bound it, and fleet-dispatch widens its red floor by one for each. Outside
-# TRIAGE_FIX_CAP is not outside the queue cap: the promote is a dispatch pull (--dispatch), so at the cap it makes
+# TRIAGE_FIX_CAP is not outside the queue cap: the promote runs under fleet-dispatch, a dispatch pull, so at the cap it makes
 # room or leaves its row on the board for a pass (agent-queue make_room, admit).
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
 # promote that refuses is said with its reason (ar-4654).
@@ -462,7 +477,7 @@ triage_promote() {
         restart=(--restart) ;;
       *) continue ;;
     esac
-    err=$($TRIAGE_PROMOTE_CMD --agent --dispatch "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
+    err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
   done <<<"$1"
@@ -512,7 +527,7 @@ triage_ask_held() {
   # no call. A word missed here shortens the hold to TRIAGE_ASK_HOLD_SEC, never posts at once.
   words=$(grep -oE '[A-Za-z0-9]+(-[A-Za-z0-9]+)*' <<<"$why" | sort -u)
   jq -e --arg w "$words" '($w | split("\n") | map(select(contains("-")))) as $s
-    | any(.[]; (.slug | IN($s[])) and (.state | IN("queued", "running", "review", "waiting")))' <<<"$2" >/dev/null 2>&1 && return 0
+    | any(.[]; (.slug | IN($s[])) and .state != "done")' <<<"$2" >/dev/null 2>&1 && return 0
   for tok in $words; do
     [[ "$tok" =~ ^[A-Za-z0-9]{6}$ && "$tok" =~ [A-Z0-9] ]] || continue
     at=$($TRIAGE_ASK_CMD show "$tok" 2>/dev/null) || continue
@@ -547,7 +562,7 @@ alerts_readable() {
 row_in_hand() {
   local rc
   [[ $2 =~ id:([a-z]+-[0-9]+) ]] || return 0
-  jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; (.state | IN("queued", "running", "waiting", "review"))
+  jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .state != "done"
     and ((.row // "") | . == $id or endswith(":" + $id)))' <<<"$1" >/dev/null 2>&1
   rc=$?; [ "$rc" != 1 ]
 }

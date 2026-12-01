@@ -2,17 +2,7 @@
 # fleet-dispatch lib/row-facts.sh: Reads the facts of each board row (stage, kind, tier, worker, size, sprint, priority, gates, signatures, scope and holds) and emits the eligible rows (candidates, covered).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# prio_rank <text> -> 0 urgent, 1 high, 2 normal, 3 low; prio_rank_set sets PRIO.
-prio_rank_set() {
-  case "$1" in
-    *'#urgent'*) PRIO=0 ;;
-    *'#high'*) PRIO=1 ;;
-    *'#low'*) PRIO=3 ;;
-    *) PRIO=2 ;;   # #normal, or a bare row: the row grammar's default (priority.md), and the queue priority it gets
-  esac
-}
-
-prio_rank() { prio_rank_set "$1"; echo "$PRIO"; }
+# A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
 
 # row_tier <text> -> 1|2|3, or nothing when the row carries no tier. A row typed or scoped ci
 # or infra (`ci:`, `ci(area):`, `fix(ci):`) is tier 3 however it is tagged. row_tier_set sets TIER
@@ -51,10 +41,6 @@ kind_off_set() {
 }
 
 kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
-
-# row_size_set <text> -> sets SIZE to S, M, L or XL from the row's `#size/` tag, '' when it has none: the one
-# size a sized row has. The judge sizes only the rest (size_back writes its answer onto the row).
-row_size_set() { tag_of "$1" size; SIZE=''; case "${TAG,,}" in s | m | l | xl) SIZE=${TAG^^} ;; esac; }
 
 # row_worker <workers> <lane> <row text> -> sets W_RANK, W_NAME and W_TIER for the first worker
 # that may take the row, rc 1 when none may. A row with no tier tag counts as the highest tier
@@ -323,11 +309,30 @@ load_sprints() {
        (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"))' <<<"$1" 2>/dev/null)
 }
 
+# promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
+# read the whole board three times (parent_gate, sprint_rows_ready, the brief), and a loop of hand promotes
+# (one per row) each read it again: 237 items added in an hour while `notes board --json` held a core at 100%
+# (2026-12-01, ar-7228). The facts a promote takes from the feed, a row's brief and `since`, its parent count
+# and the sprints, do not move in seconds; a row started meanwhile is refused by the claim, not by this read.
+# A failed read returns 1 and caches nothing.
+promote_feed() {
+  local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out age
+  # A file dated in the future (a clock stepped back) is no fresh copy.
+  [ "$ttl" -le 0 ] || [ ! -s "$f" ] || { age=$(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )); [ "$age" -lt 0 ] || [ "$age" -ge "$ttl" ]; } || { cat "$f"; return 0; }
+  out=$(notes board --json 2>/dev/null) || return 1
+  if [ "$ttl" -gt 0 ]; then
+    mkdir -p "${f%/*}" 2>/dev/null
+    # The feed holds every project's rows: the owner alone reads it.
+    { (umask 077; printf '%s' "$out" > "$f.$$") && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+  fi
+  printf '%s' "$out"
+}
+
 # sprint_rows_ready -- load_sprints on first use; a board read that fails loads nothing, so the next use reads again.
 sprint_rows_ready() {
   local b
   [ -z "$SPRINT_LOADED" ] || return 0
-  b=$(notes board --json 2>/dev/null) && load_sprints "$b"
+  b=$(promote_feed) && load_sprints "$b"
   return 0
 }
 
@@ -487,20 +492,16 @@ row_lane() {
 
 # row_priority <raw line> [project] -> the queue priority the row asks for: a bare row is normal, the
 # row grammar's default, and a cleanup row is high whatever its #low (agent-queue's ORDER ranks it so).
-# row_priority_set sets PRIORITY; prio_word_set <prio_rank> <cleanup_row> sets it from the two, which a walk has.
+# row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
 prio_word_set() {
-  case "$1" in
-    0) PRIORITY=urgent ;;
-    1) PRIORITY=high ;;
-    3) if [ "$2" = 0 ]; then PRIORITY=high; else PRIORITY=low; fi ;;
-    *) PRIORITY=normal ;;
-  esac
+  PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}
+  [ "$1" != "$((${#PRIO_WORDS[@]} - 1))" ] || [ "$2" != 0 ] || PRIORITY=high   # the last word, #low, is high on a cleanup row
 }
 
 row_priority_set() {
   local c=1
-  prio_rank_set "$1"
-  if [ "$PRIO" = 3 ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
+  prio_text_rank_set "$1"
+  if [ "$PRIO" = "$((${#PRIO_WORDS[@]} - 1))" ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
   prio_word_set "$PRIO" "$c"
 }
 
@@ -531,7 +532,7 @@ judged_keys() {
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
-  local judged table prof name sheet _v stage repo lane key text rank worker tier line today nobody active poff recs
+  local judged table prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
   local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
@@ -550,8 +551,7 @@ cmd_candidates() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       ! floor_pass || floor_project "$name" || continue
-      stage=$(stage_of "$sheet")
-      dispatchable "$stage" || continue
+      stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
       repo=$(repo_dir "$name")
@@ -561,7 +561,7 @@ cmd_candidates() {
       active=false
       [ "${SUGGEST:-0}" = 1 ] && [ -n "$(git -C "$repo" log -1 --since=24.hours --format=%h 2>/dev/null)" ] && active=true
       for lane in human agent; do
-        board=$(rows "$prof" "$name" "$lane")
+        board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(draft_scope "$board")}
         row_kinds_load <<<"$board"
         row_sigs_load <<<"$board"
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
@@ -571,6 +571,7 @@ cmd_candidates() {
         while IFS=$'\t' read -r key text; do
           [ -n "$key" ] || continue
           case "$text" in '- [ ]'*) ;; *) continue ;; esac
+          [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
           plan=${PLN["$name"$'\t'"$lane"$'\t'"$key"]:-0}
           [ "$plan" = 0 ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_off_set "$name" "$key" "$text"; off=$OFF kind=$KIND
@@ -594,7 +595,7 @@ cmd_candidates() {
           planned=${x%%$'\t'*} dj=${x#*$'\t'}
           detail_sig_set "$dj"; dsig=$DSIG
           held "$name" "$lane" "$key" "$line" "$dsig" && continue
-          prio_rank_set "$text"; prio=$PRIO
+          prio_text_rank_set "$text"; prio=$PRIO
           cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
           prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
           row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
@@ -660,7 +661,7 @@ floor_row() {
 all_open() { VERDICTS=/dev/null cmd_candidates; }
 
 # cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
-# DISPATCH_PROFILES at stage dev or later (dispatchable), with a repo, and not off (off_project); none
+# DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no new draft row for a worker), with a repo, and not off (off_project); none
 # when no untagged worker reads the agent lane. inbox-triage's lane rule reads it, so a line for one
 # of them is filed where the worker reads.
 cmd_covered() {

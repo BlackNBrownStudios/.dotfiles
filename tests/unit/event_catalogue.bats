@@ -192,6 +192,49 @@ names() { jq -r '[.events[].name] | sort | join(",")' "$EVENT_CATALOGUE_DIR/$1.j
   [ ! -e "$EVENT_CATALOGUE_DIR/alpha.json" ]
 }
 
+@test "a doc with the sends-no-events marker is a catalogue check accepts, flagged sends_nothing (ar-7192)" {
+  local plat="$SANDBOX/platform"
+  printf '# Analytics\n\nNo events by design.\n\n<!-- event-catalogue: sends no events -->\n' > "$plat/docs-none.md"
+  publish "$plat"
+  printf 'analytics\tfixture-platform:docs-none.md\tfile\tquiet\tx\n' >> "$DEPARTMENTS_TSV"
+  run "$EC" build
+  assert_success
+  assert_output --partial 'quiet: sends no events (declared)'
+  run jq -c '[.events, .sends_nothing]' "$EVENT_CATALOGUE_DIR/quiet.json"
+  assert_output '[[],true]'
+  run "$EC" check quiet
+  assert_success
+  run jq -e 'has("sends_nothing")' "$EVENT_CATALOGUE_DIR/alpha.json"
+  assert_failure
+}
+
+@test "negative control: a doc with no marker and no events, or marker plus events, still fails check (ar-7192)" {
+  local plat="$SANDBOX/platform"
+  printf '# Analytics\n\nNothing here.\n' > "$plat/docs-empty.md"
+  printf '<!-- event-catalogue: sends no events -->\n\n## Usage events\n\n| Kind | When | Props |\n|---|---|---|\n| `x_event` | now | `a` |\n' > "$plat/docs-both.md"
+  publish "$plat"
+  printf 'analytics\tfixture-platform:docs-empty.md\tfile\tblank\tx\nanalytics\tfixture-platform:docs-both.md\tfile\tliar\tx\n' >> "$DEPARTMENTS_TSV"
+  run "$EC" build
+  assert_failure
+  assert_output --partial 'blank: no events in fixture-platform:docs-empty.md'
+  assert_output --partial 'liar: fixture-platform:docs-both.md declares no events but lists some'
+  run "$EC" check blank
+  assert_failure
+  run "$EC" check liar
+  assert_failure
+}
+
+@test "a product with a marker source and an events source is an ordinary catalogue (ar-7192)" {
+  local plat="$SANDBOX/platform"
+  printf '<!-- event-catalogue: sends no events -->\n' > "$plat/docs-none.md"
+  publish "$plat"
+  printf 'analytics\tfixture-platform:docs-none.md\tfile\tbeta\tx\n' >> "$DEPARTMENTS_TSV"
+  "$EC" build
+  assert_equal "$(names beta)" 'app_banner_shown,user_logged_in,user_signed_up'
+  run jq -e 'has("sends_nothing")' "$EVENT_CATALOGUE_DIR/beta.json"
+  assert_failure
+}
+
 @test "a missing department catalog is an error" {
   rm "$DEPARTMENTS_TSV"
   run "$EC" build

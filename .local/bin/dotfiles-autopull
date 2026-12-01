@@ -46,8 +46,8 @@ LOG="$CACHE_DIR/autopull.log"
 # The public checkout's own copy, so a pull that changed it runs the new one.
 DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
-DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}"
-FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}"
+DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
+FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
@@ -314,8 +314,8 @@ run_locked() {
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
 # in the way, one line each. A tracked file with nothing staged holds no local work when:
 # - its working copy is byte-equal to the upstream's: the hand edit already landed, so the merge
-#   writes the same bytes. `agentctl enable/disable` writes ENABLED= into a conf here and the
-#   change lands as a PR, after which the checkout read dirty and refused every pull (ar-4528).
+#   writes the same bytes. A conf edited by hand here (a SCHEDULE or budget change) and then landed as
+#   a PR left the checkout dirty and refused every pull (ar-4528).
 # - it is .json and parses equal to HEAD's (jq -S). Claude Code rewrites ~/.claude/settings.json
 #   (a stow link into the checkout) in its own key order, so the checkout read dirty with no change
 #   in it (ar-2453). Since #2876 settings.json is committed in that order, so a restore logged for

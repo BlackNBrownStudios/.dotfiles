@@ -11,15 +11,23 @@ use chrono::{Local, TimeZone};
 
 use crate::capacity::clock;
 
-/// A step past its age bound.
-#[derive(Serialize, Debug, PartialEq, Clone)]
-pub struct Bottleneck {
+/// One reason work stops at a step and how many items or passes it covers, counted by
+/// fleet-bench from the step's own record (`why` on a step).
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct Reason {
+    pub reason: String,
+    pub n: u64,
+}
+
+/// The worst step in one sentence, as fleet-bench words it: a stopped step first, else the
+/// largest score past 1. The snapshot owns the choice, so no surface derives its own.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct Headline {
     pub step: String,
-    /// The step's age p90 in minutes, when the snapshot has it.
-    pub age_p90_min: Option<f64>,
-    /// The bound the ratio was taken against.
-    pub bound_min: Option<f64>,
-    pub ratio: f64,
+    pub verdict: String,
+    pub score: Option<f64>,
+    /// `dispatch, held 1h04m (106% of 1h): load 18.4. Clears when the machine's load falls.`
+    pub text: String,
 }
 
 /// One subject that went wrong at a step in the last 24 hours (`notes log --steps`).
@@ -44,18 +52,32 @@ pub struct Step {
     pub out_24h: Option<u64>,
     pub bound: Option<f64>,
     pub ratio: Option<f64>,
+    /// What was measured over its bound (`step_age_p90_<step>_max` or the step's own); None with no
+    /// bound or no measure, which reads `-` and is never ok.
+    pub score: Option<f64>,
+    /// `stopped`, `over` (score of 1 or more), `near` (0.8 or more), `ok`, or `-`.
+    pub verdict: Option<String>,
+    /// The top reasons work stops here, most common first.
+    #[serde(default)]
+    pub why: Vec<Reason>,
+    /// What ends a stop, in the words of the gate that holds (dispatch).
+    pub clears: Option<String>,
+    /// The gate holding the main lane right now, and its kind (dispatch).
+    pub held: Option<String>,
+    pub held_kind: Option<String>,
+    /// What the score measured and the bound it was taken against: minutes, or rows for admission.
+    pub measure: Option<f64>,
+    pub measure_bound: Option<f64>,
     pub problems_n: Option<usize>,
     #[serde(default)]
     pub problems: Vec<Problem>,
-    /// Why nothing can leave this step right now.
-    pub blocked: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
 pub struct Pipeline {
     pub steps: Vec<Step>,
-    /// The step with the largest age ratio above 1, if any.
-    pub bottleneck: Option<Bottleneck>,
+    /// The worst step and why, as the snapshot words it; None while no step is stopped or over.
+    pub headline: Option<Headline>,
     /// When fleet-bench wrote the snapshot (unix seconds). It lags the live queue by up to one
     /// tick, so the surfaces say when it was written.
     pub as_of: Option<i64>,
@@ -69,26 +91,16 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         as_of: Option<i64>,
         #[serde(default)]
         steps: Vec<Step>,
+        headline: Option<Headline>,
     }
     let raw: Raw =
         serde_json::from_str(text).map_err(|e| format!("snapshot cannot be read: {e}"))?;
     if raw.steps.is_empty() {
         return Ok(None);
     }
-    let bottleneck = raw
-        .steps
-        .iter()
-        .filter_map(|s| Some((s, s.ratio.filter(|r| *r > 1.0)?)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(s, r)| Bottleneck {
-            step: s.step.clone(),
-            age_p90_min: s.age_p90_min,
-            bound_min: s.bound,
-            ratio: r,
-        });
     Ok(Some(Pipeline {
         steps: raw.steps,
-        bottleneck,
+        headline: raw.headline,
         as_of: raw.as_of,
     }))
 }
@@ -130,24 +142,14 @@ impl Pipeline {
         self.steps.iter().find(|s| s.step == name)
     }
 
-    /// `bottleneck: waiting, age p90 9h (bound 4h)`, only when a step is past its bound.
-    /// `name` words the step as the surface calls it.
-    pub fn bottleneck_text(&self, name: impl Fn(&str) -> String) -> Option<String> {
-        let b = self.bottleneck.as_ref()?;
-        let detail = self
-            .bottleneck_age()
-            .map_or(String::new(), |a| format!(", {a}"));
-        Some(format!("bottleneck: {}{detail}", name(&b.step)))
-    }
-
-    /// The bottleneck's age against its bound, `age p90 9h (bound 4h)`, when the snapshot has both.
-    pub fn bottleneck_age(&self) -> Option<String> {
-        let b = self.bottleneck.as_ref()?;
-        Some(format!(
-            "age p90 {} (bound {})",
-            crate::display::fmt::dur_min(Some(b.age_p90_min?.round() as i64)),
-            crate::display::fmt::dur_min(Some(b.bound_min?.round() as i64))
-        ))
+    /// The headline as one line, `Bottleneck: needs you, age p90 9h (137% of 4h): ...`, with the
+    /// step in the surface's words (`name`) where the snapshot has the record's.
+    pub fn headline_line(&self, name: impl Fn(&str) -> String) -> Option<String> {
+        let h = self.headline.as_ref()?;
+        Some(match h.text.strip_prefix(&format!("{}, ", h.step)) {
+            Some(rest) => format!("Bottleneck: {}, {rest}", name(&h.step)),
+            None => format!("Bottleneck: {}", h.text),
+        })
     }
 
     /// When the snapshot was written, if known; a date is added from an earlier day.
@@ -160,50 +162,92 @@ impl Pipeline {
 pub(crate) mod tests {
     use super::*;
 
-    /// A snapshot as `pipeline_json` writes it, one `(step, wip, age p90, ratio)` per row.
+    /// A snapshot as `pipeline_json` writes it, one `(step, wip, age p90, ratio)` per row: the
+    /// score is the ratio, the verdict follows it, and the headline is the step furthest over.
     pub(crate) fn snapshot(rows: &[(&str, u64, f64, f64)]) -> Pipeline {
         let steps: Vec<_> = rows
             .iter()
             .map(|(step, wip, p90, ratio)| {
+                let verdict = match *ratio {
+                    r if r >= 1.0 => "over",
+                    r if r >= 0.8 => "near",
+                    _ => "ok",
+                };
                 serde_json::json!({"step": step, "wip": wip, "age_p90_min": p90,
-                    "bound": p90 / ratio, "ratio": ratio, "problems_n": null, "blocked": null})
+                    "bound": p90 / ratio, "ratio": ratio, "score": ratio, "verdict": verdict,
+                    "problems_n": null})
             })
             .collect();
-        let text = serde_json::json!({"as_of": null, "steps": steps}).to_string();
-        parse(&text).unwrap().unwrap()
+        let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));
+        let worst = rows
+            .iter()
+            .filter(|r| r.3 >= 1.0)
+            .max_by(|a, b| a.3.total_cmp(&b.3));
+        let headline = worst.map(|(step, _, p90, ratio)| {
+            serde_json::json!({"step": step, "verdict": "over", "score": ratio,
+                "text": format!("{step}, age p90 {} ({}% of {}).", dur(*p90),
+                    (ratio * 100.0).round(), dur(p90 / ratio))})
+        });
+        let text = serde_json::json!({"as_of": null, "steps": steps, "headline": headline});
+        parse(&text.to_string()).unwrap().unwrap()
     }
 
     #[test]
-    fn a_bottleneck_names_its_step_age_and_bound() {
+    fn the_headline_is_the_snapshots_and_words_its_step_as_the_surface_does() {
         let p = snapshot(&[("waiting", 2, 540.0, 2.25), ("queued", 3, 60.0, 0.5)]);
         assert_eq!(
-            p.bottleneck_text(str::to_string).unwrap(),
-            "bottleneck: waiting, age p90 9h00m (bound 4h00m)"
+            p.headline_line(str::to_string).unwrap(),
+            "Bottleneck: waiting, age p90 9h00m (225% of 4h00m)."
+        );
+        assert_eq!(
+            p.headline_line(|s| format!("<{s}>")).unwrap(),
+            "Bottleneck: <waiting>, age p90 9h00m (225% of 4h00m)."
         );
     }
 
     #[test]
-    fn the_largest_ratio_over_one_wins_and_none_over_one_is_no_bottleneck() {
+    fn the_snapshots_choice_stands_and_no_headline_is_none() {
         let p = snapshot(&[("queued", 3, 90.0, 1.5), ("waiting", 2, 540.0, 3.0)]);
-        assert_eq!(p.bottleneck.unwrap().step, "waiting");
-        let p = snapshot(&[("waiting", 2, 90.0, 0.9), ("running", 1, 60.0, 1.0)]);
-        assert_eq!(p.bottleneck_text(str::to_string), None);
+        assert_eq!(p.headline.unwrap().step, "waiting");
+        let p = snapshot(&[("waiting", 2, 90.0, 0.9), ("running", 1, 60.0, 0.5)]);
+        assert_eq!(p.headline_line(str::to_string), None);
+        // The reader derives nothing: a snapshot whose steps are over but names no headline has none.
+        let p = parse(r#"{"steps": [{"step": "queued", "score": 3.0, "verdict": "over"}]}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.headline, None);
     }
 
     #[test]
-    fn a_step_carries_its_problems_and_why_it_is_blocked() {
+    fn a_step_carries_its_score_reasons_and_what_clears_its_stop() {
         let p = parse(
-            r#"{"as_of": 7, "steps": [{"step": "queued", "wip": 2, "problems_n": 1, "blocked": "stopped",
+            r#"{"as_of": 7, "steps": [{"step": "dispatch", "wip": 21, "score": 1.06, "verdict": "stopped",
+                "measure": 64, "measure_bound": 60, "held": "slots, 41 live", "held_kind": "slots",
+                "clears": "Clears when a session ends", "why": [{"reason": "held by slots", "n": 14}],
+                "problems_n": 1,
                 "problems": [{"ts": "t", "subject": "a", "kind": "failed", "why": "", "n": 2}]}]}"#,
         )
         .unwrap()
         .unwrap();
-        let q = p.step("queued").unwrap();
+        let d = p.step("dispatch").unwrap();
         assert_eq!(
-            (p.as_of, q.blocked.as_deref(), q.problems[0].n),
-            (Some(7), Some("stopped"), 2)
+            (p.as_of, d.verdict.as_deref(), d.score, d.problems[0].n),
+            (Some(7), Some("stopped"), Some(1.06), 2)
+        );
+        assert_eq!(
+            (d.held_kind.as_deref(), d.clears.as_deref(), d.why[0].n),
+            (Some("slots"), Some("Clears when a session ends"), 14)
         );
         assert_eq!(p.step("running"), None);
+        // A step from before the fields existed reads None and no reasons, never ok.
+        let old = parse(r#"{"steps": [{"step": "queued", "wip": 2}]}"#)
+            .unwrap()
+            .unwrap();
+        let q = old.step("queued").unwrap();
+        assert_eq!(
+            (q.score, q.verdict.as_deref(), q.why.len()),
+            (None, None, 0)
+        );
     }
 
     #[test]

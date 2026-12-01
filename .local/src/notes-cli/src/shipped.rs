@@ -1,25 +1,28 @@
 //! Which release a closed row shipped in: the first tag of the project's release family that
 //! contains the row's `commit:`. A tag closing a version (`notes projects --release --tag`, with
 //! `--checkout` and `--family`, which `notes-roll` passes) freezes each closed row under that tag,
-//! never under whatever version was open when the row closed (`stages.md`, "Versions").
+//! never under whatever version was open when the row closed (`stages.md`, "Versions"). A row
+//! with no `commit:` reads the merge of the PR it names from `--merges` (the PR store's).
 
 use crate::md;
 use crate::sheet::V;
 use anyhow::{Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// A project's checkout, its repo name (lowercase, from `origin`, else the directory), and its
-/// release tags, `(version, tag name)` lowest first.
+/// A project's checkout, its repo name (lowercase, from `origin`, else the directory), its
+/// release tags, `(version, tag name)` lowest first, and the merge commit of each merged PR.
 pub(crate) struct Family {
     repo: PathBuf,
     name: String,
     tags: Vec<(V, String)>,
+    merges: HashMap<u64, String>,
 }
 
-/// Where a commit shipped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a commit shipped. Ordered by when: a row whose PRs shipped in two places shipped at
+/// the later one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Shipped {
     /// The lowest release tag of the family that contains it.
     In(V),
@@ -49,8 +52,9 @@ fn repo_name(s: &str) -> String {
 
 impl Family {
     /// Read `file`: one `vX.Y.Z<TAB><tag name>` line per release tag of the family, for the
-    /// checkout `repo`, which must be a git work tree.
-    pub(crate) fn load(repo: &Path, file: &Path) -> Result<Self> {
+    /// checkout `repo`, which must be a git work tree; and `merges`, one `<PR number><TAB><merge
+    /// SHA>` line per merged PR of the repo.
+    pub(crate) fn load(repo: &Path, file: &Path, merges: Option<&Path>) -> Result<Self> {
         git(repo, &["rev-parse", "--git-dir"])
             .with_context(|| format!("--checkout {} is not a git checkout", repo.display()))?;
         let name = git(repo, &["remote", "get-url", "origin"])
@@ -69,10 +73,26 @@ impl Family {
             })
             .collect();
         tags.sort();
+        let merges = match merges {
+            None => HashMap::new(),
+            Some(m) => std::fs::read_to_string(m)
+                .with_context(|| format!("--merges {}", m.display()))?
+                .lines()
+                .filter_map(|l| {
+                    let (n, sha) = l.split_once('\t')?;
+                    let sha = sha.trim();
+                    if !is_sha(sha) {
+                        return None;
+                    }
+                    Some((n.trim().parse().ok()?, sha.to_string()))
+                })
+                .collect(),
+        };
         Ok(Self {
             repo: repo.to_path_buf(),
             name,
             tags,
+            merges,
         })
     }
 
@@ -81,21 +101,73 @@ impl Family {
     }
 
     /// The first release tag containing `commit`, the row's merge in the repo its PR names
-    /// (`pr_repo`, `None` when the row names none). `git tag --contains` fails on a commit the
-    /// checkout does not have: another repo's is `Elsewhere`, but this repo's is a merge no
-    /// fetched tag holds yet (the roll fetches tags only), so it waits as `Untagged`.
+    /// (`pr_repo`, `None` when the row names none). Another repo's merge is `Elsewhere`, even
+    /// when the checkout has fetched it: no tag of this repo ever holds it. `git tag --contains`
+    /// fails on a commit the checkout does not have, and this repo's is a merge no fetched tag
+    /// holds yet (the roll fetches tags only), so it waits as `Untagged`. Why: the playground's
+    /// checkout fetches unity-core, whose rows read as untagged and waited forever (ar-5591).
     pub(crate) fn shipped(&self, commit: &str, pr_repo: Option<&str>) -> Shipped {
+        if pr_repo.is_some_and(|r| repo_name(r) != self.name) {
+            return Shipped::Elsewhere;
+        }
         let Some(names) = git(&self.repo, &["tag", "--contains", commit]) else {
-            return match pr_repo {
-                Some(r) if repo_name(r) != self.name => Shipped::Elsewhere,
-                _ => Shipped::Untagged,
-            };
+            return Shipped::Untagged;
         };
         let names: Vec<&str> = names.lines().map(str::trim).collect();
         self.tags
             .iter()
             .find(|(_, n)| names.contains(&n.as_str()))
             .map_or(Shipped::Untagged, |(v, _)| Shipped::In(*v))
+    }
+
+    /// Where the closed row `line` shipped: by its `commit:`, else by the merges of the PRs it
+    /// names in this repo (a bare `pr:<n>` is this repo's, as the release check reads it), the
+    /// last of them, since the row shipped once all of them had. `None` for a row with neither,
+    /// or one of whose PRs never merged: it freezes where it is, and the check names it.
+    pub(crate) fn row(&self, line: &str) -> Option<Shipped> {
+        let refs = md::pr_refs(line);
+        let own = |r: &String| {
+            r.split_once('#')
+                .is_none_or(|(repo, _)| repo_name(repo) == self.name)
+        };
+        if let Some(c) = commit_of(line) {
+            // A row naming this repo among others is this repo's: its commit is that PR's merge.
+            let repo = if refs.iter().any(|r| r.contains('#') && own(r)) {
+                None
+            } else {
+                pr_repo(line)
+            };
+            return Some(self.shipped(&c, repo.as_deref()));
+        }
+        let mut at = None;
+        for r in refs.iter().filter(|r| own(r)) {
+            let n = r.rsplit('#').next().unwrap_or(r);
+            let sha = self.merges.get(&n.parse().ok()?)?;
+            at = at.max(Some(self.shipped(sha, None)));
+        }
+        at
+    }
+}
+
+/// Where a closed row goes when `tag` closes its version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// It freezes with `tag`: shipped in it, in another repo, or nothing says where.
+    Stays,
+    /// An earlier tag with a frozen note shipped it. An earlier tag with no note is history
+    /// nobody recorded, so its rows stay.
+    Earlier(V),
+    /// A later tag or none holds it yet: it waits for the next version's tag.
+    Waits,
+}
+
+/// [`Place`] of a row that shipped `at` ([`Family::row`]), for the release `tag`.
+pub(crate) fn place(at: Option<Shipped>, tag: V, has_note: impl Fn(V) -> bool) -> Place {
+    match at {
+        Some(Shipped::In(v)) if v < tag && has_note(v) => Place::Earlier(v),
+        Some(Shipped::In(v)) if v > tag => Place::Waits,
+        Some(Shipped::Untagged) => Place::Waits,
+        _ => Place::Stays,
     }
 }
 
@@ -109,37 +181,31 @@ pub(crate) struct Sorted {
 }
 
 /// Sort the closed rows at `ranges` of `content` (each a row and the lines indented under it)
-/// for the release `tag`, by where each row's `commit:` shipped:
-/// - in `tag`, in another repo, or with no commit: it freezes with `tag`, as before;
-/// - in an earlier tag that has a frozen note (`has_note`): it is cut out and returned, to go
-///   to that tag's note. An earlier tag with no note is history nobody recorded, so it stays;
-/// - in a later tag or in none yet: it is retagged `#<next>` and waits for its own tag.
+/// for the release `tag`, by where each row shipped (`shipped`, [`Family::row`]) and its
+/// [`place`]: a row an earlier tag shipped is cut out and returned, to go to that tag's note,
+/// and a row that waits is retagged `#<next>`.
 pub(crate) fn sort(
     content: &str,
     ranges: &[Range<usize>],
     tag: V,
     next: V,
-    shipped: impl Fn(&str, Option<&str>) -> Shipped,
+    shipped: impl Fn(&str) -> Option<Shipped>,
     has_note: impl Fn(V) -> bool,
 ) -> Sorted {
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
     let mut out = Sorted::default();
     let mut cut: Vec<Range<usize>> = Vec::new();
     for r in ranges {
-        let Some(commit) = commit_of(&lines[r.start]) else {
-            continue;
-        };
-        match shipped(&commit, pr_repo(&lines[r.start]).as_deref()) {
-            Shipped::In(v) if v < tag && has_note(v) => {
+        match place(shipped(&lines[r.start]), tag, &has_note) {
+            Place::Earlier(v) => {
                 out.earlier
                     .entry(v)
                     .or_default()
                     .push(lines[r.clone()].to_vec());
                 cut.push(r.clone());
             }
-            Shipped::In(v) if v > tag => out.waiting += aim(&mut lines[r.start], next),
-            Shipped::Untagged => out.waiting += aim(&mut lines[r.start], next),
-            _ => {}
+            Place::Waits => out.waiting += aim(&mut lines[r.start], next),
+            Place::Stays => {}
         }
     }
     let kept: Vec<&str> = lines
@@ -168,7 +234,12 @@ pub(crate) fn commit_of(line: &str) -> Option<String> {
         .split_whitespace()
         .find_map(|t| t.strip_prefix("commit:"))
         .map(|c| c.trim_end_matches([')', ',', ';', ':', '.']).to_string())
-        .filter(|c| c.len() >= 7 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|c| is_sha(c))
+}
+
+/// A hex SHA of 7 or more digits: the only value read from a row or a file that reaches git.
+fn is_sha(c: &str) -> bool {
+    c.len() >= 7 && c.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The repo of the first `pr:<repo>#<n>` the row's marker names; `None` for a bare `pr:<n>`.
@@ -228,14 +299,14 @@ mod tests {
         - [x] feat(e): no commit <!-- id:e pr:5 -->\n\
         - [x] feat(f): a tag with no note <!-- id:f commit:fffffff -->\n";
 
-    fn where_(c: &str, _: Option<&str>) -> Shipped {
-        match c {
+    fn where_(line: &str) -> Option<Shipped> {
+        Some(match commit_of(line)?.as_str() {
             "aaaaaaa" => Shipped::In((1, 2, 0)),
             "bbbbbbb" => Shipped::In((1, 1, 0)),
             "fffffff" => Shipped::In((1, 0, 0)),
             "ccccccc" => Shipped::Untagged,
             _ => Shipped::Elsewhere,
-        }
+        })
     }
 
     #[test]
@@ -282,7 +353,7 @@ mod tests {
     fn the_family_reads_git_containment() {
         let root = std::env::temp_dir().join(format!("shipped-{}", std::process::id()));
         let [one, two, three] = test_repo(&root);
-        let f = Family::load(&root, &root.join("family.tsv")).unwrap();
+        let f = Family::load(&root, &root.join("family.tsv"), None).unwrap();
         assert!(f.has((1, 1, 0)) && !f.has((9, 0, 0)));
         assert_eq!(f.shipped(&one, None), Shipped::In((1, 0, 0)));
         assert_eq!(f.shipped(&two[..12], None), Shipped::In((1, 1, 0)));
@@ -294,9 +365,52 @@ mod tests {
         let own = format!("Owner/shipped-{}", std::process::id());
         assert_eq!(f.shipped(gone, Some(&own)), Shipped::Untagged);
         assert_eq!(f.shipped(gone, None), Shipped::Untagged);
+        // Another repo's merge the checkout has fetched (a second remote) is still elsewhere.
+        assert_eq!(f.shipped(&three, Some("Owner/other")), Shipped::Elsewhere);
         // NEGATIVE CONTROL: a checkout that is not a git repo is refused, never read as
         // every row being elsewhere.
-        assert!(Family::load(&root.join("missing"), &root.join("family.tsv")).is_err());
+        assert!(Family::load(&root.join("missing"), &root.join("family.tsv"), None).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_row_with_no_commit_ships_where_its_prs_merged() {
+        let root = std::env::temp_dir().join(format!("shipped-merges-{}", std::process::id()));
+        let [one, two, three] = test_repo(&root);
+        let merges = root.join("merges.tsv");
+        std::fs::write(&merges, format!("1\t{one}\n2\t{two}\n3\t{three}\n4\t-h\n")).unwrap();
+        let f = Family::load(&root, &root.join("family.tsv"), Some(&merges)).unwrap();
+        let own = format!("Owner/shipped-merges-{}", std::process::id());
+        assert_eq!(f.row("- [x] a <!-- pr:1 -->"), Some(Shipped::In((1, 0, 0))));
+        assert_eq!(
+            f.row(&format!("- [x] a <!-- pr:{own}#2 -->")),
+            Some(Shipped::In((1, 1, 0)))
+        );
+        // A row of several PRs shipped once the last did; one no tag holds makes it wait.
+        assert_eq!(
+            f.row("- [x] a <!-- pr:1 pr:2 -->"),
+            Some(Shipped::In((1, 1, 0)))
+        );
+        assert_eq!(f.row("- [x] a <!-- pr:2 pr:3 -->"), Some(Shipped::Untagged));
+        // A row naming another repo first and this one after is this repo's.
+        assert_eq!(
+            f.row(&format!(
+                "- [x] a <!-- pr:Owner/other#5 pr:{own}#3 commit:{one} -->"
+            )),
+            Some(Shipped::In((1, 0, 0)))
+        );
+        // The row's own commit stamp wins over its PRs' merges.
+        assert_eq!(
+            f.row(&format!("- [x] a <!-- pr:3 commit:{one} -->")),
+            Some(Shipped::In((1, 0, 0)))
+        );
+        // NEGATIVE CONTROL: another repo's PR, a PR that never merged, and a merge line that
+        // is not a SHA say nothing, so the row freezes where it is.
+        assert_eq!(f.row("- [x] a <!-- pr:Owner/other#1 -->"), None);
+        assert_eq!(f.row("- [x] a <!-- pr:9 -->"), None);
+        assert_eq!(f.row("- [x] a <!-- pr:1 pr:9 -->"), None);
+        assert_eq!(f.row("- [x] a <!-- pr:4 -->"), None);
+        assert_eq!(f.row("- [x] a <!-- id:a -->"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

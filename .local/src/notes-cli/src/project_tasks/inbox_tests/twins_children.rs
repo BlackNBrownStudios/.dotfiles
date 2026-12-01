@@ -309,14 +309,8 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     assert!(!ingest().contains(r#""origin""#), "{}", ingest());
     // A named writer is recorded as the row's origin, so a reader tells a story row apart.
     let story = Writer {
-        automated: false,
-        hand: false,
-        checked: Vec::new(),
-        key: None,
-        person: false,
         name: Some(crate::ingest::ORIGIN_STORY.into()),
-        refused: None,
-        filers: Vec::new(),
+        ..Writer::human()
     };
     add(
         &v.p,
@@ -436,7 +430,7 @@ fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unch
             true,
             None,
             Lane::Human,
-            &Writer::of(None, None, None, None, &[], false, Vec::new()),
+            &Writer::of(None, None, None, None, &[], false),
         )
     };
     assert!(edit("make the menu stop flickering").is_err());
@@ -489,7 +483,7 @@ fn a_text_edit_of_a_gated_row_keeps_its_ask_gate() {
         false,
         None,
         Lane::Human,
-        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -527,7 +521,7 @@ fn a_was_rewrite_over_80_chars_is_cut_at_a_word_with_the_whole_title_on_a_full_l
         true,
         None,
         Lane::Human,
-        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -794,6 +788,82 @@ fn a_why_drop_names_each_waiter_with_its_lanes_command() {
     assert!(
         row_of(&v, "sc-5").contains("#after/sc-1"),
         "no row is retagged"
+    );
+}
+
+// ar-6522: a move to another project leaves the row's open children on its source sheet, where no
+// row may name a parent on the destination (ucp-2670 stayed under ucp-2590, which was then
+// dup-closed on unity-core). A bare move over them is refused, and a refusal of the move itself
+// comes before any child is written.
+#[test]
+fn a_move_to_another_project_settles_the_children_it_leaves() {
+    let v = vault("move-kids", "", TREE);
+    let other = v.root.join("projects/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("summary.md"), "# other\n").unwrap();
+    fs::write(other.join("README.md"), "# other\nVersion: v0.1.0\n").unwrap();
+    let two = Pick::Id("sc-2".into());
+    let writer = Writer::of(None, None, None, None, &[], false);
+    let mv = |kids: Option<&Children>| {
+        move_to_project(
+            &v.p,
+            &v.log,
+            "scratch",
+            "other",
+            &two,
+            None,
+            Lane::Human,
+            &writer,
+            kids,
+        )
+    };
+    let onto = Children::Onto("sc-4".into());
+    let before = v.read();
+    let err = mv(Some(&onto)).unwrap_err().to_string();
+    assert!(err.contains("## Tasks"), "{err}");
+    assert_eq!(v.read(), before, "a refused move writes no child");
+
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n",
+    )
+    .unwrap();
+    let err = mv(None).unwrap_err().to_string();
+    assert!(
+        err.contains("sc-3") && err.contains("--children drop") && err.contains("--children <id>"),
+        "{err}"
+    );
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+
+    let settle = |v: &Vault, kids: &Children| {
+        settle_left_children(
+            &v.p,
+            &v.log,
+            "scratch",
+            "other",
+            &two,
+            Lane::Human,
+            Some(kids),
+        )
+    };
+    settle(&v, &onto).unwrap();
+    let kid = row_of(&v, "sc-3");
+    assert!(
+        kid.starts_with("- [ ]") && kid.contains("#of/sc-4"),
+        "{kid}"
+    );
+    assert!(!kid.contains("#of/sc-2"), "{kid}");
+
+    let w = vault("move-kids-drop", "", TREE);
+    settle(&w, &Children::Close).unwrap();
+    let kid = row_of(&w, "sc-3");
+    assert!(
+        kid.starts_with("- [x]") && kid.contains("dropped: its parent moved to other"),
+        "{kid}"
+    );
+    assert!(
+        row_of(&w, "sc-2").starts_with("- [ ]"),
+        "the moving row stays open"
     );
 }
 

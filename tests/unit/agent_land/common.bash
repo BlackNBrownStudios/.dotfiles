@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/agent_land/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/unit/agent_land/agent_land_*.bats loads (the file was two halves, agent_land.bats and agent_land_part2.bats, before ar-6688 split them by concern).
 
 bats_require_minimum_version 1.5.0
 
@@ -12,6 +12,8 @@ setup() {
   LOG="$NOTES_FIXTURE/calls.log"
   # No first-run wait before a "none reported" refusal; the cases for that wait set it themselves.
   export AGENT_LAND_CHECKS_FIRST_RUN_TRIES=0
+  # What agent-land's own queue adds see: the process tree puts agent-land above them, so the caller kind is land.
+  export AGENT_CALLER_FAKE='{"kind":"land"}'
 
   # gh: `pr view` answers from fixture files, `pr merge` flips the state to merged.state.
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"
@@ -78,10 +80,14 @@ case "$1 $2" in
   mv "$NOTES_FIXTURE/review.json.new" "$NOTES_FIXTURE/review.json"
   echo '{}' ;;
 # files: the PR's changed paths, one a line (none when absent); files.fail: the call fails;
-# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout)
+# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout);
+# workflow.lines: what the workflow-patch query (its jq names .patch) prints (nothing when absent)
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
+  case "$*" in *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
+# recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
+'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
@@ -154,15 +160,18 @@ land_stub_tools() {
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-[ "$1" != -C ] || shift 2
+dir=''
+[ "$1" != -C ] || { dir=$2; shift 2; }
 case "$1" in
 rev-list)
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
 # no.checkout: run outside a checkout, where rev-parse --show-toplevel fails
+# toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
+# (so_pr_dir's project checkout), which is its own toplevel, as real git answers
 rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
-  cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere ;;
+  if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
@@ -267,6 +276,7 @@ item() {
     printf 'queued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n'
     [ -z "${3:-}" ] || printf 'lane: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'profile: %s\n' "$4"
+    [ -z "${5:-}" ] || printf 'takes: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
   } >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
 }
@@ -402,6 +412,7 @@ while [ $# -gt 1 ]; do
 done
 path=${url#https://forgejo.example/api/v1/repos/o/r/}
 path=${path#https://forgejo.example/api/v1/repos/o/hc/}
+path=${path#https://forgejo.example/api/v1/repos/}
 printf 'curl %s %s%s\n' "$method" "$path" "${data:+ $data}" >>"$F/calls.log"
 case "$method $path" in
 'GET pulls/42')
@@ -430,6 +441,13 @@ case "$method $path" in
 'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
+# fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
+# fj.search.noowner: Forgejo has no user named as the owner; fj.search.bad400: another 400
+'GET issues/search'*) [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
+  [ ! -f "$F/fj.search.noowner" ] || { echo '{"message":"user does not exist [uid: 0, name: o]","url":"https://forgejo.example/api/swagger"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
+  [ ! -f "$F/fj.search.bad400" ] || { echo '{"message":"invalid limit"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
+  [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
+  cat "$F/fj.search.json" 2>/dev/null || echo '[]' ;;
 'GET pulls/42/files'*) cat "$F/fj.files" 2>/dev/null || echo '[{"filename":"a.sh"}]' ;;
 *) echo "curl: (22) The requested URL returned error: 404" >&2 && exit 22 ;;
 esac

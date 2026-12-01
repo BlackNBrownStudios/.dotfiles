@@ -5,11 +5,11 @@
 # freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (WAITS_JQ frees).
 # fleet-sessions writes `.item` as {slug, is, row, also}: the slugs are slug and also while the item runs or waits
 # there (is own or here), never one that moved on to another session; a bare string is read too. A document older
-# than DISPATCH_STATE_FRESH_MIN, missing or unreadable names none, as pace_target reads it. One read a process.
+# than state_stale_secs, missing or unreadable names none, as pace_target reads it. One read a process.
 # Why: read as a string, it matched nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units
 # while 49 items waited (queue-age red, ar-4554).
 freed_item() {
-  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" "$WAITS_JQ"'
+  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" "$WAITS_JQ"'
     select($now - (.generated_epoch // 0) <= $fresh) | .sessions[] | select(frees) | .item
     | if type == "object" then select((.is // "own") | IN("own", "here")) | (.slug, (.also // [])[]) else . end
     | strings' "$FLEET_STATE_FILE" 2>/dev/null)
@@ -31,7 +31,7 @@ live_runs() {
     if [ "$gw" = --gateway ]; then { [ -n "$host" ] && ! panel_lists "$_agent" && [ "$state" != review ]; } || continue
     else panel_lists "$_agent" || continue   # the target is Claude's (pace_target): a codex or gateway run holds its own source's room, not a unit of it
     fi
-    [ -n "$host" ] || ! parked "$sess" || continue
+    [ -n "$host" ] || ! parked "$sess" "$_sids" || continue
     # A session here waiting on the human or its landing turn holds no unit, as pace_target counts it no live session (a worker's row is a pass behind: it keeps its unit).
     [ -n "$host" ] || [ "$gw" = --gateway ] || ! freed_item "$slug" || continue
     session_live "$sess" "$server" "$host" && printf '%s/%s %s%s\n' "$project" "$area" "$weight" "${host:+ $host}"
@@ -78,13 +78,13 @@ live_units() { live_runs | units_on ''; }
 # counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of TOTAL_LIVE are busy (WORKING, or
 # NEEDS carrying on: headroom `working`), IDLE_LIVE one "<target> <bucket>: <reason>" line for each of
 # the rest (cmd_idle_cap). TARGET_BY says what set TARGET: cap (present or away), spare or floor. It is empty when
-# the document is missing or older than DISPATCH_STATE_FRESH_MIN, and an unknown count holds every start.
+# the document is missing or older than state_stale_secs, and an unknown count holds every start.
 pace_target() {
   if human_here; then TARGET=$DISPATCH_TARGET_PRESENT TARGET_WHEN=present
   else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}" 2>/dev/null)
-  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" \
+  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
     "$FLEET_STATE_FILE" 2>/dev/null)
   # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
@@ -189,7 +189,7 @@ share_door_of() {
 
 # held_return -- each queued item from a board row that has waited DISPATCH_STARVED_MIN or longer and that
 # the project share cap (share_why) or a firing finding (finding_hold) holds goes back to its row (agent-queue
-# return): the queue holds only work that can start, and the fill promotes the row again once the hold
+# return): a share-held item does not sit in the queue's order, and the fill promotes the row again once the hold
 # clears (a finding-held row stays on the board, ar-5767). Held in queued/, a let-go fill's leftovers sat
 # behind every other project's fresh row: ar-3412 and four more 9h on 2026-11-21, the queued age p90 494m
 # against its 420m bound (watch queue-age, ar-4554); on 2026-11-28 the landing-queue finding held 19
@@ -553,7 +553,7 @@ live_hand() {
   while IFS=$'\x1f' read -r slug server sess by project area state weight _agent _started _sids host; do
     [ -n "$sess" ] || continue
     [ "$by" != dispatch ] || continue
-    [ -n "$host" ] || ! parked "$sess" || continue
+    [ -n "$host" ] || ! parked "$sess" "$_sids" || continue
     session_live "$sess" "$server" "$host" && printf '%s/%s %s%s\n' "$project" "$area" "$weight" "${host:+ $host}"
   done < <(item_sessions)
   return 0
@@ -695,7 +695,7 @@ landing_deep() {
   local p d r
   while IFS=$'\t' read -r p d; do
     r=$(item_repo "$p"); [ -n "$r" ] && DEEP_LANDING+="$r $d"$'\n'
-  done < <(jq -r --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" \
+  done < <(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
       --argjson max "$DISPATCH_LANDING_QUEUE_MAX" '
     select($now - (.generated_epoch // 0) <= $fresh)
     | [.sessions[] | select((.landing_queue | type) == "number" and (.project // "") != "")]
@@ -722,7 +722,7 @@ finding_hold() {
 # held_by <item json> <findings> -> "<rule> <scope>" of each firing finding that holds this item,
 # comma-joined, else nothing. A starved pool holds the items whose repo has jobs waiting in it (all
 # of them when the finding names no repos), and only when capacity or admission binds: a pool starved on labels
-# (bind "labels": slots sit free, or the jobs are pinned to one host) gains nothing from a session
+# (bind "labels": slots sit free, or the jobs are pinned to one host; bind "off": the pool has no slots at all, ar-7201) gains nothing from a session
 # not starting, since its gate asks for a different label. On 2026-11-05 a frame sweep pinned to the
 # razer laptop held 6 unity-core-playground items for 7h with the box 80% idle.
 # Admission holds as capacity does: the admitted slots are full, so another session's gate only queues behind them (ar-3132).
@@ -738,7 +738,7 @@ held_by() {
     rule=$(jq -r .rule <<<"$f"); scope=$(jq -r .scope <<<"$f")
     case "$rule:$scope" in
       starved:pool:*)
-        jq -e --arg r "$repo" '.bind != "labels" and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
+        jq -e --arg r "$repo" '(.bind | IN("labels", "off") | not) and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
     esac
     out+=("$rule $scope")
   done <<<"$2"
@@ -765,19 +765,34 @@ firing_findings() {
     | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope, repos, bind}'
 }
 
-# pending_load -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
+# pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
 # (the `started` lines the log already holds) and the load they have
-# not yet put on the 1-min average. A start's load arrives minutes late, so a loop of starts that
+# not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
 # pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
 # restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
 # count instead, and it stops where the real pass would. An unreadable window refuses, like every gate.
+# When the cores busy now are the lower reading (pace_load), a start counts only until that reading
+# shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
+# old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
+# the span. Counted whole for the window on top of the busy reading it was counted twice, and the
+# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). The log keeps a start
+# to its minute, so its age is taken as the least it can be (the minute's end), counting a start in the
+# last minute whole rather than short. A start whose time cannot be parsed counts whole too.
 pending_load() {
-  local n
+  local cores=${1:-$(pace_cores)} lines eps unparsed busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
-  n=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c' "$LOG" 2>/dev/null | grep -c . || true)
-  [ "${DRY:-0}" != 1 ] || n=$(( ${n:-0} + ${STARTED:-0} ))
-  LC_ALL=C awk -v n="${n:-0}" -v l="$DISPATCH_START_LOAD" 'BEGIN { printf "%d %.1f\n", n, n * l }'
+  lines=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null)
+  eps=$(date -f - +%s 2>/dev/null <<<"$lines" || true)
+  unparsed=$(( $(grep -c . <<<"$lines" || true) - $(grep -c . <<<"$eps" || true) ))
+  read -r busy span < <(cpu_busy "$cores") || true
+  load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
+  if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
+  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + unparsed ))" '
+    NF { age = now - $1 - 59; if (age < 0) age = 0
+         w = (decay && span > 0) ? 1 - age / span : 1
+         if (w > 0) { n++; s += w } }
+    END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
 }
 
 # load_why <red 0|1> -> why this machine's load holds a start, or nothing; a red floor start goes past it.
@@ -786,26 +801,50 @@ pending_load() {
 # (its probe's 1-min load, host_why) read it the same way.
 over_pace() { awk -v l="$1" -v c="$2" -v p="${3:-0}" -v m="$MAX_LOAD" 'BEGIN { exit !((l + p) / c > m) }'; }
 
-# cpu_jiffies -> "<busy> <total>" since boot from the aggregate cpu line of /proc/stat. Iowait counts
-# busy: a CPU waiting on a disk has no room a new session's git and installs would not fight for.
-cpu_jiffies() { awk '$1 == "cpu" { b = $2 + $3 + $4 + $6 + $7 + $8 + $9; printf "%.0f %.0f\n", b, b + $5; exit }' "$DISPATCH_PROC_STAT" 2>/dev/null; }
+# cpu_set -> the CPUs this process may run on, as a list ("2-11,18-27"): DISPATCH_CPUS_ALLOWED, else its
+# Cpus_allowed_list, the set nproc counts.
+cpu_set() { echo "${DISPATCH_CPUS_ALLOWED:-$(awk '$1 == "Cpus_allowed_list:" { print $2 }' /proc/self/status 2>/dev/null)}"; }
 
-# cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>"
-# a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record (cmd_record)
-# takes one, so the load pace reads CPU busy over the last minute or so without a sample of its own.
+# pace_cores -> the cores the load pace judges, nproc over cpu_set's CPUs; the OMP_* limits a build
+# exports would shrink it below the set cpu_jiffies sums.
+pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || echo 1; }
+
+# cpu_jiffies -> "<busy> <total> <set>" since boot over the CPUs of cpu_set, summed from their cpuN lines
+# of /proc/stat; nothing when the stat has cpuN lines and none is in the set, and the aggregate cpu line
+# when it has none. The whole-machine line scaled by nproc read 20 busy CPUs of 32 as 12.5 of the 20 the
+# agent cpuset holds (home-config agent-host-budget), so starts went on while that cpuset queued and
+# NodeLoadHigh fired (2026-11-30, ar-7003). Iowait counts busy: a CPU waiting on a disk has no room a new
+# session's git and installs would not fight for.
+cpu_jiffies() {
+  awk -v allow="$(cpu_set)" '
+    BEGIN { n = split(allow, r, ","); for (i = 1; i <= n; i++) if (split(r[i], e, "-") == 2) { for (k = e[1] + 0; k <= e[2] + 0; k++) ok[k] = 1 } else if (r[i] != "") ok[r[i] + 0] = 1 }
+    function add(k) { b[k] += $2 + $3 + $4 + $6 + $7 + $8 + $9; t[k] += $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9 }
+    $1 == "cpu" { add("all"); next }
+    $1 ~ /^cpu[0-9]+$/ { per = 1; if ((substr($1, 4) + 0) in ok) add("set") }
+    END { k = per ? "set" : "all"; if (k in t) printf "%.0f %.0f %s\n", b[k], t[k], allow == "" ? "-" : allow }' "$DISPATCH_PROC_STAT" 2>/dev/null
+}
+
+# cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>
+# <set>" a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record
+# (cmd_record) takes one, so the load pace reads CPU busy over the last minute or so without a sample of
+# its own.
 cpu_sample() {
   local j f="$DISPATCH_CPU_SAMPLES"
   j=$(cpu_jiffies) && [ -n "$j" ] || return 0
   mkdir -p "${f%/*}" 2>/dev/null
-  { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 3 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+  { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 4 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
 }
 
+# cpu_busy <cores> -> "<busy cores> <span>", span the age in seconds of the sample it read against (pending_load
+# decays a start over it). It reads only the samples taken over its own CPU set: a delta between two sets (a pinned
+# timer's sample read from an unpinned shell, or a line from before the set was recorded) means nothing.
 cpu_busy() {
   local j
   j=$(cpu_jiffies) && [ -n "$j" ] || return 0
   awk -v now="$(date +%s)" -v j="$j" -v c="$1" -v lo="$CPU_SPAN_MIN" -v hi="$CPU_SPAN_MAX" '
-    NF == 3 && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; got = 1 }
-    END { split(j, n, " "); if (got && n[2] > t) printf "%.1f\n", (n[1] - b) / (n[2] - t) * c }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
+    BEGIN { split(j, n, " ") }
+    NF == 4 && $4 == n[3] && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; ts = $1; got = 1 }
+    END { if (got && n[2] > t) printf "%.1f %d\n", (n[1] - b) / (n[2] - t) * c, now - ts }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
 # pace_load <cores> -> "<load> <load1> <busy>": the load this machine's pace judges, the lower of the
@@ -816,7 +855,7 @@ cpu_busy() {
 pace_load() {
   local load1 busy
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
-  busy=$(cpu_busy "$1")
+  busy=$(cpu_busy "$1"); busy=${busy%% *}
   if [ -n "$busy" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then
     echo "$busy ${load1:--} $busy"
   else
@@ -826,9 +865,9 @@ pace_load() {
 
 load_why() {
   local load load1 busy cores starts pend
-  cores=$(nproc 2>/dev/null || echo 1)
+  cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   [ "$1" = 0 ] && over_pace "$load" "$cores" "$pend" &&
     echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0

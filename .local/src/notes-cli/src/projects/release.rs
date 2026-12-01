@@ -246,6 +246,69 @@ pub(super) fn sort_agent_board(
     md::write_atomic(&board, &s.content)
 }
 
+/// The closed rows already in the open version's agent note `path`, both lanes' sections, sorted
+/// for the tag closing it as the board's are: a row closes into the note as it lands, before any
+/// tag, so one a later tag or none holds moves to the note of `next`, and one an earlier tag
+/// shipped to that tag's. A dropped row shipped nothing and stays. The rows' new notes are
+/// written first: a failure leaves a row in both, and a re-run writes a row with an id once
+/// (`archive_blocks`). Why: v0.5.7 of the playground froze 66 rows merged after its tag (ar-5591).
+pub(super) fn sort_agent_note(
+    dir: &Path,
+    name: &str,
+    path: &Path,
+    (tag, next): (V, V),
+    family: &crate::shipped::Family,
+) -> Result<()> {
+    use crate::shipped::Place;
+    let Ok(note) = fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let lines: Vec<&str> = note.lines().collect();
+    let versions = dir.join("versions");
+    let has_note = |v: V| versions.join(format!("{}.md", fmt_version(v))).exists();
+    let mut cut: Vec<std::ops::Range<usize>> = Vec::new();
+    for lane in [
+        crate::agent_sheet::Lane::Agent,
+        crate::agent_sheet::Lane::Human,
+    ] {
+        let section = project_tasks::archive_section(lane);
+        let Some(span) = md::section_span(&lines, section) else {
+            continue;
+        };
+        let mut earlier: std::collections::BTreeMap<V, Vec<Vec<String>>> = Default::default();
+        let mut waiting: Vec<Vec<String>> = Vec::new();
+        // A section's rows are read in the section alone, so no brief runs past its end.
+        let body = lines[span.clone()].join("\n");
+        for r in project_tasks::done_rows(&body)
+            .into_iter()
+            .map(|r| span.start + r.start..span.start + r.end)
+            .filter(|r| !md::is_dropped(lines[r.start]))
+        {
+            let block: Vec<String> = lines[r.clone()].iter().map(|l| l.to_string()).collect();
+            match crate::shipped::place(family.row(lines[r.start]), tag, has_note) {
+                Place::Earlier(v) => earlier.entry(v).or_default().push(block),
+                Place::Waits => waiting.push(block),
+                Place::Stays => continue,
+            }
+            cut.push(r);
+        }
+        ship_earlier(dir, name, &earlier, section)?;
+        if !waiting.is_empty() {
+            project_tasks::archive_blocks(dir, name, Some(next), section, &waiting)?;
+            println!(
+                "agent note: {} closed row(s) not in {}: moved to {}",
+                waiting.len(),
+                fmt_version(tag),
+                fmt_version(next)
+            );
+        }
+    }
+    if cut.is_empty() {
+        return Ok(());
+    }
+    md::write_atomic(path, &project_tasks::cut_rows(&note, &cut))
+}
+
 /// The sheet's side of [`sort_by_tag`]: `content` with the closed rows of `cur` the tag missed
 /// aimed at `next`, and the rows an earlier tag shipped, by version. No family changes nothing.
 pub(super) fn sort_sheet(
@@ -295,7 +358,7 @@ pub(super) fn sort_by_tag(
         rows,
         t,
         next,
-        |c, r| family.shipped(c, r),
+        |line| family.row(line),
         |v| versions.join(format!("{}.md", fmt_version(v))).exists(),
     );
     if s.waiting > 0 {
@@ -441,11 +504,11 @@ pub(super) fn carry_agent_board(dir: &Path, cur: V, next: V) -> Result<Vec<(Stri
     Ok(moved)
 }
 
-/// The agent board's half of a release, once the sheet's earlier tags shipped: the rows an earlier
-/// tag of the family shipped are sorted out, then on a carry the board's open rows tagged for this
-/// version go forward with the sheet's, so the frozen note lists them and the next window commits
-/// them. A retag moves no row between files, so it is written before the freeze: a failure after
-/// it leaves rows aimed where they go. Returns the rows it carried.
+/// The agent board's half of a release, once the sheet's earlier tags shipped: the board and the
+/// version's agent note are sorted by tag ([`sort_agent_board`], [`sort_agent_note`]), then on a
+/// carry the board's open rows tagged for this version go forward with the sheet's, so the frozen
+/// note lists them and the next window commits them. Both are written before the freeze: a
+/// failure after them leaves rows aimed where they go. Returns the rows it carried.
 pub(super) fn forward_agent_board(
     dir: &Path,
     name: &str,
@@ -455,6 +518,8 @@ pub(super) fn forward_agent_board(
 ) -> Result<Vec<(String, u32)>> {
     if let Some((f, t)) = family {
         sort_agent_board(dir, name, cur, (t, next), f)?;
+        let note = agent_note_path(dir, &fmt_version(cur));
+        sort_agent_note(dir, name, &note, (t, next), f)?;
     }
     if !carry {
         return Ok(Vec::new());
@@ -565,54 +630,17 @@ pub fn release(
     let content = fs::read_to_string(&sheet)?;
     let cur = sheet_version(&content)
         .ok_or_else(|| anyhow::anyhow!("no `Version: vX.Y.Z` line on {}", sheet.display()))?;
-    let tag = match tag {
-        None => None,
-        Some(_) if renumber => bail!("--tag and --renumber do not go together"),
-        Some(t) => Some(
-            parse_version(t.trim())
-                .ok_or_else(|| anyhow::anyhow!("--tag wants vX.Y.Z, got '{t}'"))?,
-        ),
-    };
+    let tag = release_tag(tag, renumber)?;
     if let Some(t) = tag.filter(|t| *t < cur) {
-        // Nothing rolls, so a bump, a --next or a carry would be silently dropped: refuse them.
-        if level.is_some() || next_at.is_some() || carry {
-            bail!(
-                "--tag {} is below the open version {}: it records a note and rolls nothing, \
-                 so it takes no bump, --next or carry",
-                fmt_version(t),
-                fmt_version(cur)
-            );
-        }
+        refuse_unplanned_rolls(t, cur, level.is_some() || next_at.is_some() || carry)?;
         return record_unplanned_tag(log, &dir, name, &content, t, cur);
     }
     let ix = crate::epics::Index::of(&dir, Some(cur));
-    let next = match next_at {
-        None if renumber => bail!("--renumber needs --next vX.Y.Z"),
-        None => {
-            let (bump, feature) = match level {
-                Some(l) => (l, None),
-                None => derived_bump(&ix, cur),
-            };
-            if let Some(f) = feature {
-                println!("bump: minor, a feature closed in {}: {f}", fmt_version(cur));
-            }
-            next_version(Some(cur), bump)
-        }
-        Some(v) => {
-            let v = parse_version(v.trim())
-                .ok_or_else(|| anyhow::anyhow!("--next wants vX.Y.Z, got '{v}'"))?;
-            next_target_check(v, cur, renumber)?;
-            v
-        }
-    };
-    if let Some(t) = tag.filter(|t| next <= *t) {
-        bail!(
-            "the next version {} is not above the tag {} that closes {}",
-            fmt_version(next),
-            fmt_version(t),
-            fmt_version(cur)
-        );
+    let (next, feature) = next_version_of(cur, &ix, level, next_at, renumber)?;
+    if let Some(f) = feature {
+        println!("bump: minor, a feature closed in {}: {f}", fmt_version(cur));
     }
+    check_next_above_tag(tag, next, cur)?;
     // The note's name: the tag that shipped the version, else the version itself.
     let shipped = tag.unwrap_or(cur);
     // The window's score, read before anything below moves a row.
@@ -642,70 +670,27 @@ pub fn release(
     }
 
     // 2. the freeze
-    let versions = dir.join("versions");
-    fs::create_dir_all(&versions)?;
-    let frozen = versions.join(format!("{}.md", fmt_version(shipped)));
-    // A plain release never touches an existing note. A carry is the release tag closing
-    // the version, and a note already there (a migrated changelog) must not block that
-    // forever, so it appends the close-out below what is there instead of overwriting it.
-    let append = frozen.exists();
-    if append && !carry {
-        bail!(
-            "{} already exists — refusing to overwrite a frozen version",
-            frozen.display()
-        );
-    }
+    let (frozen, append) = frozen_note_path(&dir, shipped, carry)?;
     // Rows an earlier tag shipped go to that tag's version, notes first: a failure before the
     // sheet is written leaves them in both, and a re-run writes each id once.
     ship_earlier(&dir, name, &earlier, project_tasks::SHEET_DONE_ROWS)?;
     let forwarded = forward_agent_board(&dir, name, (cur, next), family, carry)?;
     let carried = [carried, forwarded].concat();
     let (frozen_body, new_sheet) = rebuild_sheet(&content, cur, next);
-    // A note named from its tag says so in its head too: anything scanning a frozen note for
-    // its `Version:` reads the tag, and the version the rows were planned as stays on record.
-    let frozen_body = if shipped == cur {
-        frozen_body
-    } else {
-        named_from_tag(&frozen_body, shipped, cur)
-    };
     // The sheet's rows that already rolled off its Done window wait in the agent note; the
     // version they belong to is this one, so they freeze with the sheet's own.
     let agent_note = agent_note_path(&dir, &fmt_version(cur));
     let note = fs::read_to_string(&agent_note).unwrap_or_default();
     let (rolled, note_rest) = take_section(&note, project_tasks::SHEET_DONE_ROWS);
-    // The frozen body is only `## Tasks` (`rebuild_sheet`), so the end of it is under Tasks.
-    let frozen_body = if rolled.is_empty() {
-        frozen_body
-    } else {
-        format!("{}\n{}\n", frozen_body.trim_end(), rolled.join("\n"))
-    };
-    let agent_rows = agent_closed_rows(&dir, cur);
-    let prs = prs_section(
-        frozen_body
-            .lines()
-            .filter(|l| l.starts_with("- [") && md::is_checked(l))
-            .chain(agent_rows.iter().map(String::as_str)),
+    let (frozen_body, prs) = frozen_parts(
+        frozen_body,
+        (shipped, cur, next),
+        &rolled,
+        &agent_closed_rows(&dir, cur),
+        &carried,
     );
-    let frozen_body = with_carried(frozen_body, &carried, next);
     let frozen_body = crate::window::freeze(&dir, cur, &frozen_body, &prs, score.as_deref())?;
-    // Stamp WHEN this version was frozen: that epoch is the boundary between one version's
-    // work and the next, and consumers scope "what happened this version" by it. Written
-    // here rather than read from the file's mtime, because regenerating an old note's
-    // summary rewrites the file and would drag the boundary forward.
-    let stamped = format!(
-        "{frozen_body}\n<!-- rolled: {} -->\n",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    );
-    if append {
-        let prior = fs::read_to_string(&frozen)?;
-        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
-        md::write_atomic(&frozen, &append_closeout(&prior, &stamped, &date))?;
-    } else {
-        fs::write(&frozen, &stamped)?;
-    }
+    write_frozen(&frozen, append, &frozen_body)?;
 
     // Frozen first, then the note: a failure in between leaves the rows in both, never neither.
     if !rolled.is_empty() {
@@ -718,6 +703,162 @@ pub fn release(
     // 3. open the next
     md::write_atomic(&sheet, &new_sheet)?;
 
+    report_release(log, name, (cur, next), &frozen, agent);
+    open_next_window(&dir, name, (cur, next), today, score.as_deref(), log);
+    report_carried(log, name, next, &carried);
+    Ok(())
+}
+
+/// `--tag vX.Y.Z` read as a version. A tag names the version it closes, so it does not go with
+/// `--renumber`, which moves the open version instead.
+pub(super) fn release_tag(tag: Option<&str>, renumber: bool) -> Result<Option<V>> {
+    match tag {
+        None => Ok(None),
+        Some(_) if renumber => bail!("--tag and --renumber do not go together"),
+        Some(t) => {
+            Ok(Some(parse_version(t.trim()).ok_or_else(|| {
+                anyhow::anyhow!("--tag wants vX.Y.Z, got '{t}'")
+            })?))
+        }
+    }
+}
+
+/// A tag `t` below the open version `cur` rolls nothing, so a bump, a `--next` or a carry
+/// (`rolls`) would be silently dropped: refuse them.
+pub(super) fn refuse_unplanned_rolls(t: V, cur: V, rolls: bool) -> Result<()> {
+    if rolls {
+        bail!(
+            "--tag {} is below the open version {}: it records a note and rolls nothing, \
+             so it takes no bump, --next or carry",
+            fmt_version(t),
+            fmt_version(cur)
+        );
+    }
+    Ok(())
+}
+
+/// The version a release of `cur` opens: `--next` when given (checked by
+/// [`next_target_check`]), else `cur` bumped by `level`, or by [`derived_bump`] with no level.
+/// The second value is the closed feature that derived a minor bump, for the caller to print.
+pub(super) fn next_version_of(
+    cur: V,
+    ix: &crate::epics::Index,
+    level: Option<Bump>,
+    next_at: Option<&str>,
+    renumber: bool,
+) -> Result<(V, Option<String>)> {
+    match next_at {
+        None if renumber => bail!("--renumber needs --next vX.Y.Z"),
+        None => {
+            let (bump, feature) = match level {
+                Some(l) => (l, None),
+                None => derived_bump(ix, cur),
+            };
+            Ok((next_version(Some(cur), bump), feature))
+        }
+        Some(v) => {
+            let v = parse_version(v.trim())
+                .ok_or_else(|| anyhow::anyhow!("--next wants vX.Y.Z, got '{v}'"))?;
+            next_target_check(v, cur, renumber)?;
+            Ok((v, None))
+        }
+    }
+}
+
+/// The version a tag closes is followed by one above that tag, or the tag would name both.
+pub(super) fn check_next_above_tag(tag: Option<V>, next: V, cur: V) -> Result<()> {
+    if let Some(t) = tag.filter(|t| next <= *t) {
+        bail!(
+            "the next version {} is not above the tag {} that closes {}",
+            fmt_version(next),
+            fmt_version(t),
+            fmt_version(cur)
+        );
+    }
+    Ok(())
+}
+
+/// `versions/<shipped>.md`, made ready to write, and whether a note is already there to append
+/// to. A plain release never touches an existing note. A carry is the release tag closing the
+/// version, and a note already there (a migrated changelog) must not block that forever, so it
+/// appends the close-out below what is there instead of overwriting it.
+fn frozen_note_path(dir: &Path, shipped: V, carry: bool) -> Result<(PathBuf, bool)> {
+    let versions = dir.join("versions");
+    fs::create_dir_all(&versions)?;
+    let frozen = versions.join(format!("{}.md", fmt_version(shipped)));
+    let append = frozen.exists();
+    if append && !carry {
+        bail!(
+            "{} already exists — refusing to overwrite a frozen version",
+            frozen.display()
+        );
+    }
+    Ok((frozen, append))
+}
+
+/// The frozen note's body ahead of its window block, and its `## PRs` list. `body` is
+/// [`rebuild_sheet`]'s frozen half; `rolled` are the sheet's closed rows already moved to the
+/// agent note, `agent_rows` the agent board's closed rows, `carried` the open rows aimed at `next`.
+pub(super) fn frozen_parts(
+    body: String,
+    (shipped, cur, next): (V, V, V),
+    rolled: &[String],
+    agent_rows: &[String],
+    carried: &[(String, u32)],
+) -> (String, String) {
+    // A note named from its tag says so in its head too: anything scanning a frozen note for
+    // its `Version:` reads the tag, and the version the rows were planned as stays on record.
+    let body = if shipped == cur {
+        body
+    } else {
+        named_from_tag(&body, shipped, cur)
+    };
+    // The frozen body is only `## Tasks` (`rebuild_sheet`), so the end of it is under Tasks.
+    let body = if rolled.is_empty() {
+        body
+    } else {
+        format!("{}\n{}\n", body.trim_end(), rolled.join("\n"))
+    };
+    let prs = prs_section(
+        body.lines()
+            .filter(|l| l.starts_with("- [") && md::is_checked(l))
+            .chain(agent_rows.iter().map(String::as_str)),
+    );
+    (with_carried(body, carried, next), prs)
+}
+
+/// Write `body` to `frozen`: a new file, or with `append` the close-out added below the note
+/// already there ([`append_closeout`]).
+fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
+    // Stamp WHEN this version was frozen: that epoch is the boundary between one version's
+    // work and the next, and consumers scope "what happened this version" by it. Written
+    // here rather than read from the file's mtime, because regenerating an old note's
+    // summary rewrites the file and would drag the boundary forward.
+    let stamped = format!(
+        "{body}\n<!-- rolled: {} -->\n",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    );
+    if append {
+        let prior = fs::read_to_string(frozen)?;
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        md::write_atomic(frozen, &append_closeout(&prior, &stamped, &date))?;
+    } else {
+        fs::write(frozen, &stamped)?;
+    }
+    Ok(())
+}
+
+/// Log and print the cut of `cur` to `next`, and the agent board's archived done rows.
+fn report_release(
+    log: &Logger,
+    name: &str,
+    (cur, next): (V, V),
+    frozen: &Path,
+    agent: Option<usize>,
+) {
     let next_s = fmt_version(next);
     log.info(
         "projects",
@@ -735,18 +876,22 @@ pub fn release(
     if let Some(archived) = agent {
         println!("agent board: {archived} done row(s) archived");
     }
-    open_next_window(&dir, name, (cur, next), today, score.as_deref(), log);
-    if !carried.is_empty() {
-        println!("carried {} open task(s) to {next_s}", carried.len());
-        log.info(
-            "projects",
-            &format!("{name} carried {} to {next_s}", carried.len()),
-        );
-        for (l, n) in carried.iter().filter(|(_, n)| *n >= STALE_CARRIES) {
-            println!("  stale (carried {n}x): {}", md::task_text(l).trim());
-        }
+}
+
+/// Log and print the open rows carried to `next`, naming each carried [`STALE_CARRIES`] times or more.
+fn report_carried(log: &Logger, name: &str, next: V, carried: &[(String, u32)]) {
+    if carried.is_empty() {
+        return;
     }
-    Ok(())
+    let next_s = fmt_version(next);
+    println!("carried {} open task(s) to {next_s}", carried.len());
+    log.info(
+        "projects",
+        &format!("{name} carried {} to {next_s}", carried.len()),
+    );
+    for (l, n) in carried.iter().filter(|(_, n)| *n >= STALE_CARRIES) {
+        println!("  stale (carried {n}x): {}", md::task_text(l).trim());
+    }
 }
 
 /// After a cut of `cur`: print its window score, then open `next`'s window, due a cadence from

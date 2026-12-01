@@ -619,15 +619,20 @@ fn set_version(content: &str, open: V) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-/// `notes projects --backfill <name> --weekly`. Returns whether it wrote anything, and refuses
-/// before writing when a target note exists, the rows do not add up or the sheet is ahead.
-pub fn backfill(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    repos: &[PathBuf],
-    dry_run: bool,
-) -> Result<bool> {
+/// The project, its working sheet and the agent note the backfill reads.
+struct Source<'a> {
+    name: &'a str,
+    dir: PathBuf,
+    sheet_path: PathBuf,
+    sheet: String,
+    cur: V,
+    cur_s: String,
+    note_path: PathBuf,
+    note: Note,
+}
+
+/// `name`'s sheet and open agent note, or `None` (after saying so) when it has no note.
+fn load_source<'a>(p: &Profile, name: &'a str) -> Result<Option<Source<'a>>> {
     let dir = projects::project_dir(p, name)?;
     let Some(sheet_path) = projects::sheet_path(&dir) else {
         bail!("{name} has no working sheet (no README.md with a `Version: vX.Y.Z` line)");
@@ -643,32 +648,50 @@ pub fn backfill(
             "{name}: no agent note for {cur_s} ({}), nothing to backfill",
             note_path.display()
         );
-        return Ok(false);
+        return Ok(None);
     };
     let note = parse_note(&note_text);
-    let history = checked_days(&dir);
+    Ok(Some(Source {
+        name,
+        dir,
+        sheet_path,
+        sheet,
+        cur,
+        cur_s,
+        note_path,
+        note,
+    }))
+}
+
+/// The note's rows; one with no stamp gets the day the notes history first shows it checked.
+fn dated_rows(note: &Note, dir: &Path) -> Bucket {
+    let history = checked_days(dir);
     let date = |mut b: Block| {
         b.day = b.day.or_else(|| history.get(&row_key(b.row())).copied());
         b
     };
-    let rows = Bucket {
+    Bucket {
         board: note.board.iter().cloned().map(date).collect(),
         sheet: note.sheet.iter().cloned().map(date).collect(),
         proof: note.proof.clone(),
-    };
-    let frozen = !projects::version_notes(&dir.join("versions")).is_empty();
-    // The systems name every frozen note's Shipped groups, which are never rewritten, so a
-    // failed lookup stops the backfill instead of filing everything under `other`.
-    let systems = standing::list(standing::SYSTEMS_BIN, name)
-        .map_err(|why| anyhow::anyhow!("{name}: no systems list ({why}); nothing written"))?;
-    if frozen && !repos.is_empty() {
-        println!("{name} already has a frozen version, so there is no baseline: --repo ignored");
     }
+}
+
+/// `plan` over `rows`, with the baseline's commits counted in each of `repos`; a repo that
+/// cannot be read fails the whole plan.
+fn plan_with_repos(
+    rows: Bucket,
+    cur: V,
+    frozen: bool,
+    repos: &[PathBuf],
+    systems: &[standing::System],
+    today: NaiveDate,
+) -> Result<Plan> {
     let failed: std::cell::RefCell<Option<anyhow::Error>> = std::cell::RefCell::default();
     let commits = |first: NaiveDate| {
         repos
             .iter()
-            .filter_map(|r| match commits_before(r, first, &systems) {
+            .filter_map(|r| match commits_before(r, first, systems) {
                 Ok(c) => Some((r.display().to_string(), c)),
                 Err(e) => {
                     failed.borrow_mut().get_or_insert(e);
@@ -677,93 +700,94 @@ pub fn backfill(
             })
             .collect::<Vec<_>>()
     };
-    let today = chrono::Local::now().date_naive();
     let plan = plan(rows, cur, frozen, &commits, today);
-    if let Some(e) = failed.into_inner() {
-        return Err(e);
+    match failed.into_inner() {
+        Some(e) => Err(e),
+        None => Ok(plan),
     }
-    let first = plan
-        .cuts
-        .iter()
-        .find_map(|c| c.week)
-        .unwrap_or_else(|| monday(today));
+}
 
-    let written: usize = plan.cuts.iter().map(|c| c.rows.rows()).sum::<usize>() + plan.left.rows();
-    if written != note.rows() {
-        bail!(
-            "rows do not add up: {written} placed of {} in {}; nothing written",
-            note.rows(),
-            note_path.display()
-        );
-    }
+/// Print one version's line of the plan.
+fn print_cut(c: &Cut, first: NaiveDate) {
+    let why = c
+        .feature
+        .as_deref()
+        .map_or(String::new(), |f| format!("  minor: {f}"));
+    let commits: usize = c.commits.iter().flat_map(|(_, m)| m.values()).sum();
+    let commits = if commits > 0 {
+        format!(", {commits} commits")
+    } else {
+        String::new()
+    };
     println!(
-        "{name}: {} rows in {} -> {} versions, {} rows stay open at {}",
+        "  {}  {}  {} rows (board {}, sheet {}, proof {}){commits}{why}",
+        projects::fmt_version(c.version),
+        c.label(first),
+        c.rows.rows(),
+        c.rows.board.len(),
+        c.rows.sheet.len(),
+        c.rows.proof.len()
+    );
+}
+
+/// Print the plan: the row totals, each version, and the closed-row count.
+fn print_plan(src: &Source, plan: &Plan, written: usize, first: NaiveDate) {
+    println!(
+        "{}: {} rows in {} -> {} versions, {} rows stay open at {}",
+        src.name,
         written,
-        note_path.display(),
+        src.note_path.display(),
         plan.cuts.len(),
         plan.left.rows(),
         projects::fmt_version(plan.open)
     );
     for c in &plan.cuts {
-        let why = c
-            .feature
-            .as_deref()
-            .map_or(String::new(), |f| format!("  minor: {f}"));
-        let commits: usize = c.commits.iter().flat_map(|(_, m)| m.values()).sum();
-        let commits = if commits > 0 {
-            format!(", {commits} commits")
-        } else {
-            String::new()
-        };
-        println!(
-            "  {}  {}  {} rows (board {}, sheet {}, proof {}){commits}{why}",
-            projects::fmt_version(c.version),
-            c.label(first),
-            c.rows.rows(),
-            c.rows.board.len(),
-            c.rows.sheet.len(),
-            c.rows.proof.len()
-        );
+        print_cut(c, first);
     }
     let tasks: usize = plan.cuts.iter().map(|c| c.rows.tasks()).sum();
     println!(
         "  closed rows: {tasks} backfilled + {} open = {} in {} (and {} proof lines)",
         plan.left.tasks(),
-        note.board.len() + note.sheet.len(),
-        note_path.display(),
-        note.proof.len()
+        src.note.board.len() + src.note.sheet.len(),
+        src.note_path.display(),
+        src.note.proof.len()
     );
-    if plan.cuts.is_empty() {
-        println!("{name}: nothing before this week to backfill");
-        return Ok(false);
-    }
-    if plan.open <= cur {
-        bail!(
-            "{name}: the sheet is at {cur_s}, past the {} the backfill would open; nothing written",
-            projects::fmt_version(plan.open)
-        );
-    }
+}
 
-    // Refuse before writing anything: a frozen note is never overwritten. The open note is the
-    // one file rewritten, so its path may be a target.
-    let human = dir.join("versions");
-    let targets: Vec<(PathBuf, PathBuf)> = plan
+/// Where a backfill writes: the human notes dir, each version's `(human, agent)` note and the
+/// open version's agent note.
+struct Targets {
+    human: PathBuf,
+    cuts: Vec<(PathBuf, PathBuf)>,
+    open: PathBuf,
+}
+
+/// The files `plan` writes for the project in `src`.
+fn cut_targets(src: &Source, plan: &Plan) -> Targets {
+    let human = src.dir.join("versions");
+    let cuts = plan
         .cuts
         .iter()
         .map(|c| {
             let v = projects::fmt_version(c.version);
             (
                 human.join(format!("{v}.md")),
-                projects::agent_note_path(&dir, &v),
+                projects::agent_note_path(&src.dir, &v),
             )
         })
         .collect();
-    let open_s = projects::fmt_version(plan.open);
-    let open_path = projects::agent_note_path(&dir, &open_s);
-    for path in targets
+    let open = projects::agent_note_path(&src.dir, &projects::fmt_version(plan.open));
+    Targets { human, cuts, open }
+}
+
+/// Refuse before writing anything: a frozen note is never overwritten. The open note is the
+/// one file rewritten, so its path may be a target.
+fn refuse_existing(t: &Targets, note_path: &Path) -> Result<()> {
+    for path in t
+        .cuts
         .iter()
         .flat_map(|(h, a)| [h, a])
-        .chain([&open_path])
+        .chain([&t.open])
         .filter(|p| **p != note_path)
     {
         if path.exists() {
@@ -773,38 +797,131 @@ pub fn backfill(
             );
         }
     }
+    Ok(())
+}
+
+/// Write each version's human and agent note. Returns the agent note body bound for the open
+/// note's own path, when a cut reuses it: that one is written last.
+fn write_cuts(
+    src: &Source,
+    plan: &Plan,
+    first: NaiveDate,
+    systems: &[standing::System],
+    titles: &HashMap<String, String>,
+    title: &str,
+    t: &Targets,
+) -> Result<Option<String>> {
+    let mut reused = None;
+    for (c, (h, a)) in plan.cuts.iter().zip(&t.cuts) {
+        let shipped = shipped(c, first, systems, titles);
+        md::write_atomic(h, &human_note(title, c, &shipped, c.rolled(first)))?;
+        if *a == src.note_path {
+            reused = Some(agent_note(src.name, c));
+        } else {
+            md::write_atomic(a, &agent_note(src.name, c))?;
+        }
+    }
+    Ok(reused)
+}
+
+/// Write every file of the backfill: the frozen notes, the open note, then the sheet.
+fn write_versions(
+    src: &Source,
+    plan: &Plan,
+    first: NaiveDate,
+    systems: &[standing::System],
+    t: &Targets,
+) -> Result<()> {
+    let title = src.sheet.lines().next().unwrap_or("# project").to_string();
+    let titles = epic_titles(&src.dir);
+    fs::create_dir_all(&t.human)?;
+    // The frozen notes first, then the open note, then the sheet: a failure in between leaves
+    // rows in two notes, never in none. The first cut of a frozen project reuses the open
+    // note's path, so that one is written last, once every other row is on disk.
+    let reused = write_cuts(src, plan, first, systems, &titles, &title, t)?;
+    md::write_atomic(
+        &t.open,
+        &open_note(&src.note, src.cur, plan.open, &plan.left),
+    )?;
+    if let Some(body) = reused {
+        md::write_atomic(&src.note_path, &body)?;
+    }
+    if t.open != src.note_path && !t.cuts.iter().any(|(_, a)| *a == src.note_path) {
+        fs::remove_file(&src.note_path)?;
+    }
+    md::write_atomic(&src.sheet_path, &set_version(&src.sheet, plan.open))?;
+    Ok(())
+}
+
+/// How many rows `plan` places; refuses when that is not every row of the note.
+fn placed_rows(src: &Source, plan: &Plan) -> Result<usize> {
+    let written: usize = plan.cuts.iter().map(|c| c.rows.rows()).sum::<usize>() + plan.left.rows();
+    if written != src.note.rows() {
+        bail!(
+            "rows do not add up: {written} placed of {} in {}; nothing written",
+            src.note.rows(),
+            src.note_path.display()
+        );
+    }
+    Ok(written)
+}
+
+/// `notes projects --backfill <name> --weekly`. Returns whether it wrote anything, and refuses
+/// before writing when a target note exists, the rows do not add up or the sheet is ahead.
+pub fn backfill(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    repos: &[PathBuf],
+    dry_run: bool,
+) -> Result<bool> {
+    let Some(src) = load_source(p, name)? else {
+        return Ok(false);
+    };
+    let rows = dated_rows(&src.note, &src.dir);
+    let frozen = !projects::version_notes(&src.dir.join("versions")).is_empty();
+    // The systems name every frozen note's Shipped groups, which are never rewritten, so a
+    // failed lookup stops the backfill instead of filing everything under `other`.
+    let systems = standing::list(standing::SYSTEMS_BIN, name)
+        .map_err(|why| anyhow::anyhow!("{name}: no systems list ({why}); nothing written"))?;
+    if frozen && !repos.is_empty() {
+        println!("{name} already has a frozen version, so there is no baseline: --repo ignored");
+    }
+    let today = chrono::Local::now().date_naive();
+    let plan = plan_with_repos(rows, src.cur, frozen, repos, &systems, today)?;
+    let first = plan
+        .cuts
+        .iter()
+        .find_map(|c| c.week)
+        .unwrap_or_else(|| monday(today));
+
+    let written = placed_rows(&src, &plan)?;
+    print_plan(&src, &plan, written, first);
+    if plan.cuts.is_empty() {
+        println!("{name}: nothing before this week to backfill");
+        return Ok(false);
+    }
+    if plan.open <= src.cur {
+        bail!(
+            "{name}: the sheet is at {}, past the {} the backfill would open; nothing written",
+            src.cur_s,
+            projects::fmt_version(plan.open)
+        );
+    }
+
+    let targets = cut_targets(&src, &plan);
+    refuse_existing(&targets, &src.note_path)?;
     if dry_run {
         println!("--dry-run: nothing written");
         return Ok(false);
     }
 
-    let title = sheet.lines().next().unwrap_or("# project").to_string();
-    let titles = epic_titles(&dir);
-    fs::create_dir_all(&human)?;
-    // The frozen notes first, then the open note, then the sheet: a failure in between leaves
-    // rows in two notes, never in none. The first cut of a frozen project reuses the open
-    // note's path, so that one is written last, once every other row is on disk.
-    let mut reused = None;
-    for (c, (h, a)) in plan.cuts.iter().zip(&targets) {
-        let shipped = shipped(c, first, &systems, &titles);
-        md::write_atomic(h, &human_note(&title, c, &shipped, c.rolled(first)))?;
-        if *a == note_path {
-            reused = Some(agent_note(name, c));
-        } else {
-            md::write_atomic(a, &agent_note(name, c))?;
-        }
-    }
-    md::write_atomic(&open_path, &open_note(&note, cur, plan.open, &plan.left))?;
-    if let Some(body) = reused {
-        md::write_atomic(&note_path, &body)?;
-    }
-    if open_path != note_path && !targets.iter().any(|(_, a)| *a == note_path) {
-        fs::remove_file(&note_path)?;
-    }
-    md::write_atomic(&sheet_path, &set_version(&sheet, plan.open))?;
+    write_versions(&src, &plan, first, &systems, &targets)?;
     let msg = format!(
-        "{name} backfilled {} versions, {cur_s} -> {open_s} ({} rows)",
+        "{name} backfilled {} versions, {} -> {} ({} rows)",
         plan.cuts.len(),
+        src.cur_s,
+        projects::fmt_version(plan.open),
         written - plan.left.rows()
     );
     log.info("projects", &msg);

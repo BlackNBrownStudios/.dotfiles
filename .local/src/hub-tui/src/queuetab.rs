@@ -22,7 +22,7 @@ use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Table};
 use crate::flowline::{self, LineView};
 use crate::fmt::{clock, heading, Palette};
-use hub_core::display::fmt::{counted, dur_min, usd};
+use agent_core::fmt::{counted, dur_min, usd};
 
 mod cells;
 use cells::{row, HEADER};

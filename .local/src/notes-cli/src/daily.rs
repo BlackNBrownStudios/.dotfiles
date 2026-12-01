@@ -20,7 +20,7 @@
 //!
 //! The line directly under the `# <date>` title is `Briefing: <headline> [[link]]`, once the
 //! briefing is written. Below the human's own lists the note carries one generated section,
-//! `## Morning`: one line each for the briefing (plus its "Needs you" items), YESTERDAY's day
+//! `## Morning`: one line each for the briefing (plus its top "Needs you" items), YESTERDAY's day
 //! log (today's is a partial day) and the knowledge engine, each linking the file that holds
 //! the detail. Everything that changes during the day is a
 //! status page (`status.rs`: watches, comms, inbox) or a regenerated file (`board.rs`), reached

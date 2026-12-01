@@ -5,10 +5,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+#[path = "support/caller.rs"]
+mod caller;
 #[path = "ptask_writer/epics.rs"]
 mod epics;
-#[path = "ptask_writer/judged.rs"]
-mod judged;
+#[path = "ptask_writer/gate.rs"]
+mod gate;
+#[path = "ptask_writer/hand.rs"]
+mod hand;
+#[path = "ptask_writer/ingest.rs"]
+mod ingest;
+use caller::as_writer;
+
 struct Home(PathBuf);
 
 #[test]
@@ -138,10 +146,8 @@ impl Home {
                     self.0.join("bin").display(),
                     std::env::var("PATH").unwrap_or_default()
                 ),
-            )
-            .env_remove("AGENT_QUEUE_ITEM")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENTCTL_NAME");
+            );
+        as_writer(&mut c, &[]);
         c
     }
 
@@ -834,31 +840,26 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
 }
 
 #[test]
-fn playtest_checks_group_by_pr_and_ticked_ones_keep_the_done_window() {
+fn playtest_add_is_refused_and_done_and_drop_still_close_a_check() {
     let h = Home::new("playtest");
     let pt = |verb: &[&str]| {
         let mut args = vec!["ptask", "demo", "--playtest"];
         args.extend_from_slice(verb);
         h.run(&args)
     };
+    // the lane is retired (2026-12-01): nothing adds a check, so the sheet is seeded by hand
     let file = h.0.join("notes/projects/current/demo/playtest.md");
-    ok(&pt(&[
-        "add",
-        "--pr",
-        "7",
-        "lobby: two pads join: both spawn",
-    ]));
-    ok(&pt(&["add", "--pr", "12", "arena: throw: the ball arcs"]));
-    ok(&pt(&["add", "menu: back exits: you land on the title"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    let at = |s: &str| laid.find(s).unwrap_or_else(|| panic!("no {s}:\n{laid}"));
-    assert!(
-        at("### PR 12") < at("arena")
-            && at("arena") < at("### PR 7")
-            && at("### PR 7") < at("lobby"),
-        "newest PR first:\n{laid}"
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let seeded = "# Playtest\n\n## General\n### PR 7\n- [ ] lobby: two pads join: both spawn <!-- pr:7 -->\n\n### No PR\n- [ ] menu: back exits: you land on the title\n";
+    fs::write(&file, seeded).unwrap();
+    let o = pt(&["add", "arena: throw: the ball arcs"]);
+    assert!(!o.status.success(), "add is refused");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("list, done and drop only"));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        seeded,
+        "add wrote nothing"
     );
-    assert!(at("### No PR") > at("lobby"), "no PR last:\n{laid}");
 
     // A tick is dated and stays in Done; the nightly sweep rolls off only what the window drops.
     ok(&pt(&["done", "lobby", "--unverified", "played it"]));
@@ -1011,9 +1012,7 @@ fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output 
     args.extend_from_slice(flags);
     args.push(text);
     let mut c = h.cmd(&args);
-    for (k, v) in env {
-        c.env(k, v);
-    }
+    as_writer(&mut c, env);
     c.output().unwrap()
 }
 
@@ -1085,7 +1084,7 @@ fn add_from(
     flags: &[&str],
     text: &str,
 ) -> Output {
-    let dir = h.0.join("filers");
+    let dir = h.0.join("scripts");
     let stub = dir.join(script);
     if !stub.exists() {
         fs::create_dir_all(&dir).unwrap();
@@ -1110,9 +1109,7 @@ fn add_from(
             None => c2.env_remove(k),
         };
     }
-    for (k, v) in env {
-        c2.env(k, v);
-    }
+    as_writer(&mut c2, env);
     // A test thread forking while the stub was open for writing holds it busy until its child
     // execs (ETXTBSY), an event no API reports, so the spawn is retried a bounded number of times.
     for _ in 0..100 {
@@ -1127,7 +1124,7 @@ fn add_from(
 }
 
 #[test]
-fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
+fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
     let h = Home::new("direct");
     let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
     let code = |o: Output| o.status.code();
@@ -1143,54 +1140,52 @@ fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
     for (flags, text) in &typed {
         assert_eq!(code(add_as(&h, &[sess], flags, text)), Some(4), "{text}");
     }
-    assert!(ids(&h.board()).is_empty(), "{}", h.board());
     let ob = outbox(&h);
     assert!(
         ob.contains("#agent #p:demo #from/abcdef01 #want/voice feat(ui): the human asked"),
         "{ob}"
     );
-    // The same calls from the named script file: agent-ask, and agent-queue filing a plan's row.
-    ok(&add_from(
-        &h,
-        "agent-ask",
-        &[sess],
-        &["--agent"],
-        &["--origin", "agent-ask"],
-        "chore(ask): a session's tool #size/s",
-    ));
-    ok(&add_from(
-        &h,
-        "agent-queue",
-        &[sess, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
-        &["--agent"],
-        &["--origin", "plan"],
-        "feat(ui): phase two #size/s",
-    ));
-    // NEGATIVE CONTROL: agent-queue with no plan in its environment is not a plan's phases.
+    // The same calls from the named script, which vouches for the name, still wait: a queue
+    // item's row goes through ingest whatever tool writes it.
+    assert_eq!(
+        code(add_from(
+            &h,
+            "agent-ask",
+            &[sess],
+            &["--agent"],
+            &["--origin", "agent-ask"],
+            "chore(ask): a session's tool #size/s",
+        )),
+        Some(4)
+    );
     assert_eq!(
         code(add_from(
             &h,
             "agent-queue",
-            &[sess],
+            &[sess, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
             &["--agent"],
             &["--origin", "plan"],
-            "feat(ui): phase three #size/s",
+            "feat(ui): phase two #size/s",
         )),
         Some(4)
     );
-    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass.
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &[],
-        "chore(ask): a filed ask #size/s",
-    ));
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &["--origin", "ask-sweep"],
-        "chore(ask): a second ask #size/s",
-    ));
+}
+
+#[test]
+fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
+    let h = Home::new("direct-runner");
+    let code = |o: Output| o.status.code();
+    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass; its row waits too.
+    for flags in [vec![], vec!["--origin", "ask-sweep"]] {
+        let o = add_as(
+            &h,
+            &[("AGENTCTL_NAME", "ask-sweep")],
+            &flags,
+            "chore(ask): a filed ask #size/s",
+        );
+        assert_eq!(code(o), Some(4));
+    }
+    assert!(ids(&h.board()).is_empty(), "{}", h.board());
     // A person's shell has no session, item or runner in its environment; its want files.
     ok(&add_as(&h, &[], &[], "fix(menu): typed by hand #size/s"));
     ok(&add_as(
@@ -1199,7 +1194,7 @@ fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
         &["--want", "voice"],
         "fix(menu): said aloud #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 6, "{}", h.board());
+    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
     assert!(
         h.board()
             .lines()
@@ -1218,7 +1213,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         args.extend_from_slice(flags);
         args.push(text);
         let mut c = h.cmd(&args);
-        c.env(sess.0, sess.1);
+        as_writer(&mut c, &[sess]);
         c.output().unwrap()
     };
     let before = h.sheet();
@@ -1257,39 +1252,47 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
             && !ob.contains("#agent #p:demo #from/abcdef01 epic(ui)"),
         "{ob}"
     );
-    // A session's raw words still wait in the sheet's own inbox, and a direct filer's epic files.
-    ok(&human(&[], "the menu flickers"));
+}
+
+#[test]
+fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files_an_epic() {
+    let h = Home::new("human-lane-raw");
+    let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
+    // A session's raw words still wait in the sheet's own inbox, and a script's epic is a proposal.
+    ok(&add_human(&h, &[sess], "the menu flickers"));
     assert!(
         h.sheet().contains("## Inbox\n- [ ] the menu flickers"),
         "{}",
         h.sheet()
     );
-    ok(&add_from(
+    let o = add_from(
         &h,
         "project-stage-check",
         &[sess],
         &[],
         &["--origin", "project-stage-check"],
         "epic(stage): beta to standard",
-    ));
+    );
+    assert_eq!(o.status.code(), Some(4));
+    assert!(!h.sheet().contains("epic(stage)"), "{}", h.sheet());
+    // The ingest runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
+    let plan = [("AGENTCTL_NAME", "inbox-plan")];
+    ok(&add_human(&h, &plan, "epic(stage): beta to standard"));
     assert!(
         h.sheet().contains("epic(stage): beta to standard"),
         "{}",
         h.sheet()
     );
-    // NEGATIVE CONTROL: a direct filer's epic on the board is still refused.
-    assert!(!add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &[],
-        "epic(ui): a direct board epic"
-    )
-    .status
-    .success());
+    assert_eq!(
+        add_as(&h, &plan, &[], "epic(ui): a direct board epic")
+            .status
+            .code(),
+        Some(1)
+    );
 }
 
 #[test]
-fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() {
+fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
     let h = Home::new("not-listed");
     let o = add_as(
         &h,
@@ -1302,6 +1305,7 @@ fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() 
     let o = add_as(
         &h,
         &[
+            ("AGENT_QUEUE_ITEM", "abcdef01"),
             ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"),
             ("AGENTCTL_NAME", "ask-sweep"),
         ],
@@ -1317,827 +1321,12 @@ fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() 
     );
 }
 
-#[test]
-fn agent_direct_filers_in_the_config_replaces_the_default_list() {
-    let h = Home::new("filers-config");
-    let cfg = h.0.join("config.toml");
-    let body = fs::read_to_string(&cfg).unwrap();
-    fs::write(&cfg, format!("agent_direct_filers = [\"only-me\"]\n{body}")).unwrap();
-    let o = add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &[],
-        "fix(a): dropped from the list #size/s",
-    );
-    assert_eq!(o.status.code(), Some(4));
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "only-me")],
-        &[],
-        "fix(b): on the list #size/s",
-    ));
-    assert_eq!(ids(&h.board()).len(), 1, "{}", h.board());
-}
-
 /// A session the human opened: `CLAUDE_CODE_SESSION_ID` with no queue item or runner.
 const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
 
 /// [`add_as`] on the human lane, where an epic lives.
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {
     let mut c = h.cmd(&["ptask", "demo", "add", text]);
-    for (k, v) in env {
-        c.env(k, v);
-    }
+    as_writer(&mut c, env);
     c.output().unwrap()
-}
-
-fn ingest(h: &Home) -> String {
-    fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap_or_default()
-}
-
-#[test]
-fn a_hand_session_is_shown_the_similar_rows_then_files_once_it_names_them() {
-    let h = Home::new("hand-shortlist");
-    ok(&agent(
-        &h,
-        &["add", "fix(ui): the pause menu flickers #low #size/s"],
-    ));
-    let text = "fix(ui): the pause menu drops input on resume #low #size/s";
-    let o = add_as(&h, &[HAND], &[], text);
-    assert_eq!(
-        o.status.code(),
-        Some(5),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    let shown = String::from_utf8_lossy(&o.stdout);
-    assert!(shown.starts_with("dm-1\t"), "{shown}");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("--checked dm-1"));
-    assert_eq!(ids(&h.board()), ["dm-1"], "nothing filed yet");
-    // An id that is not one shown is not a review of the shortlist.
-    let o = add_as(&h, &[HAND], &["--checked", "dm-7"], text);
-    assert_eq!(o.status.code(), Some(5));
-    ok(&add_as(&h, &[HAND], &["--checked", "dm-1"], text));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
-    assert!(
-        !outbox(&h).contains("drops input"),
-        "a hand session files directly"
-    );
-    let log = ingest(&h);
-    let ev = log.lines().find(|l| l.contains("drops input")).unwrap();
-    assert!(
-        ev.contains(r#""why":"self-check""#) && ev.contains(r#""checked":["dm-1"]"#),
-        "{ev}"
-    );
-    // A row nothing resembles files on the first try.
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &[],
-        "docs(api): document the export endpoint #low #size/s",
-    ));
-}
-
-#[test]
-fn a_hand_session_files_no_row_without_a_priority_and_no_standing_epic() {
-    let h = Home::new("hand-refusals");
-    h.systems(Some(SYSTEMS));
-    let o = add_as(&h, &[HAND], &[], "fix(ui): the pause menu flickers #size/s");
-    assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("rules/priority.md"));
-    let o = add_human(&h, &[HAND], "epic(ui): ui to standard");
-    assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("standing epic"));
-    assert!(ids(&h.board()).is_empty() && ids(&h.sheet()).is_empty());
-    // A person's terminal keeps its old freedom: no priority needed.
-    ok(&add_as(&h, &[], &[], "fix(ui): typed by a person #size/s"));
-}
-
-#[test]
-fn an_epic_names_a_system_of_its_project_or_is_refused() {
-    let h = Home::new("hand-epic-system");
-    h.systems(Some(SYSTEMS));
-    for text in [
-        "epic(views): no such system",
-        "epic(menu): an alias, not the id",
-    ] {
-        let o = add_human(&h, &[HAND], text);
-        assert_eq!(o.status.code(), Some(1), "{text}");
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(
-            err.contains("names no system of demo") && err.contains("ui, docs"),
-            "{err}"
-        );
-    }
-    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
-    // An epic takes no priority from a session: it ranks as its most urgent open row.
-    let o = add_human(&h, &[HAND], "epic(docs): every page has an owner #low");
-    assert_eq!(o.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&o.stderr).contains("ranks as its most urgent open row"),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    ok(&add_human(
-        &h,
-        &[HAND],
-        "epic(docs): every page has an owner",
-    ));
-    assert!(
-        h.sheet().contains("epic(docs): every page has an owner"),
-        "{}",
-        h.sheet()
-    );
-    // A queue item's epic waits in the outbox before any system is looked up.
-    let o = add_human(&h, &[("AGENT_QUEUE_ITEM", "ar-9")], "epic(views): proposed");
-    assert_eq!(o.status.code(), Some(4));
-}
-
-#[test]
-fn a_hand_sessions_want_stamps_its_row_and_a_plan_phase_still_files() {
-    let h = Home::new("hand-want");
-    let o = add_as(
-        &h,
-        &[HAND],
-        &["--want", "human"],
-        "fix(ui): asked for by hand #low #size/s",
-    );
-    ok(&o);
-    // The session is the human's own channel, so their want is the row's, as from their terminal.
-    assert!(
-        h.board()
-            .lines()
-            .any(|l| l.contains("asked for by hand") && l.contains("#requested")),
-        "{}",
-        h.board()
-    );
-    // NEGATIVE CONTROL: agent-queue filing a plan's phase files directly under a queue item.
-    ok(&add_from(
-        &h,
-        "agent-queue",
-        &[
-            ("AGENT_QUEUE_ITEM", "ar-9"),
-            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-        ],
-        &["--agent"],
-        &["--origin", "plan"],
-        "feat(ui): a plan's phase #size/s",
-    ));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
-}
-
-/// This HOME with a second project, `game`, that the registry versions from `demo` (it has
-/// `buildTags` and `demo` a `tagGlob`), one human row and one agent row; `own` is the game
-/// sheet's own `Version:` line, or "" for none.
-fn with_game(h: &Home, own: &str) -> PathBuf {
-    let game = h.0.join("notes/projects/current/game");
-    fs::create_dir_all(game.join("agent")).unwrap();
-    fs::write(
-        h.0.join("notes/projects/index.md"),
-        "## Current\n- [[projects/current/demo/summary|demo]]\n- [[projects/current/game/summary|game]]\n",
-    )
-    .unwrap();
-    fs::write(game.join("summary.md"), "# game\n").unwrap();
-    fs::write(
-        game.join("README.md"),
-        format!(
-            "# game #alpha\n{own}\n## Tasks\n- [ ] feat(ui): a game row #size/s <!-- id:gm-1 -->\n"
-        ),
-    )
-    .unwrap();
-    fs::write(
-        game.join("agent/README.md"),
-        "# game - agent board\n\n## Tasks\n- [ ] fix(ui): a game agent row #size/s <!-- id:gm-2 -->\n",
-    )
-    .unwrap();
-    fs::write(
-        h.0.join("map.json"),
-        r#"{"trackers": {"demo": {"type": "game", "code": "dm", "tagGlob": "v*"},
-            "game": {"type": "game", "code": "gm", "repo": "demo", "buildTags": ["v*-game*"]}}}"#,
-    )
-    .unwrap();
-    game
-}
-
-#[test]
-fn a_game_with_no_version_of_its_own_is_on_its_parents_version_and_window() {
-    let h = Home::new("one-version");
-    with_game(&h, "");
-    // Its open version is the parent's, and its head tags are still read off its README.
-    let out = h.run(&["projects"]);
-    ok(&out);
-    let list = String::from_utf8_lossy(&out.stdout).into_owned();
-    let game_line = list
-        .lines()
-        .find(|l| l.starts_with("game\t"))
-        .unwrap_or_default();
-    assert!(game_line.ends_with("\tv0.1.0"), "{list}");
-    let out = h.run(&["projects", "--stage", "game"]);
-    ok(&out);
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "alpha");
-    // The stats name the parent, which is how wave-roll and fleet-bench know not to cut it.
-    let out = h.run(&["projects", "--stats", "--json"]);
-    ok(&out);
-    let stats = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(stats.contains(r#""version_parent":"demo""#), "{stats}");
-    // A game has no window of its own to commit.
-    let out = h.run(&["projects", "--commit", "game"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("demo's window"));
-    // The parent's window commits the game's agent row beside its own.
-    ok(&h.run(&["projects", "--commit", "demo"]));
-    let note =
-        fs::read_to_string(h.0.join("notes/projects/current/demo/sprints/v0.1.0.md")).unwrap();
-    assert!(note.contains("id:gm-2"), "{note}");
-}
-
-#[test]
-fn a_game_its_parent_versions_declares_itself_on_its_readme() {
-    let h = Home::new("front-page");
-    // notes prints the canonical path, so compare against it.
-    let game = fs::canonicalize(with_game(&h, "")).unwrap();
-    let front = |h: &Home| {
-        let out = h.run(&["projects", "--front-page", game.to_str().unwrap()]);
-        ok(&out);
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
-    // The README has no `Version:` line, and its stage tag is still the one the shell reads.
-    assert_eq!(front(&h), game.join("README.md").display().to_string());
-    // NEGATIVE CONTROL: with no version parent in the registry, the same README is no sheet,
-    // and the project declares itself on its summary.
-    fs::write(
-        h.0.join("map.json"),
-        r#"{"trackers": {"demo": {"type": "game", "code": "dm", "tagGlob": "v*"},
-            "game": {"type": "game", "code": "gm"}}}"#,
-    )
-    .unwrap();
-    assert_eq!(front(&h), game.join("summary.md").display().to_string());
-}
-
-#[test]
-fn a_game_that_keeps_its_own_version_stays_out_of_its_parents_window() {
-    // NEGATIVE CONTROL for the test above: a game sheet still carrying a `Version:` line is
-    // its own number until it is migrated, so nothing reads it twice.
-    let h = Home::new("own-version");
-    with_game(&h, "Version: v2.1.7\n");
-    let out = h.run(&["projects"]);
-    let list = String::from_utf8_lossy(&out.stdout).into_owned();
-    let game_line = list
-        .lines()
-        .find(|l| l.starts_with("game\t"))
-        .unwrap_or_default();
-    assert!(game_line.ends_with("\tv2.1.7"), "{list}");
-    let out = h.run(&["projects", "--stats", "--json"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""version_parent":null"#));
-    ok(&h.run(&["projects", "--commit", "demo"]));
-    let note =
-        fs::read_to_string(h.0.join("notes/projects/current/demo/sprints/v0.1.0.md")).unwrap();
-    assert!(!note.contains("id:gm-2"), "{note}");
-}
-
-#[test]
-fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
-    let h = Home::new("game-freeze");
-    let game = with_game(&h, "");
-    fs::write(
-        h.0.join("notes/projects/current/demo/README.md"),
-        "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2099-01-01 00:00 +0000\n\n## Inbox\n\n## Tasks\n",
-    )
-    .unwrap();
-    ok(&h.run(&["projects", "--commit", "demo"]));
-    let mut c = h.cmd(&["ptask", "game", "add", "fix(ui): a later game bug #low"]);
-    c.env("AGENTCTL_NAME", "inbox-triage");
-    ok(&c.output().unwrap());
-    let sheet = fs::read_to_string(game.join("README.md")).unwrap();
-    let row = sheet
-        .lines()
-        .find(|l| l.contains("a later game bug"))
-        .unwrap_or_default();
-    assert!(row.contains("#v0.1.1"), "{sheet}");
-}
-
-/// A focus is a short push: `--set focus` records its end on a `Focus until:` head line
-/// (`--hours`, default 4, at most 24), `--set normal` drops the tag and the line, and a focus
-/// whose end has passed, or that has none, is not listed by `--prios`. The retired ladder words
-/// are refused.
-#[test]
-fn a_focus_ends_on_its_hours_and_then_reads_as_none() {
-    let h = Home::new("focus-until");
-    let readme = h.0.join("notes/projects/current/demo/README.md");
-    ok(&h.run(&[
-        "projects", "--prio", "demo", "--set", "focus", "--hours", "2",
-    ]));
-    let sheet = fs::read_to_string(&readme).unwrap();
-    assert!(
-        sheet.contains("Version: v0.1.0 #prio/focus\nFocus until: "),
-        "{sheet}"
-    );
-    let prios = String::from_utf8(h.run(&["projects", "--prios"]).stdout).unwrap();
-    assert!(prios.contains("demo\tfocus"), "{prios}");
-    // Its end passed: the tag stays on the page, the read lists nothing.
-    let line = sheet
-        .lines()
-        .find(|l| l.starts_with("Focus until:"))
-        .unwrap();
-    fs::write(
-        &readme,
-        sheet.replace(line, "Focus until: 2020-01-01 00:00 +0000"),
-    )
-    .unwrap();
-    let prios = String::from_utf8(h.run(&["projects", "--prios"]).stdout).unwrap();
-    assert!(!prios.contains("demo"), "{prios}");
-    // NEGATIVE CONTROL: a bare tag with no end is no focus either.
-    fs::write(
-        &readme,
-        "# demo\nVersion: v0.1.0 #prio/focus\n\n## Inbox\n\n## Tasks\n",
-    )
-    .unwrap();
-    let prios = String::from_utf8(h.run(&["projects", "--prios"]).stdout).unwrap();
-    assert!(!prios.contains("demo"), "{prios}");
-    // normal drops the tag and the end; the retired ladder words write nothing.
-    ok(&h.run(&["projects", "--prio", "demo", "--set", "focus"]));
-    for retired in ["high", "low"] {
-        let o = h.run(&["projects", "--prio", "demo", "--set", retired]);
-        assert!(!o.status.success(), "--set {retired} is refused");
-        assert!(String::from_utf8_lossy(&o.stderr).contains("retired"));
-    }
-    assert!(fs::read_to_string(&readme).unwrap().contains("#prio/focus"));
-    ok(&h.run(&["projects", "--prio", "demo", "--set", "normal"]));
-    let sheet = fs::read_to_string(&readme).unwrap();
-    assert!(
-        !sheet.contains("Focus until:") && !sheet.contains("#prio/"),
-        "{sheet}"
-    );
-    assert!(!h
-        .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "30"])
-        .status
-        .success());
-    assert!(!h
-        .run(&["projects", "--prio", "demo", "--set", "normal", "--hours", "2"])
-        .status
-        .success());
-    assert!(!h.run(&["projects", "--hours", "2"]).status.success());
-    // A read with hours is no write, and a focus shorter than a minute is none.
-    assert!(!h
-        .run(&["projects", "--prio", "demo", "--hours", "2"])
-        .status
-        .success());
-    assert!(!h
-        .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "0.001"])
-        .status
-        .success());
-}
-
-impl Home {
-    /// Gate `demo`'s intake, as `intake_gated` gates agent-runtime's (a top-level key, so it goes
-    /// before the profile table).
-    fn gate(&self) {
-        let path = self.0.join("config.toml");
-        let cfg = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("intake_gated = [\"demo\"]\n{cfg}")).unwrap();
-    }
-}
-
-#[test]
-fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() {
-    let h = Home::new("gate-hand");
-    let polish = "chore(ui): tidy the menu colours #low #size/s";
-    // NEGATIVE CONTROL: with no gate the same add files.
-    ok(&add_as(&h, &[HAND], &[], polish));
-    h.gate();
-    for (flags, text) in [
-        (vec![], "feat(ui): a sparkline on the menu #normal #size/s"),
-        (
-            vec!["--why", "fault"],
-            "fix(ui): the menu logs twice #size/s",
-        ),
-        (
-            vec!["--why", "requested"],
-            "feat(ui): a chip nobody asked for #size/s",
-        ),
-        (
-            vec![],
-            "feat(ui): a badge it tagged itself #high #requested #size/s",
-        ),
-    ] {
-        let o = add_as(&h, &[HAND], &flags, text);
-        assert_eq!(
-            o.status.code(),
-            Some(6),
-            "{text}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(
-            err.contains("evidenced fault") && err.contains("notes improve demo"),
-            "{err}"
-        );
-    }
-    assert_eq!(
-        ids(&h.board()).len(),
-        1,
-        "nothing more filed: {}",
-        h.board()
-    );
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &["--why", "runtime-fault"],
-        "fix(api): the export times out #size/s",
-    ));
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &["--want", "human"],
-        "feat(cli): a json flag the person asked for #high #size/s",
-    ));
-    // Health work, as `notes improve --check` judges it, whatever reason it names.
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &["--why", "upkeep"],
-        "test(parser): add a regression test for quoted heredoc lines #size/s",
-    ));
-    // A person at a terminal is never gated.
-    ok(&add_as(
-        &h,
-        &[],
-        &[],
-        "docs(readme): typed by a person #size/s",
-    ));
-    assert_eq!(ids(&h.board()).len(), 5, "{}", h.board());
-}
-
-impl Home {
-    /// Set `intake_daily_cap` (a top-level key, so it goes before the profile table).
-    fn daily_cap(&self, n: u32) {
-        let path = self.0.join("config.toml");
-        let cfg = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("intake_daily_cap = {n}\n{cfg}")).unwrap();
-    }
-
-    /// `notes ingest cap --json` for today's `demo` line: (admitted, refused).
-    fn cap_today(&self) -> (u64, u64) {
-        let out = self.run(&["ingest", "cap", "--days", "1", "--json"]);
-        let line = String::from_utf8_lossy(&out.stdout).into_owned();
-        let v: serde_json::Value = line
-            .lines()
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-            .find(|v| v["project"] == "demo")
-            .expect("demo is listed");
-        (
-            v["admitted"].as_u64().unwrap(),
-            v["refused"].as_u64().unwrap(),
-        )
-    }
-}
-
-/// Ten distinct rows from the machine filer `fleet-bench`, so none twins another or needs a shortlist.
-fn fill_the_day(h: &Home) {
-    for (i, w) in [
-        "the export stalls",
-        "menus flicker",
-        "saves truncate",
-        "audio pops",
-        "tabs reorder",
-        "logins expire",
-        "fonts blur",
-        "maps lag",
-        "chat drops",
-        "sync loops",
-    ]
-    .iter()
-    .enumerate()
-    {
-        ok(&add_as(
-            h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
-            &[],
-            &format!("fix(a{i}): {w} #size/s"),
-        ));
-    }
-}
-
-#[test]
-fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
-    let h = Home::new("gate-cap");
-    h.gate();
-    fill_the_day(&h);
-    assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the eleventh row of a machine filer, a plan's phase and a hand session's
-    // evidenced fault are all held, with the cap named and nothing written.
-    let held = [
-        add_as(
-            &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
-            &[],
-            "fix(z1): the eleventh breaks #size/s",
-        ),
-        add_from(
-            &h,
-            "agent-queue",
-            &[
-                ("AGENT_QUEUE_ITEM", "ar-9"),
-                ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-            ],
-            &["--agent"],
-            &["--origin", "plan"],
-            "feat(z2): a plan phase past the cap #size/s",
-        ),
-        add_as(
-            &h,
-            &[HAND],
-            &["--why", "runtime-fault"],
-            "fix(z3): a session's evidenced fault #size/s",
-        ),
-        // a high reason is a fault, not an urgent red
-        add_as(
-            &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
-            &["--why", "red-main"],
-            "check(z4): main is red #high #size/s",
-        ),
-        // and an urgent red is held all the same
-        add_as(
-            &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
-            &["--why", "outage"],
-            "fix(z5): the board is down #urgent #size/s",
-        ),
-    ];
-    for o in &held {
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(o.status.code(), Some(6), "{err}");
-        assert!(
-            err.contains("10 new agent rows") && err.contains("intake_daily_cap"),
-            "{err}"
-        );
-    }
-    assert_eq!(
-        ids(&h.board()).len(),
-        10,
-        "nothing more filed: {}",
-        h.board()
-    );
-    // A retry of the same row (fleet-bench tries its red every pass) is held again, and the record
-    // keeps one refusal for it.
-    let again = add_as(
-        &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
-        &[],
-        "fix(z1): the eleventh breaks #size/s",
-    );
-    assert_eq!(again.status.code(), Some(6));
-    // A row that twins an open one joins it (exit 3): it is no new row, so the cap is not asked.
-    let twin = add_as(
-        &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
-        &[],
-        "fix(a0): the export stalls #size/s",
-    );
-    assert_eq!(
-        twin.status.code(),
-        Some(3),
-        "{}",
-        String::from_utf8_lossy(&twin.stderr)
-    );
-    // Only the person's own words are admitted on the full day, and a story row, the board's copy
-    // of an item already started.
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &["--want", "human"],
-        "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    ok(&add_from(
-        &h,
-        "agent-queue",
-        &[("AGENT_QUEUE_ITEM", "ar-9")],
-        &["--agent"],
-        &["--origin", "agent-queue"],
-        "chore(w3): a story row of an item already started #size/s",
-    ));
-    ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
-    assert_eq!(ids(&h.board()).len(), 13, "{}", h.board());
-    // The record counts the ten, and the five rows the cap turned away.
-    assert_eq!(h.cap_today(), (10, 5));
-}
-
-#[test]
-fn the_daily_cap_is_the_configs_number_and_zero_takes_no_row() {
-    let h = Home::new("gate-cap-conf");
-    h.gate();
-    h.daily_cap(2);
-    for (i, w) in ["the export stalls", "menus flicker"].iter().enumerate() {
-        ok(&add_as(
-            &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
-            &[],
-            &format!("fix(a{i}): {w} #size/s"),
-        ));
-    }
-    let o = add_as(
-        &h,
-        &[("AGENTCTL_NAME", "fleet-bench")],
-        &[],
-        "fix(a9): saves truncate #size/s",
-    );
-    assert_eq!(
-        o.status.code(),
-        Some(6),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    assert!(String::from_utf8_lossy(&o.stderr).contains("2 new agent rows"));
-    // A cap of 0 holds the first row, and the person's own words still go in.
-    let off = Home::new("gate-cap-off");
-    off.gate();
-    off.daily_cap(0);
-    let o = add_as(
-        &off,
-        &[("AGENTCTL_NAME", "fleet-bench")],
-        &[],
-        "fix(z1): the first breaks #size/s",
-    );
-    assert_eq!(
-        o.status.code(),
-        Some(6),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    ok(&add_as(
-        &off,
-        &[HAND],
-        &["--want", "human"],
-        "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    assert_eq!(ids(&off.board()).len(), 1, "{}", off.board());
-}
-
-#[test]
-fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
-    let h = Home::new("gate-cap-free");
-    fill_the_day(&h);
-    assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the next machine row, plan phase and hand row are held by the cap alone:
-    // the gate is off for demo, so a hand row with no reason is no evidence-gate refusal.
-    let held = [
-        add_as(
-            &h,
-            &[("AGENTCTL_NAME", "fleet-bench")],
-            &[],
-            "fix(z1): the twelfth breaks #size/s",
-        ),
-        add_from(
-            &h,
-            "agent-queue",
-            &[
-                ("AGENT_QUEUE_ITEM", "ar-9"),
-                ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-            ],
-            &["--agent"],
-            &["--origin", "plan"],
-            "feat(z2): a plan phase past the cap #size/s",
-        ),
-        add_as(&h, &[HAND], &[], "chore(z3): more polish #low #size/s"),
-    ];
-    for o in &held {
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(o.status.code(), Some(6), "{err}");
-        assert!(
-            err.contains("10 new agent rows") && !err.contains("evidenced fault"),
-            "{err}"
-        );
-    }
-    // Only the person's want passes, and `notes ingest cap` lists the board.
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &["--want", "human"],
-        "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    assert_eq!(ids(&h.board()).len(), 11, "{}", h.board());
-    assert_eq!(h.cap_today(), (10, 3));
-}
-
-#[test]
-fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line_always() {
-    let h = Home::new("gate-file");
-    h.gate();
-    let readme = h.0.join("notes/projects/current/demo/README.md");
-    fs::write(
-        &readme,
-        "# demo\nVersion: v0.1.0\n\n## Inbox\n\
-         - #agent #from/abcdef01 the menu could fade in\n\
-         - #agent #from/abcdef01 the menu drops input on resume\n\
-         - the person wants a pause chip\n\n## Tasks\n",
-    )
-    .unwrap();
-    let file = |pick: &str, row: &str, want: bool| {
-        let mut args = vec![
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
-        ];
-        if want {
-            args.extend(["--want", "human"]);
-        }
-        h.run(&args)
-    };
-    let o = file(
-        "could fade",
-        "feat(ui): the menu fades in #normal #why/feature #size/s",
-        false,
-    );
-    assert_eq!(
-        o.status.code(),
-        Some(6),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    assert!(
-        h.sheet().contains("the menu could fade in"),
-        "left in the inbox: {}",
-        h.sheet()
-    );
-    ok(&file(
-        "drops input",
-        "fix(ui): the menu drops input on resume #high #why/runtime-fault #size/s",
-        false,
-    ));
-    // The person's line carries no #from/ and is filed whatever its reason.
-    ok(&file(
-        "pause chip",
-        "feat(ui): a pause chip #normal #size/s",
-        true,
-    ));
-    let board = h.board();
-    assert!(!board.contains("fades in"), "{board}");
-    assert!(
-        board.contains("drops input on resume") && board.contains("a pause chip"),
-        "{board}"
-    );
-}
-
-#[test]
-fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up() {
-    let h = Home::new("gate-cap-verify");
-    h.gate();
-    ok(&h.run(&[
-        "ptask",
-        "demo",
-        "add",
-        "epic(ui): the pause menu feels instant",
-    ]));
-    fill_the_day(&h);
-    // The record holds the verify item fleet-dispatch queued for epic dm-1 (agent-queue's item-added).
-    let record = h.0.join(".local/state/notes/ingest.jsonl");
-    let mut log = fs::read_to_string(&record).unwrap_or_default();
-    log.push_str(r#"{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"demo","to":"queued","lane":"","text":"check(epics): verify dm-1 the pause menu epic","item":"verify-dm-1-1"}"#);
-    log.push('\n');
-    fs::write(&record, log).unwrap();
-    let sheet = h.sheet().replace(
-        "## Inbox\n",
-        "## Inbox\n\
-         - #agent #from/verify-dm-1-1 the pause menu drops its focus ring\n\
-         - #agent #from/verify-dm-1-1 the pause menu logs twice\n\
-         - #agent #from/abcdef01 the pause menu drops input on resume\n",
-    );
-    fs::write(h.0.join("notes/projects/current/demo/README.md"), sheet).unwrap();
-    // inbox-triage files a session's outbox line, as its sweep does.
-    let file = |pick: &str, row: &str| {
-        h.cmd(&[
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
-        ])
-        .env("AGENTCTL_NAME", "inbox-triage")
-        .output()
-        .unwrap()
-    };
-    // The verify pass's gap under its epic passes the gate, and the cap holds it, as it holds the
-    // same pass's row not under its epic and another item's row under the epic.
-    for (pick, row) in [
-        (
-            "focus ring",
-            "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1",
-        ),
-        (
-            "logs twice",
-            "fix(ui): the pause menu logs twice #high #why/runtime-fault #size/s",
-        ),
-        (
-            "drops input",
-            "fix(ui): the pause menu drops input on resume #high #why/runtime-fault #size/s #of/dm-1",
-        ),
-    ] {
-        let o = file(pick, row);
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
-        assert!(err.contains("10 new agent rows"), "{err}");
-    }
-    let board = h.board();
-    assert!(
-        !board.contains("focus ring")
-            && !board.contains("logs twice")
-            && !board.contains("drops input"),
-        "{board}"
-    );
-    assert_eq!(h.cap_today(), (10, 3));
 }

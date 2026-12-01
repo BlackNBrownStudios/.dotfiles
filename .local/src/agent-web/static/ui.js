@@ -121,6 +121,25 @@ async function apiKept(path, key = path.split("?")[0]) {
 // "2m ago" for a kept answer's `at`.
 const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// hub-core's action table (GET /api/action), read once a session: a page draws a row's button with
+// the row's own label and asks as many times as its `confirm` says (no, once, twice). A failed read
+// is tried again on the next ask.
+let actionRows = null, actionRead = null;
+const actionDef = (name) => actionRows?.find((r) => r.name === name);
+function actionTable() {
+  actionRead ||= api("/api/action").then((rows) => { actionRows = rows; return rows; }, (e) => { actionRead = null; throw e; });
+  return actionRead;
+}
+const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
+// Run one row of the action table (POST /api/action/<name>, hub_core::action_table) with its params.
+// `ask` is the row's confirm: none, one prompt, [first, second] for a row that asks twice, or true
+// when the page already asked (a two-click card): that sends the confirm. A prompt said no to runs
+// nothing and returns null; else { action, output }, or the server's refusal thrown.
+async function actRun(name, params, ask) {
+  const asks = ask == null || ask === true ? [] : [].concat(ask);
+  for (const q of asks) if (!confirm(q)) return null;
+  return post(`/api/action/${encodeURIComponent(name)}`, asks.length || ask === true ? { ...params, confirm: true } : params);
+}
 // One write over the hash it was read at (`notes put --base`): { stale, doc }, the doc as saved
 // or, on a 409, as it is now. Any other refusal throws, naming `what` and the server's words.
 async function putBase(path, body, what, then = "") {
@@ -148,8 +167,12 @@ function coalesce(fn) {
 
 // Epoch milliseconds as HH:MM local time.
 const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-// A hub level as its CSS class: "bad", "warn", "neutral" (a legacy release, grey) as muted, "" for the rest.
+// A hub level (a row's tone, hub_core::vocab::Level) as a cell's class: "bad", "warn", "neutral"
+// (a legacy release, grey) as muted, "" for the rest.
 const levelClass = (level) => (level === "bad" ? "bad" : level === "warn" ? "warn" : level === "neutral" ? "muted" : "");
+// A row's tone as the class of a chip, tile, bar run or banner, which wears green for ok and stays
+// plain for neutral (no data); a table cell takes levelClass.
+const toneClass = (tone) => (tone === "ok" || tone === "warn" || tone === "bad" ? tone : "");
 
 // A time (epoch seconds, or an ISO string) as HH:MM today, with its weekday within six days,
 // and with its MM-DD past that, where a weekday would name the wrong week.
@@ -180,31 +203,46 @@ function stamp(t) {
   if (d.toDateString() === new Date().toDateString()) return clock(m);
   return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${clock(m)}`;
 }
-// Minutes as one coarse unit, for an age: "5m", "3h", "2d".
+// Minutes as an age: dur, and past two days "2.8d". Every number below reads as agent_core::fmt
+// does (`age_min`, `dur_min`, `dur_secs`, `tokens`, `usd`): tests/agent-web/fmt.test.mjs holds each
+// to agent-core's fmt-vectors.json, the file fmt.rs is tested against.
+// n to d decimals as Rust's `{:.d}` writes it: an exact tie goes to the even digit (2500 -> "2k"), where toFixed and Math.round go up.
+function fixed(n, d) {
+  const full = n.toFixed(d + 30);
+  const cut = full.slice(0, -30).replace(/\.$/, "");
+  return /^50*$/.test(full.slice(-30)) && Number(cut.slice(-1)) % 2 === 0 ? cut : n.toFixed(d);
+}
 function ageMin(min) {
   if (min == null || isNaN(min)) return "";
-  min = Math.max(0, Math.round(min));
-  return min < 60 ? `${min}m` : min < 2880 ? `${Math.round(min / 60)}h` : `${Math.round(min / 1440)}d`;
+  min = Math.max(0, min);
+  return min >= 2880 ? `${fixed(min / 1440, 1)}d` : dur(min);
 }
 // How long ago a time was, as ageMin words.
 const ago = (t) => ageMin((Date.now() - tms(t)) / 60000);
 // How long since a time, exact: the dur words.
 const waited = (t) => dur(Math.max(0, Date.now() - tms(t)) / 60000);
-// "3m", "2h 5m", "4d 3h".
+// Seconds as "45s", "36m", "2h28m", "3d4h"; "-" for none.
+function durSecs(s) {
+  if (!isFinite(s) || s < 0) return "-";
+  s = Math.trunc(s);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  return `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h`;
+}
+// Minutes as durSecs; "-" for none.
 function dur(min) {
   if (min == null || isNaN(min)) return "-";
   min = Math.round(min);
-  if (min < 60) return `${min}m`;
-  if (min < 1440) return `${Math.floor(min / 60)}h${min % 60 ? " " + (min % 60) + "m" : ""}`;
-  return `${Math.floor(min / 1440)}d ${Math.floor((min % 1440) / 60)}h`;
+  return min < 60 ? `${Math.max(0, min)}m` : durSecs(min * 60);
 }
 
 const pct = (v) => (v == null ? "-" : Math.round(v * 100) + "%");
-// A token or call count in words: "950", "12k", "3.4M", "1.2B".
-const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
+// A token or call count in words: "950", "12k", "3.4M", "61M", "1.2B".
+const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? fixed(n / 1e9, 1) + "B" : n >= 1e7 ? fixed(n / 1e6, 0) + "M" : n >= 1e6 ? fixed(n / 1e6, 1) + "M" : n >= 1e3 ? fixed(n / 1e3, 0) + "k" : fixed(n, 0));
 // Dollars: cents under $100, whole dollars above; a missing figure is "-".
-const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)));
-const secs = (s) => (s == null || !(s > 0) ? "-" : s < 60 ? Math.round(s) + "s" : dur(s / 60));
+const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? fixed(n, 0) : fixed(n, 2)));
+const secs = (s) => (s == null || !(s > 0) ? "-" : durSecs(s));
 // One labelled line of a detail card: `<b>key</b> value`, the value as HTML; an empty one draws nothing.
 const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
 // A table cell that carries its column's label, so a phone stacks a row into labelled lines; `v` is HTML.
@@ -292,14 +330,58 @@ function keepTyping(sel, draw) {
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 const toBottom = (el) => { el.scrollTop = el.scrollHeight; };
 
-// Replace a board's HTML without moving the reader: the scroll position and which folds are
-// open survive (each <details data-k> is remembered in `open`, when given).
+// Replace a board's HTML without moving the reader. Three rules keep a board still:
+//  - the folds: each <details data-k> is remembered in the `open` map its root was painted with,
+//    by the one document-level toggle listener below, so a fold opened since the last paint is
+//    drawn open by the next build, on every tab, with no listener of its own;
+//  - unchanged html is not painted again, so the scroll, the folds and a draft in an input all stay;
+//  - a native select in use (focused, not yet picked) holds its root's paint, and the pending html
+//    draws on the select's focusout, because a repaint closes an open dropdown.
+// tests/agent-web/paint.test.mjs checks all three; the rule is dashboards.md's Folded section.
+// A text input is not held (a frozen page while typing): its tab restores the value and caret.
+const PAINT_OPEN = new WeakMap(); // root el -> the fold map it was painted with
+const PAINT_LAST = new WeakMap(); // root el -> { html, first }: what it shows, and its first node then
+const PAINT_HELD = new Map(); // root el -> { html, open }: the paint a select in use is holding
+const PAINT_PICKED = new WeakSet(); // selects that changed since they took focus: their dropdown is shut
+const selectIn = (el) => {
+  const a = typeof document !== "undefined" && document.activeElement;
+  return a && a.tagName === "SELECT" && !PAINT_PICKED.has(a) && el.contains(a) ? a : null;
+};
 function paint(el, html, open) {
+  // A paint with no map leaves its root unregistered, so folds another tab's html drew there never reach a stale map.
+  if (open) PAINT_OPEN.set(el, open); else PAINT_OPEN.delete(el);
+  const map = PAINT_OPEN.get(el);
+  if (selectIn(el)) { PAINT_HELD.set(el, { html, open }); return; }
+  PAINT_HELD.delete(el);
+  const last = PAINT_LAST.get(el);
+  // The first node guards a root another writer replaced since: only this paint's own result is skipped.
+  if (last && last.html === html && last.first === el.firstChild) return;
   const y = el.scrollTop;
-  if (open) el.querySelectorAll("details[data-k]").forEach((d) => { open[d.dataset.k] = d.open; });
+  if (map) el.querySelectorAll("details[data-k]").forEach((d) => { map[d.dataset.k] = d.open; });
   el.innerHTML = html;
   el.scrollTop = y;
+  PAINT_LAST.set(el, { html, first: el.firstChild });
   stripInView(el);
+}
+if (typeof document !== "undefined" && document.addEventListener) {
+  // toggle does not bubble; a capture listener sees every fold open and close. The nearest painted
+  // root above the fold owns it, so a root inside another (a pane in a page) keeps its own map.
+  document.addEventListener("toggle", (e) => {
+    const d = e.target, k = d.dataset && d.dataset.k;
+    if (!k || !d.matches || !d.matches("details")) return;
+    for (let n = d.parentNode; n; n = n.parentNode) {
+      const m = PAINT_OPEN.get(n);
+      if (m) { m[k] = d.open; return; }
+    }
+  }, true);
+  document.addEventListener("change", (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.add(e.target); }, true);
+  // Opening the same select again (a click or a key) after a pick holds again, though it kept focus.
+  for (const t of ["focusin", "mousedown", "keydown"]) document.addEventListener(t, (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.delete(e.target); }, true);
+  document.addEventListener("focusout", (e) => {
+    if (!e.target || e.target.tagName !== "SELECT") return;
+    PAINT_PICKED.delete(e.target);
+    for (const [el, p] of [...PAINT_HELD]) if (el.contains(e.target)) { PAINT_HELD.delete(el); paint(el, p.html, p.open); }
+  }, true);
 }
 // A phone shows a few of an inner tab strip's tabs (Infra has six), so a repaint scrolls the open
 // one into its strip; the strip is new html each paint and starts scrolled to its left end.

@@ -38,7 +38,6 @@ set -u
 stdout_tty=0
 [ ! -t 1 ] || stdout_tty=1 # read before any redirection of ours: a routed `gh api` writes to a file
 
-: "${GH_BUDGET_RESERVE:=1000}"  # calls left under which a read waits for the reset
 : "${GH_BUDGET_STALE_S:=30}"    # age of the shared reading before one rate_limit call renews it
 : "${GH_RETRY_TRIES:=4}"        # runs of a read that keeps failing with a 5xx; 1 turns the retry off
 : "${GH_RETRY_ERR:=HTTP 5[0-9][0-9]|unexpected end of JSON input}" # gh's stderr on a 5xx, or on an empty or cut-off reply
@@ -281,6 +280,14 @@ defer_read() {
   if [ -t 0 ] && [ -t 1 ]; then return 1; fi # the human never waits, so never pays for the reading either
   read -r rem reset <<<"$(budget_left)"
   [[ "$rem" =~ ^[0-9]+$ && "$reset" =~ ^[0-9]+$ ]] || return 1
+  # GH_BUDGET_RESERVE: calls left under which a read waits for the reset. The setting gh.BUDGET_RESERVE, read
+  # here (not at start: settings_get is a process, and most gh calls never get this far); the env wins, for a
+  # test. An unreadable value defers nothing, and settings_get has said why on stderr.
+  if [ -z "${GH_BUDGET_RESERVE:-}" ]; then
+    declare -F settings_get >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"
+    GH_BUDGET_RESERVE="$(settings_get gh.BUDGET_RESERVE)"
+  fi
+  [[ "$GH_BUDGET_RESERVE" =~ ^[0-9]+$ ]] || { echo "gh: gh.BUDGET_RESERVE is not a whole number (GH_BUDGET_RESERVE, else settings get gh.BUDGET_RESERVE); no read waits for the reset" >&2; return 1; }
   [ "$rem" -lt "$GH_BUDGET_RESERVE" ] && [ "$reset" -gt "$now" ] || return 1
   ! reserve_caller || return 1
   who=$(caller)

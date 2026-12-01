@@ -4,10 +4,11 @@
 #   pick.sh <unit|integ> [<base rev>]
 #   pick.sh rust [<base rev>]          the crates instead, one repo-relative dir a line
 #   pick.sh notes [<base rev>]         the files of tests.yml's notes job it picks; none: skip the job
+#   pick.sh ui [<base rev>]            the ui tier's files it picks; none: tests.yml skips the ui job,
+#                                      any: the job runs the whole tier
 #
 # With no base (the schedule, a manual run) it is every file of the tier: the daily schedule is
-# main's full suite. With a base (a pull request's first parent, or for a push to main the commit
-# of the newest green main run, tests.yml's weights job) it is the files .local/lib/test-pick.sh says
+# main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
 # tests, since the picker cannot see what such a change affects. For rust it is the crates the
@@ -16,14 +17,18 @@
 # For notes it is the bats files the notes job names in its FILES (tests.yml): every one when the
 # rust pick takes notes-cli (its sources, a crate it builds from, the rust gate) or the change
 # touches the bats or image harness, else the ones test_picked takes; an empty pick skips the job,
-# which took 4 to 7 minutes on a docs-only PR (ar-5836).
+# which took 4 to 7 minutes on a docs-only PR (ar-5836). ui picks like unit and integ, and takes the
+# whole tier when the change touches the image, the tier's suite setup (tests/ui/*.bash, which no
+# file names) or anything the rust pick says reaches the agent-panel binary the job builds for it
+# (agent-core, .local/src/tmux/ too); the job ran on every pull request,
+# p90 356 s of a pool pod (plan ar-7120 P5).
 # Why: on 2026-11-10 every PR ran all 4,623 tests, a 9-minute gate, for changes that could
 # affect a few files (~/.local/src/docs/ci.md, "the gate runs what the change can affect").
 set -euo pipefail
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [ $# -ge 1 ] && { [ "${1-}" = rust ] || [ "${1-}" = notes ] || [ -d "$DIR/${1-}" ]; } || {
-  echo "usage: pick.sh <unit|integ|rust|notes> [<base rev>]" >&2
+  echo "usage: pick.sh <unit|integ|ui|rust|notes> [<base rev>]" >&2
   exit 2
 }
 tier=$1 base=${2-}
@@ -103,15 +108,27 @@ fi
 harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|shard\.sh|pick\.sh|broad\.txt)$|\.github/workflows/tests\.yml$|\.local/lib/test-pick\.sh$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
 
-if [ "$tier" = notes ]; then
+if [ "$tier" = notes ] || [ "$tier" = ui ]; then
   # The image the job builds and runs in, and the actions that load it.
   grep -qE '^(tests/(docker\.sh|Dockerfile)|\.github/actions/(test-image|bats-vendor)/)' <<<"$changed" && full "the change touches the test image"
+fi
+if [ "$tier" = ui ]; then
+  grep -qE '^tests/ui/[^/]*\.bash' <<<"$changed" && full "the change touches the ui suite setup"
+fi
+if [ "$tier" = notes ] || [ "$tier" = ui ]; then
+  # The binary the job builds: notes-cli for notes, agent-panel for ui, each with every crate and
+  # input it builds from (the rust pick's own closure over rust-inputs.txt and path dependencies).
+  crate=.local/src/notes-cli bin=notes
+  [ "$tier" = notes ] || crate=.local/src/agent-panel bin=agent-panel
   crates=$(PICK_CHANGED=$changed "$DIR/pick.sh" rust "$base" 2>/dev/null) || full "the rust pick failed"
-  grep -qxF .local/src/notes-cli <<<"$crates" && full "the change can reach the notes binary"
+  grep -qxF "$crate" <<<"$crates" && full "the change can reach the $bin binary"
 fi
 
 # shellcheck source=../.local/lib/test-pick.sh
 . "$DIR/../.local/lib/test-pick.sh"
+# The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
+# function the change touched (_test_pick_touched).
+TEST_PICK_BASE=$base
 picked=$(
   cd "$DIR"
   for t in $all; do test_picked "$changed" "tests/$t" <"$t" && echo "$t"; done

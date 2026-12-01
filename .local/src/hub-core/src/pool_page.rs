@@ -7,17 +7,17 @@
 //! |---------|---------------------------------------------------------------------------------|
 //! | history | `cc:pool_{busy,waiting}{pool}`: its own jobs running and the jobs waiting; the local gates (`gates`, once `unity-local`) count `cc:host_local_gate` and have no waiting series, as `machines::pools` counts them |
 
-use crate::display::fmt::counted;
+use agent_core::fmt::counted;
 use serde::Serialize;
 
 use crate::ci::Queued;
-use crate::display::fmt::{age, dur_secs};
 use crate::host_history::{self, Hours, BUCKET, DAYS, STEP};
 use crate::infra::Infra;
 use crate::links::Link;
 use crate::machines::{Machine, Pool, LOCAL_POOL, LOCAL_POOL_OLD};
 use crate::prom::{self, Series};
 use crate::session_page::Part;
+use agent_core::fmt::{age, dur_secs};
 
 /// What the page says for a name the Pools table does not have.
 pub const NO_POOL: &str = "no pool named";
@@ -145,6 +145,9 @@ fn parts(infra: &Infra, p: &Pool, waiting: &[Queued]) -> Vec<Part> {
     let hosts = p.machines.len();
     running = format!("{running}, on {}", counted(hosts, "machine"));
     // No reading at all is the warning; 0 running is a kind with nothing to do.
+    if p.off() {
+        running = "off: no runner of it can start".into();
+    }
     out.push(Part::new("Running", running).warn(p.running.is_none()));
     let stuck = waiting.iter().filter(|q| q.stuck).count();
     let wait = match p.waiting {
@@ -155,6 +158,9 @@ fn parts(infra: &Infra, p: &Pool, waiting: &[Queued]) -> Vec<Part> {
             }
             if stuck > 0 {
                 t = format!("{t}; {stuck} no online runner can take");
+            }
+            if p.off() {
+                t = format!("{t}; the pool is off, so none start");
             }
             t
         }
@@ -354,6 +360,21 @@ mod tests {
         assert_eq!(hosts, ["workstation"]);
         assert_eq!(part(&p, "Last 24h").unwrap().text, "4 done, 50% passed");
         assert!(p.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_pool_that_is_off_says_so_beside_its_waiting_jobs() {
+        let i = infra();
+        let p = Pool {
+            pool: "unity-build".into(),
+            running: Some(0.0),
+            slots: Some(0.0),
+            waiting: Some(19.0),
+            ..Default::default()
+        };
+        let ps = parts(&i, &p, &[]);
+        assert_eq!(ps[0].text, "off: no runner of it can start");
+        assert_eq!(ps[1].text, "19 jobs; the pool is off, so none start");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! Everything here is pure Rust (chrono for dates) so behaviour is identical on
 //! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
 
+mod admission;
 mod agent_sheet;
 mod archive;
 mod at_gate;
@@ -16,6 +17,7 @@ mod comms;
 mod config;
 mod daily;
 mod dispatch;
+mod dispatch_hold;
 mod doctor;
 mod epics;
 mod find;
@@ -163,6 +165,9 @@ enum Cmd {
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
+        /// With --add, file this one task instead of reading stdin (agent-web's capture bar)
+        #[arg(long, requires = "add")]
+        task: Option<String>,
     },
     /// Today's cockpit: the daily note's `## Focus` active-task list (list / add / done).
     /// No subcommand = list. Same items the session-start hook surfaces.
@@ -185,7 +190,7 @@ enum Cmd {
         #[arg(long, global = true)]
         agent: bool,
         /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `add` (with `--game`, `--pr`), `done` and `drop` only
+        /// Takes `list`, `done` and `drop` only: the lane is retired and nothing adds a row
         #[arg(long, conflicts_with = "agent")]
         playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
@@ -212,6 +217,11 @@ enum Cmd {
         /// sheet's `### Done` as the sweep left it
         #[arg(long, value_name = "N", requires = "json")]
         done_days: Option<i64>,
+        /// With --json: the feed also carries `later`, every open task row aimed at a release
+        /// past its project's open version, in `rows`' shape. The priority pass reads it, so a
+        /// row filed into a later release is triaged before its release opens
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        later: bool,
         /// Print the agent-lane rows as `<project>\t<text>` instead of writing the board.
         /// READ-ONLY: this path never touches board.md. Exits 0 even with no rows —
         /// "nothing queued for the agent" is a valid answer, not an error, and the
@@ -525,6 +535,11 @@ struct ProjectsArgs {
     /// With --family: the checkout the tags are in
     #[arg(long, value_name = "PATH", requires = "family")]
     checkout: Option<std::path::PathBuf>,
+    /// With --family: the repo's merged PRs, one `<number><TAB><merge SHA>` a line, so a closed
+    /// row with no `commit:` freezes under the first tag containing its PRs' merges
+    /// (`notes-roll` passes the PR store's)
+    #[arg(long, value_name = "FILE", requires = "family")]
+    merges: Option<std::path::PathBuf>,
     /// Print a project's current version
     #[arg(long, value_name = "NAME")]
     version_of: Option<String>,
@@ -575,6 +590,22 @@ struct ProjectsArgs {
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
+    /// Print `on` or `off`; with --set off, inbox-triage leaves the project's `## Inbox` unswept
+    /// (its lines wait, none is dropped), --set on takes it back
+    #[arg(long, value_name = "NAME")]
+    inbox: Option<String>,
+    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows (they stay
+    /// with the human), --set on puts it back
+    #[arg(long, value_name = "NAME")]
+    dispatch: Option<String>,
+    /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
+    /// with --set 30, cap it at that whole percent (1 to 100), --set none lifts the cap
+    #[arg(long, value_name = "NAME")]
+    share: Option<String>,
+    /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
+    /// `inbox off`, `dispatch off`, `share 30`): the one read dispatch and inbox-triage take
+    #[arg(long)]
+    switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
     #[arg(long)]
     prios: bool,
@@ -603,7 +634,7 @@ struct ProjectsArgs {
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --intake / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --share / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,
@@ -632,6 +663,9 @@ enum RowCmd {
     Parse,
     /// The types a filer may give a row, one space-separated line (`epic` is the human's)
     Types,
+    /// One line per stdin line -> the id in its `<!-- id: -->` marker, one a line, for each line
+    /// that has one (what `ptask add` printed, read for the row it filed); a line with none prints nothing
+    Id,
 }
 
 #[derive(Subcommand)]
@@ -671,6 +705,9 @@ enum FocusCmd {
         /// A word (or two) from the task to move
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
         /// Destination profile (default: stay in the current one)
         #[arg(long)]
         to: Option<String>,
@@ -692,6 +729,9 @@ enum FocusCmd {
         /// A word (or two) from the task
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
     },
     /// Hand the first open item whose text matches, with its indented lines, to the outbox
     /// for the inbox sweep to file, and take it out of Focus. Nothing else ingests Focus.
@@ -699,6 +739,9 @@ enum FocusCmd {
         /// A word (or two) from the task to ingest
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
     },
     /// Reorganize today's `## Focus` by status (todo / in progress / done); moves nothing out
     Sweep,
@@ -741,12 +784,6 @@ enum PtaskCmd {
         /// Aim it at this release instead (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
         to: Option<String>,
-        /// With --playtest: the `## <game>` heading the check goes under (default General)
-        #[arg(long)]
-        game: Option<String>,
-        /// With --playtest: the PR the check is for, written as `<!-- pr:<n> -->`
-        #[arg(long, value_name = "N")]
-        pr: Option<u64>,
         /// A detail line under the row: evidence, file:line, the original words. Repeatable
         #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
         detail: Vec<String>,
@@ -754,10 +791,10 @@ enum PtaskCmd {
         /// human): the row gets `#requested` and the ingest event names the channel
         #[arg(long, value_name = "CHANNEL")]
         want: Option<String>,
-        /// The writer this add is for: `plan` (a plan's phases) or a name on `agent_direct_filers`
-        /// files its row now, when the process vouches for it. Otherwise a queue item's or
-        /// runner's add goes to the outbox for inbox-triage (exit 4), and a hand session's runs
-        /// triage's checks first
+        /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
+        /// counted only when the process vouches for it: it labels the row's origin and spares a
+        /// hand session's tool triage's checks. It files nothing directly: an automated add other
+        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4)
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// The shortlist ids a hand session read and found to be other work (comma-separated or
@@ -785,6 +822,11 @@ enum PtaskCmd {
         /// agent sheet). Its old release tag goes unless --to names one
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
+        /// With --project: what happens to its open children, which stay behind. An id (like
+        /// ar-142) moves them under that row of this project, `drop` closes them. Without it,
+        /// open children refuse the move
+        #[arg(long, value_name = "drop|ID", value_parser = project_tasks::Children::parse, requires = "project")]
+        children: Option<project_tasks::Children>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
@@ -1062,7 +1104,7 @@ enum IngestCmd {
     Import,
     /// Publish the inbox status page from the record and the outbox (the sweep runs it)
     Page,
-    /// The daily intake cap (`intake_daily_cap`, QUEUE.md "Admission"): per local day and project
+    /// The daily intake cap (the setting `intake.daily_cap`, QUEUE.md "Admission"): per local day and project
     /// (every gated board, and any other the cap touched), the new agent rows admitted and the rows
     /// the cap refused, oldest first and today last
     /// (`--json`: one `{date, project, cap, admitted, refused}` object a line), the one reader
@@ -1127,7 +1169,7 @@ fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i
     if days < 1 {
         anyhow::bail!("--days is a whole number of days, at least 1");
     }
-    for d in gate::cap_days(prof, days) {
+    for d in gate::cap_days(prof, days)? {
         if json {
             println!("{}", serde_json::to_string(&d)?);
         } else {
@@ -1265,7 +1307,7 @@ enum KnowledgeCmd {
         today: Option<chrono::NaiveDate>,
     },
     /// List the exported repo docs routed to a core or subject domain that the engine has not read
-    /// at their current content, oldest export first, as absolute paths (the gate's source lines)
+    /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
     RepoPending {
         /// At most this many (default: all)
         #[arg(long)]
@@ -1405,13 +1447,9 @@ mod tests {
     }
 
     #[test]
-    fn playtest_takes_four_verbs_and_refuses_the_rest() {
+    fn playtest_takes_three_verbs_and_refuses_the_rest() {
         assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
         assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
-        assert!(matches!(
-            ptask(&["add", "--game", "Dodgeball", "--pr", "7", "arena"]),
-            Ok(playtest::Op::Add { pr: Some(7), .. })
-        ));
         assert!(matches!(
             ptask(&["done", "--proof", "pr:7", "arena"]),
             Ok(playtest::Op::Done { .. })
@@ -1426,15 +1464,19 @@ mod tests {
             &["promote", "arena"],
             &["edit", "arena", "--text", "x"],
             &["list", "--all"],
+            &["add", "arena"],
             &["add", "--to", "v1.0.0", "arena"],
             &["add", "--detail", "why", "arena"],
         ] {
             let e = ptask(bad).err().expect("refused").to_string();
             assert!(
-                e.contains("--playtest takes list, add, done and drop only"),
+                e.contains("--playtest takes list, done and drop only"),
                 "{bad:?}: {e}"
             );
         }
+        // the add flags the lane had are gone: clap refuses them
+        let argv = ["notes", "ptask", "demo", "add", "--pr", "7", "x"];
+        assert!(Cli::try_parse_from(argv).is_err());
     }
 
     #[test]

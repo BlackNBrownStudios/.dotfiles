@@ -5,6 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+#[path = "support/caller.rs"]
+mod caller;
+use caller::as_writer;
+
 struct Home(PathBuf);
 
 impl Drop for Home {
@@ -16,7 +20,10 @@ impl Drop for Home {
 impl Home {
     /// A HOME holding one profile with one project, `demo`.
     fn new() -> Home {
-        let root = std::env::temp_dir().join(format!("intake-pause-{}", std::process::id()));
+        // One dir per Home: the tests of this file share a process and run in parallel threads.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("intake-pause-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(proj.join("agent")).unwrap();
@@ -83,9 +90,7 @@ impl Home {
             .env_remove("AGENT_QUEUE_ITEM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("AGENTCTL_NAME");
-        for (k, v) in env {
-            c.env(k, v);
-        }
+        as_writer(&mut c, env);
         c.output().unwrap()
     }
 
@@ -119,7 +124,8 @@ fn ok(o: &Output) {
     );
 }
 
-const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "fleet-bench")];
+/// The ingest runner: the one automated writer whose row reaches the board, so the pause is what holds it.
+const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "inbox-triage")];
 const ROW: &str = "fix(a1): the export stalls #size/s";
 
 #[test]
@@ -153,4 +159,124 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     assert!(h.board().contains("json flag"), "{}", h.board());
     let bad = h.run(&["projects", "--intake", "demo", "--set", "stopped"], &[]);
     assert!(!bad.status.success());
+}
+
+#[test]
+fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
+    let h = Home::new();
+    // `settings set intake.open paused`, as its store holds it: key|value|from|until|by, standing.
+    let store = h.0.join(".agent/settings");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("overrides"), "intake.open|paused|0||test\n").unwrap();
+    // The project's own tag is open and the cap is untouched: the fleet switch alone holds the row.
+    assert_eq!(h.intake(), "open");
+    let o = h.add(&MACHINE, &[], ROW);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(
+        err.contains("intake is closed for every board")
+            && err.contains("settings end intake.open"),
+        "{err}"
+    );
+    assert!(!h.board().contains("export stalls"), "{}", h.board());
+    // The person's own words still pass.
+    ok(&h.add(
+        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789")],
+        &["--want", "human"],
+        "feat(w1): a json flag the person asked for #high #size/s",
+    ));
+    // NEGATIVE CONTROL: the override gone, the same row from the same writer goes in.
+    fs::remove_file(store.join("overrides")).unwrap();
+    ok(&h.add(&MACHINE, &[], ROW));
+    assert!(h.board().contains("export stalls"), "{}", h.board());
+}
+
+#[test]
+fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
+    let h = Home::new();
+    let read = |flag: &str| {
+        let o = h.run(&["projects", flag, "demo"], &[]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    assert_eq!(
+        (read("--inbox"), read("--dispatch"), read("--share")),
+        ("on".into(), "on".into(), String::new())
+    );
+    let switches = |h: &Home| {
+        let o = h.run(&["projects", "--switches"], &[]);
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    assert_eq!(switches(&h), "", "a project at its defaults is not listed");
+
+    ok(&h.run(&["projects", "--inbox", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--share", "demo", "--set", "30"], &[]));
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
+    let sheet = h.sheet();
+    for tag in [
+        "#inbox/off",
+        "#dispatch/off",
+        "#dispatch/share/30",
+        "#intake/paused",
+    ] {
+        assert!(sheet.contains(tag), "{tag} in {sheet}");
+    }
+    assert_eq!(
+        (read("--inbox"), read("--dispatch"), read("--share")),
+        ("off".into(), "off".into(), "30".into())
+    );
+    assert_eq!(
+        switches(&h),
+        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\ndemo\tshare\t30\n"
+    );
+
+    // A new share replaces the old tag, never stacks beside it; none lifts the cap.
+    ok(&h.run(&["projects", "--share", "demo", "--set", "45"], &[]));
+    let sheet = h.sheet();
+    assert!(
+        sheet.contains("#dispatch/share/45") && !sheet.contains("#dispatch/share/30"),
+        "{sheet}"
+    );
+    // A hand-written tag outside 1 to 100 goes with the cap, so no stray share stays on the page.
+    let page = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &page,
+        h.sheet().replacen(
+            "#dispatch/share/45",
+            "#dispatch/share/45 #dispatch/share/150",
+            1,
+        ),
+    )
+    .unwrap();
+    ok(&h.run(&["projects", "--share", "demo", "--set", "none"], &[]));
+    assert!(!h.sheet().contains("dispatch/share"), "{}", h.sheet());
+    for (flag, v) in [("--inbox", "on"), ("--dispatch", "on")] {
+        ok(&h.run(&["projects", flag, "demo", "--set", v], &[]));
+    }
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "open"], &[]));
+    assert_eq!(switches(&h), "");
+    assert!(
+        !h.sheet().contains("#dispatch") && !h.sheet().contains("#inbox"),
+        "{}",
+        h.sheet()
+    );
+}
+
+#[test]
+fn a_switch_refuses_a_word_it_does_not_know() {
+    let h = Home::new();
+    for args in [
+        ["projects", "--inbox", "demo", "--set", "paused"],
+        ["projects", "--dispatch", "demo", "--set", "open"],
+        ["projects", "--share", "demo", "--set", "0"],
+        ["projects", "--share", "demo", "--set", "101"],
+        ["projects", "--share", "demo", "--set", "a-third"],
+    ] {
+        let o = h.run(&args, &[]);
+        assert!(!o.status.success(), "{args:?} was taken");
+    }
+    assert_eq!(
+        h.sheet(),
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n"
+    );
 }

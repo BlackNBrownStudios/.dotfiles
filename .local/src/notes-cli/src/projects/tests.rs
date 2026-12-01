@@ -699,7 +699,8 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
     let root = board_scratch("release-family");
     let [one, two, three] = crate::shipped::test_repo(&root.join("repo"));
     let family =
-        crate::shipped::Family::load(&root.join("repo"), &root.join("repo/family.tsv")).unwrap();
+        crate::shipped::Family::load(&root.join("repo"), &root.join("repo/family.tsv"), None)
+            .unwrap();
     let mut p = crate::config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     let dir = projects.join("demo");
@@ -778,6 +779,106 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
         !sheet.contains("feat(a)") && !sheet.contains("feat(b)"),
         "{sheet}"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Rows already archived into the open version's agent note before the tag was cut are sorted
+/// by tag too, a row with no `commit:` by its PRs' merges: one the tag missed moves to the next
+/// version's note, in the same section, and never freezes under this tag (ar-5591).
+#[test]
+fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
+    let root = board_scratch("release-note-sort");
+    let [one, two, three] = crate::shipped::test_repo(&root.join("repo"));
+    let merges = root.join("merges.tsv");
+    fs::write(&merges, format!("7\t{two}\n8\t{three}\n")).unwrap();
+    let family = crate::shipped::Family::load(
+        &root.join("repo"),
+        &root.join("repo/family.tsv"),
+        Some(&merges),
+    )
+    .unwrap();
+    let mut p = crate::config::test_profile(&root.to_string_lossy());
+    let projects = root.join("lab/projects/current");
+    let dir = projects.join("demo");
+    fs::create_dir_all(dir.join("versions")).unwrap();
+    fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    let index = root.join("lab/projects/index.md");
+    fs::write(
+        &index,
+        "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("summary.md"), "# demo\n").unwrap();
+    fs::write(dir.join("versions/v1.0.0.md"), "# demo\nVersion: v1.0.0\n").unwrap();
+    fs::write(
+        dir.join("README.md"),
+        "# demo\nVersion: v1.1.0 #beta\n\n## Tasks\n- [ ] feat(z): open <!-- id:dm-9 -->\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("agent/README.md"),
+        "# demo agent board\n\n## Tasks\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("agent/versions/v1.1.0.md"),
+        format!(
+            "# demo v1.1.0 - agent notes\n\n## Done rows\n\
+             - [x] fix(a): this tag <!-- id:dm-1 commit:{two} -->\n\
+             - [x] fix(b): merged after the tag <!-- id:dm-2 pr:Owner/repo#3 commit:{three} -->\n  \
+             - its brief\n\
+             - [x] fix(c): closed late <!-- id:dm-3 commit:{one} -->\n\
+             - [x] fix(d): pr only, after the tag <!-- id:dm-4 pr:8 -->\n\
+             - [x] fix(e): pr only, this tag <!-- id:dm-5 pr:7 -->\n\
+             - [x] fix(f): dropped <!-- id:dm-6 pr:8 dropped: no -->\n\n\
+             ## Sheet done rows\n\
+             - [x] feat(g): sheet, after the tag <!-- id:dm-7 pr:8 -->\n\
+             - [x] feat(h): sheet, this tag <!-- id:dm-8 commit:{two} -->\n"
+        ),
+    )
+    .unwrap();
+    p.projects = Some(projects);
+    p.project_index = Some(index);
+    let log = Logger::new(root.join(".state/log"), false);
+    release(
+        &p,
+        &log,
+        "demo",
+        None,
+        false,
+        true,
+        Some("v1.1.1"),
+        false,
+        Some("v1.1.0"),
+        Some(&family),
+    )
+    .unwrap();
+
+    let this = fs::read_to_string(dir.join("agent/versions/v1.1.0.md")).unwrap();
+    let next = fs::read_to_string(dir.join("agent/versions/v1.1.1.md")).unwrap();
+    let earlier = fs::read_to_string(dir.join("agent/versions/v1.0.0.md")).unwrap();
+    let frozen = fs::read_to_string(dir.join("versions/v1.1.0.md")).unwrap();
+    // The rows the tag missed wait in the next version's note, under the section they came
+    // from, a row's brief with it.
+    let (agent, sheet) = next.split_once("## Sheet done rows").unwrap();
+    assert!(
+        agent.contains("fix(b)") && agent.contains("  - its brief") && agent.contains("fix(d)"),
+        "{next}"
+    );
+    assert!(sheet.contains("feat(g)"), "{next}");
+    assert!(earlier.contains("fix(c): closed late"), "{earlier}");
+    for row in ["fix(b)", "its brief", "fix(c)", "fix(d)", "feat(g)"] {
+        assert!(
+            !this.contains(row) && !frozen.contains(row),
+            "{row}: {this}\n{frozen}"
+        );
+    }
+    // NEGATIVE CONTROL: the rows this tag shipped, by commit or by PR, and a dropped row stay,
+    // and the sheet's rolled rows still freeze with the tag.
+    for row in ["fix(a)", "fix(e)", "fix(f)"] {
+        assert!(this.contains(row), "{row}: {this}");
+    }
+    assert!(frozen.contains("feat(h)"), "{frozen}");
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1306,4 +1407,53 @@ fn duplicated_stubs_with_no_sheet_are_still_refused() {
 fn no_org_holds_it_says_so() {
     let err = choose_project_dir("ghost", vec![]).unwrap_err().to_string();
     assert!(err.contains("ghost") && err.contains("any org"), "{err}");
+}
+
+/// nc-147: a closed row left in a frozen version's agent note under `## Sheet done rows` (where
+/// `ship_earlier` sends an earlier tag's rows) is on no frozen record, so the doctor names it by
+/// id, or by title when it has none. A row the frozen sheet holds, and an agent-lane row, pass.
+#[test]
+fn unfrozen_rows_names_sheet_rows_the_frozen_sheet_lacks() {
+    let dir = board_scratch("unfrozen-rows");
+    fs::create_dir_all(dir.join("versions")).unwrap();
+    fs::create_dir_all(agent_dir(&dir).join("versions")).unwrap();
+    fs::write(
+        dir.join("versions/v0.1.0.md"),
+        "# demo\nVersion: v0.1.0\n\n## Tasks\n\
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n\
+         - [ ] fix(c): an open row is not a frozen close <!-- id:nc-2 -->\n",
+    )
+    .unwrap();
+    let note = agent_note_path(&dir, "v0.1.0");
+    fs::write(
+        &note,
+        "# demo v0.1.0 - agent notes\n\n## Done rows\n\
+         - [x] fix(b): an agent row <!-- id:nc-9 done:2026-11-02 -->\n\n\
+         ## Sheet done rows\n\
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n\
+         - [x] fix(c): shipped late into a frozen version <!-- id:nc-2 done:2026-11-03 -->\n  \
+         detail under it\n\
+         - [x] chore(d): no id <!-- done:2026-11-04 -->\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        unfrozen_rows(&dir, "v0.1.0"),
+        vec!["nc-2".to_string(), "'chore(d): no id'".to_string()]
+    );
+
+    // Frozen with every row, the note passes; with no frozen sheet the row check has nothing
+    // to compare (the "never frozen" finding covers that note).
+    fs::write(
+        dir.join("versions/v0.1.0.md"),
+        "## Tasks\n\
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n\
+         - [x] fix(c): shipped late into a frozen version <!-- id:nc-2 done:2026-11-03 -->\n\
+         - [x] chore(d): no id <!-- done:2026-11-04 -->\n",
+    )
+    .unwrap();
+    assert!(unfrozen_rows(&dir, "v0.1.0").is_empty());
+    fs::remove_file(dir.join("versions/v0.1.0.md")).unwrap();
+    assert!(unfrozen_rows(&dir, "v0.1.0").is_empty());
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -97,12 +97,7 @@ pub const CHAIN_STAGES: [&str; 3] = ["queue", "dispatch", "land"];
 
 impl Event {
     pub fn new(action: &str, from: &str, to: &str, text: &str) -> Self {
-        let env = |k: &str| std::env::var(k).ok();
-        let (item, session, runner) = (
-            env("AGENT_QUEUE_ITEM"),
-            env("CLAUDE_CODE_SESSION_ID"),
-            env("AGENTCTL_NAME"),
-        );
+        let (item, session, runner) = derived();
         Event {
             ts: chrono::Local::now().to_rfc3339(),
             action: action.into(),
@@ -167,13 +162,20 @@ fn by(item: Option<&str>, session: Option<&str>, runner: Option<&str>) -> String
         .unwrap_or_else(|| "human".into())
 }
 
-/// [`by`] for this process's environment: the name a `#from/` tag on a session's follow-up carries.
+/// [`by`] for this process's derived caller: the name a `#from/` tag on a session's follow-up carries.
 pub fn writer() -> String {
-    let env = |k: &str| std::env::var(k).ok();
-    by(
-        env("AGENT_QUEUE_ITEM").as_deref(),
-        env("CLAUDE_CODE_SESSION_ID").as_deref(),
-        env("AGENTCTL_NAME").as_deref(),
+    let (item, session, runner) = derived();
+    by(item.as_deref(), session.as_deref(), runner.as_deref())
+}
+
+/// This process's item, session and runner as the derived caller names them (agent-core `caller`),
+/// never the environment's say-so: the same three the row writer's class is read from.
+fn derived() -> (Option<String>, Option<String>, Option<String>) {
+    crate::project_tasks::Writer::parts(
+        &agent_core::caller::current(),
+        std::env::var("AGENTCTL_NAME")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
     )
 }
 

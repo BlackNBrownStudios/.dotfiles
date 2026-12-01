@@ -6,6 +6,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed   # fleet-shepherd due reads its pass timing as settings
   export FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   export FLEET_MAIN_TTL=0 # each test's gh answers decide
   # The run ledger stand-in: `runs <repo>` answers every $LEDGER_DIR/<branch>.json (see ledger),
@@ -173,7 +174,7 @@ superseded_fixture() {
   "${g[@]}" fetch -q origin
   MERGED_SHA="$(git -C "$SANDBOX/other" rev-parse HEAD)"
   mkdir -p "$d"
-  printf 'slug: fix-wave-save\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsession: lab:s2\nsessions: sid-1 sid-9\npr: o/r#3349\nmerged: %s\nstatus: ok\nfinished: %s\n---\nfix wave save\n' \
+  printf 'slug: fix-wave-save\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsession: lab:s2\nsessions: sid-1 sid-9\npr: o/r#3349\nmerged: %s\nstatus: ok\noutcome: landed\nfinished: %s\n---\nfix wave save\n' \
     "$MERGED_SHA" "$(date -u +%FT%TZ)" > "$d/20261103-100000-fix-wave-save.md"
 }
 

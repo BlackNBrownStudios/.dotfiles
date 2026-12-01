@@ -25,12 +25,12 @@ case "$1" in
        printf '%s\t%s\n' "$7" "${13}" >> "$ADD_LOG.tsv" # its slug and task
        rc="${ADD_RC:-0}"; case "$7" in *-skills) rc="${ADD_RC_SKILLS:-$rc}" ;; esac # ADD_RC_SKILLS: the skills area's own code
        if [ "$rc" = 6 ]; then # notes' refusal: the daily cap unless GATE_REFUSAL says the gate
-         echo "agent-queue: no story row filed on agent-runtime: ${GATE_REFUSAL:-agent-runtime has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config)}" >&2
+         echo "agent-queue: no story row filed on agent-runtime: ${GATE_REFUSAL:-agent-runtime has taken its 10 new agent rows for today (10 so far, the setting intake.daily_cap)}" >&2
        fi
        if [ "$rc" = 5 ]; then
          n=$(cat "$ROW_SEQ" 2>/dev/null || echo 9); echo $((n + 1)) > "$ROW_SEQ"
          echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
-         echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"
+         if [ -n "${INBOXED:-}" ]; then echo "inboxed $7 -> inbox"; elif [ -z "${NOHELD:-}" ]; then echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"; fi
        fi
        exit "$rc" ;;
 esac
@@ -238,4 +238,23 @@ STUB
   assert_output WORKED
   run cut -f4 "$AGENTCTL_INBOX/row"
   assert_output docs
+}
+
+@test "a pass the outbox takes (exit 5, inboxed line, no row id) is a filed night with no row line, not FAILED" {
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
+  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an inboxed pass kept a row line"
+  # the next night adds to the same outbox line: still not FAILED
+  INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
+}
+
+@test "negative control: exit 5 with neither a held line nor an inboxed line still fails the night" {
+  NOHELD=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'printed no held line'
 }

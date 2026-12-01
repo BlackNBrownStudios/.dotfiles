@@ -114,7 +114,8 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   id="${row#game:}"
   grep -qF 'feat(menu): new art' "$dir/agent/README.md" || fail "no story row: $(cat "$dir/agent/README.md")"
   run details "$id"
-  assert_output "$(printf '%s\n' 'Paint the menu.' 'Use the house palette.')"
+  # The last detail names the item for triage (file_story), as an outbox line would.
+  assert_output "$(printf '%s\n' 'Paint the menu.' 'Use the house palette.' 'item: menu-art')"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-probe.md" || fail "a canary item got a row"
   ! grep -qF 'canary probe' "$dir/agent/README.md" || fail "a canary item got a row"
   grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000003-docs-pass.md" || fail "an auto:docs-cleanup item got no row"
@@ -122,6 +123,34 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000002-ask-abc.md" || fail "an ask item got a row"
   ! grep -qF 'verify epic three' "$dir/agent/README.md" || fail "a verify item got a row"
   ! grep -qF 'resume ask abc' "$dir/agent/README.md" || fail "an ask item got a row"
+}
+
+# An automated add's story row waits in the outbox with its `item: <slug>` line until inbox-triage files it
+# and links the item (ar-7103), so the item is not row-less: no FAIL on the doctor's line (chain-doctor_fail
+# tripped on one adopt item, ar-6518) and no second row on the board.
+@test "backfill-briefs: an open item whose row waits in the outbox gets no second row and is not counted row-less" {
+  item queued menu-art - 'feat(menu): new art' 'feat(menu): new art' 'Paint the menu.' 'Use the house palette.'
+  printf '%s\n' '# Outbox' '' '## Outbox' '' '- [ ] #agent #p:game #origin/agent-queue feat(menu): new art' \
+    '  Paint the menu.' '  item: menu-art' >"$HOME/.notes/outbox.md"
+  run "$AQ" backfill-briefs --dry-run
+  assert_output --partial 'and file 0 rows for items with none;'
+  assert_output --partial '; 1 whose row waits in the outbox'
+  refute_output --partial 'menu-art: no row'
+  run "$AQ" backfill-briefs --check
+  assert_output --partial ', 0 open items have no row'
+  "$AQ" backfill-briefs >/dev/null 2>&1 || true
+  ! grep -qF 'feat(menu): new art' "$dir/agent/README.md" || fail "a second row for an outboxed item: $(cat "$dir/agent/README.md")"
+  ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md" || fail "the outboxed item was linked to a row"
+}
+
+# inbox-triage moves the outbox line into a project's `## Inbox` before it files it: still on the way.
+@test "backfill-briefs: an open item whose row waits in a project's inbox gets no second row" {
+  item queued menu-art - 'feat(menu): new art' 'feat(menu): new art' 'Paint the menu.'
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '- [ ] #agent feat(menu): new art' \
+    '  Paint the menu.' '  item: menu-art' '' '## Tasks' '' >"$dir/README.md"
+  run "$AQ" backfill-briefs --dry-run
+  assert_output --partial 'and file 0 rows for items with none;'
+  assert_output --partial '; 1 whose row waits in the outbox, an inbox or not yet linked'
 }
 
 @test "backfill-briefs: an item that copies its row and was: lines is no brief, and a line already on the row is not written twice" {

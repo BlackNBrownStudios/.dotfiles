@@ -6,6 +6,7 @@ setup() {
   load '../vendor/bats-assert/load'
   HOOK="$BATS_TEST_DIRNAME/../../.claude/hooks/large-read-guard.py"
   D="$BATS_TEST_TMPDIR"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides" SETTINGS_HOOK_REPORT="$D/hook-report.jsonl"
   seq 1 2500 > "$D/big.txt"
   seq 1 1999 > "$D/small.txt"
   { printf 'x\0y\n'; seq 1 3000; } > "$D/blob.dat"
@@ -88,4 +89,22 @@ EOF" 'cat'; do
   assert_output 'Read|Bash'
   run grep -c 'large-file-warning' "$settings"
   assert_output 0
+}
+
+@test "hook.large-read-guard.MODE: report logs the denial under the hook's name and reads on, off skips it, MAX_LINES moves the line" {
+  printf 'hook.large-read-guard.MODE|report|0||t\n' > "$D/overrides"
+  run read_decision "{\"file_path\":\"$D/big.txt\"}"
+  assert_output allow
+  [ "$(jq -r .hook "$D/hook-report.jsonl")" = large-read-guard ]
+  printf 'hook.large-read-guard.MODE|off|0||t\n' > "$D/overrides"
+  rm -f "$D/hook-report.jsonl"
+  run read_decision "{\"file_path\":\"$D/big.txt\"}"
+  assert_output allow
+  [ ! -e "$D/hook-report.jsonl" ]
+  printf 'hook.large-read-guard.MAX_LINES|3000|0||t\n' > "$D/overrides"
+  run read_decision "{\"file_path\":\"$D/big.txt\"}"
+  assert_output allow
+  printf 'hook.large-read-guard.MAX_LINES|1000|0||t\n' > "$D/overrides"
+  run read_decision "{\"file_path\":\"$D/small.txt\"}"
+  assert_output deny
 }

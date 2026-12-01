@@ -29,6 +29,8 @@ pub struct Hold {
     /// It has an `until:` (`agent-hold set --until`), so it ends on its own; read or not, since
     /// agent-hold reads an until no date reads as passed.
     pub ends: bool,
+    /// The `until:` as an epoch, none when it has none or does not read.
+    pub until: Option<i64>,
     pub reason: String,
 }
 
@@ -53,8 +55,15 @@ impl Hold {
             by: field("by"),
             since: crate::fleet::ts(&field("since")),
             ends: !field("until").is_empty(),
+            until: crate::fleet::ts(&field("until")),
             reason: field("reason"),
         }
+    }
+
+    /// Past its `until:`, so `agent-hold check` reads it released (an `until:` no date reads has
+    /// passed too). A hold with no `until:` is never over by time.
+    pub fn over(&self, now: i64) -> bool {
+        self.ends && self.until.is_none_or(|u| now >= u)
     }
 
     /// Set by the human, so only the human's word ends it.
@@ -151,6 +160,7 @@ mod tests {
             by: by.into(),
             since: Some(NOW - age),
             ends: false,
+            until: None,
             reason: "why".into(),
         }
     }

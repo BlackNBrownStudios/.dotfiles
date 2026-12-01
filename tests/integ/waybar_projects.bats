@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # projects.sh: the waybar projects chip. The bar is the icon, the count of projects in flight and B:
-# the board's open rows; the hover is a Sprint block when one runs, one row per project in flight (or
+# <waiting>/<total> of the board's rows; the hover is a Sprint block when one runs, one row per project in flight (or
 # with a window) with its running work by category under it, one line naming the rest, and the Board
-# block, its total and each project's rows. What these pin: the chip prints hub's numbers and computes none; a stalled
+# block, its total, its running/queued/waiting/epics split and each project's rows. What these pin: the chip prints hub's numbers and computes none; a stalled
 # read reads ? in amber, never blank; a name is escaped; hub's errors show amber on the hover.
 
 setup() {
@@ -43,12 +43,14 @@ sp() { printf '%*s' "$1" ''; }
 
 # feed <errors-json> <card...>: hub's answer, cards in hub's order, with the Projects card figures
 # hub-core sends with them (none on a partial read, as widget_doc::figures drops a failed card's)
-# and the board total as its cards' rows add up (projects::gather's `board_open`).
+# and the board total as its cards' rows add up (projects::gather's `board_open`), every row
+# waiting: the split's other figures are 0 until a test sets them.
 feed() {
   local errors="$1"
   shift
   printf '%s\n' "$@" | jq -s --argjson e "$errors" '{cards: ., unlinked: [], errors: $e,
-      board_open: ([.[].agent_tiers.board // 0] | add // 0)}
+      board_open: ([.[].agent_tiers.board // 0] | add // 0), board_running: 0, board_queued: 0, board_epics: 0}
+    | .board_waiting = .board_open
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
         projects_headline: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
       else {} end)' > "$FX/projects.json"
@@ -68,7 +70,7 @@ class() { jq -r .class <<< "$output"; }
     "$(card ship beta - 2 0 0 late bad)"
   run "$MODULE"
   assert_success
-  assert_equal "$(text)" "$ICON 2  <span color='$D'>B:</span>0"
+  assert_equal "$(text)" "$ICON 2  <span color='$D'>B:</span>0/0"
   assert_equal "$(class)" ok
   local want
   want="<b>Projects</b>  2 in flight, 7 total
@@ -81,7 +83,8 @@ zeta$(sp 24)<span color=\"$D\">parked</span> 1/10 due 11-22
 ship$(sp 24)<span color=\"$R\">late</span> no window
 Not running: done, base</tt>
 
-<b>Board</b>  0 rows"
+<b>Board</b>  0 rows
+  running 0, queued 0, waiting 0, epics 0"
   assert_equal "$(jq -r .tooltip <<< "$output")" "$want"
   # NEGATIVE CONTROL: a project in flow says no state and no window; only the late one with no
   # window says it, as the cause.
@@ -99,7 +102,7 @@ Not running: done, base</tt>
 @test "nothing in flight: the icon and the board, no count" {
   feed '[]' "$(card shop prod 13/25 4 0 0)"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON  <span color='$D'>B:</span>0"
+  assert_equal "$(text)" "$ICON  <span color='$D'>B:</span>0/0"
 }
 
 @test "a project name is escaped for Pango" {
@@ -115,7 +118,7 @@ Not running: done, base</tt>
   feed '[]' "$(card web alpha 21/60 5 2 1)" "$(card shop prod 13/25 4 0 0)"
   jq '.figures = {projects_in_flight: 7, projects_headline: 30, projects_sprints: 0}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON 7  <span color='$D'>B:</span>0"
+  assert_equal "$(text)" "$ICON 7  <span color='$D'>B:</span>0/0"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line --index 0 "<b>Projects</b>  7 in flight, 30 total"
 }
@@ -127,7 +130,7 @@ Not running: done, base</tt>
   echo '@define-color palette_accent #123456;' > "$PANGO_PALETTE"
   run "$MODULE"
   assert_equal "$(class)" warn
-  assert_equal "$(text)" "$ICON <span color='$Y'>?</span>  <span color='#123456'>B:</span>0  <span color='#123456'>S:</span><span color='$Y'>?</span>"
+  assert_equal "$(text)" "$ICON <span color='$Y'>?</span>  <span color='#123456'>B:</span>0/0  <span color='#123456'>S:</span><span color='$Y'>?</span>"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line --index 0 "<b>Projects</b>  - in flight, - total"
   assert_line "  shop  v1 4/15  <span color=\"$D\">-</span>"
@@ -158,7 +161,7 @@ Not running: done, base</tt>
 @test "running sprints: S: and the sprint itself on the bar, at-risk first and amber, one hover line each" {
   export PANGO_PALETTE="$BATS_TEST_TMPDIR/palette.css"
   echo '@define-color palette_accent #123456;' > "$PANGO_PALETTE"
-  S="<span color='#123456'>B:</span>0  <span color='#123456'>S:</span>"
+  S="<span color='#123456'>B:</span>0/0  <span color='#123456'>S:</span>"
   sprint() { jq -c --arg v "$1" '.sprint_says = "\($v) 4/15 due 11-22, locked 18:05" | .window = {version: $v, delivered: 4, committed: 15}'; }
   feed '[]' "$(card game beta 4/15 9 1 0 | sprint v0.5.4)" "$(card shop prod 13/25 4 0 0)"
   run "$MODULE"
@@ -179,7 +182,7 @@ Not running: done, base</tt>
   # NEGATIVE CONTROL
   feed '[]' "$(card game beta 4/15 9 1 0)"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON 1  <span color='#123456'>B:</span>0"
+  assert_equal "$(text)" "$ICON 1  <span color='#123456'>B:</span>0/0"
   refute_output --partial "Sprint"
 }
 
@@ -191,27 +194,30 @@ Not running: done, base</tt>
   feed '[]' "$(card agent-runtime alpha - 5 1 0 | rows 44 false)" "$(card web dev - 2 0 0 | rows 7 true)"
   run "$MODULE" agent-runtime=ar
   assert_success
-  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51  <span color='$D'>ar:</span>44"
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51/51  <span color='$D'>ar:</span>44"
   run "$MODULE" agent-runtime=ar web=w\&x
-  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51  <span color='$D'>ar:</span>44  <span color='$D'>w&amp;x:</span><span color='$Y'>7</span>"
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51/51  <span color='$D'>ar:</span>44  <span color='$D'>w&amp;x:</span><span color='$Y'>7</span>"
   run "$MODULE" gone=g
-  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51  <span color='$D'>g:</span><span color='$Y'>?</span>"
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51/51  <span color='$D'>g:</span><span color='$Y'>?</span>"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51"
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>51/51"
 }
 
-# The board figures are hub's: B: is `board_open` and each Board row a card's `agent_tiers.board`
+# The board figures are hub's: B: is `board_waiting` over `board_open` and each Board row a card's `agent_tiers.board`
 # with its `net7d_cell`, amber when hub says it grew; the flow is hub's `board_7d` in points.
 # Negative control for a chip that recounts: a total that differs from the rows prints as sent.
-@test "the board: B: is hub's open rows, amber when the board grew; the hover has the 7d flow and one row per project, the most first" {
+@test "the board: B: is hub's waiting rows over its total, the hover splits running, queued, waiting and epics, amber when the board grew; the hover has the 7d flow and one row per project, the most first" {
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
     "$(card idle dev - 0 0 0 | rows 0 - false)"
-  jq '.board_open = 160 | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  jq '.board_open = 160 | .board_running = 20 | .board_queued = 30 | .board_waiting = 110 | .board_epics = 12
+    | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>160"
+  # B: is the rows waiting over the board's total, so running and queued rows read apart.
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span>110/160"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  160 rows, net -20 pts in 7d (40 in, 50 done, 10 dropped)"
+  assert_line "  running 20, queued 30, waiting 110, epics 12"
   assert_line "<tt>  PROJECT  ROWS  7D NET"
   # The name is padded as shown and escaped after, so an escaped name keeps its row aligned.
   assert_line "  a&amp;b       140      <span color=\"$Y\">+7</span>"
@@ -221,13 +227,14 @@ Not running: done, base</tt>
   # The board grew: its count turns amber on the bar.
   jq '.board_7d.net = 5' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span><span color='$Y'>160</span>"
+  assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span><span color='$Y'>110/160</span>"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line --partial "<b>Board</b>  160 rows, net +5 pts in 7d"
   # An unread board feed: B:? in amber and the total ?, with no flow it has none to read.
-  jq 'del(.board_open, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  jq 'del(.board_open, .board_waiting, .board_running, .board_queued, .board_epics, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON 1  <span color='$D'>B:</span><span color='$Y'>?</span>"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  ? rows"
+  assert_line "  running ?, queued ?, waiting ?, epics ?"
 }

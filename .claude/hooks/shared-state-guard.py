@@ -35,7 +35,7 @@ STASH_MSG = (
 )
 UNIT_MSG = (
     "shared-state-guard: `systemctl {verb} {unit}` is undone by the next `agentctl reload` from "
-    "any session. Switch a runner off in its conf with `agentctl disable <name>` (undo: "
+    "any session. Switch a runner off with `agentctl disable <name>` (undo: "
     "`agentctl enable <name>`), end one run with `agentctl stop <name>`, or hold the fleet with "
     "`agentctl pause`."
 )

@@ -7,13 +7,13 @@
   "test": {"rank": 1, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
   "chore": {"rank": 1, "cleanup": true, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
   "ci": {"rank": 1, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
-  "run": {"rank": 1, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
-  "check": {"rank": 1, "entry": "/one-shot", "rung": "build", "exit": "report", "enabled": true},
+  "run": {"rank": 1, "entry": "/one-shot", "rung": "build", "exit": "pr", "human_only": true, "enabled": true},
+  "check": {"rank": 1, "entry": "/one-shot", "rung": "build", "exit": "report", "human_only": true, "enabled": true},
   "release": {"rank": 1, "entry": "/release", "rung": "build", "exit": "proof", "enabled": false},
   "research": {"rank": 1, "entry": "/deep-research-code", "rung": "propose", "exit": "doc+ask", "enabled": true},
   "design": {"rank": 1, "entry": "/one-pager", "rung": "propose", "exit": "doc+ask", "enabled": false},
   "legal": {"rank": 1, "entry": "/compliance", "rung": "propose", "exit": "doc+ask", "enabled": false},
   "market": {"rank": 1, "entry": "", "rung": "propose", "exit": "doc+ask", "enabled": false},
-  "decide": {"rank": 1, "entry": "", "rung": "human", "exit": "ask", "enabled": false},
+  "decide": {"rank": 1, "entry": "", "rung": "human", "exit": "ask", "human_only": true, "enabled": false},
   "epic": {"rank": 1, "entry": "", "rung": "human", "exit": "none", "enabled": false}
 }

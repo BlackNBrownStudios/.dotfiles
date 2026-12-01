@@ -53,6 +53,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/recent.sh" || exit 1
 # shellcheck source=../../lib/tmux-pane.sh
 . "${SELF%/*}/../../lib/tmux-pane.sh" || exit 1
+# shellcheck source=../../lib/fleet-state-doc.sh
+. "${SELF%/*}/../../lib/fleet-state-doc.sh" || exit 1   # state_stale_secs: how old the fleet state may be before Prefix+P stops trusting it
 
 # The servers we always offer, even when not yet running. DISCOVERED from
 # $MANIFEST_DIR/*.conf rather than hardcoded, so dropping in a manifest creates a
@@ -843,9 +845,6 @@ _remote_ok() {
   return 1
 }
 
-# How old the fleet state may be before Prefix+P stops trusting it. fleet-state.service
-# writes it every minute, so five minutes means the writer has stopped.
-FLEET_STATE_MAX_AGE=300
 # The widest a row may be: the hub runs in an 80-column tmux pane (dashboards rule 11).
 ROW_WIDTH=80
 SESSION_NAME_WIDTH=30
@@ -866,7 +865,7 @@ _fleet_load() {
   local epoch target bucket idle topic
   epoch="$(jq -r 'select((.unreadable // []) | index("agent-panel") | not) | .generated_epoch // 0' \
     "$file" 2>/dev/null)"
-  [ -n "$epoch" ] && [ $(( $(date +%s) - epoch )) -le "$FLEET_STATE_MAX_AGE" ] || return 1
+  [ -n "$epoch" ] && [ $(( $(date +%s) - epoch )) -le "$(state_stale_secs)" ] || return 1
   FLEET_EPOCH="$epoch"
   FLEET=() FLEET_SESSIONS=() FLEET_TOPIC=()
   while IFS=$'\t' read -r target bucket idle topic; do

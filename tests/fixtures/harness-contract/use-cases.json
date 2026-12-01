@@ -27,7 +27,7 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/integ/agent_ask/agent_ask.bats",
+      "file": "tests/integ/agent_ask/agent_ask_answer.bats",
       "test": "answer: the human's answer to an ask queue items hold files no board row and wakes a dispatch kick; a dead-end ask files one row"
      }
     ],
@@ -43,7 +43,7 @@
     ],
     "cloud": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_rank.bats",
       "test": "item_brief: an item held on an ask is told the human's answer, in the cloud brief too"
      }
     ]
@@ -54,14 +54,14 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap settles an item whose claude exited though its tmux session lives; a parked pane, a live Codex run and a fresh start are kept",
       "launchers": [
        "codex"
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_ended.bats",
       "test": "reap settles a claude-lazer item whose claude exited, like claude's; an opencode one waits for its session to end",
       "launchers": [
        "opencode"
@@ -70,7 +70,7 @@
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap leaves a live session's item running while it neither waits nor asks",
       "launchers": [
        "claude",
@@ -86,13 +86,13 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap never moves a headless harness's item to waiting on a stale ask from its lane, and puts a stuck one back in review"
      }
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap moves an item to waiting while its session waits on the human or stopped on a pending ask, and back after",
       "launchers": [
        "claude",
@@ -108,19 +108,19 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
     "cloud": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_launch_route.bats",
       "test": "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it"
      }
     ]
@@ -180,7 +180,7 @@
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
       "test": "reap fails a board item whose session ended without closing it, un-starts its row, records failed",
       "launchers": [
        "claude",
@@ -190,7 +190,7 @@
     ],
     "cloud": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_launch_route.bats",
       "test": "claude-cloud-run past its timeout with no PR exits 1 and flags the item, which stays running"
      }
     ]
@@ -208,7 +208,7 @@
     ],
     "interactive": [
      {
-      "file": "tests/integ/agent_ask/agent_ask.bats",
+      "file": "tests/integ/agent_ask/agent_ask_lifecycle.bats",
       "test": "the card says a live session hears the answer and a prompt resume starts only once it has ended",
       "launchers": [
        "claude",

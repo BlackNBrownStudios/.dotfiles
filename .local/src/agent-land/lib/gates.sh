@@ -10,32 +10,49 @@
 # dispatched session cannot pass by landing through an item it filed itself with no origin.
 admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; esac; }
 
-# workflow_gate: the human merges a GitHub PR that changes .github/workflows (capabilities.md,
-# `workflow-merge`). Before the checks, so no session waits on them, an open item whose only PR this is
-# records it, takes pr_owner: human (own_parked_pr starts no lander on it while it is green) and parks in
-# review, and the landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A --partial
-# landing, a done item or one recording other PRs is left as it is, and the stop names the agent-land
-# run that records the merge. A file list that cannot be read refuses. Forgejo runs no
-# .github/workflows. Why: the human, 2026-11-30 (row ar-6313), over keeping a workflow-scoped token
-# for agents (ar-5191).
+# workflow_gate: a GitHub PR that changes .github/workflows merges only past a second agent's review
+# (workflow_review, which review_why reads), and the human merges one whose change can leak a secret or
+# widen what CI may do (capabilities.md `workflow-merge`): a changed line naming WORKFLOW_HUMAN's words
+# (secrets, permissions, a write grant, the token, a privileged trigger), a workflow file GitHub sends
+# no patch for, or gate-guard.yml itself. The words fail closed: a false hit costs one human merge. Before
+# the checks, so no session waits on them, an open item whose only PR such a PR is records it, takes
+# pr_owner: human (own_parked_pr starts no lander on it while it is green) and parks in review, and the
+# landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A --partial landing, a done
+# item or one recording other PRs is left as it is, and the stop names the agent-land run that records
+# the merge. Files or lines that cannot be read refuse. Forgejo runs no .github/workflows. Why: the
+# human, 2026-12-01: a hold on every workflow PR parked three green PRs in a day after two weeks of 77
+# workflow commits and no revert; a revert does not undo a leaked secret (ar-7206, after ar-6313).
+workflow_review=''
+WORKFLOW_HUMAN='pull_request_target|workflow_run|permissions|secrets|id-token|write-all|: *write\b|GITHUB_TOKEN|github\.token'
 workflow_gate() {
   pr_runs_workflows || return 0
-  local files refs out flag=''
+  local files lines why refs out flag=''
   files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")), so whether the human merges it is unknown; re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
+  # stdout only: gh's stderr carries a hint even on success, which the words below would scan.
+  lines=$(pr_workflow_lines 2>/dev/null) || fail workflow "could not read #$pr's workflow changes ($(lastline "$lines")), so whether the human merges it is unknown; re-run"
   # gate: al-workflow-gate
+  if grep -qx '\.github/workflows/gate-guard\.yml' <<<"$files"; then why='it changes gate-guard.yml'
+  elif why=$(grep -m1 -oE "^NO-PATCH .*|$WORKFLOW_HUMAN" <<<"$lines"); then
+    why=${why%%$'\n'*}
+    case $why in NO-PATCH*) why="GitHub sends no patch for ${why#NO-PATCH }" ;; *) why="a changed line names $why" ;; esac
+  else
+    workflow_review='it changes .github/workflows'
+    echo "workflow: no secret, permission or gate-guard change, so a second agent reviews it"
+    return 0
+  fi
   refs=$(jq -r '.pr // ""' <<<"$it")
   [ "$partial" -eq 0 ] || flag=' --partial'
   if [ "$partial" -eq 1 ] || [ -n "$done_as" ] || { [ -n "$refs" ] && [ "$refs" != "$pr_ref" ] && [ "$refs" != "$pr" ]; }; then
-    printf 'agent-land: #%s changes .github/workflows, which the human merges (capabilities.md workflow-merge), so nothing merged; %s is left as it is: once #%s is merged, agent-land %s%s --item %s%s records it\n' \
-      "$pr" "$item" "$pr" "$pr" "${repo:+ --repo $repo}" "$item" "$flag" >&2
+    printf 'agent-land: #%s changes .github/workflows and %s, so the human merges it (capabilities.md workflow-merge) and nothing merged; %s is left as it is: once #%s is merged, agent-land %s%s --item %s%s records it\n' \
+      "$pr" "$why" "$item" "$pr" "$pr" "${repo:+ --repo $repo}" "$item" "$flag" >&2
     exit "$HUMAN_MERGE"
   fi
-  out=$(aq_retry set "$item" "pr=$pr_ref" pr_owner=human "note=PR $pr_ref changes .github/workflows: the human merges it once its checks are green" 2>&1) ||
+  out=$(aq_retry set "$item" "pr=$pr_ref" pr_owner=human "note=PR $pr_ref changes .github/workflows and $why: the human merges it once its checks are green" 2>&1) ||
     fail workflow "#$pr changes .github/workflows, which the human merges, and recording it on $item failed: $(lastline "$out")"
   [ "$(jq -r .state <<<"$it")" = review ] || out=$(aq_retry move "$item" review 2>&1) ||
     fail workflow "#$pr changes .github/workflows, which the human merges, and parking $item in review failed: $(lastline "$out")"
-  printf 'agent-land: #%s changes .github/workflows, which the human merges once its checks are green (capabilities.md workflow-merge), so nothing merged: %s waits in review on it, and reap closes it on the merge\n' "$pr" "$item" >&2
+  printf 'agent-land: #%s changes .github/workflows and %s, so the human merges it once its checks are green (capabilities.md workflow-merge) and nothing merged: %s waits in review on it, and reap closes it on the merge\n' "$pr" "$why" "$item" >&2
   exit "$HUMAN_MERGE"
 }
 
@@ -171,11 +188,13 @@ validate_gate() {
   exit "$VALIDATE_WAIT"
 }
 
-# review_why -> why a PR that is not critical still waits on a second agent, or nothing: gate-guard's
-# human-only label on it (LABEL in gate-guard, its one home), or a tier-3 item (review_gate set tier)
-# whose slug's salted cksum is a multiple of REVIEW_SHARE. Unreadable labels: rc 1 and why.
+# review_why -> why a PR that is not critical still waits on a second agent, or nothing: a routine
+# workflow change (workflow_gate set workflow_review), gate-guard's human-only label on it (LABEL in
+# gate-guard, its one home), or a tier-3 item (review_gate set tier) whose slug's salted cksum is a
+# multiple of REVIEW_SHARE. Unreadable labels: rc 1 and why.
 review_why() {
   local labels label n
+  [ -z "$workflow_review" ] || { echo "$workflow_review"; return 0; }
   labels=$(pr_view labels '[.labels[].name] | join(" ")' 2>&1) || { echo "could not read #$pr's labels ($(lastline "$labels"))"; return 1; }
   if [ -n "$labels" ]; then
     label=$("$LAND_BIN/gate-guard" label 2>&1) && [ -n "$label" ] || { echo "gate-guard label: $(lastline "$label")"; return 1; }
@@ -252,8 +271,8 @@ covers() {
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
-# "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
-# this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
+# "Dup: <row id> <name>..." as covering the copies it lists (a grown function, file or call has no escape since
+# ar-6688 P11), and only this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
 # item.sh and fleet-dispatch take only `[ ]` as open) and name every name on its
 # line, so a made-up or closed id, or a row about something else, is no escape.
 # gate: al-shape-gate
@@ -265,7 +284,7 @@ shape_gate() {
     [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
-  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Split|Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
+  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
   if git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0
@@ -333,19 +352,19 @@ unlisted_repo() {
 # (its first "Item:" line, as own_item reads it) refuses the landing as a recorded one does: the item is split,
 # so this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since
 # recording it in full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949,
-# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). GitHub search only:
-# Forgejo has none across repos, and a PR opened under a minute ago may not be indexed yet. The search is
-# GraphQL: on a spent budget the gh wrapper waits for its reset (ar-6683), so a land no longer dies on it.
+# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). pr_open_naming
+# reads GitHub's search (a PR opened under a minute ago may not be indexed yet; on a spent GraphQL budget the
+# gh wrapper waits for its reset, ar-6683) and lists the owner's open Forgejo PRs, which GitHub cannot see.
 split_gate() {
   [ "$partial" -eq 0 ] && [[ "$pr_ref" == */*#* ]] || return 0
   local hits open ref
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
-    die "split: gh search prs for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
+    die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" '.[]
     | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
     | .repository.nameWithOwner + "#" + (.number | tostring) | select(ascii_downcase != $me)' <<<"$hits" 2>&1) ||
-    die "split: reading gh search prs for $item: $(lastline "$open")"
+    die "split: reading the open-PR search for $item: $(lastline "$open")"
   [ -n "$open" ] || return 0
   ref=${open%%$'\n'*}
   # gate: al-split-gate

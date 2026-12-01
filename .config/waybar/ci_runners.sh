@@ -3,8 +3,8 @@
 # computes for every CI surface (the hub Infra tab and the agent-web infra page draw the same
 # struct), so the bar cannot count slots one way while the board counts them another.
 #
-# Bar: jobs running, runs waiting and when the queue drains, `CI run 41 wait 32 (~1h50m)` (jobs waiting
-# with no run totals read, no ETA with no pace), nothing else, plain like the queue chip. A runner or
+# Bar: jobs running and runs waiting, `CI r:41 q:32` (jobs waiting with no run totals read), nothing
+# else, plain like the queue chip; when the queue drains is the hover's, since the bar has no room. A runner or
 # machine down is the health chip's (cc:domain_status{domain="ci"} goes down on a runners-online watch),
 # so this bar neither counts runners nor turns red; its class is ok unless the read itself fails.
 # A job no online runner can take (hub ci's red lines) is the hover's first line under the parts.
@@ -190,9 +190,8 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     ) as $body
   | ([$ms[] | bbar | select(. != "")] | join(" ")) as $cells
   | {
-      text: (("CI run " | paint($lc)) + "\($g.busy) " + ("wait " | paint($lc))
-             + "\(if $g.runs != null then $g.runs.waiting else $g.queued end)"
-             + (if $g.drain != null and $g.drain.secs != null then " (~\($g.drain.secs | dur))" else "" end)),
+      text: (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc))
+             + "\(if $g.runs != null then $g.runs.waiting else $g.queued end)"),
       tooltip: ("<b>CI runners</b>" + (if $cells == "" then "" else "  " + $cells end) + "\n\($head)\nci: \($parts | join(", "))\n"
         + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
         + (if ($g.idle // 0) == 0 then ""

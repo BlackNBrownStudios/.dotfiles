@@ -46,10 +46,13 @@ pub(crate) async fn rest(s: Shared) {
         s.fleet.judge_eval(),
         s.shepherd.stats(),
         s.work.gathered(),
+        s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT),
         feed::kept(&s, None),
         epics::chains(),
         outcomes::kept(),
         s.stack.read(),
+        settings::read(),
+        settings::live_read(),
         built,
         tests,
     );

@@ -12,7 +12,8 @@ bats_require_minimum_version 1.5.0
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
 
-SG="$BATS_TEST_DIRNAME/../../.local/bin/shape-grow"
+ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+SG="$ROOT/.local/bin/shape-grow"
 
 setup() {
   R="$BATS_TEST_TMPDIR/r"
@@ -183,12 +184,12 @@ flat() { { printf '#!/usr/bin/env bash\n'; for i in $(seq $(($2 - 1))); do print
   assert_output 'bin/b.sh:2 decide 100->110'
 }
 
-@test "size: a Split: line naming the file's base name covers a grown file" {
+@test "size: no body line covers a grown file: the old Split: escape ended with the epic (ar-6688 P11)" {
   size 'files 20 bin/*'; mkdir -p "$R/bin"; flat bin/tool 25; a=$(commit)
   flat bin/tool 30; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-6694 tool'
-  assert_success
-  assert_output 'bin/tool file 25->30 lines, over 20 [Split: ar-6694]'
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<$'Split: ar-6694 tool\nDup: ar-6694 tool'
+  assert_failure 1
+  assert_output 'bin/tool file 25->30 lines, over 20'
 }
 
 @test "size: the caps are read at the base, so a change cannot set or loosen its own; a bad line exits 2" {
@@ -238,12 +239,12 @@ EOF
   assert_success
 }
 
-@test "copy: a Split: line covers a grown function the same way" {
+@test "size: no body line covers a grown function either" {
   py a.py decide 139; a=$(commit)
   py a.py decide 159; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-3 decide'
-  assert_success
-  assert_output 'a.py:1 decide 140->160 [Split: ar-3]'
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<$'Split: ar-3 decide\nDup: ar-3 decide'
+  assert_failure 1
+  assert_output 'a.py:1 decide 140->160'
 }
 
 @test "copy: a constant set to the same value in another file is listed; another value is not" {
@@ -546,6 +547,28 @@ stock_repo() {
   assert_line 'demo_constants=0'
 }
 
+@test "stock: <repo>_fn_over_cap counts the functions over their cap, which --check leaves to the KPI; --long lists them longest first" {
+  size 'functions 5 bin/*'; mkdir -p "$R/bin"
+  shf bin/a.sh long_a 8; shf bin/b.sh short_b 2; py c.py long_c 151; py d.py short_d 6; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_fn_over_cap=2'
+  # no baseline line for it is no `over`: its bar is fn_over_cap_max in kpi-thresholds
+  printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+  refute_output --partial 'over demo_fn_over_cap'
+  run --separate-stderr "$SG" --long "$R"
+  assert_success
+  assert_output "$(printf '152 c.py:1 long_c\n10 bin/a.sh:2 long_a')"
+  # negative control: split under the cap, nothing is left to list
+  shf bin/a.sh long_a 3; py c.py long_c 4; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_fn_over_cap=0'
+  run --separate-stderr "$SG" --long "$R"
+  assert_output ''
+}
+
 # real -> the repo's coupling.conf in the fixture, so the cases check the table that ships
 real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
 # fn <path> <name> <line>... -> a bash file of one function with those lines
@@ -620,13 +643,10 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
 }
 
-@test "coupling: a Split: line naming the pair covers its edge; one naming the tool (its file cap's key) does not" {
+@test "coupling: no body line covers a new edge, whatever key it names" {
   real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
   fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench->fleet-dispatch'
-  assert_success
-  assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE [Split: ar-7]"
-  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Split: ar-7 fleet-bench'
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<$'Split: ar-7 fleet-bench->fleet-dispatch\nDup: ar-7 fleet-bench->fleet-dispatch'
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
 }
@@ -689,4 +709,26 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   run --separate-stderr "$SG" --coupling -C "$R"
   assert_success
   assert_output $'edge fleet-bench -> fleet-dispatch 2\nupper fleet-bench 1'
+}
+
+# The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these
+# two stop the caps from being loosened and the tree's files from sitting over the file cap unseen (the kinds
+# of file shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin). The
+# function cap is a ratchet, so no test pins the tree under it.
+@test "the repo's size.conf caps code files at 1,500 lines and functions at 60" {
+  run grep -E '^(files|functions) ' "$ROOT/.config/shape-grow/size.conf"
+  assert_line --index 0 --regexp '^files 1500 .*\.local/src/\*'
+  assert_line --index 1 'functions 60 .local/bin/* .local/lib/* .local/src/*'
+  assert_equal "${#lines[@]}" 2
+}
+
+@test "no fleet code file or test file in the tree is over 1,500 lines" {
+  cd "$ROOT"
+  local f over=''
+  while IFS= read -r f; do
+    case $f in .local/bin/*/*|*.rs|*.sh|*.py|*.bats|*.bash|.local/bin/*) ;; *) continue ;; esac
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    [ "$(wc -l <"$f")" -gt 1500 ] && over+="$f"$'\n'
+  done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
+  assert_equal "$over" ''
 }

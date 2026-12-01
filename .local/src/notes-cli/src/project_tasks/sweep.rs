@@ -770,7 +770,7 @@ pub(crate) fn archive_blocks(
 }
 
 /// `content` without the lines at `ranges`.
-pub(super) fn cut_rows(content: &str, ranges: &[std::ops::Range<usize>]) -> String {
+pub(crate) fn cut_rows(content: &str, ranges: &[std::ops::Range<usize>]) -> String {
     let lines: Vec<&str> = content.lines().collect();
     let mut drop = vec![false; lines.len()];
     for i in ranges.iter().flat_map(|r| r.clone()) {

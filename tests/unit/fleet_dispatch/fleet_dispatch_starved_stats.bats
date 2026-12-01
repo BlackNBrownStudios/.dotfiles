@@ -1,0 +1,633 @@
+#!/usr/bin/env bats
+# fleet-dispatch, what a pass starts, what holds a waiting item (starved, stopped) and the stats verb.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
+# the fixtures and setup they share are in main.bash beside it.
+# shard-seconds: 41 (estimated from the 162 s its source file measured over 102 tests; tests/shard.sh reads it until main's table lists this file)
+
+load 'main'
+
+@test "a queue item runs /one-shot in bypass mode, a tier3 item behind the red-fix gate, a plan item in plan mode" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
+  agent-queue add --project game --slug a "do a"
+  agent-queue add --project game --slug n --tags tier3 "do n"
+  agent-queue add --project game --slug p --mode plan "plan p"
+  for s in a n p; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
+  mask_sid "$NOTES_FIXTURE/cmds.log"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
+  assert_output --partial '/one-shot do a'
+  assert_output --partial '/one-shot do n'
+  refute_output --partial -- '--pr-only'
+  assert_output --partial 'This is tier 3 (harness or tooling)'
+  assert_output --partial "AGENT_QUEUE_ITEM=p ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode plan --allow-dangerously-skip-permissions"
+  refute_output --partial '/one-shot plan p'
+  # An item with no board row still names itself in its PR body, and names no Task line.
+  assert_output --partial 'The PR body carries the line "Item: a".'
+}
+
+@test "starved: an urgent or high item runnable over the limit with no run start in that time fails and names it; holds, low, new, a recent run start and a dispatch hold do not, a hand start does not clear it" {
+  local old new ago2h
+  old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ); new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  ago2h=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
+  queued_item fresh urgent "$new"
+  queued_item low-old low "$old"
+  # A dated tag a day out: an at:HH:MM tag is past its time for part of every day.
+  queued_item tagged-old high "$old" "at:$(date -d '+1 day' +%Y-%m-%dT%H:%M)"
+  queued_item after-old urgent "$old" '' never-done
+  run cmd_starved
+  assert_success
+  assert_output ''
+  queued_item stuck high "$old"
+  . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
+  [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
+  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck (high'
+  assert_output --partial 'last pass: [t] outcome=NOOP load 30'
+  refute_output --partial 'fresh'
+  refute_output --partial 'low-old'
+  refute_output --partial 'tagged-old'
+  refute_output --partial 'after-old'
+  # A queue the passes are moving is not starved: a run start in the window clears it; a
+  # redispatch or a hand start does not, since neither proves the run pass works.
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf -- '- %s started game-agent-1 on lab (redispatch) for game: queue item x, resume 1\n' "$(date '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_failure
+  printf -- '- %s started game-agent-1 on lab (run) for game: queue item other\n' "$ago2h" >> "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_failure
+  assert_output --partial "last run start: $ago2h"
+  printf -- '- %s started game-agent-2 on lab (hand) for game: queue item other2\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" >> "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_failure
+  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" >> "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_success
+  rm "$FLEET_DISPATCH_DIR/log.md"
+  # The load gates are fleet-thermal's alarm, so they hold rather than starve; any other gate trips.
+  run cmd_starved
+  assert_failure
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by load (load 30.00 on'
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by load (fleet-assess says HOLD)'
+  # Load plus any other closed gate is not held by load: it still starves.
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  acct main:pace
+  run cmd_starved
+  assert_failure
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  acct main:ok
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  acct main:pace
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck (high'
+  acct main:ok
+  stub agent-hold 'exit 1'
+  run cmd_starved
+  assert_success
+  assert_output --partial 'dispatch is held'
+}
+
+# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while run-floor
+# starts kept `starved` silent: a run start in the window cleared everything.
+@test "starved: an urgent item no pass started is named even when a run pass started another item in the window" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  # Negative control: a high item the same fresh run start covers is not starved.
+  queued_item moving high "$old"
+  run cmd_starved
+  assert_success
+  assert_output ''
+  queued_item stuck urgent "$old"
+  acct main:pace
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck (urgent'
+  # A fresh urgent item is not yet starved.
+  rm "$AGENT_QUEUE_DIR"/queued/*-stuck.md
+  queued_item new-urgent urgent "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run cmd_starved
+  assert_success
+}
+
+# 2026-11-22: an urgent item sat 100 min behind "starved pool:unity" while the probe's last pass named
+# another item's run-floor start, so the gate holding it showed nowhere the watch reads (ar-3172).
+@test "starved names the firing finding that holds each waiting item, none an urgent item goes past, and unreadable findings" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  queued_item stuck high "$old"
+  queued_item rush urgent "$old"
+  acct main:pace
+  # Negative control: no finding fires, so no item carries a gate.
+  findings
+  run cmd_starved
+  assert_failure
+  assert_output --partial "stuck (high, queued $old)"
+  refute_output --partial 'held by finding'
+  findings "$(finding starved pool:unity)"
+  run cmd_starved
+  assert_failure
+  assert_output --partial "stuck (high, queued $old, held by finding starved pool:unity)"
+  # An urgent item goes past a starved pool (pool_pass), so the pool is not what holds it.
+  assert_output --partial "rush (urgent, queued $old)"
+  # A finding scoped to another repo holds nothing here.
+  findings "$(finding starved pool:unity '["other-repo"]')"
+  run cmd_starved
+  assert_failure
+  assert_output --partial "stuck (high, queued $old)"
+  # Unreadable findings hold every item in a pass, and the probe says so.
+  stub fleet-bench 'exit 1'
+  run cmd_starved
+  assert_failure
+  assert_output --partial "stuck (high, queued $old, findings unreadable, which hold it)"
+}
+
+# 2026-11-10: the same four sat 4h, 2h of it under a dispatch hold that read as "nothing is starved" (ar-1432).
+@test "starved: neither a dispatch hold nor load clears an urgent item from the human; an agent's urgent and a fresh one still read as held" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  stub agent-hold 'echo "held: dispatch since 2026-11-10T09:00:00-0800 by binks: load 72.9; no new sessions"; exit 1'
+  # Negative controls: an agent's urgent item and a fresh human one wait on the hold by design.
+  queued_item agents urgent "$old"
+  sed -i 's/^from: human/from: shepherd/' "$AGENT_QUEUE_DIR/queued/20261103-100000-agents.md"
+  queued_item fresh urgent "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run cmd_starved
+  assert_success
+  assert_output --partial 'dispatch is held'
+  queued_item mine urgent "$old"
+  run cmd_starved
+  assert_failure
+  assert_output --partial "dispatch is held (agent-hold dispatch) by binks: load 72.9; no new sessions; the human's urgent items wait on it"
+  assert_output --partial 'mine (urgent from the human'
+  refute_output --partial 'agents'
+  refute_output --partial 'fresh'
+  # Load alone holds the agent's urgent item; the human's still trips.
+  stub agent-hold 'exit 0'
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  rm "$AGENT_QUEUE_DIR"/queued/*-mine.md
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by load'
+  # An item with no from: line is the human's (agent-queue's default), and the load verdict is named.
+  queued_item mine urgent "$old"
+  sed -i '/^from: /d' "$AGENT_QUEUE_DIR/queued/20261103-100000-mine.md"
+  run cmd_starved
+  assert_failure
+  assert_output --partial "held by load (load 30.00 on"
+  assert_output --partial "the human's urgent items wait on it"
+  assert_output --partial 'mine (urgent from the human'
+}
+
+@test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  queued_item stuck high "$old"
+  acct main:pace
+  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  fleet_state 3
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by a full fleet (3 live sessions, the away pace target is 3)'
+  # Negative control: one under the target the account gate binds, and the item starves.
+  fleet_state 2
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck (high'
+  # A stale fleet state document reads no live count, so it holds nothing here.
+  fleet_state 3 30
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck (high'
+  # A red item behind a full fleet starves: the red floor goes past the pace target.
+  queued_item stuck-red high "$old" 'red cause:ab'
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-red (high, red'
+  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
+  fleet_state 3
+  # A fresh ask behind a full fleet starves too: it may preempt like an urgent item (runs_now, ar-3468).
+  queued_item stuck-ask high "$old" requested
+  sed -i "s/^queued: /asked: $(date +%F)\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-ask (high, ask'
+  # Negative control: asked before DISPATCH_ASK_FRESH_H, it is a high item and the full fleet holds it.
+  sed -i "s/^asked: .*/asked: $(date -d '-3 days' +%F)/" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
+  run cmd_starved
+  assert_success
+  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
+  # A standing hold still trips at a full fleet, led by its Stopped line.
+  fleet_state 3
+  hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
+  run cmd_starved
+  assert_failure
+  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
+  rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
+  # An urgent item may preempt a runner session at a full fleet, so it still starves.
+  queued_item hot urgent "$old"
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'hot (urgent'
+}
+
+@test "starved: a hold standing the limit trips it, led by the Stopped line, and a run start does not clear it; a younger hold or none does not" {
+  queued_item fresh low "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  acct main:pace
+  hold_for 30 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
+  run cmd_starved
+  assert_success
+  assert_output ''
+  hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_failure
+  assert_line --index 0 'Dispatch stopped 2h05m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
+  # A hold by load alone is fleet-thermal's alarm, as before.
+  acct main:ok
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by load'
+  # Negative control: no hold, and the same run start clears it.
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  acct main:pace
+  rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
+  run cmd_starved
+  assert_success
+}
+
+@test "stopped: a finding names its items without their pools, a long reason is cut at a clause, --json carries the line and the whole reason" {
+  hold_for 90 'finding firing: dbs-7-boss (starved pool:other), house-sleep-dinner (starved pool:other), 5 more, every queue item waits'
+  run cmd_stopped
+  assert_failure
+  assert_output 'Dispatch stopped 1h30m: finding firing: dbs-7-boss, house-sleep-dinner, 5 more. Clears when its finding stops firing.'
+  hold_for 3000 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit, runs out Fri 10:35 at this rate, queue item x waits'
+  run cmd_stopped
+  assert_failure
+  [ "${#output}" -le 160 ] || fail "${#output} characters: $output"
+  assert_output --partial 'Dispatch stopped 2d2h: no account has room; bnb is the closest, 98% of its week used'
+  run cmd_stopped --json
+  jq -e '.runner == "fleet-dispatch" and (.line | startswith("Dispatch stopped 2d2h")) and (.since | type == "number")' <<<"$output"
+  # NEGATIVE CONTROL for the cut: the line is cut to 160, why is the whole reason, past the cut (ar-4985)
+  run jq -r '.why, .clears' <<<"$output"
+  assert_line 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit'
+  assert_line 'Clears when an account is back under its pace'
+}
+
+@test "stopped: the human's agent-hold reads as held with its own reason and how to release it" {
+  hold_for 120 'held (agent-hold dispatch) by dotfiles: human: until the next queue is set up, queue item x waits'
+  run cmd_stopped
+  assert_failure
+  assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with agent-hold release dispatch.'
+}
+
+@test "stopped: every pass note ahead of the gate is dropped, and a judge budget stop alone clears at its reset" {
+  hold_for 90 'could not judge the new rows (stopped at its budget); tagged 1 for a plan; no account has room; bnb is the closest, 4 points over its weekly pace, queue item x waits'
+  run cmd_stopped
+  assert_failure
+  assert_output 'Dispatch stopped 1h30m: no account has room; bnb is the closest, 4 points over its weekly pace. Clears when an account is back under its pace.'
+  hold_for 90 'could not judge the new rows (the retry for 3 left-out row(s) stopped at its budget); no account has room; bnb is the closest'
+  run cmd_stopped
+  assert_failure
+  assert_output 'Dispatch stopped 1h30m: no account has room; bnb is the closest. Clears when an account is back under its pace.'
+  hold_for 90 'budget: could not judge the new rows (stopped at its budget); tagged 1 for a plan; no new row to judge'
+  run cmd_stopped
+  assert_failure
+  assert_output "Dispatch stopped 1h30m: budget: could not judge the new rows; no new row to judge. Clears when dispatch-judge's daily budget resets."
+}
+
+# 2026-11-06 (P3 live): with every account full and another source open, gate names no account, so each pass
+# fleet-assess held too read "held by load" and queue-starved cleared five times under one hold.
+@test "starved: an account hold under a load hold still starves while another source has room" {
+  queued_item stuck high "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
+  route_ready
+  srcs codex:ok:5
+  HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  hold_for 125 'no account has room; alt is the closest, 4 points over its weekly pace'
+  run gate
+  assert_output 'fleet-assess says HOLD'
+  run cmd_starved
+  assert_failure
+  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
+  # Negative control: an account with room, and the same load hold is fleet-thermal's alarm.
+  acct alt:ok:/home/u/.claude-personal
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by load (fleet-assess says HOLD)'
+}
+
+@test "stats: held_s is how long the hold has stood, 0 with none" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run dispatch_stats
+  assert_equal "$(jq -c .held_s <<<"$output")" 0
+  hold_for 90 'fleet-assess says HOLD, queue item one waits'
+  run dispatch_stats
+  jq -e '.held_s >= 5400 and .held_s < 5500' <<<"$output"
+}
+
+# 2026-11-05: 220 rows sat unjudged since 11-02 while every pass stopped at held queue items.
+@test "starved: board rows nobody judged that long trip it, the human here or away; a recent judge or a full fleet does not" {
+  game_ready
+  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  local p; for p in 'away 90 tmux' 'away 10 tmux' 'here 0 tmux'; do
+    stub fleet-presence "echo '$p'"
+    run cmd_starved
+    assert_failure
+    assert_output --partial '1 board rows unjudged, none judged since never'
+  done
+  # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
+  acct main:pace
+  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  fleet_state 3
+  run cmd_starved
+  assert_success
+  refute_output --partial 'unjudged'
+  # Negative control: one under the target, and the same rows starve.
+  fleet_state 2
+  run cmd_starved
+  assert_failure
+  assert_output --partial '1 board rows unjudged'
+  # A judge inside the window: the board is turning.
+  verdict game human 'fix crash on load' dispatch
+  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_starved
+  assert_success
+  # An old judge and an unjudged row: starved again.
+  local judged; judged=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
+  touch -d "$judged" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_starved
+  assert_failure
+  assert_output --partial "1 board rows unjudged, none judged since ${judged% *}"
+}
+
+@test "starved: a board item counts from when it was queued, the human here or away" {
+  local old
+  old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  board_item gm-1 "$old"
+  local p; for p in 'here 0 tmux' 'away 5 tmux' 'away - none'; do
+    stub fleet-presence "echo '$p'"
+    run cmd_starved
+    assert_failure
+    assert_output --partial 'gm-1 (high'
+  done
+}
+
+@test "starved: runnable under the low water with a row a pass would pick and no run start in twice the limit trips it; a recent start, low water 0 or nothing to pick does not" {
+  game_ready
+  stub fleet-presence 'echo "here 0 tmux"'
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'runnable 0 under the low water 3 with no run start since'
+  assert_output --partial '1 board row(s) a pass would pick'
+  DISPATCH_LOW_WATER=0 run cmd_starved
+  assert_success
+  # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf -- '- %s started game-agent-1 on lab (run) for game: queue item x\n' "$(date -d '-90 min' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_success
+  rm "$FLEET_DISPATCH_DIR/log.md"
+  # Nothing a pass would pick: the row was judged a skip.
+  verdict game human 'fix crash on load' skip
+  run cmd_starved
+  assert_success
+}
+
+@test "stats: the low water and whether runnable is under it" {
+  local new
+  new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  queued_item one high "$new"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
+  DISPATCH_LOW_WATER=1 run dispatch_stats
+  assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
+}
+
+@test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  t() { date -d "-$1 minutes" '+%Y-%m-%d %H:%M'; }
+  {
+    # 11-10: a hand session asked, was answered, asked again, was answered: reap followed it each time.
+    printf -- '- %s reaped game-agent-3: queue item asked running -> waiting\n' "$(t 50)"
+    printf -- '- %s reaped game-agent-3: queue item asked waiting -> running\n' "$(t 40)"
+    printf -- '- %s reaped game-agent-3: queue item asked running -> waiting\n' "$(t 30)"
+    printf -- '- %s reaped game-agent-3: queue item asked waiting -> running\n' "$(t 20)"
+    # Something put it back in running between reap's two moves to waiting.
+    printf -- '- %s reaped game-agent-5: queue item undone running -> waiting\n' "$(t 45)"
+    printf -- '- %s reaped game-agent-5: queue item undone running -> waiting\n' "$(t 35)"
+    printf -- '- %s reaped game-agent-5: queue item undone waiting -> running\n' "$(t 25)"
+    # A redispatch start sets running, and the session parking itself in review is its own move.
+    printf -- '- %s reaped game-agent-6: queue item restarted running -> waiting\n' "$(t 48)"
+    printf -- '- %s started game-agent-7 on lab (redispatch) for game: queue item restarted, resume 1\n' "$(t 44)"
+    printf -- '- %s reaped game-agent-7: queue item restarted running -> waiting\n' "$(t 38)"
+    printf -- '- %s reaped game-agent-7: queue item restarted waiting -> running\n' "$(t 33)"
+    printf -- '- %s reaped game-agent-8: queue item parked waiting -> running\n' "$(t 42)"
+    printf -- '- %s reaped game-agent-8: queue item parked review -> waiting\n' "$(t 32)"
+    printf -- '- %s reaped game-agent-8: queue item parked waiting -> review\n' "$(t 22)"
+  } > "$FLEET_DISPATCH_DIR/log.md"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[13,1,["undone"]]'
+}
+
+@test "stats: runnable work and its age, reap moves in the last hour, flapping items" {
+  local old new t
+  old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ); new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  queued_item stuck urgent "$old"
+  queued_item low-new low "$new"
+  queued_item after-old urgent "$old" '' never-done   # held by its after:, so not runnable
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  t() { date -d "-$1 minutes" '+%Y-%m-%d %H:%M'; }
+  {
+    printf -- '- %s started game-agent-1 on lab (run) for game: queue item old\n' "$(t 120)"
+    printf -- '- %s reaped game-agent-1: queue item old running -> waiting\n' "$(t 110)"
+    printf -- '- %s started game-agent-2 on lab (run) for game: queue item a\n' "$(t 40)"
+    printf -- '- %s started game-agent-3 on lab (hand) for game: queue item b\n' "$(t 30)"
+    printf -- '- %s started game-agent-4 on lab (redispatch) for game: queue item c, resume 1\n' "$(t 20)"
+    for m in 45 30 15; do printf -- '- %s reaped game-agent-3: queue item b running -> waiting\n' "$(t $m)"; done
+    printf -- '- %s reaped game-agent-2: queue item a waiting -> running\n' "$(t 10)"
+    printf -- '- %s reaped game-agent-9: session gone, queue item z done with PR 7\n' "$(t 5)"
+  } > "$FLEET_DISPATCH_DIR/log.md"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[.runnable, .runnable_urgent]' <<<"$output")" '[2,1]'
+  # ar-2310: the starved verdict is the queue-starved watch's; recomputing it here cost 18s.
+  jq -e 'has("starved") | not' <<<"$output"
+  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[5,1,["b"]]'
+  # The oldest runnable item is the 2h one, give or take the test's own runtime.
+  jq -e '.oldest_runnable_s >= 7190 and .oldest_runnable_s <= 7300 and .oldest_urgent_s == .oldest_runnable_s' <<<"$output"
+  jq -e '.last_run_start_epoch != null' <<<"$output"
+  # The whole queue rides along, as agent-queue counts it: 3 queued, and no hold count: gated work is a board row.
+  assert_equal "$(jq -c '[.queued, .running, .waiting, has("held"), has("held_after")]' <<<"$output")" '[3,0,0,false,false]'
+  # Only numbers, booleans and the one list, so mqtt2prom keeps every fact it needs.
+  assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
+}
+
+# ar-5886: the flow by the hour is the chain record's (notes log --steps), not agent-queue's own replay.
+@test "stats: added, started and done by the hour and failed_24h come from notes log --steps; an unreadable record leaves them out, never 0" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() {
+    [ "$*" = "log --steps --json" ] || { command notes "$@"; return; }
+    jq -nc '{steps: [{step: "queued", in_1h: 1, in_6h: 2, in_24h: 3}, {step: "running", in_1h: 4, in_6h: 5, in_24h: 6},
+      {step: "done", in_1h: 7, in_6h: 8, in_24h: 9, done_ok: 6, done_failed: 2, done_cancelled: 1}]}'
+  }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[.added_1h, .added_6h, .added_24h, .started_1h, .started_6h, .started_24h, .done_1h, .done_6h, .done_24h, .failed_24h]' <<<"$output")" '[1,2,3,4,5,6,7,8,9,2]'
+  # The queue's own counts still ride along beside it.
+  assert_equal "$(jq -r .queued <<<"$output")" 1
+  # NEGATIVE CONTROL: no record, no flow keys, and the rest of stats still reads.
+  notes() { [ "$*" = "log --steps --json" ] && return 1; command notes "$@"; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[has("done_1h"), has("added_24h"), has("failed_24h"), .runnable]' <<<"$output")" '[false,false,false,1]'
+}
+
+@test "stats: a queue bigger than one argument may be still reads (the real one was 361 KB)" {
+  local new i body
+  new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  body=$(head -c 2000 /dev/zero | tr '\0' x)
+  for i in $(seq 1 80); do queued_item "big-$i" low "$new"; printf '%s\n' "$body" >> "$AGENT_QUEUE_DIR/queued/20261103-100000-big-$i.md"; done
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  [ "$(agent-queue list --json --state queued | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -r .runnable <<<"$output")" 80
+}
+
+@test "stats: runnable_urgent counts only urgent items a start would take: a gateway agent's is, high ones and chained ones are not" {
+  local old
+  old=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
+  queued_item urgent-ok urgent "$old"
+  queued_item urgent-chained urgent "$old" '' never-done
+  queued_item high-a high "$old"
+  queued_item high-b high "$old"
+  queued_item urgent-gateway urgent "$old"
+  sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
+  export DISPATCH_STARVED_MIN=100000
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[2,2]'
+  jq -e '.oldest_urgent_s >= 10790 and .oldest_urgent_s <= 10900 and .oldest_high_s >= 10790 and .oldest_high_s <= 10900' <<<"$output"
+  # No urgent item a start would take: none counted and no age, not the high ones' age.
+  rm "$AGENT_QUEUE_DIR"/queued/*-urgent-ok.md "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
+  run dispatch_stats
+  assert_equal "$(jq -c '[.runnable_urgent, .runnable_high, .oldest_urgent_s]' <<<"$output")" '[0,2,null]'
+  jq -e '.oldest_high_s >= 10790' <<<"$output"
+  # A fresh ask counts as urgent and not as high, since it runs now as one does (runs_now, ar-3468).
+  sed -i "s/^queued: /asked: $(date +%F)\ntags: requested\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-high-a.md
+  run dispatch_stats
+  assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[1,1]'
+}
+
+@test "promote: the promoted row leaves the candidates snapshot at once, every other row stays" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'urgent one' '- [ ] urgent one #urgent <!-- id:gm-7 -->'
+  mkdir -p "${CANDIDATES%/*}"
+  printf '%s\n' '{"project":"game","lane":"human","key":"gm-7"}' '{"project":"game","lane":"agent","key":"gm-7"}' \
+    '{"project":"game","lane":"human","key":"gm-8"}' > "$CANDIDATES"
+  touch -d '2026-11-09 08:07' "$CANDIDATES"
+  run promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human", key: "gm-7"}')" "" task
+  assert_success
+  assert_equal "$(jq -r '.lane + ":" + .key' "$CANDIDATES" | paste -sd' ')" "agent:gm-7 human:gm-8"
+  assert_equal "$(date -r "$CANDIDATES" +%H:%M)" 08:07   # `as of` stays the pass's time
+}
+
+@test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() { echo '{"rows":[{"lane":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
+  # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
+  assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
+  notes() { echo '{"rows":[{"lane":"agent","state":"open"}]}'; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
+  notes() { return 1; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
+}
+
+@test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() {
+    echo '{"today":"2026-11-30","totals":{"open":5,"agent":4},
+      "rows":[{"lane":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
+              {"lane":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
+              {"lane":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
+              {"lane":"agent","project":null,"state":"open"},
+              {"lane":"human","project":"ops","state":"open","filed":"2026-11-30"}],
+      "done":[{"lane":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
+              {"lane":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
+              {"lane":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
+              {"lane":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
+  }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
+  assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
+  # No row shipped in the window: days_left is null, the counts stay.
+  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
+  # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
+  notes() { echo '{"totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
+}
+
+@test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day is null, an unreadable board leaves it out, never []" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  notes() {
+    echo '{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
+      {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
+      {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
+      {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
+  }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
+  # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
+  notes() { echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[.board_agent, .sprints[0].size, .sprints[0].days_left]' <<<"$output")" '[2,5,null]'
+  # A board without sprints, or one that fails, leaves the key out: a reader shows -, never 0.
+  notes() { echo '{"today":"2026-11-27","totals":{"open":4,"agent":2}}'; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c '[has("board_agent"), has("sprints")]' <<<"$output")" '[true,false]'
+  notes() { return 1; }
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c 'has("sprints")' <<<"$output")" false
+}
+
+@test "stats fails, saying so, when the queue is unreadable" {
+  stub agent-queue 'exit 1'
+  run dispatch_stats
+  assert_failure
+  assert_output '{"error":"agent-queue unreadable"}'
+}

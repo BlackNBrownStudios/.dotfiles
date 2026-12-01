@@ -155,9 +155,8 @@ forecast_json() {
           | def pace_of($pp): ($acc[$pp.basis | kind].factor // 1) as $fac
               | {P: ($pp.m * 60 * $fac), S: ($pp.m * 60 * ($r24 // 1)),
                  basis: ($pp.basis + (if $fac != 1 then " x\($fac)" else "" end))};
-          ($byp | map_values(select(length >= $minb) | pace_of({m: median, basis: "project-median(\(length))"}))) as $prp
-          | (if ($every | length) >= $minb then {m: ($every | median), basis: "fleet-median(\($every | length))"}
-             else {m: $def, basis: "default"} end | pace_of(.)) as $flp
+          ($byp | map_values(select(length >= $minb) | pace_of(pace_pick($minb; $def; [["project-median", .]])))) as $prp
+          | pace_of(pace_pick($minb; $def; [["fleet-median", $every]])) as $flp
           | ($it | map(
               (($map[0].trackers // {})[.project].repo // .project) as $repo
               | ($prp[$repo] // $flp) as $pp

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # reap on a parked partial item whose last PR is still open (settle_partial's own_parked_pr branch).
 # ar-6986: ar-5454 landed nine repos as partials, its last PR (tilecast#24) went red, and the parked item
-# got no owner for 10h, so pr-blocked tripped. The other partial cases are in fleet_dispatch_reap_restore_part2.bats.
+# got no owner for 10h, so pr-blocked tripped. The other partial cases are in fleet_dispatch_reap_ended.bats.
 # The setup and fixtures are in common.bash beside it.
 
 load 'common'

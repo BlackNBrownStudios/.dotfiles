@@ -93,6 +93,14 @@ commit_paths() {
   gh api --paginate "repos/$1/commits/$2?per_page=100" --jq '.files[].filename'
 }
 
+# runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
+# override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
+runner_off() {
+  # shellcheck source=../../../lib/settings.sh
+  declare -F settings_runner_enabled >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
+  [ "$(settings_runner_enabled "$(basename "$1" .conf)" "$1")" = no ]
+}
+
 # scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
 # roster: a retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is
 # fired by hand, so neither can count as bad. The caller has already skipped KIND=call and ENABLED=no.
@@ -119,6 +127,10 @@ kpi_now() {
   par_wait
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
+
+# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (settings_kpi_lines): the one
+# reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
+kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
 
 # kv_json -> key=value lines on stdin as one object; a value that is not a number is null
 kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
@@ -233,7 +245,7 @@ main() {
     headline) cmd_headline ;;
     scorecard) cmd_scorecard ;;
     sessions) shift; cmd_sessions "$@" ;;
-    stats) shift; cmd_stats "$@" ;;
+    stats) shift; bench_stats "$@" ;;
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;

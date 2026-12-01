@@ -6,9 +6,7 @@
 //! `/api/projects/{name}/page` is one project's page (`hub_core::page`: its flow, what needs the
 //! human, epics by system, next stage and shipped versions), for a card to read when it is
 //! opened, never for every card. Its chain is the Deliverables' kept read (`crate::epics`).
-//! `POST /api/projects/intake {profile, name, intake}` pauses or reopens a project's intake
-//! (`paused` or `open`) through `projects::set_intake`, the one writer: a paused board takes no new
-//! agent row but the person's own words.
+//! A project's intake pause is set in Settings, Projects (`settings::set_project`), not here.
 //! `POST /api/projects/prio {profile, name, prio, hours}` sets or clears a project's focus
 //! (`focus` or `normal`) through `projects::set_prio`, the one writer: a focus lasts `hours`
 //! (notes' default when absent).
@@ -42,6 +40,10 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
         unlinked: p.unlinked.clone(),
         errors: p.errors.clone(),
         board_open: p.board_open,
+        board_running: p.board_running,
+        board_queued: p.board_queued,
+        board_waiting: p.board_waiting,
+        board_epics: p.board_epics,
         board_7d: p.board_7d,
     });
     out["table"] = json!(table);
@@ -68,7 +70,7 @@ pub struct PrioBody {
 }
 
 /// Set or clear one project's focus. The cards read it, so their read is dropped and the
-/// page's next read shows the write.
+/// page's next read shows the write, and so does the Settings page's projects group.
 pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
     let r = crate::queue::act(move || {
         projects::set_prio(&System, &b.profile, &b.name, &b.prio, b.hours)
@@ -76,26 +78,7 @@ pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
     .await;
     if r.is_ok() {
         GATHERED.clear();
-    }
-    r
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IntakeBody {
-    profile: String,
-    name: String,
-    intake: String,
-}
-
-/// Pause or reopen one project's intake. The cards read it, so their read is dropped and the
-/// page's next read shows the write.
-pub async fn set_intake(Json(b): Json<IntakeBody>) -> ApiResult<StatusCode> {
-    let r =
-        crate::queue::act(move || projects::set_intake(&System, &b.profile, &b.name, &b.intake))
-            .await;
-    if r.is_ok() {
-        GATHERED.clear();
+        crate::settings::written();
     }
     r
 }
@@ -145,6 +128,10 @@ mod tests {
             unlinked: vec!["dotfiles: tidy".into()],
             errors: vec!["notes projects failed".into()],
             board_open: Some(7),
+            board_running: Some(2),
+            board_queued: Some(1),
+            board_waiting: Some(4),
+            board_epics: Some(3),
             board_7d: None,
         }
     }
@@ -166,6 +153,17 @@ mod tests {
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
         assert_eq!(got["board_open"].as_u64(), Some(7));
+        assert_eq!(
+            [
+                &got["board_running"],
+                &got["board_queued"],
+                &got["board_waiting"],
+                &got["board_epics"]
+            ]
+            .map(|v| v.as_u64()),
+            [Some(2), Some(1), Some(4), Some(3)],
+            "the view keeps the board's split"
+        );
     }
 
     #[test]

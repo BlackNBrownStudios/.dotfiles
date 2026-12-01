@@ -11,7 +11,7 @@
 
 use crate::{plans, text};
 
-pub mod fmt;
+use agent_core::fmt;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -234,8 +234,28 @@ pub mod read {
     use super::Shown;
     use serde::{Deserialize, Deserializer};
 
+    /// The words a field holds: another tool's plain string, or the `{role, text, full}` a
+    /// [`Shown`] serializes as, so a record the hub wrote reads back. Its uncut `full` is read
+    /// when there is one, and the reader's own role rebuilds the cut: a field is written and
+    /// read under one role, so the serialized `role` is not consulted. Why: `boards::state` writes the asks to JSON and `home::ask_need`
+    /// reads them back; a string-only reader failed every ask, which dropped its judge level,
+    /// and every levelled question went back on Needs you (2026-11-30).
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Plain(String),
+        Written { text: String, full: Option<String> },
+    }
+
+    fn raw<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        Ok(match Raw::deserialize(d)? {
+            Raw::Plain(s) => s,
+            Raw::Written { text, full } => full.unwrap_or(text),
+        })
+    }
+
     fn with<'de, D: Deserializer<'de>>(d: D, f: fn(&str) -> Shown) -> Result<Shown, D::Error> {
-        Ok(f(&String::deserialize(d)?))
+        Ok(f(&raw(d)?))
     }
 
     pub fn title<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
@@ -248,9 +268,7 @@ pub mod read {
 
     /// A session prompt's first line as a name: a log pasted under it is not its name.
     pub fn first_line<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        Ok(Shown::name(
-            String::deserialize(d)?.lines().next().unwrap_or(""),
-        ))
+        Ok(Shown::name(raw(d)?.lines().next().unwrap_or("")))
     }
 
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
@@ -519,6 +537,7 @@ pub(crate) mod grader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
     use serde_json::json;
     use std::path::{Path, PathBuf};
 
@@ -532,6 +551,33 @@ mod tests {
     const PHASE_ROW: &str =
         "pasted-content-id-6b1b-l-wondrous-moon P4: Lab status writer for the private repo";
     const RUN_ON: &str = "Done: P1 and P2 merged. Doing: P3 type and guard in review. Next: P4 briefing. Needs you: the role caps";
+
+    /// A field read through `read::title`, for the test below.
+    #[derive(Deserialize)]
+    struct Titled {
+        #[serde(deserialize_with = "read::title")]
+        t: Shown,
+    }
+
+    #[test]
+    fn a_shown_the_hub_wrote_reads_back_from_its_json() {
+        let long = "one two three four five six seven eight nine ten eleven twelve thirteen";
+        let cut = Shown::title(long);
+        assert_ne!(cut.text(), cut.full(), "the fixture must be a cut title");
+        // The writer's own shape, with a `full`: read back whole, as the writer held it.
+        let back: Titled =
+            serde_json::from_value(json!({ "t": serde_json::to_value(&cut).unwrap() })).unwrap();
+        assert_eq!(back.t, cut);
+        // The same words with no `full`, and another tool's plain string.
+        let text_only: Titled =
+            serde_json::from_value(json!({ "t": { "role": "title", "text": "Short one" } }))
+                .unwrap();
+        assert_eq!(text_only.t, Shown::title("Short one"));
+        let plain: Titled = serde_json::from_value(json!({ "t": long })).unwrap();
+        assert_eq!(plain.t, cut);
+        // Neither shape: an error, not an empty title.
+        assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
+    }
 
     #[test]
     fn the_roles_read_their_caps_from_channels_toml() {
