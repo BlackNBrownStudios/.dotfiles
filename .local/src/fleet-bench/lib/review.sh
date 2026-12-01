@@ -318,18 +318,19 @@ prs_branches() {
 # running or queued item on it (a running one's stall is the shepherd's, a queued one is the fix waiting
 # its turn); else aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
-# A PR whose repo is a project the human turned off (bench_off_load) is class off whatever its state: it waits on
-# their switch, so pr-stranded and pr-blocked never name it (ar-7109: 7 unity-core-playground PRs kept ar-4011 open).
+# A PR whose repo is a project the human turned off is class off whatever its state, so pr-stranded and
+# pr-blocked never name it (ar-7109).
 # branches: pushed branches no open PR names and no merged PR landed (prs_branches), idle past
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
-  local t=$1 prs items branches lim='{}' names=() offr='[]'
+  local t=$1 prs items branches lim='{}' names=() offr='[]' repo p
   prs=$($BENCH_PRS_CMD | jq -sc .) || return 1
   bench_off_load
   if [ -n "$BENCH_OFF" ]; then
     # the repo's name as adopt-prs resolves it: the last part of owner/repo
     mapfile -t names < <(jq -r '.[].ref | split("#")[0] | split("/") | last' <<<"$prs" | sort -u)
-    offr=$(project_of_repos_json "${names[@]}" | jq -c --arg off "$BENCH_OFF" '($off | split(" ")) as $o | [to_entries[] | select(.value | IN($o[])) | .key]') || return 1
+    offr=$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_of_repos_json "${names[@]}" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' |
+      while IFS=$'\t' read -r repo p; do dispatch_off_project "$BENCH_OFF" "$p" && printf '%s\n' "$repo"; done | jq -Rsc 'split("\n") | map(select(. != ""))') || return 1
   fi
   branches=$($BENCH_BRANCHES_CMD | jq -sc .) || return 1
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc 'map(select(.pr or .open_pr) | {slug, state, refs: "\(.pr // "") \(.open_pr // "")"})') || return 1
@@ -357,7 +358,7 @@ prs_json() {
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (nobody owns it), blocked (cannot land and nobody pushed), aged (a draft or a PR past the window
-# that no live item works), off (its project is off, so it waits on the human), and the pushed branches no PR owns (salvage/* included): land, open a PR or
+# that no live item works), off (its project is turned off), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one line per PR or branch in that class and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read.

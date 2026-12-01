@@ -312,9 +312,7 @@ plan_wait() {
 # requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
 # own #requested is not a want) that has sat 72 hours or longer since its board date with no active
 # queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
-# child (gate_wait, gated, off). Nor is a row of a project the human turned off (off_project): it waits on their
-# switch, not on agent-runtime, so it trips nothing (ar-7109, the human on ar-6987: "idk what this has to do with
-# agent runtime?"). Everything else is: a verdict that never became a start, a project or tier
+# child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
 # no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
 # verdict, so the row is started or reported, never silent (ar-6888). The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
