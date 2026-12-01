@@ -565,10 +565,9 @@ cmd_candidates() {
       active=false
       [ "${SUGGEST:-0}" = 1 ] && [ -n "$(git -C "$repo" log -1 --since=24.hours --format=%h 2>/dev/null)" ] && active=true
       for lane in human agent; do
-        board=$(rows "$prof" "$name" "$lane")
+        board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(draft_scope "$board")}
         row_kinds_load <<<"$board"
         row_sigs_load <<<"$board"
-        [ -z "$draft" ] || scope=$(draft_scope "$board")
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
         # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:
         # a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).

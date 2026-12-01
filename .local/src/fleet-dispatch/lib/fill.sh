@@ -682,10 +682,9 @@ t3_rows() {
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       n=0
-      board=$(rows "$prof" "$name" agent)
+      board=$(rows "$prof" "$name" agent); scope=${draft:+$(draft_scope "$board")}
       row_kinds_load <<<"$board"
       row_sigs_load <<<"$board"
-      [ -z "$draft" ] || scope=$(draft_scope "$board")
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
       while IFS=$'\t' read -r key text; do
         [ -n "$key" ] || continue
