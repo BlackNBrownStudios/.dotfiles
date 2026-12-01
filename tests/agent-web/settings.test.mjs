@@ -36,6 +36,8 @@ const ctx = vm.createContext({
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
+  setTimeout: () => 0,
+  clearTimeout() {},
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
@@ -245,7 +247,7 @@ const live = (o = {}) => ({
 const showLive = (l) => {
   nowLive = l; now = page([item()]);
   run("st.tab = 'settings'; st.arg = ''");
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "" });
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -316,6 +318,65 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
+});
+
+test("a mode, hold or Resume click toasts what it was and what it is, and Undo posts the opposite", async () => {
+  // A mode pick: was the clock's full, now quiet; Undo is `machine-mode undo`, which the CLI refuses once the mode moved.
+  showLive(live());
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /<div class="toast" role="status"><span>Machine mode quiet \(was full, set by the clock\)\.<\/span>[^]*data-undo>Undo/);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/settings/mode", JSON.stringify({ mode: "quiet" })], ["/api/settings/mode", JSON.stringify({ mode: "undo" })]]);
+  assert.doesNotMatch(box.innerHTML, /class="toast"/, "an Undo leaves no toast of its own");
+  // Auto from a hand mode says so; the same pick twice, and auto while the clock rules, change nothing and say nothing.
+  const hand = { ...live().mode, mode: "quiet", level: "low", by: "hand" };
+  showLive(live({ mode: hand }));
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Machine mode back on the clock \(was quiet, set by hand\)\./);
+  showLive(live({ mode: hand }));
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  showLive(live());
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  // A hold: Undo releases dispatch.
+  showLive(live());
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Dispatch held for 4 hours \(was running\)\./);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[1], ["/api/settings/release", JSON.stringify({ resource: "dispatch" })]);
+  // Resume: Undo pauses again with the reason it had.
+  showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
+  lclick("resume");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Fleet resumed \(was paused since Mon 07:00: rebooting\)\./);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[1], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
+  // A refused write shows no toast; Dismiss drops one.
+  showLive(live());
+  answer = () => refuse("no mode 'quiet'");
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  answer = () => done;
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /class="toast"/);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { toastX: "" } } : null) } });
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+});
+
+test("the machine mode row links Infra and CI", () => {
+  const h = showLive(live());
+  assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
 });
 
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {

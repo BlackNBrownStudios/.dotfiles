@@ -412,6 +412,10 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
         mode_argv(&m, &req("auto")).unwrap(),
         ["machine-mode", "auto"]
     );
+    assert_eq!(
+        mode_argv(&m, &req("undo")).unwrap(),
+        ["machine-mode", "undo"]
+    );
     let err = mode_argv(&m, &req("turbo")).unwrap_err();
     assert!(err.contains("full, quiet"), "{err}");
     // A verb is not a mode, even if a modes file listed one.

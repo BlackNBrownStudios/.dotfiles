@@ -78,6 +78,56 @@ state() { sed -n "s/^$1=//p" "$STATE"; }
 }
 
 
+@test "undo puts back the state before the last hand switch, once" {
+  run "$MM" shared
+  run "$MM" reserved
+  run "$MM" undo
+  assert_success
+  assert_line "mode: shared"
+  assert_equal "$(state MACHINE_MODE) $(state MODE_BY)" "shared hand"
+  run "$MM" undo
+  assert_failure
+  assert_output --partial "nothing to undo"
+}
+
+@test "undo from the first switch puts back no state file, and auto is undone too" {
+  run "$MM" full
+  run "$MM" undo
+  assert_success
+  [ ! -e "$STATE" ]
+  run "$MM" shared
+  run "$MM" auto
+  assert_success
+  assert_equal "$(state MODE_BY)" clock
+  run "$MM" undo
+  assert_success
+  assert_equal "$(state MACHINE_MODE) $(state MODE_BY)" "shared hand"
+}
+
+@test "undo is refused once the mode moved since, and says why" {
+  hours_fixture
+  export MACHINE_MODE_NOW=12:00
+  run "$MM" shared
+  run "$MM" reserved
+  # The clock applies a new part once the human is away: an old Undo must not revert it.
+  MACHINE_MODE_NOW=23:30 PRESENCE="away 0 x" run "$MM" clock
+  assert_success
+  run "$MM" undo
+  assert_failure
+  assert_output --partial "changed since"
+  assert_equal "$(state MACHINE_MODE)" full
+  run "$MM" undo
+  assert_output --partial "nothing to undo"
+}
+
+@test "a clock tick leaves nothing to undo" {
+  hours_fixture
+  MACHINE_MODE_NOW=23:30 run "$MM" clock
+  run "$MM" undo
+  assert_failure
+  assert_output --partial "nothing to undo"
+}
+
 @test "another session's dispatch hold is neither replaced nor released" {
   agent-hold set dispatch --by binks "load" >/dev/null
   run "$MM" reserved

@@ -459,7 +459,8 @@ pub fn resume_argv() -> Vec<String> {
     argv_of(&["agentctl", "resume"])
 }
 
-/// A request to switch the machine mode; `auto` gives it back to the clock.
+/// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
+/// state before the last hand switch (`machine-mode` refuses it once the mode has moved since).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModeReq {
@@ -467,12 +468,12 @@ pub struct ModeReq {
 }
 
 /// The verbs `machine-mode` reads before a mode name, which a mode may not be called.
-const MODE_VERBS: [&str; 5] = ["auto", "next", "hours", "clock", "--json"];
+const MODE_VERBS: [&str; 6] = ["auto", "next", "hours", "clock", "undo", "--json"];
 
-/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto`.
+/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto` or `undo`.
 pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
-    if req.mode == "auto" {
-        return Ok(argv_of(&["machine-mode", "auto"]));
+    if req.mode == "auto" || req.mode == "undo" {
+        return Ok(argv_of(&["machine-mode", &req.mode]));
     }
     if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.name == req.mode) {
         return Err(format!(

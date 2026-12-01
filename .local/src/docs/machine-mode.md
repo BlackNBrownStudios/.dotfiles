@@ -30,12 +30,13 @@ machine-mode reserved   # switch
 machine-mode next       # the next mode, wrapping
 machine-mode hours      # the day's parts and which one is now
 machine-mode auto       # give the mode back to the clock
+machine-mode undo       # put back the state before the last hand switch
 machine-mode --json     # the status as one JSON document: mode, level, by, part, window, clock_mode, dispatch_held_by, modes
 ```
 
 `--json` is the Settings tab's one read of the machine mode (`hub_core::settings_live`); the tab switches it with `machine-mode <mode>` or `machine-mode auto` and nothing else, so a hold or a claim is never set from there. `tests/unit/machine_mode.bats` pins the document's fields.
 
-The waybar chip shows in every mode, `open` included, as the mode's initial (F, R, S or O) with the rest in its hover, right of the disk chip on the desktop bar. A click on it runs `machine-mode next`. The chip is neutral: a mode is your choice, not a health state.
+The waybar chip shows in every mode, `open` included, as the mode's initial (F, R, S or O) with the rest in its hover, right of the disk chip on the desktop bar. A click on it runs `.config/waybar/machine_mode_click.sh`: `machine-mode next`, then one popup (was, now, who set the one it replaced) with Undo, Infra and CI, which open the hub on those tabs. The popup lasts 10 seconds, and a second click replaces it. The chip is neutral: a mode is your choice, not a health state.
 
 `Super+A m` opens the mode menu, then one key picks the mode:
 
@@ -47,6 +48,10 @@ The waybar chip shows in every mode, `open` included, as the mode's initial (F, 
 | `Super+A m f` | full |
 
 The leaves call `machine-mode <mode>`, the only writer, as the command line does (`.config/hypr/conf/leader.lua`, submap `pinbar-mode`).
+
+## Undo
+
+A hand switch (`next`, a mode name, `auto`) keeps the state before it in `~/.agent/machine-mode.env.undo`, with what it wrote. `machine-mode undo` puts the old state back, and refuses with "the mode changed since that switch" once the state file is not what that switch wrote (the clock applied a part, or another switch ran), so an old Undo never reverts a newer change. A clock tick keeps nothing to undo. The waybar popup's Undo and the Settings tab's toast (a mode, hold or Resume click shows was and now with an Undo) both run it, the Settings one as `POST /api/settings/mode {"mode":"undo"}`.
 
 ## Clock hours
 
