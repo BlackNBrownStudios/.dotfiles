@@ -134,6 +134,23 @@ load 'common'
   assert_output --partial "agent-queue show x from hub, held by 13 agent-queue add --plan p ("
 }
 
+# ar-7107: a capped add reads the held items before its lock. On a busy queue that read times out and the add
+# stops there, so one add logs one miss. NEGATIVE CONTROL: with the timeout swallowed, it waited again and logged two.
+@test "a capped add on a busy queue times out once, in its held-items read" {
+  export AGENT_QUEUE_CAP=5
+  "$AQ" add --project game "one item" >/dev/null
+  mkfifo "$BATS_TEST_TMPDIR/hold"
+  flock "$AGENT_QUEUE_DIR/.lock" cat "$BATS_TEST_TMPDIR/hold" &
+  holder=$!
+  exec 7> "$BATS_TEST_TMPDIR/hold"
+  AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" add --project game "two item" 7>&-
+  exec 7>&-
+  wait "$holder"
+  assert_failure 75
+  run jq -r .mode "$AGENT_QUEUE_DIR/lock-miss.jsonl"
+  assert_output shared
+}
+
 # ar-3025: a timeout names who held the lock. NEGATIVE CONTROL: before it, nothing was written and
 # 108 dispatch starts failed with no holder on record.
 @test "a lock timeout appends one lock-miss line naming the holder, the taker and its mode" {
@@ -145,7 +162,9 @@ load 'common'
   flock "$AGENT_QUEUE_DIR/.lock" cat "$BATS_TEST_TMPDIR/hold" &
   holder=$!
   exec 7> "$BATS_TEST_TMPDIR/hold"
-  AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" add --project game "two item" 7>&-
+  # Admission off, so the add's one wait is its exclusive lock: with the cap on, its held-items read before
+  # the lock times out first, in shared mode, and the add stops there with one line.
+  AGENT_QUEUE_CAP=0 AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" add --project game "two item" 7>&-
   assert_failure 75
   assert_output --partial "lock-miss.jsonl"
   AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" show one-item --json 7>&-

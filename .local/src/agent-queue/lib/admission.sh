@@ -20,8 +20,15 @@ admission_now() {
 }
 
 # admission_held -> a JSON array of the slugs of the queued items held now, for admission_now under the lock.
-# Called before the lock (add_admit); an unreadable queue prints [], so every queued item counts.
-admission_held() { snap_json '[.[] | select(.hold != null) | .slug]' queued 2>/dev/null || echo '[]'; }
+# Called before the lock (add_admit). With admission off it derives nothing, so no hold is probed. A lock
+# timeout exits its subshell with LOCK_BUSY, which add_admit passes on, so a busy queue logs one miss per add;
+# any other failed read prints [], so every queued item counts.
+admission_held() {
+  [ "$AQ_CAP" != 0 ] || { echo '[]'; return 0; }
+  snap_json '[.[] | select(.hold != null) | .slug]' queued && return 0
+  echo "agent-queue: admission could not read which queued items are held, so it counts every one" >&2
+  echo '[]'
+}
 
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
 # #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
