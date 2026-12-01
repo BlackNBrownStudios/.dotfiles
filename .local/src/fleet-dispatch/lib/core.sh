@@ -159,12 +159,13 @@ row_kind_set() {
 row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling,
-# only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields.
+# only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields. The file with each
+# live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
+# malformed override row prints nothing, so every caller's "no workers" stop names it.
 workers() {
-  jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
+  settings_json_overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
     | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
-       (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' \
-    "$DISPATCH_WORKERS" 2>/dev/null
+       (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null
 }
 
 # re_icase <text> <ERE> -> 0 when the ERE matches the one-line text case-blind, as `grep -qiE` does, with
