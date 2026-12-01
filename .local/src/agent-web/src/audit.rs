@@ -107,7 +107,7 @@ pub const ROUTES: &[Route] = &[
             )
         },
         &["target"],
-        &["account"],
+        &["account", "hours", "reason", "usd"],
     ),
     route(
         "POST",
@@ -209,20 +209,6 @@ pub const ROUTES: &[Route] = &[
         |_| "settings.project-set".into(),
         &["name"],
         &["profile", "field", "value"],
-    ),
-    route(
-        "POST",
-        "/api/settings/hold",
-        |_| "hold.set".into(),
-        &["resource"],
-        &["hours", "reason"],
-    ),
-    route(
-        "POST",
-        "/api/settings/release",
-        |_| "hold.released".into(),
-        &["resource"],
-        &[],
     ),
     route(
         "POST",

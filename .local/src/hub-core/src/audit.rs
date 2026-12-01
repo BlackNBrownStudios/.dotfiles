@@ -165,6 +165,8 @@ pub fn past(verb: &str) -> String {
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
         "approve-plan" => "plan-approved".into(),
+        "set" => "set".into(),
+        "take" => "taken".into(),
         v if v.ends_with('e') => format!("{v}d"),
         v => format!("{v}ed"),
     }
@@ -193,6 +195,10 @@ mod tests {
             ("demote", "demoted"),
             ("edit", "edited"),
             ("tag", "tagged"),
+            ("set", "set"),
+            ("release", "released"),
+            ("raise", "raised"),
+            ("take", "taken"),
         ];
         for (v, p) in cases {
             assert_eq!(past(v), p, "{v}");

@@ -407,3 +407,26 @@ test("the day's briefing comes with the day and is drawn as one open fold after 
   assert.doesNotMatch(nav, /href="#daily\/journal\/refs\/2026-11-05\/briefing"/, "drawn on the page, so not a place too");
   assert.doesNotMatch(draw(day), /data-k="brief"/, "a day with no briefing draws none");
 });
+
+test("the briefing's Decisions carry Take all picks, which runs the batch-take action after a confirm", async () => {
+  const brief = { note: { ...day.note, target: "journal/refs/2026-11-05/briefing", rel: "journal/refs/2026-11-05/briefing", date: null, links: [] }, focus: null,
+    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- a red" }, { title: { role: "title", text: "Decisions" }, markdown: "- ask one" }] };
+  const h = draw({ ...day, brief });
+  assert.equal(h.split('data-f="take"').length, 2, "one button, on Decisions only");
+  assert.ok(h.indexOf('data-f="take"') > h.indexOf("<h3>Decisions</h3>"));
+  assert.ok(h.indexOf('data-f="take"') > h.indexOf("ask one"));
+  const was = ctx.fetch, wasConfirm = ctx.confirm, asked = [];
+  ctx.fetch = async (url, init) => { asked.push([url, init?.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
+  ctx.confirm = () => false;
+  await run("takePicks()");
+  assert.deepEqual(asked, [], "declined: nothing is posted");
+  ctx.confirm = () => true;
+  await run("takePicks()");
+  assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
+  assert.match(box("d-note").innerHTML, /<div class="muted">took 2<\/div>/);
+  ctx.fetch = reply(400, { error: "no picks" });
+  await run("takePicks()");
+  assert.match(box("d-note").innerHTML, /no picks/);
+  ctx.fetch = was; ctx.confirm = wasConfirm;
+  run("fcs.take = null");
+});

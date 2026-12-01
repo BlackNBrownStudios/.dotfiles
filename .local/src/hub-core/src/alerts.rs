@@ -695,9 +695,8 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 about: h.reason.clone(),
                 place: format!("~/.agent/holds/{} ({})", h.resource, h.show()),
                 action: format!(
-                    "{}; release it once its work is done (agent-hold release {}), or ask its setter. Nothing releases a hold on its age.",
-                    h.show(),
-                    h.resource
+                    "{}; release it once its work is done (Release, here or in Settings), or ask its setter. Nothing releases a hold on its age.",
+                    h.show()
                 ),
                 evidence: h.held(now),
                 ..Default::default()

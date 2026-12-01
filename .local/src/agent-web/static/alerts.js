@@ -108,7 +108,24 @@ function alertDetail(a) {
   const ev = a.evidence ? `<pre class="joblog">${esc(a.evidence)}</pre>` : "";
   const none = a.about || a.place || a.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("Where", esc(a.place)) +
-    kvLine("What to do", esc(a.action)) + pr + ev + none + `</div></td></tr>`;
+    kvLine("What to do", esc(a.action)) + holdRelease(a) + pr + ev + none + `</div></td></tr>`;
+}
+
+// A standing hold's one control (hub_core::action_table `hold-release`): its row's text names it.
+// The row's `what` is "hold <resource>" (hub_core::alerts `hold_rows`).
+const holdOf = (a) => (a.source === "hold" ? shownFull(a.what).replace(/^hold /, "") : "");
+function holdRelease(a) {
+  const r = holdOf(a);
+  if (!r) return "";
+  const said = alst.rel?.key === alertKey(a) && alst.rel.err ? errPanel(alst.rel.err) : "";
+  return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}">Release</button></div>${said}`;
+}
+
+async function releaseHold(btn, key) {
+  const r = btn.dataset.hrel;
+  if (!confirm(`Release the hold on ${r}? Its work is done.`)) return;
+  alst.rel = { key };
+  try { await runAction("hold-release", { target: r }); alst.rel = null; await alst.refresh(); } catch (e) { alst.rel = { key, err: e.message }; alst.render(); }
 }
 
 function alertsBody(d) {
@@ -182,6 +199,8 @@ $("alerts").addEventListener("click", (e) => {
   // The open fixes' pager: no bar of its own, so its page rides Firing's read.
   const pg = t.closest?.(`[data-tbl="${FIX_PRE}"] [data-tpg]`);
   if (pg) { if (!pg.disabled) { setQuery(tblSet(st.views.alerts, { pg: pg.dataset.tpg }, FIX_PRE)); alst.refresh(); } return; }
+  const rel = t.closest?.("[data-hrel]");
+  if (rel) { releaseHold(rel, alst.sel); return; }
   if (t.closest("a") || t.closest("details:not(.sec-d)") || t.closest("summary")) return;
   const tr = t.closest("tr.jr");
   if (!tr || !alst.data) return;

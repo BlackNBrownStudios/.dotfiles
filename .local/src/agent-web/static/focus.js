@@ -55,12 +55,29 @@ function seed(k, open) { if (!(k in fcs.open)) fcs.open[k] = open; }
 
 const outboxOpen = () => st.arg === "outbox";
 
+// The Decisions' one reply, the control the briefing's line names (hub_core::action_table
+// `batch-take`): each ask of today's batch answered with its pick; one with no pick stays for its card.
+function takeAll() {
+  const t = fcs.take || {};
+  const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
+  return `<div class="opts"><button class="btn sm" data-f="take"${t.busy ? " disabled" : ""}>${t.busy ? "Taking..." : "Take all picks"}</button></div>${said}`;
+}
+
+async function takePicks() {
+  if (!confirm("Answer each ask of today's Decisions with its pick? Open asks park at the next batch.")) return;
+  const t = fcs.take = { busy: true };
+  renderFocus();
+  try { t.out = (await runAction("batch-take", {})).output || "Took each pick."; } catch (e) { t.err = e.message; }
+  t.busy = false;
+  renderFocus();
+}
+
 // The day's briefing, read whole with the day, as an open fold; a day without one draws none.
 function briefFold() {
   const b = fcs.data.brief;
   if (!b || !b.note.exists) return "";
   seed("brief", true);
-  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("");
+  const body = b.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true }) + (shownFull(s.title) === "Decisions" ? takeAll() : "")).join("");
   return cfold("brief", `<b>Briefing</b> <a class="muted" href="${focusHref(b.note.target)}">open</a>`, `<div class="md">${body}</div>`, fcs.open);
 }
 
@@ -368,6 +385,7 @@ $("d-note").addEventListener("click", (e) => {
   if (!b) return;
   const f = b.dataset.f;
   if (f === "refresh") refreshFocus();
+  else if (f === "take") takePicks();
   else if (f === "undo") undoRemove();
   else if (f === "rendered" || f === "raw") { fcs.raw = f === "raw"; fcs.copied = false; renderFocus(); }
   else if (f === "edit" && fcs.data) startEdit();

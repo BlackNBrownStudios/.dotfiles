@@ -159,12 +159,15 @@ function settingsProjects(g) {
 
 // ---- Switches and Watches: the live state, each through its own writer ----
 
-const LIVE_ROUTES = { hold: "hold", release: "release", pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
+// A hold and its release are rows of the typed action table (hub_core::action_table), not routes of
+// their own: `/api/action/<LIVE_ACTIONS[kind]>`.
+const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release" };
+const LIVE_ROUTES = { pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
 // What stops work or silences a check asks twice.
 const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
 const liveReq = (kind, arg) => ({
-  hold: () => ({ resource: "dispatch", hours: Number(sset.ldraft.hours), reason: sset.ldraft.holdReason.trim() }),
-  release: () => ({ resource: arg }),
+  hold: () => ({ target: (sset.ldraft.holdResource || "").trim() || "dispatch", hours: String(sset.ldraft.hours), reason: sset.ldraft.holdReason.trim() }),
+  release: () => ({ target: arg }),
   pause: () => ({ reason: sset.ldraft.pauseReason.trim() }),
   resume: () => ({}),
   mode: () => ({ mode: arg }),
@@ -226,10 +229,11 @@ function settingsHolds(h) {
   const table = h.rows.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">Nothing is held.</div>`;
-  const form = h.dispatch_held
+  const note = h.dispatch_held
     ? `<div class="muted">${h.rows.some((r) => r.resource === "dispatch" && r.can_release) ? "Dispatch is held: release it above to start sessions again." : "Dispatch is held by a session's claim: its holder releases it."}</div>`
-    : `<div class="set-row"><b>Hold dispatch</b><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === sset.ldraft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
-      `<input type="text" data-lf="holdReason" value="${esc(sset.ldraft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
+    : "";
+  const form = note + `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(sset.ldraft.holdResource || "")}" placeholder="dispatch" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === sset.ldraft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
+    `<input type="text" data-lf="holdReason" value="${esc(sset.ldraft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
 }
 
@@ -282,7 +286,7 @@ async function settingsLiveAct(kind, arg) {
   sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; } }
+  try { await (LIVE_ACTIONS[kind] ? runAction(LIVE_ACTIONS[kind], liveReq(kind, arg)) : post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg))); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; } }
   catch (e) { sset.lmsg[sec] = e.message; }
   sset.lbusy = "";
   settingsRender();

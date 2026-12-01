@@ -322,7 +322,7 @@ fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
 }
 
 #[test]
-fn a_hold_is_for_dispatch_for_a_listed_span_and_ends_on_its_own() {
+fn a_hold_is_for_a_listed_span_and_ends_on_its_own() {
     let req = |r: &str, h: u32| HoldReq {
         resource: r.into(),
         hours: h,
@@ -343,8 +343,14 @@ fn a_hold_is_for_dispatch_for_a_listed_span_and_ends_on_its_own() {
     };
     let a = hold_argv(&flag, NOW).unwrap();
     assert_eq!(a[a.len() - 2..], ["--", "--by agent"]);
-    // Negative controls: another resource, a span not offered, a reason over the cap.
-    assert!(hold_argv(&req("mac-desktop", 4), NOW).is_err());
+    // Any resource name may be held; a flag or a path is no name.
+    assert_eq!(
+        hold_argv(&req("mac-desktop", 4), NOW).unwrap()[2],
+        "mac-desktop"
+    );
+    assert!(hold_argv(&req("--by", 4), NOW).is_err());
+    assert!(hold_argv(&req("../x", 4), NOW).is_err());
+    // Negative controls: a span not offered, a reason over the cap.
     assert!(hold_argv(&req("dispatch", 48), NOW).is_err());
     let long = HoldReq {
         reason: "x".repeat(REASON_MAX + 1),
@@ -465,9 +471,6 @@ fn a_watch_pause_names_a_watch_in_the_opposite_state() {
 
 #[test]
 fn a_request_with_a_field_it_does_not_know_is_refused() {
-    assert!(
-        serde_json::from_str::<HoldReq>(r#"{"resource":"dispatch","hours":1,"by":"x"}"#).is_err()
-    );
     assert!(serde_json::from_str::<ModeReq>(r#"{"mode":"full","force":true}"#).is_err());
     assert!(serde_json::from_str::<WatchReq>(r#"{"name":"a","paused":true}"#).is_ok());
     assert!(serde_json::from_str::<QuarantineReq>(

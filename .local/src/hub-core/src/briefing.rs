@@ -276,7 +276,7 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
                 .collect();
             return next_line(
                 &format!("Raise {n} runner budgets: {}", names(&ids, 3)),
-                " (agentctl budget <name> raise <usd>)",
+                " (Raise today on each card in Home, agent-web)",
             );
         }
         _ => format!("{n} more like this"),
@@ -366,7 +366,7 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: agent-ask batch --take takes each ask's pick; open asks park at the next batch."
+        "Reply once: Take all picks, on Daily's Briefing in agent-web, answers each ask with its pick; open asks park at the next batch."
             .into(),
     );
     lines

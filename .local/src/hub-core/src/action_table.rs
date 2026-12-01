@@ -5,14 +5,15 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows today are the session actions (`session_actions::Action`, which words them); a later
-//! phase of the agent-web epic appends its rows to [`table`], each with the CLI it replaces in
-//! `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
+//! The rows today are the session actions (`session_actions::Action`, which words them), the
+//! briefing's batch take, holds (any resource) and a runner's budget raise; a later phase of the
+//! agent-web epic appends its rows to [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
 //! a CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+use crate::settings_live::{self, HoldReq, Holds, ReleaseReq};
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
@@ -21,6 +22,12 @@ pub type Args = BTreeMap<String, String>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Record {
     Session,
+    /// The day's briefing, on its Decisions.
+    Briefing,
+    /// A standing hold, or the resource a new one is set on.
+    Hold,
+    /// A runner (an `agentctl` conf).
+    Runner,
 }
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
@@ -41,6 +48,10 @@ pub enum Kind {
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// One line of free text, no control characters.
+    Text,
+    /// Digits with at most one decimal point: a dollar amount.
+    Number,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,11 +61,13 @@ pub struct Param {
     pub required: bool,
 }
 
-/// What a row's build reads: the runner, and the read of the sessions it plans against (a test,
-/// or the hub's own fake, swaps it).
+/// What a row's build reads: the runner, the read of the sessions it plans against, the clock and
+/// the holds in force (a test, or the hub's own fake, swaps each).
 pub struct Ctx<'a> {
     pub runner: &'a dyn Runner,
     pub gather: fn(&dyn Runner) -> Snapshot,
+    pub now: fn() -> i64,
+    pub holds: fn() -> Holds,
 }
 
 impl<'a> Ctx<'a> {
@@ -62,6 +75,8 @@ impl<'a> Ctx<'a> {
         Ctx {
             runner,
             gather: sa::gather,
+            now: || chrono::Utc::now().timestamp(),
+            holds: settings_live::holds_now,
         }
     }
 }
@@ -90,6 +105,26 @@ const TARGET: Param = Param {
 const ACCOUNT: Param = Param {
     name: "account",
     kind: Kind::Word,
+    required: true,
+};
+const TARGET_WORD: Param = Param {
+    name: "target",
+    kind: Kind::Word,
+    required: true,
+};
+const HOURS: Param = Param {
+    name: "hours",
+    kind: Kind::Word,
+    required: true,
+};
+const REASON: Param = Param {
+    name: "reason",
+    kind: Kind::Text,
+    required: false,
+};
+const USD: Param = Param {
+    name: "usd",
+    kind: Kind::Number,
     required: true,
 };
 const ON_SESSION: &[Param] = &[TARGET];
@@ -138,9 +173,116 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
     )
 }
 
+fn step(argv: &[&str]) -> Step {
+    Step {
+        argv: sa::argv(argv),
+        check: true,
+    }
+}
+
+/// The `agent-ask batch --take` the briefing offers: each pending ask of the day's batch answered
+/// with its recommendation, as the one reply the human gives.
+fn batch_take() -> Def {
+    Def {
+        name: "batch-take",
+        label: "Take all picks",
+        describe: "answer each ask of today's Decisions with its recommendation",
+        danger: false,
+        confirm: Confirm::Once,
+        on: Record::Briefing,
+        noun: "batch",
+        params: &[],
+        cli: &["agent-ask batch"],
+        build: |_, _, _| Ok(vec![step(&["agent-ask", "batch", "--take"])]),
+    }
+}
+
+/// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day.
+fn hold_set() -> Def {
+    Def {
+        name: "hold-set",
+        label: "Hold",
+        describe: "hold the resource for the span, so what checks it waits",
+        danger: false,
+        confirm: Confirm::No,
+        on: Record::Hold,
+        noun: "hold",
+        params: &[TARGET_WORD, HOURS, REASON],
+        cli: &["agent-hold set"],
+        build: |_, a, ctx| {
+            let hours = a["hours"]
+                .parse::<u32>()
+                .map_err(|_| "hold-set: hours is not a number".to_string())?;
+            let req = HoldReq {
+                resource: a["target"].clone(),
+                hours,
+                reason: a.get("reason").cloned().unwrap_or_default(),
+            };
+            Ok(vec![Step {
+                argv: settings_live::hold_argv(&req, (ctx.now)())?,
+                check: true,
+            }])
+        },
+    }
+}
+
+/// `agent-hold release <resource>` for a hold in force that is not a claim.
+fn hold_release() -> Def {
+    Def {
+        name: "hold-release",
+        label: "Release",
+        describe: "end the hold, so what waited on it goes on",
+        danger: false,
+        confirm: Confirm::Once,
+        on: Record::Hold,
+        noun: "hold",
+        params: &[TARGET_WORD],
+        cli: &["agent-hold release"],
+        build: |_, a, ctx| {
+            let h = (ctx.holds)();
+            if let Some(e) = h.error {
+                return Err(e);
+            }
+            let req = ReleaseReq {
+                resource: a["target"].clone(),
+            };
+            Ok(vec![Step {
+                argv: settings_live::release_argv(&h, &req)?,
+                check: true,
+            }])
+        },
+    }
+}
+
+/// `agentctl budget <runner> raise <usd>`: lifts the runner's day cap for the rest of today.
+fn budget_raise() -> Def {
+    Def {
+        name: "budget-raise",
+        label: "Raise today",
+        describe: "lift the runner's daily budget by the amount, for the rest of today",
+        danger: false,
+        confirm: Confirm::Once,
+        on: Record::Runner,
+        noun: "budget",
+        params: &[TARGET_WORD, USD],
+        cli: &["agentctl budget"],
+        build: |_, a, _| {
+            Ok(vec![step(&[
+                "agentctl",
+                "budget",
+                &a["target"],
+                "raise",
+                &a["usd"],
+            ])])
+        },
+    }
+}
+
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
-    Action::ALL.into_iter().map(session_def).collect()
+    let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
+    t.extend([batch_take(), hold_set(), hold_release(), budget_raise()]);
+    t
 }
 
 /// The row named `name`.
@@ -148,9 +290,15 @@ pub fn find(name: &str) -> Option<Def> {
     table().into_iter().find(|d| d.name == name)
 }
 
-/// The audit action of a run (`session.parked`), for the log both surfaces write.
+/// The audit action of a run (`session.parked`, `hold.released`), for the log both surfaces write:
+/// the verb is the name without its noun (`hold-release` is `release`).
 pub fn audit_action(def: &Def) -> String {
-    format!("{}.{}", def.noun, crate::audit::past(def.name))
+    let verb = def
+        .name
+        .strip_prefix(def.noun)
+        .and_then(|v| v.strip_prefix('-'))
+        .unwrap_or(def.name);
+    format!("{}.{}", def.noun, crate::audit::past(verb))
 }
 
 const VALUE_MAX: usize = 200;
@@ -159,6 +307,17 @@ fn valid(kind: Kind, v: &str) -> bool {
     match kind {
         Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Text => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
+        Kind::Number => {
+            let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
+            v.len() <= 8
+                && !whole.is_empty()
+                && !frac.is_empty()
+                && whole
+                    .chars()
+                    .chain(frac.chars())
+                    .all(|c| c.is_ascii_digit())
+        }
     }
 }
 
@@ -229,7 +388,10 @@ mod tests {
 
     #[test]
     fn every_session_action_is_a_row_with_its_confirm() {
-        let t = table();
+        let t: Vec<Def> = table()
+            .into_iter()
+            .filter(|d| d.on == Record::Session)
+            .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
         assert_eq!(confirm("approve-plan"), Confirm::No);
@@ -256,8 +418,8 @@ mod tests {
     fn a_param_the_row_does_not_declare_or_a_bad_value_is_refused_before_anything_runs() {
         let fake = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
-            runner: &fake,
             gather,
+            ..Ctx::new(&fake)
         };
         let park = find("park").unwrap();
         let go = |a: &Args| run(&park, a, true, &ctx);
@@ -291,8 +453,8 @@ mod tests {
     fn an_action_that_asks_for_a_confirm_is_refused_without_one() {
         let fake = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
-            runner: &fake,
             gather,
+            ..Ctx::new(&fake)
         };
         let stop = find("stop").unwrap();
         let a = args(&[("target", "lab/x:1")]);
@@ -305,6 +467,124 @@ mod tests {
             .unwrap_err()
             .contains("no live or parked session"));
         assert!(fake.0.borrow().is_empty());
+    }
+
+    fn holds() -> Holds {
+        use crate::settings_live::HoldRow;
+        Holds {
+            rows: vec![
+                HoldRow {
+                    resource: "critical".into(),
+                    can_release: true,
+                    ..HoldRow::default()
+                },
+                HoldRow {
+                    resource: "mac-desktop".into(),
+                    kind: "claim".into(),
+                    can_release: false,
+                    ..HoldRow::default()
+                },
+            ],
+            ..Holds::default()
+        }
+    }
+
+    /// The commands a row runs, with a fixed clock and fixed holds.
+    fn ran(
+        name: &str,
+        kv: &[(&str, &str)],
+        confirmed: bool,
+    ) -> (Result<String, String>, Vec<String>) {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            gather,
+            now: || 1_000,
+            holds,
+            ..Ctx::new(&fake)
+        };
+        let r = run(&find(name).unwrap(), &args(kv), confirmed, &ctx);
+        let said = fake.0.borrow().clone();
+        (r, said)
+    }
+
+    #[test]
+    fn the_briefing_take_runs_the_batch_take_after_a_confirm() {
+        assert!(ran("batch-take", &[], false).0.is_err());
+        let (r, said) = ran("batch-take", &[], true);
+        assert!(r.is_ok());
+        assert_eq!(said, ["agent-ask batch --take"]);
+        assert!(ran("batch-take", &[("target", "x")], true).0.is_err());
+        assert_eq!(audit_action(&find("batch-take").unwrap()), "batch.taken");
+    }
+
+    #[test]
+    fn a_hold_is_set_on_any_resource_for_a_span_and_released_only_when_in_force() {
+        let (r, said) = ran(
+            "hold-set",
+            &[
+                ("target", "mac-desktop"),
+                ("hours", "4"),
+                ("reason", "deploy"),
+            ],
+            false,
+        );
+        assert!(r.is_ok());
+        assert_eq!(
+            said,
+            ["agent-hold set mac-desktop --by human --kind resource --until @15400 -- deploy"]
+        );
+        // Negative controls: a span not offered, a flag for a resource, hours that are no number.
+        for kv in [
+            [("target", "x"), ("hours", "48")],
+            [("target", "--by"), ("hours", "4")],
+            [("target", "x"), ("hours", "soon")],
+        ] {
+            let (r, said) = ran("hold-set", &kv, false);
+            assert!(r.is_err(), "{kv:?}");
+            assert!(said.is_empty(), "{said:?}");
+        }
+        let (r, said) = ran("hold-release", &[("target", "critical")], true);
+        assert!(r.is_ok());
+        assert_eq!(said, ["agent-hold release critical"]);
+        assert!(ran("hold-release", &[("target", "critical")], false)
+            .0
+            .is_err());
+        for t in ["mac-desktop", "nothing"] {
+            let (r, said) = ran("hold-release", &[("target", t)], true);
+            assert!(r.is_err(), "{t}");
+            assert!(said.is_empty());
+        }
+        assert_eq!(audit_action(&find("hold-set").unwrap()), "hold.set");
+        assert_eq!(
+            audit_action(&find("hold-release").unwrap()),
+            "hold.released"
+        );
+    }
+
+    #[test]
+    fn a_budget_raise_takes_a_runner_and_a_dollar_amount_only() {
+        let (r, said) = ran("budget-raise", &[("target", "dream"), ("usd", "5.5")], true);
+        assert!(r.is_ok());
+        assert_eq!(said, ["agentctl budget dream raise 5.5"]);
+        assert!(
+            ran("budget-raise", &[("target", "dream"), ("usd", "5")], false)
+                .0
+                .is_err()
+        );
+        for usd in ["", "-5", "5e3", "5.", ".5", "1.2.3", "5 6", "123456789"] {
+            let (r, said) = ran("budget-raise", &[("target", "dream"), ("usd", usd)], true);
+            assert!(r.is_err(), "{usd:?}");
+            assert!(said.is_empty(), "{usd:?}");
+        }
+        assert!(
+            ran("budget-raise", &[("target", "--x"), ("usd", "5")], true)
+                .0
+                .is_err()
+        );
+        assert_eq!(
+            audit_action(&find("budget-raise").unwrap()),
+            "budget.raised"
+        );
     }
 
     #[test]
@@ -358,12 +638,7 @@ mod tests {
     /// (`~/.agent/plans/_live/pasted-content-id-3a2d-s-ctrl-o-purrfect-peach.md`) whose row
     /// replaces the hint. A phase deletes its entries when it lands; the test also fails on an
     /// entry no hint names any more.
-    const PENDING: &[(&str, &str)] = &[
-        ("agent-ask batch", "P2"),
-        ("agent-hold release", "P2"),
-        ("agentctl budget", "P2"),
-        ("fleet-dispatch run", "P4"),
-    ];
+    const PENDING: &[(&str, &str)] = &[("fleet-dispatch run", "P4")];
 
     /// The controls the live (non-test, non-comment) string lines of `src` name.
     fn hints(src: &str) -> Vec<&'static str> {
