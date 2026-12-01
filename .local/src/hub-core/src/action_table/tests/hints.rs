@@ -51,6 +51,11 @@ const CONTROLS: &[&str] = &[
     "notes focus start",
     "notes focus mv",
     "notes focus ingest",
+    "agentctl-inbox-triage --dry-run",
+    "agentctl-inbox-triage --change",
+    "agentctl-inbox-triage apply",
+    "notes outbox move",
+    "notes outbox drop",
 ];
 
 /// The controls a hint still names with no row, each with the phase of the agent-web epic

@@ -157,7 +157,7 @@ human_exit() {
   if [ "$rc" = 3 ]; then echo sheet; else echo improve; fi
 }
 
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on, not on
+# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
 # DISPATCH_OFF_PROJECTS), which skip_exits' size exit keeps to.
 exits_eligible() {
   local elig='' ep es ec

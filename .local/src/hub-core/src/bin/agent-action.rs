@@ -294,7 +294,20 @@ mod tests {
             .lines()
             .any(|l| l.starts_with("park ") && l.contains("target=")));
         let intake = list(Some("intake")).unwrap();
-        assert_eq!(intake.lines().count(), 2, "{intake}");
+        // The header, then the intake view and the review's rows.
+        let rows = action_table::table()
+            .iter()
+            .filter(|d| matches!(d.on, action_table::Record::Intake))
+            .count();
+        assert!(
+            rows > 1,
+            "the intake record has its view and the review's rows"
+        );
+        assert_eq!(intake.lines().count(), 1 + rows, "{intake}");
+        assert!(
+            intake.lines().any(|l| l.starts_with("intake-apply ")),
+            "{intake}"
+        );
         assert!(list(Some("nope")).unwrap_err().contains("the records are"));
         let h = help(&action_table::find("stop").unwrap());
         assert!(h.contains("usage: agent-action stop target="), "{h}");
