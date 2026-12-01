@@ -386,17 +386,16 @@ const qHead = (t) => pageHead("queue", "Queue", t && t.table ? tblCount(t.table)
 
 // The add dialog's fields, from the draft, so a close and reopen keeps what was typed.
 function qFields() {
-  const d = qst.draft || (qst.draft = { project: "", mode: "oneshot", priority: "high", tags: "", task: "", after: "", row: "" });
+  const d = qst.draft || (qst.draft = { project: "", mode: "oneshot", priority: "high", tags: "", task: "", after: "" });
   const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
   return `<label>Task<textarea id="q-task" placeholder="The whole task, as you would type it to a session (Ctrl+Enter adds it)" autofocus>${esc(d.task)}</textarea></label>` +
     `<div class="kb-dlg-row">` +
     `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select></label>` +
     `<label>Start<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select></label>` +
-    `<label>Priority<select id="q-priority"><option value=""${d.priority ? "" : " selected"}>the row's</option>${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
+    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
     `<label>Tags<input id="q-tags" placeholder="ui, at:02:30" value="${esc(d.tags)}" autocomplete="off"></label>` +
-    `<div class="kb-dlg-row"><label>After<input id="q-after" placeholder="ar-7149, fix-x" value="${esc(d.after)}" autocomplete="off"></label>` +
-    `<label>Board row<input id="q-row" placeholder="ar-7155" value="${esc(d.row)}" autocomplete="off"></label></div>` +
-    `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time. After holds it until each named item or row closed ok; Board row links the row it works on, which closes when it lands (a priority named here retags that row; "the row's" keeps it, and with no row is high).</div>`;
+    `<label>After<input id="q-after" placeholder="ar-7149, fix-x" value="${esc(d.after)}" autocomplete="off"></label>` +
+    `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time. After holds it until each named item or row closed ok. A row already on the board is queued with its Start, not here.</div>`;
 }
 
 // Mount the dialog once, and draw its fields again when the project list changes, never while it
@@ -521,7 +520,7 @@ function qSaveDraft() {
   if (!$("q-task")) return;
   qst.draft = {
     project: $("q-project").value, mode: $("q-mode").value, priority: $("q-priority").value,
-    tags: $("q-tags").value, task: $("q-task").value, after: $("q-after").value, row: $("q-row").value,
+    tags: $("q-tags").value, task: $("q-task").value, after: $("q-after").value,
   };
 }
 
@@ -539,8 +538,8 @@ async function qAdd() {
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.
     qst.msg = ((r && r.out) || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
     qst.bad = false;
-    qst.draft = Object.assign({}, d, { task: "", after: "", row: "" });
-    for (const id of ["q-task", "q-after", "q-row"]) $(id).value = "";
+    qst.draft = Object.assign({}, d, { task: "", after: "" });
+    for (const id of ["q-task", "q-after"]) $(id).value = "";
     dialogClose(Q_DLG);
   } catch (e) {
     dialogSay(Q_DLG, e.message);

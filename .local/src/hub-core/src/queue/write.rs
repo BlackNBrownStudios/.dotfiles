@@ -1,5 +1,5 @@
-//! The writes the hub offers over agent-queue: add (with its `--after` hold and `--row` link),
-//! cancel and bump.
+//! The writes the hub offers over agent-queue: add (with its `--after` hold), cancel and bump.
+//! A board row reaches the queue through promote alone (the Start list), never an add (ar-7240).
 
 use super::*;
 
@@ -36,7 +36,7 @@ pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, S
 pub const MODES: [&str; 3] = ["oneshot", "plan", "job"];
 
 /// A task to queue from the human (agent-web's Add and both Homes' "Queue a fix"): an empty
-/// mode or priority is a high oneshot, except that an empty priority with a `row` keeps the row's.
+/// mode or priority is a high oneshot.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Add {
@@ -58,9 +58,6 @@ pub struct Add {
     /// a comma or space list.
     #[serde(default)]
     pub after: String,
-    /// The open agent board row the item works on (`--row`): the row closes when it lands.
-    #[serde(default)]
-    pub row: String,
 }
 
 /// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
@@ -114,7 +111,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if !is_tags(&a.tags) {
         return Err("tags are words, or at:HH:MM");
     }
-    let links = links(a, priority)?;
+    let links = links(priority, &a.after)?;
     let task = a.task.trim();
     if task.is_empty() && !job {
         return Err("type the task");
@@ -136,31 +133,18 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     Ok(args)
 }
 
-/// An add's `--priority`, `--after` and `--row`, or why they are refused. A named priority
-/// retags a linked row, so an add that links one and names none keeps the row's (agent-queue
-/// `add_row_prio`).
-fn links(a: &Add, priority: &str) -> Result<Vec<String>, &'static str> {
-    let after: Vec<&str> = a
-        .after
+/// An add's `--priority` and `--after`, or why they are refused.
+fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
+    let after: Vec<&str> = after
         .split([' ', ','])
         .filter(|t| !t.is_empty())
         .collect();
     if !after.iter().all(|t| is_slug(t)) {
         return Err("after is item slugs or row ids");
     }
-    let row = a.row.trim();
-    if !row.is_empty() && !is_slug(row) {
-        return Err("row is one board row id");
-    }
-    let mut args = Vec::new();
-    if !a.priority.is_empty() || row.is_empty() {
-        args.extend(["--priority".into(), priority.into()]);
-    }
+    let mut args = vec!["--priority".into(), priority.into()];
     if !after.is_empty() {
         args.extend(["--after".into(), after.join(",")]);
-    }
-    if !row.is_empty() {
-        args.extend(["--row".into(), row.into()]);
     }
     Ok(args)
 }

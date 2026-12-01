@@ -485,7 +485,7 @@ board_row_priority() {
   if prio_valid "$p"; then echo "$p"; else echo "$3"; fi
 }
 
-# add_row_prio <file> <priority> -- a row filed before this add (--row, its title's row, a re-queue's
+# add_row_prio <file> <priority> -- a row filed before this add (--running --row, its title's row, a re-queue's
 # row) takes the --priority the human's own add named, since the order reads the row (row_prios); a
 # story row was filed at it already. A session's add leaves a linked row as it is: every session names
 # a priority (ar-2943), and its "low" would demote the human's #urgent row. It retags with bump.
@@ -819,8 +819,8 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
-# cmd_add: an add over the admission cap that already has its row (--row, or a board pull from
-# promote) leaves that row where it is. Only one with no row gets an overflow row: a board pull's
+# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
+# that row where it is. Only one with no row gets an overflow row: a board pull's
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
@@ -838,6 +838,7 @@ cmd_add() {
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   add_check_args
   add_resolve
+  row_door "$row" "$running" "$project"
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
   GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit

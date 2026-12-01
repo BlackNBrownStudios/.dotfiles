@@ -722,39 +722,59 @@ notes ptask game --agent unstart gm-5'
 @test "--row refuses an id that is not an open row, a row a live item names and a project with no board, writing nothing" {
   story_notes
   touch "$NOTES_FIXTURE/closed.lv-7"
-  run "$AQ" add --project game --row lv-7 --slug shut "x"
+  run "$AQ" add --running --project game --row lv-7 --slug shut "x"
   assert_failure; assert_output --partial "--row lv-7: not an open row on the level agent board: no open task matches"
-  [ -z "$(item queued shut)" ]
-  "$AQ" add --project game --row lv-2 --slug first "x"
+  [ -z "$(item running shut)" ]
+  "$AQ" add --running --project game --row lv-2 --slug first "x"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project game --row lv-2 --slug second "y"
+  run "$AQ" add --running --project game --row lv-2 --slug second "y"
   assert_failure; assert_output --partial "--row lv-2: first already works that row; to take it over: agent-queue claim first"
-  [ -z "$(item queued second)" ]
+  [ -z "$(item running second)" ]
   run grep -c ' start ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  run "$AQ" add --project elsewhere --row el-1 --slug no-board "z"
+  run "$AQ" add --running --project elsewhere --row el-1 --slug no-board "z"
   assert_failure; assert_output --partial "--row el-1: elsewhere has no agent board"
-  [ -z "$(item queued no-board)" ]
+  [ -z "$(item running no-board)" ]
+}
+
+# One door from board to queue (ar-7240): --row links the row a --running session works; any other add
+# naming a row would start it, which is promote's, so it queues nothing, starts nothing and names promote.
+@test "--row without --running queues nothing, leaves the row as it is and names fleet-dispatch promote; --running --row still links" {
+  story_notes
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --row lv-2 --slug bare "feat(menu): the row's work"
+  assert_failure 5
+  assert_output --partial "nothing queued: --row without --running would start board row lv-2"
+  assert_output --partial "fleet-dispatch promote --project level --profile bnb --agent --row lv-2"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/*/*-bare.md 2>/dev/null)" ] || fail "a bare --row add wrote an item"
+  run grep -cE ' ptask level --agent (add|start|run) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  [ ! -e "$AGENT_QUEUE_DIR/admission.jsonl" ] || fail "a bare --row add reached admission"
+  # NEGATIVE CONTROL: the same add with --running is a session's record of its row, and links it.
+  run "$AQ" add --running --project level --row lv-2 --slug linked "feat(menu): the row's work"
+  assert_success
+  assert_line "story lv-2 on the level agent board"
+  [ "$(field "$(item running linked)" row)" = level:lv-2 ]
 }
 
 @test "--row links a row moved to the caller's game, which its code no longer names; open on neither is refused" {
   story_notes
   # ar-9 was moved from arena to level: it keeps its id, so the code sheet (arena) no longer has it.
   touch "$NOTES_FIXTURE/closed.arena.ar-9"
-  run "$AQ" add --project level --row ar-9 --slug moved "x"
+  run "$AQ" add --running --project level --row ar-9 --slug moved "x"
   assert_success
   assert_line "story ar-9 on the level agent board"
-  f="$(item queued moved)"
+  f="$(item running moved)"
   [ "$(field "$f" project)" = level ]
   [ "$(field "$f" row)" = level:ar-9 ]
   # Negative control: a row still on its code's sheet links there, whichever game the caller named.
-  run "$AQ" add --project level --row ar-8 --slug by-code "y"
+  run "$AQ" add --running --project level --row ar-8 --slug by-code "y"
   assert_success
-  [ "$(field "$(item queued by-code)" row)" = arena:ar-8 ]
+  [ "$(field "$(item running by-code)" row)" = arena:ar-8 ]
   touch "$NOTES_FIXTURE/closed.arena.ar-7" "$NOTES_FIXTURE/closed.level.ar-7"
-  run "$AQ" add --project level --row ar-7 --slug nowhere "z"
+  run "$AQ" add --running --project level --row ar-7 --slug nowhere "z"
   assert_failure; assert_output --partial "--row ar-7: not an open row on the arena agent board"
-  [ -z "$(item queued nowhere)" ]
+  [ -z "$(item running nowhere)" ]
 }
 
 @test "a title whose subject is one open row works that row; a mention, a closed row, two ids or an --epic file a story as before" {
@@ -836,7 +856,7 @@ notes ptask game --agent unstart gm-5'
   assert_line "story lv-2 on the level agent board"
   [ "$(field "$(item running linked)" row)" = level:lv-2 ]
   [ "$(field "$(item running linked)" project)" = app ]
-  run "$AQ" add --project app --row lv-2 --slug twice "y"
+  run "$AQ" add --running --project app --row lv-2 --slug twice "y"
   assert_failure; assert_output --partial "--row lv-2: linked already works that row"
   "$AQ" move linked done --status ok >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
