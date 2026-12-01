@@ -250,29 +250,13 @@ apply_merge_drivers() {
   # rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.
   [ "$(g config --get merge.directoryRenames)" = false ] || g config merge.directoryRenames false
-  [ "$(g config --get merge.item.driver)" = "$me merge-item %O %A %B %P" ] ||
-    { g config merge.item.driver "$me merge-item %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.note.driver)" = "$me merge-note %O %A %B %P" ] ||
-    { g config merge.note.driver "$me merge-note %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.lesson.driver)" = "$me merge-lesson %O %A %B %P" ] ||
-    { g config merge.lesson.driver "$me merge-lesson %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.plan.driver)" = "$me merge-plan %O %A %B %P" ] ||
-    { g config merge.plan.driver "$me merge-plan %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.ask.driver)" = "$me merge-ask %O %A %B %P" ] ||
-    { g config merge.ask.driver "$me merge-ask %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.overrides.driver)" = "$me merge-overrides %O %A %B %P" ] ||
-    { g config merge.overrides.driver "$me merge-overrides %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  if [ "$STORE_NAME" = notes ]; then
-    [ "$(g config --get merge.board.driver)" = "$me --store notes merge-board %O %A %B %P" ] ||
-      { g config merge.board.driver "$me --store notes merge-board %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-    [ "$(g config --get merge.ids.driver)" = "$me merge-ids %O %A %B %P" ] ||
-      { g config merge.ids.driver "$me merge-ids %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  fi
-  [ "$(g config --get merge.lease.driver)" = "$me merge-lease %O %A %B %P" ] ||
-    { g config merge.lease.driver "$me merge-lease %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  want="$me merge-derived %O %A %B %P"
-  [ "$(g config --get merge.derived.driver)" = "$want" ] && return 0
-  g config merge.derived.driver "$want" && rm -f "$CONFLICT" "$CONFLICT"-*
+  local d drivers=(item note lesson plan ask overrides lease derived)
+  [ "$STORE_NAME" = notes ] && drivers+=(board ids)
+  for d in "${drivers[@]}"; do
+    want="$me merge-$d %O %A %B %P"
+    [ "$d" = board ] && want="$me --store notes merge-$d %O %A %B %P"
+    [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" || return 1; rm -f "$CONFLICT" "$CONFLICT"-*; }
+  done
 }
 
 # cmd_merge_item <base> <ours> <theirs> <path>: the driver for a queue item, leaving the result in
@@ -533,16 +517,11 @@ cmd_merge_lesson() {
 }
 
 # cmd_merge_plan <base> <ours> <theirs> <path>: the driver for a plan (`plans/**/*.md`), leaving the
-# result in <ours>. A clean text merge stands. Otherwise each conflicted hunk settles on its own: a phase
-# line (`- [ ]`, `- [-]`, `- [x]`) of the base pairs with this side's and the other side's copy of it, by
-# position when all three hold as many phase lines, else by one's text after the box starting with the
-# other's, and the pair keeps the furthest tick ([x] > [-] > [ ]); a tie keeps the longer line (each host
-# appends its own proof after the phase text), then the greater, so either host's merge reads the same.
-# The other lines merge as merge-lesson's do: a line the other side removed goes, a line it added
-# follows this side's, so two hosts' appended Results lines both stay. Why: two hosts ticked one phase
-# with their own suffixes, or appended Results in one sync window, and the text merge stopped the store
-# three times on 2026-11-30, holding every reap until merged by hand; a plain union keeps both ticked
-# copies of the phase line (ar-7188).
+# result in <ours>. A clean text merge stands; otherwise .local/src/store-sync/merge-plan.awk settles each
+# conflicted hunk, keeping the furthest tick of each phase line once and both sides' appended lines.
+# Why: two hosts ticked one phase with their own proof, or appended Results, in one sync window, and the
+# text merge stopped the store three times on 2026-11-30, holding every reap until merged by hand; a
+# plain union keeps both ticked copies of the phase line (ar-7188).
 cmd_merge_plan() {
   [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
   local tmp rc=0
@@ -553,54 +532,7 @@ cmd_merge_plan() {
     [ "$rc" -lt 128 ] || { rm -f "$tmp"; return 1; }
     rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$tmp.d3" || rc=$?
     [ "$rc" -lt 128 ] || { rm -f "$tmp" "$tmp.d3"; return 1; }
-    awk '
-      function live(l) { return l ~ /[^[:space:]]/ }
-      function box(l) { return match(l, /^[[:space:]]*[-*+] \[[ xX-]\]/) ? substr(l, RLENGTH - 1, 1) : "" }
-      function rank(l, b) { b = box(l); return b == " " ? 0 : b == "-" ? 1 : 2 }
-      function text(l) { sub(/^[[:space:]]*[-*+] \[[ xX-]\][[:space:]]*/, "", l); return l }
-      function same(a, b) { a = text(a); b = text(b); return a != "" && b != "" && (index(a, b) == 1 || index(b, a) == 1) }
-      function better(a, b) {
-        if (rank(a) != rank(b)) return rank(a) > rank(b) ? a : b
-        if (length(a) != length(b)) return length(a) > length(b) ? a : b
-        return a > b ? a : b
-      }
-      function settle(   i, j, k, m, nop, nbp, ntp, op, bp, tp, pair, used, cb, co, ct, del, add) {
-        nop = nbp = ntp = 0
-        for (i = 1; i <= no; i++) if (box(o[i]) != "") op[++nop] = i
-        for (i = 1; i <= nb; i++) if (box(b[i]) != "") bp[++nbp] = i
-        for (i = 1; i <= nt; i++) if (box(t[i]) != "") tp[++ntp] = i
-        if (nop == nbp && ntp == nbp) for (k = 1; k <= nbp; k++) { pair[op[k]] = tp[k]; used[tp[k]] = 1 }
-        else for (k = 1; k <= nbp; k++) {
-          i = j = 0
-          for (m = 1; m <= nop && !i; m++) if (!(op[m] in pair) && same(b[bp[k]], o[op[m]])) i = op[m]
-          for (m = 1; m <= ntp && !j; m++) if (!(tp[m] in used) && same(b[bp[k]], t[tp[m]])) j = tp[m]
-          if (i && j) { pair[i] = j; used[j] = 1 }
-        }
-        for (i = 1; i <= nb; i++) if (live(b[i])) cb[b[i]]++
-        for (i = 1; i <= no; i++) if (live(o[i])) co[o[i]]++
-        for (i = 1; i <= nt; i++) if (live(t[i]) && !(i in used)) ct[t[i]]++
-        for (k in cb) { m = cb[k] - ct[k]; if (m > co[k]) m = co[k]; if (m > 0) del[k] = m }
-        for (k in ct) { m = cb[k] > co[k] ? cb[k] : co[k]; if (ct[k] > m) add[k] = ct[k] - m }
-        for (i = 1; i <= no; i++) {
-          if (i in pair) { print better(o[i], t[pair[i]]); continue }
-          if (live(o[i]) && del[o[i]] > 0) { del[o[i]]--; continue }
-          print o[i]
-        }
-        for (i = 1; i <= nt; i++)
-          if (!(i in used) && live(t[i]) && add[t[i]] > 0) { add[t[i]]--; if (t[i] ~ /^#/) print ""; print t[i] }
-        no = nb = nt = 0
-      }
-      BEGIN { M = sprintf("%40s", ""); lt = M; gsub(/ /, "<", lt); bar = M; gsub(/ /, "|", bar)
-              eq = M; gsub(/ /, "=", eq); gt = M; gsub(/ /, ">", gt) }
-      s == 0 && index($0, lt) == 1 { s = 1; next }
-      s == 1 && index($0, bar) == 1 { s = 2; next }
-      (s == 1 || s == 2) && $0 == eq { s = 3; next }
-      s == 3 && index($0, gt) == 1 { settle(); s = 0; next }
-      s == 1 { o[++no] = $0; next }
-      s == 2 { b[++nb] = $0; next }
-      s == 3 { t[++nt] = $0; next }
-      { print }
-      END { if (s) exit 1 }' "$tmp.d3" > "$tmp" || { rm -f "$tmp" "$tmp.d3"; return 1; }
+    awk -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$tmp.d3" > "$tmp" || { rm -f "$tmp" "$tmp.d3"; return 1; }
     rm -f "$tmp.d3"
   fi
   cat "$tmp" > "$2"
@@ -864,7 +796,7 @@ remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
-  local ref="$1" tree p q side other base at idx t rc=0 paths=() keep=() mb="" hp rp bp rh rr win lose how
+  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how
   local tmp blob mode
   declare -A done_at=() move_from=()
   tree=$(head -n 1 <<<"$2")
@@ -885,19 +817,7 @@ settle_closes() {
     [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] || continue
     # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
     [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
-    hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
-    [ "$hp" != "$rp" ] || return 1
-    for q in "${paths[@]}"; do
-      [ "${q##*/}" != "$base" ] || [ "$q" = "$hp" ] || [ "$q" = "$rp" ] || [ "$q" = "$bp" ] || return 1
-    done
-    # One side left it where the base had it: the move wins, whatever its state (ar-4101).
-    if [ "$hp" = "$bp" ]; then side="merge $ref $rp HEAD $hp"
-    elif [ "$rp" = "$bp" ]; then side="merge HEAD $hp $ref $rp"
-    else
-      rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && [ "$rh" != "$rr" ] || return 1
-      if [ "$rh" -gt "$rr" ]; then side="whole HEAD $hp $ref $rp"; else side="whole $ref $rp HEAD $hp"; fi
-    fi
-    move_from[$base]="$side $bp"
+    move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
   done
   # A name only: read-tree writes the index, and an empty file is not one.
   idx=$(mktemp) && rm -f "$idx" || return 1
@@ -938,6 +858,27 @@ settle_closes() {
   how="the close kept for"
   [ "${#move_from[@]}" -eq 0 ] || how=settled
   g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}"
+}
+
+# move_winner <ref> <merge base> <file name> <conflict path>... -> `<merge|whole> <winning side> <its
+# path> <losing side> <its path> <base path>` for the queue item <file name> that HEAD and <ref> each
+# hold once, at two paths, with every conflict path of it among those and the base's; rc 1 otherwise.
+# A side that left it where the base had it loses to the move, merged (ar-4101); two moves settle to
+# the furthest state, whole (ar-7188).
+move_winner() {
+  local ref="$1" mb="$2" base="$3" hp rp bp rh rr q
+  shift 3
+  hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
+  [ "$hp" != "$rp" ] || return 1
+  for q in "$@"; do
+    [ "${q##*/}" != "$base" ] || [ "$q" = "$hp" ] || [ "$q" = "$rp" ] || [ "$q" = "$bp" ] || return 1
+  done
+  if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
+  elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
+  else
+    rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && [ "$rh" != "$rr" ] || return 1
+    if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi
+  fi
 }
 
 # item_path <rev> <file name> -> the one path under queue/ (open or closed) that holds <file name> at
