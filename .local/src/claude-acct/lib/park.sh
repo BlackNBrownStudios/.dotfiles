@@ -462,11 +462,9 @@ park_find_server() {
     fi
 }
 
-# park_locate_claude -- take the lock (not on --dry-run) and find the one live claude of the target: pid, pane, pane_pid, reg
+# park_locate_claude -- find the one live claude of the target, under park_flow's lock: pid, pane, pane_pid, reg
 # and win, and the ledger key (park_flow's key and what). 1 once refused.
 park_locate_claude() {
-    # Every check from here reads the pane and the ledger as they are under the lock.
-    ((dry)) || park_lock "$session" || return
     # A session target's ledger is the session; a window or pane is one claude among others, so
     # its ledger is session:%pane, and only that window or pane is searched.
     local hits
@@ -607,6 +605,8 @@ park_flow() {
     park_parse_args "$@" || return
     park_resolve_target || return
     park_find_server || return
+    # Every check from here reads the pane and the ledger as they are under the lock.
+    ((dry)) || park_lock "$session" || return
     park_locate_claude || return
     park_check_refusals || return
     park_announce
