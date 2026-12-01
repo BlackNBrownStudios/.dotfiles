@@ -134,10 +134,10 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # stays until quiet this many hours, then closes like any other (provisional, 2026-11-18: the human
 # asked for 24h on a chat and 60m on everything else, hand-opened sessions included; revisit if a
 # chat closes while the human still means to come back to it, or chats pile up overnight).
+: "${FLEET_CHAT_CLOSE_H:=24}"
 for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP; do
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
-: "${FLEET_CHAT_CLOSE_H:=24}"
 : "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
 : "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (gate_text, live_wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
