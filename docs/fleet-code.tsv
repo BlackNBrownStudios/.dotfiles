@@ -599,6 +599,13 @@ claude-acct	resume_cmd	.local/src/claude-acct/lib/park.sh
 claude-acct	drop_legacy_ledgers	.local/src/claude-acct/lib/park.sh
 claude-acct	park_arg_ok	.local/src/claude-acct/lib/park.sh
 claude-acct	park_flow	.local/src/claude-acct/lib/park.sh
+claude-acct	park_parse_args	.local/src/claude-acct/lib/park.sh
+claude-acct	park_resolve_target	.local/src/claude-acct/lib/park.sh
+claude-acct	park_find_server	.local/src/claude-acct/lib/park.sh
+claude-acct	park_locate_claude	.local/src/claude-acct/lib/park.sh
+claude-acct	park_check_refusals	.local/src/claude-acct/lib/park.sh
+claude-acct	park_announce	.local/src/claude-acct/lib/park.sh
+claude-acct	park_exit_claude	.local/src/claude-acct/lib/park.sh
 claude-acct	unpark_ledger	.local/src/claude-acct/lib/park.sh
 claude-acct	cmd_park	.local/src/claude-acct/lib/park.sh
 claude-acct	cmd_move	.local/src/claude-acct/lib/park.sh
