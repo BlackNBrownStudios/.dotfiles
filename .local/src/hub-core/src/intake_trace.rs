@@ -201,12 +201,14 @@ fn session_link(id: &str) -> Link {
     Link::to(Kind::Session, id)
 }
 
-/// The steps one event is: its action maps to a phase in `intake_steps`, `row_steps` or
-/// `run_steps`, the one table between them. An action that is no step of the chain gives none.
+/// The steps one event is: its action maps to a phase in `intake_steps`, `row_steps`,
+/// `run_steps` or `item_steps`, the one table between them. An action that is no step of the
+/// chain gives none.
 fn steps_of(e: &Ev) -> Vec<Step> {
     intake_steps(e)
         .or_else(|| row_steps(e))
         .or_else(|| run_steps(e))
+        .or_else(|| item_steps(e))
         .unwrap_or_default()
 }
 
@@ -267,7 +269,7 @@ fn row_steps(e: &Ev) -> Option<Vec<Step>> {
     Some(vec![s])
 }
 
-/// Dispatch, the queue item, the session and the PR.
+/// Dispatch and the session.
 fn run_steps(e: &Ev) -> Option<Vec<Step>> {
     let s = match e.action.as_str() {
         "started" => {
@@ -289,6 +291,20 @@ fn run_steps(e: &Ev) -> Option<Vec<Step>> {
         "settled" => step(e, "dispatch", "settled"),
         "parked" => toned(step(e, "session", "parked"), "warn"),
         "unparked" => step(e, "session", "unparked"),
+        // `why` holds the claiming session's id.
+        "item-claimed" => {
+            let sid = e.why.as_deref().filter(|s| !s.is_empty())?;
+            let word = format!("claimed by session {}", short(sid));
+            linked(quiet(step(e, "session", word)), Some(session_link(sid)))
+        }
+        _ => return None,
+    };
+    Some(vec![s])
+}
+
+/// The queue item and its PR.
+fn item_steps(e: &Ev) -> Option<Vec<Step>> {
+    let s = match e.action.as_str() {
         "item-added" => {
             let i = item_of(e)?;
             linked(
@@ -312,12 +328,6 @@ fn run_steps(e: &Ev) -> Option<Vec<Step>> {
             let i = item_of(e)?;
             let s = toned(step(e, "item", format!("{i} cancelled")), "warn");
             linked(s, Some(queue_link(i)))
-        }
-        // `why` holds the claiming session's id.
-        "item-claimed" => {
-            let sid = e.why.as_deref().filter(|s| !s.is_empty())?;
-            let word = format!("claimed by session {}", short(sid));
-            linked(quiet(step(e, "session", word)), Some(session_link(sid)))
         }
         "merged" => {
             let pr = e.pr.clone().unwrap_or_default();
