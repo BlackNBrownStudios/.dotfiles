@@ -585,6 +585,11 @@ final_item() {
   assert_success
   run grep -c -- 'reopen ar-77' "$NLOG"
   assert_output 1
+  # ... and so is it when the queue cannot be read: no ask is found
+  : > "$NLOG"; TRIAGE_ITEMS_CMD=false run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen ar-77' "$NLOG"
+  assert_output 1
   # an agent route reads no recorded ask: its red is a fault to fix (with no closed row, so it is filed and queued)
   export BENCH_BOARD_CMD=false
   : > "$TRIAGE_ROUTES"; route 'watch.: (spend) tripped' agent - 'fix the spend'
