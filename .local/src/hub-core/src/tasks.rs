@@ -1060,6 +1060,28 @@ pub enum Verb {
     },
 }
 
+impl Verb {
+    /// A move with no word on open children: onto `project`, at release `to`, or both.
+    pub fn moved(raw: &str, project: Option<String>, to: Option<String>) -> Verb {
+        Verb::Move {
+            raw: raw.into(),
+            project,
+            to,
+            children: None,
+        }
+    }
+
+    /// An edit to new text, and nothing else.
+    pub fn new_text(raw: &str, text: &str) -> Verb {
+        Verb::Edit {
+            raw: raw.into(),
+            text: Some(text.into()),
+            append: None,
+            detail: vec![],
+        }
+    }
+}
+
 /// The write that sets a row's one priority: a `Tag` add of the level, which `ptask tag` swaps
 /// for the tag the row had. None when `level` is not a priority word.
 pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
@@ -1129,6 +1151,92 @@ fn with_priority(text: &str, priority: &str) -> String {
 
 fn is_row(s: &str) -> bool {
     one_line(s) && s.starts_with("- [")
+}
+
+/// A value a form left blank is no value.
+fn given(v: &Option<String>) -> Option<&str> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A move's `--exact move` flags: onto a project, at a release, or both, and with a project
+/// where its open children go.
+fn move_flags(
+    project: &Option<String>,
+    to: &Option<String>,
+    children: &Option<String>,
+) -> Result<Vec<String>, String> {
+    let (project, to, children) = (given(project), given(to), given(children));
+    if project.is_none() && to.is_none() {
+        return Err("move to a project, a version (vX.Y.Z), or both".into());
+    }
+    if children.is_some_and(|c| c != "drop" && !crate::text::is_id(c)) {
+        return Err("open children go: drop, or a row id (ar-142) to move under".into());
+    }
+    if children.is_some() && project.is_none() {
+        return Err("open children stay behind only on a move to another project".into());
+    }
+    let mut a: Vec<String> = vec!["--exact".into(), "move".into()];
+    if let Some(p) = project {
+        if !is_name(p) {
+            return Err("that is not a project name".into());
+        }
+        a.extend(["--project".into(), p.into()]);
+    }
+    if let Some(v) = to {
+        if !is_version(v) {
+            return Err("a version is vX.Y.Z".into());
+        }
+        a.extend(["--to".into(), v.into()]);
+    }
+    if let Some(c) = children {
+        a.extend(["--children".into(), c.into()]);
+    }
+    Ok(a)
+}
+
+/// An edit's `--exact edit` flags: new text or words to add (not both), and detail lines.
+fn edit_flags(
+    text: &Option<String>,
+    append: &Option<String>,
+    detail: &[String],
+) -> Result<Vec<String>, String> {
+    let detail: Vec<&String> = detail.iter().filter(|d| !d.trim().is_empty()).collect();
+    let mut a: Vec<String> = vec!["--exact".into(), "edit".into()];
+    match (given(text), given(append)) {
+        (Some(_), Some(_)) => return Err("new text or words to add, not both".into()),
+        (None, None) if detail.is_empty() => {
+            return Err("type the new text, words to add, or a detail line".into())
+        }
+        (Some(t), None) if one_line(t) => a.extend(["--text".into(), t.into()]),
+        (None, Some(w)) if one_line(w) => a.push(format!("--append={w}")),
+        (None, None) => {}
+        _ => return Err("type the new text, on one line".into()),
+    }
+    for d in detail {
+        if !one_line(d) {
+            return Err("a detail line is one line".into());
+        }
+        a.push(format!("--detail={}", d.trim()));
+    }
+    Ok(a)
+}
+
+/// `a` (the `notes ptask <project>` head) with the reopen of the closed row `id`.
+fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, String> {
+    let id = id.trim();
+    if !crate::text::is_id(id) {
+        return Err("reopen needs the row's id (ar-142)".into());
+    }
+    if !one_line(why) {
+        return Err("say what made the close false, on one line".into());
+    }
+    a.extend([
+        "reopen".into(),
+        format!("--why={}", why.trim()),
+        "--".into(),
+        id.into(),
+    ]);
+    Ok(a)
 }
 
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
@@ -1248,34 +1356,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             to,
             children,
         } => {
-            let project = project.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let to = to.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let children = children.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            if project.is_none() && to.is_none() {
-                return Err("move to a project, a version (vX.Y.Z), or both".into());
-            }
-            if children.is_some_and(|c| c != "drop" && !crate::text::is_id(c)) {
-                return Err("open children go: drop, or a row id (ar-142) to move under".into());
-            }
-            if children.is_some() && project.is_none() {
-                return Err("open children stay behind only on a move to another project".into());
-            }
-            a.extend(["--exact".into(), "move".into()]);
-            if let Some(p) = project {
-                if !is_name(p) {
-                    return Err("that is not a project name".into());
-                }
-                a.extend(["--project".into(), p.into()]);
-            }
-            if let Some(v) = to {
-                if !is_version(v) {
-                    return Err("a version is vX.Y.Z".into());
-                }
-                a.extend(["--to".into(), v.into()]);
-            }
-            if let Some(c) = children {
-                a.extend(["--children".into(), c.into()]);
-            }
+            a.extend(move_flags(project, to, children)?);
             raw.clone()
         }
         Verb::Tag { raw, add, remove } => {
@@ -1305,45 +1386,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             append,
             detail,
         } => {
-            fn given(v: &Option<String>) -> Option<&str> {
-                v.as_deref().filter(|s| !s.trim().is_empty())
-            }
-            let detail: Vec<&String> = detail.iter().filter(|d| !d.trim().is_empty()).collect();
-            a.extend(["--exact".into(), "edit".into()]);
-            match (given(text), given(append)) {
-                (Some(_), Some(_)) => return Err("new text or words to add, not both".into()),
-                (None, None) if detail.is_empty() => {
-                    return Err("type the new text, words to add, or a detail line".into())
-                }
-                (Some(t), None) if one_line(t) => a.extend(["--text".into(), t.trim().into()]),
-                (None, Some(w)) if one_line(w) => a.push(format!("--append={}", w.trim())),
-                (None, None) => {}
-                _ => return Err("type the new text, on one line".into()),
-            }
-            for d in detail {
-                if !one_line(d) {
-                    return Err("a detail line is one line".into());
-                }
-                a.push(format!("--detail={}", d.trim()));
-            }
+            a.extend(edit_flags(text, append, detail)?);
             raw.clone()
         }
-        Verb::Reopen { id, why } => {
-            let id = id.trim();
-            if !crate::text::is_id(id) {
-                return Err("reopen needs the row's id (ar-142)".into());
-            }
-            if !one_line(why) {
-                return Err("say what made the close false, on one line".into());
-            }
-            a.extend([
-                "reopen".into(),
-                format!("--why={}", why.trim()),
-                "--".into(),
-                id.into(),
-            ]);
-            return Ok(a);
-        }
+        Verb::Reopen { id, why } => return reopen_argv(a, id, why),
     };
     if !matches!(w.verb, Verb::Add { .. }) && !is_row(&tail) {
         return Err("that is not a row's line".into());

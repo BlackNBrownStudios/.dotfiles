@@ -936,11 +936,8 @@ fn start_goes_through_fleet_dispatch_promote() {
 
 #[test]
 fn move_version_and_edit_pass_the_row_after_the_separator() {
-    let mv = |project: Option<&str>, to: Option<&str>| Verb::Move {
-        raw: RAW.into(),
-        project: project.map(String::from),
-        to: to.map(String::from),
-        children: None,
+    let mv = |project: Option<&str>, to: Option<&str>| {
+        Verb::moved(RAW, project.map(String::from), to.map(String::from))
     };
     assert_eq!(
         argv(&w("human", mv(Some("other"), None))).unwrap()[5..],
@@ -973,28 +970,26 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
         argv(&w("agent", Verb::Demote { raw: RAW.into() })).unwrap()[5..],
         ["--agent", "--exact", "demote", "--", RAW]
     );
-    let edit = Verb::Edit {
-        raw: RAW.into(),
-        text: Some(" -ship it today ".into()),
-        append: None,
-        detail: vec![],
-    };
+    let edit = Verb::new_text(RAW, " -ship it today ");
     assert_eq!(
         argv(&w("human", edit)).unwrap()[5..],
         ["--exact", "edit", "--text", "-ship it today", "--", RAW]
     );
 }
 
-#[test]
-fn move_children_append_detail_and_reopen_build_the_notes_flags() {
-    let mv = Verb::Move {
+fn moving(project: Option<&str>, to: Option<&str>, children: &str) -> Verb {
+    Verb::Move {
         raw: RAW.into(),
-        project: Some("other".into()),
-        to: None,
-        children: Some(" ar-142 ".into()),
-    };
+        project: project.map(String::from),
+        to: to.map(String::from),
+        children: Some(children.into()),
+    }
+}
+
+#[test]
+fn a_move_to_a_project_says_where_its_open_children_go() {
     assert_eq!(
-        argv(&w("agent", mv)).unwrap()[5..],
+        argv(&w("agent", moving(Some("other"), None, " ar-142 "))).unwrap()[5..],
         [
             "--agent",
             "--exact",
@@ -1007,16 +1002,34 @@ fn move_children_append_detail_and_reopen_build_the_notes_flags() {
             RAW
         ]
     );
-    let edit = |text: Option<&str>, append: Option<&str>, detail: &[&str]| Verb::Edit {
+    assert_eq!(
+        argv(&w("human", moving(Some("other"), None, "drop"))).unwrap()[9..11],
+        ["--children", "drop"]
+    );
+    for bad in [
+        moving(None, Some("v1.0.0"), "drop"),
+        moving(Some("other"), None, "--all"),
+        moving(Some("other"), None, "AR 1"),
+    ] {
+        assert!(argv(&w("human", bad)).is_err());
+    }
+}
+
+fn editing(text: Option<&str>, append: Option<&str>, detail: &[&str]) -> Verb {
+    Verb::Edit {
         raw: RAW.into(),
         text: text.map(String::from),
         append: append.map(String::from),
         detail: detail.iter().map(|d| d.to_string()).collect(),
-    };
+    }
+}
+
+#[test]
+fn an_edit_appends_words_or_adds_detail_lines_alone() {
     assert_eq!(
         argv(&w(
             "human",
-            edit(None, Some(" -today "), &["see pr:4", " "])
+            editing(None, Some(" -today "), &["see pr:4", " "])
         ))
         .unwrap()[5..],
         [
@@ -1030,10 +1043,22 @@ fn move_children_append_detail_and_reopen_build_the_notes_flags() {
         "a blank detail line is none"
     );
     assert_eq!(
-        argv(&w("agent", edit(Some(""), None, &["-why: x"]))).unwrap()[5..],
+        argv(&w("agent", editing(Some(""), None, &["-why: x"]))).unwrap()[5..],
         ["--agent", "--exact", "edit", "--detail=-why: x", "--", RAW],
         "a detail line alone is an edit, and a blank text is none"
     );
+    for bad in [
+        editing(Some("x"), Some("y"), &[]),
+        editing(None, None, &[" "]),
+        editing(None, None, &["two\nlines"]),
+        editing(None, Some("two\nlines"), &[]),
+    ] {
+        assert!(argv(&w("human", bad)).is_err());
+    }
+}
+
+#[test]
+fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     let reopen = |id: &str, why: &str| Verb::Reopen {
         id: id.into(),
         why: why.into(),
@@ -1134,106 +1159,13 @@ fn writes_refuse_what_notes_would_misread() {
         w("human", add("x", "high", Some("next"), None)),
         w("playtest", add("x", "high", Some("v1.0.0"), None)),
         w("human", add("x", "high", None, Some("Arena"))),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: None,
-                to: Some(" ".into()),
-                children: None,
-            },
-        ),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: Some("a b".into()),
-                to: None,
-                children: None,
-            },
-        ),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: None,
-                to: Some("next".into()),
-                children: None,
-            },
-        ),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: None,
-                to: Some("v1.0.0".into()),
-                children: Some("drop".into()),
-            },
-        ),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: Some("other".into()),
-                to: None,
-                children: Some("--all".into()),
-            },
-        ),
-        w(
-            "playtest",
-            Verb::Move {
-                raw: RAW.into(),
-                project: Some("other".into()),
-                to: None,
-                children: None,
-            },
-        ),
+        w("human", Verb::moved(RAW, None, Some(" ".into()))),
+        w("human", Verb::moved(RAW, Some("a b".into()), None)),
+        w("human", Verb::moved(RAW, None, Some("next".into()))),
+        w("playtest", Verb::moved(RAW, Some("other".into()), None)),
         w("playtest", Verb::Promote { raw: RAW.into() }),
-        w(
-            "human",
-            Verb::Edit {
-                raw: RAW.into(),
-                text: Some("two\nlines".into()),
-                append: None,
-                detail: vec![],
-            },
-        ),
-        w(
-            "human",
-            Verb::Edit {
-                raw: RAW.into(),
-                text: Some("x".into()),
-                append: Some("y".into()),
-                detail: vec![],
-            },
-        ),
-        w(
-            "human",
-            Verb::Edit {
-                raw: RAW.into(),
-                text: None,
-                append: None,
-                detail: vec![" ".into()],
-            },
-        ),
-        w(
-            "human",
-            Verb::Edit {
-                raw: RAW.into(),
-                text: None,
-                append: None,
-                detail: vec!["two\nlines".into()],
-            },
-        ),
-        w(
-            "human",
-            Verb::Edit {
-                raw: "not a row".into(),
-                text: Some("x".into()),
-                append: None,
-                detail: vec![],
-            },
-        ),
+        w("human", Verb::new_text(RAW, "two\nlines")),
+        w("human", Verb::new_text("not a row", "x")),
         w(
             "human",
             Verb::Done {

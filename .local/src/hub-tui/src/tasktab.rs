@@ -185,25 +185,9 @@ impl TaskView {
                     };
                     *slot = Some(word.to_string());
                 }
-                (
-                    format!("move in {at}"),
-                    Verb::Move {
-                        raw: r.raw.clone(),
-                        project,
-                        to,
-                        children: None,
-                    },
-                )
+                (format!("move in {at}"), Verb::moved(&r.raw, project, to))
             }
-            Kind::Edit => (
-                format!("edit in {at}"),
-                Verb::Edit {
-                    raw: r.raw.clone(),
-                    text: Some(p.text),
-                    append: None,
-                    detail: vec![],
-                },
-            ),
+            Kind::Edit => (format!("edit in {at}"), Verb::new_text(&r.raw, &p.text)),
             Kind::Priority => match tasks::set_priority(&r.raw, &p.text) {
                 Some(verb) => (format!("priority in {at}"), verb),
                 None => {
@@ -1042,12 +1026,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             w.verb,
-            Verb::Edit {
-                raw: "- [ ] fix the menu".into(),
-                text: Some("fix the menu bar".into()),
-                append: None,
-                detail: vec![],
-            }
+            Verb::new_text("- [ ] fix the menu", "fix the menu bar")
         );
 
         v.key(key('p'), Some(&f), 10);
