@@ -87,7 +87,7 @@ impl<'a> Ctx<'a> {
 }
 
 /// One action, as `GET /api/action` serves it (less its build).
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -165,7 +165,7 @@ pub fn table() -> Vec<Def> {
     Action::ALL
         .into_iter()
         .map(session_def)
-        .chain(sessions::rows())
+        .chain(sessions::ROWS.iter().copied())
         .collect()
 }
 
