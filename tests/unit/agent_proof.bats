@@ -95,10 +95,10 @@ _ask() {  # _ask <agent> <status>
 # _pass <name> - a new pass starts: agentctl's start seed writes PENDING
 _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_DIR/$1/last-outcome"; }
 
-@test "bad_streak counts FAILED and STALLED passes in a row, and WORKED, NOOP or BLOCKED ends it" {
+@test "bad_streak counts FAILED and STALLED passes in a row, and WORKED or NOOP ends it" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner" v
-  for v in WORKED NOOP BLOCKED; do
+  for v in WORKED NOOP; do
     _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
     assert_equal "$(cat "$d/bad_streak")" 1
     _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
@@ -108,13 +108,30 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   done
 }
 
-@test "a pass that reports a bad verdict twice is one bad pass" {
+# A BLOCKED pass did no work, so FAILED, BLOCKED, FAILED is a fault that stood through the hold.
+@test "a BLOCKED pass leaves the bad streak as it is" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+  _pass demo-runner; proof_outcome demo-runner BLOCKED "budget"
+  assert_equal "$(cat "$d/bad_streak")" 1
+  _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+  assert_equal "$(cat "$d/bad_streak")" 2
+}
+
+# A persistent runner (agentctl-inbox-triage --watch) reports once per sweep inside one unit run,
+# with no PENDING seed between: each sweep is a pass, so a failing loop pages on its second sweep.
+@test "every bad report is a pass: a looping runner's failed sweeps make a streak with no seed between" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
   _pass demo-runner
-  proof_outcome demo-runner STALLED "step wrapper"
-  proof_outcome demo-runner FAILED "exit trap"
+  proof_outcome demo-runner FAILED "sweep 1"
   assert_equal "$(cat "$d/bad_streak")" 1
+  proof_outcome demo-runner FAILED "sweep 2"
+  assert_equal "$(cat "$d/bad_streak")" 2
+  # Negative control: a good sweep ends it.
+  proof_outcome demo-runner WORKED "sweep 3"
+  assert [ ! -e "$d/bad_streak" ]
 }
 
 # A runner paging before the count existed has no bad_streak: its next bad pass is its second.

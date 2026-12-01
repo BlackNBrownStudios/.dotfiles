@@ -959,7 +959,8 @@ timer_seed() {
 #     (the longest cadence is weekly) and nothing has fired or started it (timer_seed: a
 #     LastTriggerUSec systemd read back from the stamp of its first arming is not a fire)
 #   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
-#     with no bad_streak file was not written by proof_report, so it counts as a streak), or
+#     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
+#     next start's proof_streak_carry records it as one pass), or
 #     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
