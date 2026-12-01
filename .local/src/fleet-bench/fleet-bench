@@ -264,7 +264,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (bench_off_load)
+. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (watch_off, prs_json)
 # The forecast names each open phase from its plan with the one checklist parser.
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/plan-phases.sh"

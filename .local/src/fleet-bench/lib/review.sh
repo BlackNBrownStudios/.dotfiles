@@ -323,14 +323,14 @@ prs_branches() {
 # branches: pushed branches no open PR names and no merged PR landed (prs_branches), idle past
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
-  local t=$1 prs items branches lim='{}' names=() offr='[]' repo p
+  local t=$1 prs items branches lim='{}' names=() offr='[]' off repo p
   prs=$($BENCH_PRS_CMD | jq -sc .) || return 1
-  bench_off_load
-  if [ -n "$BENCH_OFF" ]; then
+  off=$(dispatch_off_list) || { warn "prs: the off projects (#dispatch/off) cannot be read, so none is classed off"; off=; }
+  if [ -n "$off" ]; then
     # the repo's name as adopt-prs resolves it: the last part of owner/repo
     mapfile -t names < <(jq -r '.[].ref | split("#")[0] | split("/") | last' <<<"$prs" | sort -u)
     offr=$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_of_repos_json "${names[@]}" | jq -r 'to_entries[] | "\(.key)\t\(.value)"' |
-      while IFS=$'\t' read -r repo p; do dispatch_off_project "$BENCH_OFF" "$p" && printf '%s\n' "$repo"; done | jq -Rsc 'split("\n") | map(select(. != ""))') || return 1
+      while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done | jq -Rsc 'split("\n") | map(select(. != ""))') || return 1
   fi
   branches=$($BENCH_BRANCHES_CMD | jq -sc .) || return 1
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc 'map(select(.pr or .open_pr) | {slug, state, refs: "\(.pr // "") \(.open_pr // "")"})') || return 1

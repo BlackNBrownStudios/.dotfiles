@@ -657,7 +657,6 @@ cmd_triage() {
   esac
   TRIAGE_GONE=$(triage_reset_gone "$dry")
   gone=$(grep -c . <<<"$TRIAGE_GONE")
-  bench_off_load   # once, before the subshells below read it (watch_off)
   rows=$({ triage_rows; triage_log_rows; triage_red_rows; triage_hold_rows; } | grep .)
   # A liveness hold row is the same red as the watch's own row, with its suspects named: one fix.
   if grep -q '^fix(hold): liveness-' <<<"$rows"; then

@@ -15,22 +15,14 @@ watch_after() { case "$1" in high|urgent) echo "$TRIAGE_WATCH_HIGH_AFTER" ;; *) 
 # files nor keeps a row for it.
 watch_paused() { [ -e "$TRIAGE_WATCHES/$1.yaml.paused" ]; }
 
-# bench_off_load -> sets BENCH_OFF, once a process, to the projects the human turned off (dispatch_off_list).
-# An entry point calls it before its subshells, which then inherit the one read. An unreadable switch is said
-# and reads as none off, so every red still files.
-bench_off_load() {
-  local off
-  [ -z "${BENCH_OFF+x}" ] || return 0
-  off=$(dispatch_off_list) || { say "the off projects (#dispatch/off) cannot be read: every watch red files as if none is off"; off=; }
-  BENCH_OFF=$off
-}
-
-# watch_off <name> -> 0 when the watch's `project:` is turned off. Like a paused watch it is no live red: triage
-# files no row for it and retires the one it had (ar-7109).
+# watch_off <name> -> 0 when the watch's `project:` is one the human turned off (dispatch_off_list). Like a
+# paused watch it is no live red: triage files no row for it and retires the one it had (ar-7109). An
+# unreadable switch is said and reads as on, so the red still files.
 watch_off() {
-  local p
-  bench_off_load
-  [ -n "$BENCH_OFF" ] && p=$(watch_field "$TRIAGE_WATCHES/$1.yaml" project) && [ -n "$p" ] && dispatch_off_project "$BENCH_OFF" "$p"
+  local p off
+  p=$(watch_field "$TRIAGE_WATCHES/$1.yaml" project) && [ -n "$p" ] || return 1
+  off=$(dispatch_off_list) || { warn "watch $1: the off projects (#dispatch/off) cannot be read, so it files as on"; return 1; }
+  dispatch_off_project "$off" "$p"
 }
 
 # watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience; never for a paused
@@ -470,7 +462,6 @@ alert_titles() {
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
   local t="$1" items holds live watches='{}' f n parsed alerted partial=0
-  bench_off_load
   items=$(reds_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   parsed=$(red_titles "$items") || return 1
   alerted=$(alert_titles "$items") || return 1
