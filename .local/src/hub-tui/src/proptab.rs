@@ -116,9 +116,45 @@ impl ProposalsView {
 }
 
 #[cfg(test)]
-mod rendering_tests {
+mod tests {
     use super::*;
 
+    fn proposals() -> Vec<Proposal> {
+        ["other", "dotfiles", "other", "dotfiles"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, project)| Proposal {
+                id: i.to_string(),
+                project: project.into(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn selection_indexes_only_the_rows_the_query_keeps() {
+        let rows = proposals();
+        let mut view = ProposalsView::default();
+        view.table.view.q = "project:dotfiles".into();
+
+        assert_eq!(view.shown(&rows), vec![&rows[1], &rows[3]]);
+        assert_eq!(view.selected(&rows), Some(&rows[1]));
+        view.table.sel = 1;
+        assert_eq!(view.selected(&rows), Some(&rows[3]));
+        view.table.sel = 2;
+        assert_eq!(view.selected(&rows), None);
+    }
+
+    #[test]
+    fn a_query_with_no_matches_has_no_selection() {
+        let rows = proposals();
+        let mut view = ProposalsView::default();
+        view.table.view.q = "project:missing".into();
+
+        assert!(view.shown(&rows).is_empty());
+        assert_eq!(view.selected(&rows), None);
+        assert_eq!(view.selected(&[]), None);
+    }
     #[test]
     fn proposal_lines_fit_40_and_120_columns() {
         let rows: Vec<Proposal> = ["first", "second"]
