@@ -39,7 +39,7 @@ repo() {
 }
 
 @test "the busier of two equally stale facets is queued, though a tie would go to the other, with its scope and lenses, and recorded" {
-  # Run from dream (or a session): the add still files as research-pick, a direct filer, not dream.
+  # Run from dream (or a session): the add still names research-pick as its writer, not dream.
   AGENTCTL_NAME=dream AGENT_QUEUE_ITEM=x CLAUDE_CODE_SESSION_ID=sid run "$PICK" run
   assert_success
   assert_called "agent-queue add --project hot --from research:hot --tags research interrupt --repeat --slug research-hot --title research(hot) -- /rigor /stack-review research $SANDBOX/hot src, lenses: hot paths, duplication; findings on the b2 agent board tagged #research/hot"
@@ -280,12 +280,12 @@ repo() {
 }
 
 # The pick's row against the real agent-queue and notes, under a locked sprint on a focus project:
-# research-pick files it as itself (a direct filer, not dream, whose rows went to the outbox) and
-# tagged #interrupt, so the sprint takes it into its window.
+# research-pick is a runner, so its row waits in the outbox as research-pick's (not dream's), tagged
+# #interrupt; inbox-triage, the ingest runner (by its unit), files that line and the sprint takes it
+# into its window.
 # NEGATIVE CONTROL: the same add at --priority low without the tag, as the pick was filed before,
-# waits for the next window. It runs as inbox-triage, whose rows are already judged: any other direct
-# filer's #low row that names no fault goes to the outbox for triage to judge. The CI rust job builds notes and sets NOTES_BIN.
-@test "end to end on the real notes: under a locked sprint the pick's row joins it as #interrupt; a #low row without the tag waits for the next window" {
+# waits for the next window. The CI rust job builds notes and sets NOTES_BIN.
+@test "end to end on the real notes: the pick's row waits in the outbox tagged #interrupt, and filed by inbox-triage under a locked sprint it joins it; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
@@ -311,15 +311,21 @@ repo() {
 
   AGENTCTL_NAME=dream AGENT_CALLER_FAKE='{"kind":"machine"}' run "$PICK" run
   assert_success
-  assert_output --regexp 'hot: filed on its board as hot:ht-[0-9]+'
-  id="$(sed -n 's/.*filed on its board as hot:\(ht-[0-9]*\).*/\1/p' <<<"$output")"
+  assert_output --partial 'hot: filed through the outbox'
+  line="$(grep -F 'research(hot)' "$HOME/.notes/outbox.md")" || fail "no research line in the outbox: $(cat "$HOME/.notes/outbox.md")"
+  [[ "$line" == *'#from/research-pick'* && "$line" == *'#interrupt'* && "$line" != *'#low'* ]] || fail "the outbox line: $line"
+  # inbox-triage files the line as it stands.
+  local triage='{"kind":"machine","unit":"agentctl@inbox-triage.service"}'
+  text="$(sed -E 's/^- (\[ \] )?//; s, ?#(from/research-pick|p:hot),,g' <<<"$line")"
+  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --agent add -- "$text"
+  assert_success
+  id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | head -n 1)"
   r="$(row "$id")"
   [[ "$r" == *'research(hot)'* ]] || fail "no research row $id on the board: $(cat "$dir/agent/README.md")"
-  [[ "$r" == *'#interrupt'* ]] || fail "no #interrupt: $r"
-  [[ "$r" != *'#low'* ]] || fail "the research row is #low: $r"
+  [[ "$r" == *'#interrupt'* && "$r" != *'#v1.0.1'* ]] || fail "the research row did not join the sprint: $r"
 
-  # negative control: the old add, #low and untagged, from a direct filer whose rows are not judged again
-  AGENTCTL_NAME=inbox-triage run agent-queue add --project hot --priority low \
+  # negative control: the old add, #low and untagged
+  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run agent-queue add --project hot --priority low \
     --from research:cold --tags research --slug research-old --title "research(old)" -- "a review filed the old way"
   assert_failure 5
   id="$(sed -n 's/^held research-old -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
@@ -327,9 +333,9 @@ repo() {
   [ -n "$r" ] || fail "no control row on the board: $output"
   [[ "$r" != *'#interrupt'* && "$r" == *'#v1.0.1'* ]] || fail "the #low control row joined the sprint: $r"
 
-  # A #low row aimed at the next window is no twin of a pick with its words, so the pick files its
-  # own #interrupt row, which the sprint takes.
-  AGENTCTL_NAME=research-pick run agent-queue add --project hot \
+  # A #low row aimed at the next window is no twin of a pick with its words, so the pick's own
+  # #interrupt row files, and the sprint takes it.
+  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run agent-queue add --project hot \
     --from research:cold --tags "research interrupt" --slug research-old2 --title "research(old)" -- "a review filed the old way"
   assert_failure 5
   id2="$(sed -n 's/^held research-old2 -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"

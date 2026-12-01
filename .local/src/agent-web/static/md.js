@@ -6,7 +6,8 @@
 // With { notes: true, rows: [<n>, ...] } (a block
 // of the Daily note whose line i is the note's line rows[i], hub-core focus `lines`), every task
 // row carries `data-ln`, its line in the note, on a live checkbox and on a remove button; every
-// other checkbox stays disabled.
+// other checkbox stays disabled. With { acts: true } as well, each open or doing row also carries
+// a `...` button (`data-act`, its line) that opens the row's actions (focus.js, Focus lanes).
 // Covers what Claude writes (headings, lists, task lists, code, tables, quotes, emphasis), not
 // all of CommonMark. Newlines inside a paragraph are kept as line breaks, as in a chat.
 // Unit tests: tests/agent-web/md.test.mjs.
@@ -24,7 +25,7 @@ const md = (() => {
   const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
   // Set for the length of one md(text, { notes: true }) call.
-  let notes = false, rows = null;
+  let notes = false, rows = null, acts = false;
   // A vault-relative target as a URL fragment: each segment encoded, the slashes kept readable.
   const frag = (t) => t.trim().split("/").map(encodeURIComponent).join("/");
   const wikilink = (target, label) => `<a href="#daily/${escape(frag(target))}" class="wl">${escape((label || target).trim())}</a>`;
@@ -84,9 +85,10 @@ const md = (() => {
       const row = task && rows && Number.isInteger(rows[ln]) ? rows[ln] : null;
       const box = row != null ? ` data-ln="${row}"` : " disabled";
       const rm = row != null ? `<button class="trm" data-rm="${row}" title="Remove this row" aria-label="Remove this row">-</button>` : "";
+      const act = row != null && acts && /[ /]/.test(task[1]) ? ` <button class="tact" data-act="${row}" title="This row's actions" aria-label="This row's actions">...</button>` : "";
       html += !task ? `<li>${inline(raw)}`
-        : task[1] === "/" ? `<li class="task doing">${rm}<input type="checkbox"${box}> <span class="cchip running">doing</span> ${inline(task[2])}`
-        : `<li class="task${task[1] === " " ? "" : " done"}">${rm}<input type="checkbox"${box}${task[1] === " " ? "" : " checked"}> ${inline(task[2])}`;
+        : task[1] === "/" ? `<li class="task doing">${rm}<input type="checkbox"${box}> <span class="cchip running">doing</span> ${inline(task[2])}${act}`
+        : `<li class="task${task[1] === " " ? "" : " done"}">${rm}<input type="checkbox"${box}${task[1] === " " ? "" : " checked"}> ${inline(task[2])}${act}`;
     }
     while (open.length) close();
     return html;
@@ -155,12 +157,13 @@ const md = (() => {
   return (text, opts) => {
     notes = !!(opts && opts.notes);
     rows = notes && Array.isArray(opts.rows) ? opts.rows : null;
+    acts = !!(rows && opts.acts);
     try {
       let t = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
       // A dropped comment keeps its newlines, so every line after it keeps its number.
       if (notes) t = t.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ""));
       return blocks(t.split("\n"));
-    } finally { notes = false; rows = null; }
+    } finally { notes = false; rows = null; acts = false; }
   };
 })();
 

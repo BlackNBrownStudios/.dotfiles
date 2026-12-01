@@ -165,6 +165,9 @@ enum Cmd {
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
+        /// With --add, file this one task instead of reading stdin (agent-web's capture bar)
+        #[arg(long, requires = "add")]
+        task: Option<String>,
     },
     /// Today's cockpit: the daily note's `## Focus` active-task list (list / add / done).
     /// No subcommand = list. Same items the session-start hook surfaces.
@@ -699,6 +702,9 @@ enum FocusCmd {
         /// A word (or two) from the task to move
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
         /// Destination profile (default: stay in the current one)
         #[arg(long)]
         to: Option<String>,
@@ -720,6 +726,9 @@ enum FocusCmd {
         /// A word (or two) from the task
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
     },
     /// Hand the first open item whose text matches, with its indented lines, to the outbox
     /// for the inbox sweep to file, and take it out of Focus. Nothing else ingests Focus.
@@ -727,6 +736,9 @@ enum FocusCmd {
         /// A word (or two) from the task to ingest
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
+        #[arg(long)]
+        exact: bool,
     },
     /// Reorganize today's `## Focus` by status (todo / in progress / done); moves nothing out
     Sweep,
@@ -782,10 +794,10 @@ enum PtaskCmd {
         /// human): the row gets `#requested` and the ingest event names the channel
         #[arg(long, value_name = "CHANNEL")]
         want: Option<String>,
-        /// The writer this add is for: `plan` (a plan's phases) or a name on `agent_direct_filers`
-        /// files its row now, when the process vouches for it. Otherwise a queue item's or
-        /// runner's add goes to the outbox for inbox-triage (exit 4), and a hand session's runs
-        /// triage's checks first
+        /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
+        /// counted only when the process vouches for it: it labels the row's origin and spares a
+        /// hand session's tool triage's checks. It files nothing directly: an automated add other
+        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4)
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// The shortlist ids a hand session read and found to be other work (comma-separated or
