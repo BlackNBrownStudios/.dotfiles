@@ -183,7 +183,7 @@ live_samples() {
   # ar-3729: heavy runs no job while every heavy slot runs unity, so busy 0 of 6 read as labels.
   # The fleet's slots (another pool, 6 of 6 taken) say the slots are full, whatever the kind's jobs.
   { grep -v '^cc:pool_busy	unity\|^cc:pool_slots	unity' "$FX/prom.tsv"
-    printf 'cc:pool_busy\tunity\t%s\t0\ncc:pool_slots\tunity\t%s\t0\n' "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_busy\tunity\t%s\t0\n' "$(clock 09:30)"
     printf 'cc:pool_slots\theavy\t%s\t6\ncc:pool_busy\theavy\t%s\t6\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
