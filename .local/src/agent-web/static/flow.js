@@ -1,7 +1,7 @@
 "use strict";
 // The pipeline line that leads the Queue tab: hub-core's `flow::Rail` (`line` in /api/flow), one
 // point per step on a rail, the picked step's detail after it. A click picks a step (the same one
-// again shuts it); none is open at first. Amber is past its age bound, red is nothing can leave, and a problem alone is
+// again shuts it); none is open at first. Amber is past its bound, red is nothing can leave, and a problem alone is
 // neither. The hub draws the same builder (`flowline.rs`).
 
 // A step's view: the Queue's section for its state, or the tab it names on its chip. A tab can
