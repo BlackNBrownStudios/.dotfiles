@@ -45,6 +45,9 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
+// The open rows aimed past the open version: the feed's `later`, with --later.
+mod later;
+use later::later_rows;
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
 
@@ -588,6 +591,10 @@ struct FeedRow {
     /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
     /// Derived from the tag on each read, never written.
     held_until: Option<String>,
+    /// An open row dispatch will not take and nobody is working: its latest verdict is a held exit
+    /// ([`crate::dispatch_hold`]), or the human's `#hold/row-<id>` is on it. Never a started row.
+    /// Neither the AGENTS chip nor its count lists it, since it cannot move.
+    parked: bool,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -766,6 +773,11 @@ struct Feed {
     /// release still reads as one: `fleet-dispatch` skips each id here, since its row closes
     /// with its children.
     open_of: std::collections::BTreeMap<String, usize>,
+    /// With `--later` only: every open task row aimed at a release past its project's open
+    /// version ([`later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
+    /// flag sees the feed it always had.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    later: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
@@ -992,6 +1004,17 @@ struct Origin<'a> {
     aim: Option<&'a crate::rank::Aim>,
 }
 
+/// `done`, `doing` or `open`, by the line's checkbox.
+fn row_state(line: &str) -> &'static str {
+    if md::is_checked(line) {
+        "done"
+    } else if line.trim_start().starts_with("- [/]") {
+        "doing"
+    } else {
+        "open"
+    }
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1041,13 +1064,7 @@ fn feed_row(
         lane: o.lane,
         version: o.version.map(str::to_string),
         game: o.game.map(str::to_string),
-        state: if md::is_checked(line) {
-            "done"
-        } else if line.trim_start().starts_with("- [/]") {
-            "doing"
-        } else {
-            "open"
-        },
+        state: row_state(line),
         priority,
         tier,
         worker,
@@ -1057,6 +1074,7 @@ fn feed_row(
         go,
         ask,
         held_until: crate::at_gate::feed_label(line, today),
+        parked: crate::dispatch_hold::parks(row_state(line), &tags),
         id: md::row_id(line),
         r#type: ty,
         area,
@@ -1156,7 +1174,11 @@ fn feed_for_dir(
             aim: aim.as_ref(),
         };
         for r in w.rows {
-            let row = feed_row(&o, (r.line, &r.text), r.details, today);
+            let mut row = feed_row(&o, (r.line, &r.text), r.details, today);
+            if name == "agent" {
+                let at = (project, row.id.as_deref(), row.state == "open");
+                crate::dispatch_hold::park_row(&mut row.parked, at, crate::dispatch_hold::held());
+            }
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
                 continue;
@@ -1252,6 +1274,14 @@ enum Closed {
     Rolled,
 }
 
+/// One lane's task sheet as read: its path, its text and its open version; `None` when the lane
+/// has no sheet or it cannot be read.
+fn read_sheet(ldir: &std::path::Path) -> Option<(PathBuf, String, Option<V>)> {
+    let path = project_tasks::task_sheet(ldir)?;
+    let content = fs::read_to_string(&path).ok()?;
+    Some((path, content, project_tasks::open_version_for(ldir)))
+}
+
 /// The closed rows of one project dir, both lanes, newest first: each sheet's `### Done` rows
 /// (one aimed at a later version filed under that version), and with `days`, also the rows
 /// rolled into `agent/versions/*.md`, all closed in the last `days` days. Dropped rows never:
@@ -1289,14 +1319,9 @@ fn done_for_dir(
         _ => &[(Lane::Human, "human"), (Lane::Agent, "agent")],
     };
     for &(lane, name) in sheets {
-        let ldir = lane.dir(dir);
-        let Some(path) = project_tasks::task_sheet(&ldir) else {
+        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let cur = project_tasks::open_version_for(&ldir);
         let version = crate::projects::version_or_default(cur);
         let o = Origin {
             profile,

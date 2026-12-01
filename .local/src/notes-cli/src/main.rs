@@ -16,6 +16,7 @@ mod comms;
 mod config;
 mod daily;
 mod dispatch;
+mod dispatch_hold;
 mod doctor;
 mod epics;
 mod find;
@@ -212,6 +213,11 @@ enum Cmd {
         /// sheet's `### Done` as the sweep left it
         #[arg(long, value_name = "N", requires = "json")]
         done_days: Option<i64>,
+        /// With --json: the feed also carries `later`, every open task row aimed at a release
+        /// past its project's open version, in `rows`' shape. The priority pass reads it, so a
+        /// row filed into a later release is triaged before its release opens
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        later: bool,
         /// Print the agent-lane rows as `<project>\t<text>` instead of writing the board.
         /// READ-ONLY: this path never touches board.md. Exits 0 even with no rows —
         /// "nothing queued for the agent" is a valid answer, not an error, and the
@@ -525,6 +531,11 @@ struct ProjectsArgs {
     /// With --family: the checkout the tags are in
     #[arg(long, value_name = "PATH", requires = "family")]
     checkout: Option<std::path::PathBuf>,
+    /// With --family: the repo's merged PRs, one `<number><TAB><merge SHA>` a line, so a closed
+    /// row with no `commit:` freezes under the first tag containing its PRs' merges
+    /// (`notes-roll` passes the PR store's)
+    #[arg(long, value_name = "FILE", requires = "family")]
+    merges: Option<std::path::PathBuf>,
     /// Print a project's current version
     #[arg(long, value_name = "NAME")]
     version_of: Option<String>,
@@ -575,6 +586,22 @@ struct ProjectsArgs {
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
+    /// Print `on` or `off`; with --set off, inbox-triage leaves the project's `## Inbox` unswept
+    /// (its lines wait, none is dropped), --set on takes it back
+    #[arg(long, value_name = "NAME")]
+    inbox: Option<String>,
+    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows (they stay
+    /// with the human), --set on puts it back
+    #[arg(long, value_name = "NAME")]
+    dispatch: Option<String>,
+    /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
+    /// with --set 30, cap it at that whole percent (1 to 100), --set none lifts the cap
+    #[arg(long, value_name = "NAME")]
+    share: Option<String>,
+    /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
+    /// `inbox off`, `dispatch off`, `share 30`): the one read dispatch and inbox-triage take
+    #[arg(long)]
+    switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
     #[arg(long)]
     prios: bool,
@@ -603,7 +630,7 @@ struct ProjectsArgs {
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --intake / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --share / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,
@@ -785,6 +812,11 @@ enum PtaskCmd {
         /// agent sheet). Its old release tag goes unless --to names one
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
+        /// With --project: what happens to its open children, which stay behind. An id (like
+        /// ar-142) moves them under that row of this project, `drop` closes them. Without it,
+        /// open children refuse the move
+        #[arg(long, value_name = "drop|ID", value_parser = project_tasks::Children::parse, requires = "project")]
+        children: Option<project_tasks::Children>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },

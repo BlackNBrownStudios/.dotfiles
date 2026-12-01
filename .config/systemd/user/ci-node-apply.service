@@ -1,0 +1,9 @@
+[Unit]
+Description=Make each CI node's taint match its ci.<node>.ENABLED setting (ci-node apply)
+
+[Service]
+Type=oneshot
+# Idempotent. A host whose login cannot patch nodes says so and exits 0, so the unit is armed everywhere
+# and only the workstation acts.
+ExecStart=%h/.local/bin/ci-node apply
+TimeoutStartSec=60

@@ -10,11 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::display::Shown;
+use crate::projects::Stats;
 use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::{at, source_text, text, Row, Setting, Settings};
 
 /// A registry group's heading; a group not listed takes its id with a capital.
-pub const HEADINGS: &[(&str, &str)] = &[("pace", "Pace")];
+pub const HEADINGS: &[(&str, &str)] = &[("pace", "Pace"), ("ci", "CI machines")];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -101,12 +102,37 @@ pub struct Tally {
     pub window_max_days: Option<u32>,
 }
 
+/// One project's switches, as its page's tags set them (`notes projects --stats --json`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ProjectRow {
+    pub profile: String,
+    pub name: String,
+    pub stage: String,
+    /// `paused` or `open`.
+    pub intake: &'static str,
+    /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
+    pub inbox: &'static str,
+    /// `on` or `off`: dispatch starts none of an off project's rows.
+    pub dispatch: &'static str,
+    /// The most of the starts dispatch gives it, in percent; none with no cap.
+    pub share: Option<u32>,
+}
+
+/// The Projects group: a per-project switch table. Its own `error`, so a failed stats read leaves
+/// the registry settings drawn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ProjectsGroup {
+    pub error: Option<String>,
+    pub rows: Vec<ProjectRow>,
+}
+
 /// What the tab draws; `error` says so when `settings` could not be read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Page {
     pub error: Option<String>,
     pub tally: Tally,
     pub groups: Vec<Group>,
+    pub projects: ProjectsGroup,
 }
 
 fn heading(group: &str) -> String {
@@ -297,12 +323,46 @@ pub fn page(s: Result<Settings, String>) -> Page {
         error: None,
         tally,
         groups,
+        projects: ProjectsGroup::default(),
     }
 }
 
-/// Read the registry and word the page.
+/// The Projects group from one read of `notes projects --stats --json`: every project, sorted by
+/// profile then name. A failed read is the group's error, never an empty table.
+pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
+    let mut rows: Vec<ProjectRow> = match stats {
+        Ok(s) => s
+            .into_iter()
+            .map(|s| ProjectRow {
+                profile: s.profile,
+                name: s.name,
+                stage: s.stage,
+                intake: if s.intake == "paused" {
+                    "paused"
+                } else {
+                    "open"
+                },
+                inbox: if s.inbox == "off" { "off" } else { "on" },
+                dispatch: if s.dispatch == "off" { "off" } else { "on" },
+                share: s.share,
+            })
+            .collect(),
+        Err(error) => {
+            return ProjectsGroup {
+                error: Some(error),
+                rows: vec![],
+            }
+        }
+    };
+    rows.sort_by(|a, b| (&a.profile, &a.name).cmp(&(&b.profile, &b.name)));
+    ProjectsGroup { error: None, rows }
+}
+
+/// Read the registry and the projects, and word the page.
 pub fn read(runner: &dyn Runner) -> Page {
-    page(crate::settings::read(runner))
+    let mut p = page(crate::settings::read(runner));
+    p.projects = projects_group(crate::projects::stats(runner));
+    p
 }
 
 /// One set or end in a key's history, worded.
@@ -543,5 +603,36 @@ mod tests {
         }
         assert!(r.0.borrow().is_empty(), "no command ran");
         assert!(history(&r, "pace.WAKE_BUDGET").is_ok());
+    }
+
+    #[test]
+    fn the_projects_group_is_every_project_sorted_with_its_switches_and_a_failed_read_is_its_error()
+    {
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"zed","stage":"live","intake":"open","inbox":"on","dispatch":"on"},
+                {"profile":"bnb","name":"apo","intake":"paused","inbox":"off","dispatch":"off","share":30},
+                {"profile":"acme","name":"web"}]"#,
+        )
+        .unwrap();
+        let g = projects_group(Ok(stats));
+        let names: Vec<_> = g
+            .rows
+            .iter()
+            .map(|r| (r.profile.as_str(), r.name.as_str()))
+            .collect();
+        assert_eq!(names, [("acme", "web"), ("bnb", "apo"), ("bnb", "zed")]);
+        let apo = &g.rows[1];
+        assert_eq!(
+            (apo.intake, apo.inbox, apo.dispatch, apo.share),
+            ("paused", "off", "off", Some(30))
+        );
+        // a notes that sends none of the switches reads every one at its default
+        let web = &g.rows[0];
+        assert_eq!(
+            (web.intake, web.inbox, web.dispatch, web.share),
+            ("open", "on", "on", None)
+        );
+        let bad = projects_group(Err("notes: boom".into()));
+        assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
     }
 }

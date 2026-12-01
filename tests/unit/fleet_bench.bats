@@ -783,7 +783,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD"
+  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"   # pr_ci reads a PR through so_pr_view
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -3445,7 +3445,7 @@ final_item() {
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 3 ]
   run grep -c 'watch): puck' "$PLOG" "$BOARD"
   assert_output --partial "$BOARD:0"
-  run grep -c 'check(watch): spend tripped since .*; the human decides: the spend watch pages on its own; own it: file that decision as one agent-ask' "$BOARD"
+  run grep -c 'check(watch): spend tripped since .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$BOARD"
   assert_output 1
   run grep -c 'check(watch): nightly tripped since .*; owned by ar-9: its plan owns it; get that work running' "$BOARD"
   assert_output 1
@@ -3650,7 +3650,7 @@ final_item() {
   assert_success
   assert_output --partial 'held by pid'
   refute_output --partial 'own it'
-  refute_output --partial 'the human decides'
+  refute_output --partial "agent work, one ask for the human's part"
 }
 
 @test "triage: a route the table does not know is unrouted, never a silent sink" {
@@ -5196,7 +5196,7 @@ LIB
   open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
   check 'merged_open_rows 1 (max 0)'
   rm -f "$BENCH_INGEST"
-  open_g2; jq -c '.status = "cancelled"' "$DONE.ok" > "$DONE"
+  open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   restore

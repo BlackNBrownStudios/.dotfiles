@@ -27,6 +27,8 @@
 
 set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
+# shellcheck source=../lib/agent-proof.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/agent-proof.sh" || exit 1   # proof_state_dir
 
 DRY=0
 TARGET=""
@@ -90,7 +92,7 @@ run_resume() { # $1=id $2=project $3=command
   fi
   agent-ask mark-resumed "$id" >/dev/null 2>&1
   echo "ask-resume: $id ($project) -> $cmd" >&2
-  local log="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/ask-resume"
+  local log; log="$(proof_state_dir)/ask-resume"
   mkdir -p "$log"
   # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from fleet-state), so
   # under one the run gets its own scope. systemd sets INVOCATION_ID for a unit's processes.

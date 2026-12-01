@@ -919,6 +919,7 @@ fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
         None,
         Lane::Human,
         &item,
+        None,
     ));
     assert_eq!(v.read(), before, "a refusal writes nothing");
     // A row tagged for the queued version but not in its snapshot moves.

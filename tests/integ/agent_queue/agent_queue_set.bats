@@ -1,0 +1,266 @@
+#!/usr/bin/env bats
+# agent-queue set: the fields it records and refuses, retask, a project rename, the end reason and the plan phases, review_fix and attribute.
+# Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 9 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
+
+load 'common'
+
+@test "an item that waited with an end reason and then landed, or was cancelled, keeps none" {
+  "$AQ" add --project game --running --slug w "w" >/dev/null
+  "$AQ" move w waiting --end cut >/dev/null
+  [ "$(field "$(item waiting w)" end_reason)" = cut ]
+  "$AQ" move w done --status ok >/dev/null
+  [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-w.md)" end_reason)" ]
+  "$AQ" add --project game --running --slug x "x" >/dev/null
+  "$AQ" move x waiting --end limit >/dev/null
+  "$AQ" cancel x >/dev/null
+  [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x.md)" end_reason)" ]
+}
+
+@test "an end reason is one of the known ones, in move and in set" {
+  "$AQ" add --project game --running --slug e "e" >/dev/null
+  run "$AQ" move e done --status failed --end tired
+  assert_failure
+  assert_output --partial 'end_reason is one of'
+  run "$AQ" set e end_reason=tired
+  assert_failure
+  run "$AQ" set e end_reason=limit
+  assert_success
+  [ "$(field "$(item running e)" end_reason)" = limit ]
+}
+
+# ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
+@test "set proves_at takes a UTC time and refuses any other shape" {
+  "$AQ" add --project game --running --slug p "p" >/dev/null
+  run "$AQ" set p proves_at=tomorrow
+  assert_failure
+  assert_output --partial 'proves_at is a UTC time'
+  run "$AQ" set p proves_at=2026-11-31T12:00:00Z   # the right shape, no such day
+  assert_failure
+  run "$AQ" set p proves_at=2026-11-22T12:05:00Z
+  assert_success
+  [ "$(field "$(item running p)" proves_at)" = 2026-11-22T12:05:00Z ]
+  [ "$("$AQ" list --json --state all | jq -r 'select(.slug == "p") | .proves_at')" = 2026-11-22T12:05:00Z ]
+}
+
+# ar-2779: the outcomes pass reads landed_by as <session>=<owner>/<repo>#<N> pairs; any other shape credits nothing.
+@test "set landed_by takes <session>=<owner>/<repo>#<N> pairs and refuses any other shape" {
+  "$AQ" add --project game --running --slug lb "lb" >/dev/null
+  run "$AQ" set lb landed_by=sid-a
+  assert_failure
+  assert_output --partial 'landed_by is <session id>=<owner>/<repo>#<N> per PR'
+  run "$AQ" set lb "landed_by=sid-a=o/r#4 sid-b=o/p#55"
+  assert_success
+  [ "$("$AQ" list --json --state all | jq -r 'select(.slug == "lb") | .landed_by')" = 'sid-a=o/r#4 sid-b=o/p#55' ]
+}
+
+@test "stats counts finished items by end reason, and leaves out the ones that name none" {
+  "$AQ" add --project game --running --slug a "a" >/dev/null
+  "$AQ" add --project game --running --slug b "b" >/dev/null
+  "$AQ" add --project game --running --slug c "c" >/dev/null
+  "$AQ" move a done --status failed --end limit >/dev/null
+  "$AQ" move b done --status failed --end limit >/dev/null
+  "$AQ" move c done --status failed >/dev/null
+  run "$AQ" stats --json
+  assert_success
+  assert_equal "$(jq -c .by_end <<<"$output")" '{"limit":2}'
+  run "$AQ" stats
+  assert_output --partial 'ends:    limit 2'
+}
+
+@test "set refuses identity fields and records the rest, on a done item too" {
+  "$AQ" add --project game --slug s "s"
+  run "$AQ" set s slug=other
+  assert_failure; assert_output --partial "not a settable field: slug"
+  run "$AQ" set s queued=now
+  assert_failure
+  "$AQ" move s done --status ok
+  run "$AQ" set s pr=https://example/pr/9 "note=a b c" report=https://example/report cost_usd=4.5 work_min=30
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-s.md)"
+  [ "$(field "$f" pr)" = https://example/pr/9 ]
+  [ "$(field "$f" cost_usd)" = 4.5 ]
+  [ "$(field "$f" work_min)" = 30 ]
+  [ "$(field "$f" report)" = https://example/report ]
+  [ "$(field "$f" note)" = "a b c" ]
+  # ar-2707: a title is settable, on a done item too, written on one line as add --title writes it.
+  # NEGATIVE CONTROL: before ar-2707 this set failed "not a settable field: title".
+  run "$AQ" set s $'title=  P2: every machine\tis a peer\nclone  '
+  assert_success
+  [ "$(field "$f" title)" = "P2: every machine is a peer clone" ]
+  [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = s ]
+}
+
+@test "retask replaces a queued item's task from args or stdin and keeps its header; refuses an empty task or a started or done item" {
+  legacy r "tags: at:2030-01-01T09:00" --project game "expect 16.7"
+  f="$(item queued r)"
+  head="$(sed '/^---$/q' "$f")"
+  run "$AQ" retask r "expect 85.0" "(17 of 20)"
+  assert_success
+  [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = "expect 85.0 (17 of 20)" ]
+  [ "$(sed '/^---$/q' "$f")" = "$head" ]
+  printf 'line one\n---\nline three\n' | "$AQ" retask r
+  [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = $'line one\n---\nline three' ]
+  [ "$(sed '/^---$/q' "$f")" = "$head" ]
+  run "$AQ" show r
+  assert_output --partial "line three"
+  run "$AQ" retask r " "
+  assert_failure; assert_output --partial "no task"
+  AGENT_QUEUE_NOW=2030-01-01T09:00 "$AQ" move r running
+  run "$AQ" retask r "too late"
+  assert_failure; assert_output --partial "r is running: its session already has the brief"
+  "$AQ" move r done --status ok
+  run "$AQ" retask r "too late"
+  assert_failure; assert_output --partial "nothing active with slug r"
+  run "$AQ" retask nowhere "x"
+  assert_failure
+  # The row is the task's record: an item whose row is not on the board is refused, item untouched.
+  "$AQ" add --project game --from "board:game:ar-9" --slug gone "old words"
+  run "$AQ" retask gone "new words"
+  assert_failure; assert_output --partial "its board row ar-9 is not open on game, so nothing was rewritten"
+  [ "$(sed -n '/^---$/,$p' "$(item queued gone)" | sed 1d)" = "old words" ]
+}
+
+@test "a project rename moves the item's board origin with it, so agent-land closes the right row" {
+  "$AQ" add --project game --from "board:game:fix the lobby: soon" --slug r "fix the lobby"
+  run "$AQ" set r project=level "from=board:level:fix the lobby: soon"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/queued/*-r.md)"
+  [ "$(field "$f" project)" = level ]
+  [ "$(field "$f" from)" = "board:level:fix the lobby: soon" ]
+}
+
+@test "set refuses a project the registry does not know, or another spelling of one, and writes nothing" {
+  "$AQ" add --project game --slug s "fix the lobby"
+  run "$AQ" set s project=nowhere
+  assert_failure
+  assert_output --partial 'unknown project: nowhere'
+  run "$AQ" set s project=g2 note=x
+  assert_failure
+  f="$(ls "$AGENT_QUEUE_DIR"/queued/*-s.md)"
+  [ "$(field "$f" project)" = game ]
+  [ -z "$(field "$f" note)" ]
+}
+
+@test "set phases= takes plan checklist numbers, as add --plan writes them, and refuses anything else" {
+  "$AQ" add --project game --slug ph "Phase 3 of the plan" >/dev/null
+  "$AQ" set ph phases=3,4 >/dev/null
+  [ "$(field "$(item queued ph)" phases)" = "3 4" ]
+  run "$AQ" set ph phases=P3
+  assert_failure; assert_output --partial "phases is plan checklist numbers"
+  [ "$(field "$(item queued ph)" phases)" = "3 4" ]
+}
+
+@test "an add --plan item keeps phases: on its own lines when the plan gains phases above them; a line gone is kept and said (ar-3190)" {
+  story_notes
+  printf '%s\n' '# gp' '## Phases' '- [ ] one' '- [ ] two (independent)' > "$SANDBOX/gp.md"
+  AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/gp.md" --project level --from shepherd --priority low >/dev/null
+  f="$(item queued gp-p2)"
+  [ "$(field "$f" phases)" = 2 ]
+  [ "$(field "$f" phase_keys)" = '["two (independent)"]' ]
+  # Two lines go in above it, and phase 1 is ticked with its PR: its line is phase 4 now.
+  printf '%s\n' '# gp' '## Phases' '- [x] one (#12)' '- [ ] found a' '- [ ] found b' '- [ ] two (independent)' > "$SANDBOX/gp.md"
+  run "$AQ" show gp-p2
+  assert_success
+  assert_line 'phases: 4'
+  assert_output --partial "gp-p2: phases: 2 -> 4"
+  # The start path reads it the same way: back to 2 by hand, then the move to running finds 4 again.
+  sed -i 's/^phases: 4$/phases: 2/' "$f"
+  "$AQ" move gp-p2 running >/dev/null 2>&1
+  [ "$(field "$(item running gp-p2)" phases)" = 4 ]
+  # NEGATIVE CONTROL: its line reworded, the item keeps its number and says why.
+  sed -i 's/^- \[ \] two (independent)$/- [ ] two, reworded/' "$SANDBOX/gp.md"
+  run "$AQ" show gp-p2
+  assert_success
+  assert_line 'phases: 4'
+  assert_output --partial "a phase line it was filed for is gone from $SANDBOX/gp.md"
+  # A number set by hand wins: the keys go, so no later read moves it back.
+  "$AQ" set gp-p2 phases=5 >/dev/null
+  [ -z "$(field "$(item running gp-p2)" phase_keys)" ]
+  run "$AQ" show gp-p2
+  assert_line 'phases: 5'
+}
+
+@test "set review_fix= takes none or small, what a trainee's review changed before it landed the diff, and refuses anything else" {
+  "$AQ" add --project game --slug rf "A trainee row" >/dev/null
+  "$AQ" set rf review_fix=small >/dev/null
+  [ "$(field "$(item queued rf)" review_fix)" = "small" ]
+  run "$AQ" set rf review_fix=big
+  assert_failure; assert_output --partial "review_fix is none or small"
+  [ "$(field "$(item queued rf)" review_fix)" = "small" ]
+}
+
+@test "add files a repo with an owner under its owner, and set refuses the repo name" {
+  run "$AQ" add --project tools --slug tool "x"
+  assert_success
+  [ "$(field "$(item queued tool)" project)" = cockpit ]
+  run "$AQ" set tool project=tools
+  assert_failure; assert_output --partial "unknown project: tools"
+}
+
+@test "add credits the sheet the item's row is on when it shares the checkout" {
+  "$AQ" add --project game --from board:level:lv-3 --slug from-row "x"
+  [ "$(field "$(item queued from-row)" project)" = level ]
+  "$AQ" add --project tools --from board:cockpit:c-1 --slug from-owner-row "x"
+  [ "$(field "$(item queued from-owner-row)" project)" = cockpit ]
+  # Negative control: a row on a project in another checkout leaves the item where it was filed.
+  "$AQ" add --project game --from board:app:a-1 --slug other-checkout "x"
+  [ "$(field "$(item queued other-checkout)" project)" = game ]
+}
+
+@test "add --plan credits the sheet whose row code the plan's epic: line carries" {
+  P="$SANDBOX/epic.md"
+  printf '%s\n' '# Arena' '' 'epic: ar-12' '' '## Phases' '' '- [ ] P1 one' > "$P"
+  run "$AQ" add --plan "$P" --project game --slug ep
+  assert_success
+  [ "$(field "$(item queued ep-p1)" project)" = arena ]
+  printf '%s\n' 'epic: el-4' '## Phases' '- [ ] P1 one' > "$SANDBOX/far.md"
+  "$AQ" add --plan "$SANDBOX/far.md" --project game --slug far
+  [ "$(field "$(item queued far-p1)" project)" = game ]
+  printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/none.md"
+  "$AQ" add --plan "$SANDBOX/none.md" --project game --slug none
+  [ "$(field "$(item queued none-p1)" project)" = game ]
+}
+
+@test "attribute credits the game that owns the most changed files and records every one touched" {
+  "$AQ" add --project game --slug pr-a "x"
+  run "$AQ" attribute pr-a <<<$'Assets/Arena/A.cs\nAssets/Arena/B.cs\nAssets/Level/L.cs\nAssets/Shared/S.cs'
+  assert_success; assert_output "credited to arena (touches arena level)"
+  f="$(item queued pr-a)"
+  [ "$(field "$f" project)" = arena ]
+  [ "$(field "$f" touches)" = "arena level" ]
+  # A game's item stays in its repo's candidates: its own game's files can move it again.
+  run "$AQ" attribute pr-a <<<'Assets/Level/L.cs'
+  assert_output "credited to level (touches level)"
+}
+
+@test "attribute leaves the project on shared files, a tie, a prefix lookalike or a repo with no games" {
+  "$AQ" add --project game --slug shared "x"
+  run "$AQ" attribute shared <<<$'Assets/Shared/S.cs\nAssets/LevelEditor/E.cs\nProjectSettings/x.asset'
+  assert_success; assert_output ''
+  f="$(item queued shared)"
+  [ "$(field "$f" project)" = game ]
+  [ -z "$(field "$f" touches)" ]
+  run "$AQ" attribute shared <<<$'Assets/Arena/A.cs\nAssets/Level/L.cs'
+  assert_output "touches arena level"
+  [ "$(field "$f" project)" = game ]
+  "$AQ" add --project app --slug app-pr "y"
+  run "$AQ" attribute app-pr <<<'Assets/Level/L.cs'
+  assert_success; assert_output ''
+  [ "$(field "$(item queued app-pr)" project)" = app ]
+  run "$AQ" attribute nope </dev/null
+  assert_failure; assert_output --partial "no item: nope"
+}
+
+@test "credit-of prints what attribute would record and writes nothing" {
+  run "$AQ" credit-of game <<<$'Assets/Arena/A.cs\nAssets/Arena/B.cs\nAssets/Level/L.cs'
+  assert_success; assert_output $'arena\tarena level'
+  run "$AQ" credit-of game <<<$'Assets/Arena/A.cs\nAssets/Level/L.cs'
+  assert_output $'\tarena level'
+  run "$AQ" credit-of game <<<'Assets/Shared/S.cs'
+  assert_success; assert_output ''
+  # outside every tracker path, a directory named after the app is the app's
+  run "$AQ" credit-of game <<<$'store/arena/listing.json\nstore/arena/art.png\nAssets/Level/L.cs\ndocs/x/arena.md'
+  assert_output $'arena\tarena level'
+  [ ! -e "$AGENT_QUEUE_DIR" ]
+}
