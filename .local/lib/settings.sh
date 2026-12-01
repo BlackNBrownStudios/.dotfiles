@@ -25,22 +25,22 @@ settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
 # The registry, read once per process at source time (a $(...) reader inherits it) and again only
 # when SETTINGS_REGISTRY names another file. US separates the fields: read collapses runs of a
 # whitespace IFS, so an empty field would shift the columns.
-declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=()
+declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=()
 declare -ga _ST_KEYS=()
 _ST_FROM="" _ST_DAYS=""
 
 _settings_load() {
-    local US=$'\x1f' tag a b c d e f g out
-    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_KEYS=()
+    local US=$'\x1f' tag a b c d e f g h out
+    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=() _ST_KEYS=()
     _ST_FROM="" _ST_DAYS=""
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
         (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(.value.json // false)\u001f\(.value.prefix | s)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
-            (if has("default") then "=\(.default | s)" else "" end)] | join("\u001f"))
+            (if has("default") then "=\(.default | s)" else "" end), (.path | s)] | join("\u001f"))
         ' "$SETTINGS_REGISTRY" 2>/dev/null) || return 1
-    while IFS=$US read -r tag a b c d e f g; do
+    while IFS=$US read -r tag a b c d e f g h; do
         case "$tag" in
             @days) _ST_DAYS=$a ;;
             @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c; _SC_DIR[$a]=$d; _SC_FILE[$a]=$e
@@ -49,7 +49,8 @@ _settings_load() {
             *) _ST_KEYS+=("$tag"); _ST_TYPE[$tag]=$a; _ST_MIN[$tag]=$b; _ST_MAX[$tag]=$c
                _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e
                # a row with a default is set here only, so [[ -v ]] tells it from a conf key's
-               [[ -z "$f" ]] || _ST_DEF[$tag]=${f#=} ;;
+               [[ -z "$f" ]] || _ST_DEF[$tag]=${f#=}
+               [[ -z "$g" ]] || _ST_PATH[$tag]=$g ;;
         esac
     done <<< "$out"
     _ST_FROM=$SETTINGS_REGISTRY
@@ -104,14 +105,25 @@ settings_conf_file() {
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
 # id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
 # DISPATCH_TARGET_PRESENT line); for a `json` conf, a dot path into the file (kinds.feat.enabled is
-# .feat.enabled). Empty for a key whose default is its registry row.
+# .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
+# an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
 settings_conf_name() {
     settings_has "$1" || return 0
     local c=${_ST_CONF[$1]} name=${1#*.}
     [[ -n "$c" ]] || return 0
+    [[ -z "${_ST_PATH[$1]:-}" ]] || { printf '%s' "${_ST_PATH[$1]}"; return 0; }
     [[ -z "${_SC_DIR[$c]:-}" ]] || name=${1##*.}
     printf '%s%s' "${_SC_PREFIX[$c]:-}" "$name"
 }
+
+# The jq def both json readers share: path_of($doc; "a.b.c") -> the path array of that dot path in $doc, an
+# array's element taken by its `name` (classes.bug.share is .classes[<the element named bug>].share); null
+# when a step before the last is not in $doc, so a row whose class or worker left the file reads no default and
+# lays no override (it never creates one).
+SETTINGS_JQ_PATH='def path_of($d; $p): ($p | split(".")) as $ss | reduce range(0; $ss | length) as $i ([];
+    if . == null then null else . as $q | $ss[$i] as $s | ($d | getpath($q)) as $cur
+    | if ($cur | type) == "array" then ($cur | map(type == "object" and .name == $s) | index(true)) as $n | if $n == null then null else $q + [$n] end
+      elif ($cur | type) == "object" and ($i == ($ss | length) - 1 or ($cur | has($s))) then $q + [$s] else null end end);'
 
 # settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
 # (quotes dropped), the value at that path of a json conf, or the registry row's own default; empty
@@ -123,7 +135,7 @@ settings_default() {
     name=$(settings_conf_name "$1"); file=$(settings_conf_file "$1")
     [[ -n "$file" ]] || return 0
     if [[ -n "${_SC_JSON[${_ST_CONF[$1]}]:-}" ]]; then
-        jq -j --arg p "$name" 'getpath($p | split(".")) | if . == null then empty else tostring end' "$file" 2>/dev/null
+        jq -j --arg p "$name" "$SETTINGS_JQ_PATH"' . as $d | path_of($d; $p) as $q | if $q == null then empty else $d | getpath($q) | if . == null then empty else tostring end end' "$file" 2>/dev/null
     else
         sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'"
     fi
@@ -177,6 +189,18 @@ settings_check() {
     if [[ -n "$max" ]] && ! awk -v v="$2" -v m="$max" 'BEGIN {exit !(v + 0 <= m + 0)}'; then
         echo "$2 is over $1's max of $max (its row in $SETTINGS_REGISTRY)"; return 1
     fi
+    # class_cfg --mix refuses a file whose starve days pass its window days, which stops the mix and every
+    # project floor behind it, so the pair is checked against the other's value in force
+    local other
+    case "$1" in
+        classes.window_days) other=$(settings_get classes.starve_days 2>/dev/null) || other=
+            [[ -z "$other" ]] || awk -v v="$2" -v o="$other" 'BEGIN {exit !(v + 0 >= o + 0)}' ||
+                { echo "classes.window_days $2 is under classes.starve_days $other: the mix needs the starve days inside its window"; return 1; } ;;
+        classes.starve_days) other=$(settings_get classes.window_days 2>/dev/null) || other=
+            [[ -z "$other" ]] || awk -v v="$2" -v o="$other" 'BEGIN {exit !(v + 0 <= o + 0)}' ||
+                { echo "classes.starve_days $2 is over classes.window_days $other: the mix needs the starve days inside its window"; return 1; } ;;
+    esac
+    return 0
 }
 
 # settings_row_ok KEY VALUE FROM UNTIL -> exit 0 when a row is well formed: a namespaced key, a value
@@ -306,8 +330,8 @@ settings_json_overlay() {
         [[ -n "$k" ]] || continue
         sets+="$(settings_conf_name "$k")"$'\t'"${_ST_TYPE[$k]}"$'\t'"$v"$'\n'
     done <<< "$rows"
-    jq --arg s "$sets" 'reduce ($s | split("\n")[] | select(. != "") | split("\t")) as [$p, $t, $v]
-        (.; setpath($p | split("."); if $t | IN("bool", "int", "float") then $v | fromjson else $v end))' "$2"
+    jq --arg s "$sets" "$SETTINGS_JQ_PATH"'reduce ($s | split("\n")[] | select(. != "") | split("\t")) as [$p, $t, $v]
+        (.; path_of(.; $p) as $q | if $q == null then . else setpath($q; if $t | IN("bool", "int", "float") then $v | fromjson else $v end) end)' "$2"
 }
 
 # settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line
