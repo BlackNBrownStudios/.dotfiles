@@ -290,7 +290,9 @@ sandbox_stubs() {
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary reads `settings get intake.daily_cap` by name, on the fixture
-  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
+  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. And `agent-hold`: the notes intake gate
+  # and stage_held (.local/lib/stage-hold.sh) run `agent-hold check` by name, on the sandbox HOME's holds; with
+  # none on PATH every stage reads as held, since a switch nobody can read stops its stage.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -300,7 +302,7 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in ask-resume settings; do
+  for b in ask-resume settings agent-hold; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
