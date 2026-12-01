@@ -422,7 +422,7 @@ settle_ask() {
 }
 
 # settle_stamp <slug> <ask id> -- each queued item after the failed <slug> that does not name the ask yet gets
-# dead_ask: <id>, and the record an `asked` line for it.
+# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, stages.json).
 settle_stamp() {
   local slug=$1 aid=$2 i SF
   local -a chain=() files=()
@@ -431,7 +431,7 @@ settle_stamp() {
   for i in "${!files[@]}"; do
     [ "$(fm_get "${files[i]}" dead_ask)" != "$aid" ] || continue
     fm_set "${files[i]}" dead_ask "$aid"
-    item_event asked "${files[i]}" --why "ask $aid: $slug failed"
+    item_event item-set "${files[i]}" --why "dead_ask=$aid: $slug failed"
   done
   unlock
 }
