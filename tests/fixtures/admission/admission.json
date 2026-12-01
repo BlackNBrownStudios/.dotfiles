@@ -85,7 +85,7 @@
     {
       "id": "aq-cap-hand-start",
       "layer": "agent-queue",
-      "who": "the human running fleet-dispatch by hand (caller_start)",
+      "who": "the human running fleet-dispatch by hand (caller_start) on no queue item",
       "trigger": "fleet-dispatch start or promote",
       "skips": "cap",
       "reason": "the human's own start",

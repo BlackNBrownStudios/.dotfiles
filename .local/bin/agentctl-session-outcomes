@@ -313,54 +313,36 @@ queue_join() {
                       then "\($store)/\(.repo)" else .repo end), number: (.n | tonumber)}]) | unique)'
 }
 
-cmd_run() {
-  local work all=false
-  case "${1:-}" in
-    "") ;;
-    --all) all=true ;;
-    *) echo "$NAME run: unknown arg $1" >&2; return 2 ;;
-  esac
-  work="$(mktemp -d)" || die_stalled "mktemp failed"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$work'" EXIT
-
-  so_latest "$OUT" > "$work/seen.jsonl" || die_stalled "could not read $OUT"
-
-  # Headless sessions (opencode, Codex, agy) from this machine's records and each fleet worker's.
-  : > "$work/notes"
-  headless_rows "$work" > "$work/headless.jsonl"
-  worker_rows "$work" >> "$work/headless.jsonl"
-  local oc_note
-  oc_note=$(sed 's/^/; /' "$work/notes" | tr -d '\n')
-
-  # Registry rows due for an observation. A session id can sit in two project files
-  # (it moved project mid-life); the newest Stop wins.
+# cmd_run_due WORK ALL - the registry rows due for an observation, with the headless ones, into WORK/due.jsonl.
+# A session id can sit in two project files (it moved project mid-life); the newest Stop wins.
+cmd_run_due() {
+  local work="$1" all="$2"
   if compgen -G "$SESSIONS/*/sessions.jsonl" >/dev/null; then
     cat "$SESSIONS"/*/sessions.jsonl
   fi | cat - "$work/headless.jsonl" | due_rows "$work/seen.jsonl" "$all" > "$work/due.jsonl" || die_stalled "could not read the session registry"
+}
 
-  if [ ! -s "$work/due.jsonl" ]; then
-    echo "$NAME: nothing due"
-    proof_report "$NAME" NOOP "nothing due$oc_note; $(lessons_note); $(gateway_push); $(lf_push "" "$work")"
-    return 0
-  fi
-
-  local queue_note=""
+# cmd_run_join WORK - join the due rows to the queue (items, class, harness, PRs) and key their Forgejo claims to the PR store's host.
+# Sets the caller's queue_note (declared in cmd_run).
+cmd_run_join() {
+  local work="$1" mapped
   queue_index "$work/queue.json" "$(queue_since "$work/due.jsonl")" || queue_note="; queue unreadable, harness read as claude, items unknown"
   roadmap_index "$work/queue.json" "$work/due.jsonl" "$work/roadmap.json"
   so_canon_init "$PROJECT_MAP" || die_stalled "could not read the Forgejo host and aliases from $PROJECT_MAP"
-  local mapped
   mapped=$(forgejo_mapped "$PROJECT_MAP") || die_stalled "could not read the repos $PROJECT_MAP lists"
   queue_join "$work/queue.json" "$work/roadmap.json" "$mapped" < "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
     die_stalled "could not join the due sessions to the queue"
   so_canon_claims "$PROJECT_MAP" < "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
     die_stalled "could not key the due sessions' Forgejo claims to the PR store's host"
+}
 
-  # Transcript metrics, one file per due session. A pruned transcript yields null
-  # metrics rather than a skipped session: the registry row (cost, edits) still counts.
-  # Lessons that carry a sig, read once: each transcript counts its hits (lesson_hits), and
-  # fleet-triage retro turns a lesson recurring in two sessions into a guard row.
-  local row sid tr n=0 sigs
+# cmd_run_metrics WORK - the transcript metrics and time use of each due session into WORK/m.SID.json and t.SID.json. Prints the count of due rows read.
+# Transcript metrics, one file per due session. A pruned transcript yields null
+# metrics rather than a skipped session: the registry row (cost, edits) still counts.
+# Lessons that carry a sig, read once: each transcript counts its hits (lesson_hits), and
+# fleet-triage retro turns a lesson recurring in two sessions into a guard row.
+cmd_run_metrics() {
+  local work="$1" row sid tr n=0 sigs
   sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
   : > "$work/links.jsonl"
   while IFS= read -r row; do
@@ -378,20 +360,23 @@ cmd_run() {
     fi
     n=$((n + 1))
   done < "$work/due.jsonl"
+  echo "$n"
+}
 
-  # One PR store read per repo per run (unreadable once 30 minutes stale): the due
-  # sessions' repos, plus every repo with a clone in the project map, where a PR that names a session
-  # link may sit. A due session's GitHub repo the store cannot answer for stalls the run; a Forgejo
-  # one (the home cluster) holds back only its own sessions; a clone's alone is skipped and reported.
-  # A repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
-  # `schedules-sync repos` lacks) is skipped, its claims are dropped from every line, and the report names it.
-  local repo forge_note="" rc
+# cmd_run_pr_repos WORK - the PR index of each repo to read. Sets the caller's forge_note and list_note (declared in cmd_run).
+# One PR store read per repo per run (unreadable once 30 minutes stale): the due
+# sessions' repos, plus every repo with a clone in the project map, where a PR that names a session
+# link may sit. A due session's GitHub repo the store cannot answer for stalls the run; a Forgejo
+# one (the home cluster) holds back only its own sessions; a clone's alone is skipped and reported.
+# A repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
+# `schedules-sync repos` lacks) is skipped, its claims are dropped from every line, and the report names it.
+cmd_run_pr_repos() {
+  local work="$1" repo rc unlisted=0
   so_rework_repos "$PROJECT_MAP" > "$work/clones.tsv"
   { cat "$work"/m.*.json; jq -c '{prs: (.prs // [])}' "$work/due.jsonl"; } | jq -r 'select(. != null) | .prs[].repo' |
     sort -u > "$work/repos.due"
   sort -u "$work/repos.due" <(cut -f1 "$work/clones.tsv") > "$work/repos"
   : > "$work/index.jsonl"; : > "$work/repos.gone"
-  local unlisted=0 list_note=""
   while IFS= read -r repo; do
     [ -n "$repo" ] || continue
     rc=0; "$SCHEDULES" prs "$repo" > "$work/prs.json" 2>"$work/prs.err" || rc=$?
@@ -412,9 +397,14 @@ cmd_run() {
       || die_stalled "could not index PRs for $repo"
   done < "$work/repos"
   jq -cs 'add // {}' "$work/index.jsonl" > "$work/index.json" || die_stalled "could not merge the PR indexes"
-  # A due claim in a repo the project map lists is no stray URL: the store's list lacks a repo the map
-  # says it holds (or the claim's host is no alias), so its sessions are held, not recorded without
-  # the PR, and the run ends STALLED once the rest is written (a GitHub-only repo the map lists counts too).
+}
+
+# cmd_run_unstored WORK - the repos the PR store lacks: held when the project map lists them, else dropped. Sets the caller's list_note (declared in cmd_run).
+# A due claim in a repo the project map lists is no stray URL: the store's list lacks a repo the map
+# says it holds (or the claim's host is no alias), so its sessions are held, not recorded without
+# the PR, and the run ends STALLED once the rest is written (a GitHub-only repo the map lists counts too).
+cmd_run_unstored() {
+  local work="$1" repo
   : > "$work/repos.unstored"
   if [ -s "$work/repos.gone" ]; then
     : > "$work/repos.mapped"
@@ -431,12 +421,15 @@ cmd_run() {
   if [ -s "$work/repos.gone" ]; then
     list_note="$list_note; claims dropped, not in the PR store: $(paste -sd, "$work/repos.gone")"
   fi
+}
 
-  # Session links. A PR whose body names a due session's link joins its prs. A link no local
-  # transcript recorded, with a PR merged in the band (every one with --all), is a session that ran
-  # elsewhere and gets a line of its own. With no transcript root to read, every link would look like
-  # one, so none is made and the report says so.
-  local cloud_note="" r cand=() roots=()
+# cmd_run_links WORK ALL - the PRs that name a due session's link, and a line for each cloud session. Sets the caller's cloud_note and n (declared in cmd_run).
+# Session links. A PR whose body names a due session's link joins its prs. A link no local
+# transcript recorded, with a PR merged in the band (every one with --all), is a session that ran
+# elsewhere and gets a line of its own. With no transcript root to read, every link would look like
+# one, so none is made and the report says so.
+cmd_run_links() {
+  local work="$1" all="$2" r sid cand=() roots=()
   if [ -n "$TR_ROOTS" ]; then IFS=: read -ra cand <<<"$TR_ROOTS"; else cand=("$HOME"/.claude*/projects); fi
   for r in "${cand[@]}"; do [ -d "$r" ] && roots+=("$r"); done
   jq -cs 'add // {}' "$work/links.jsonl" 2>/dev/null > "$work/links.json" || printf '{}' > "$work/links.json"
@@ -472,9 +465,13 @@ cmd_run() {
     n=$((n + $(wc -l < "$work/cloud.jsonl")))
     cat "$work/cloud.jsonl" >> "$work/due.jsonl"
   fi
+}
 
-  # The PRs the due sessions name, kept from the index, since each row's jq below reads the whole
-  # of it; and the merged ones among them, which rework and attribution read.
+# cmd_run_index WORK - the PRs the due sessions name, and the merged ones among them (WORK/index.due.json, merged.tsv).
+# The PRs the due sessions name, kept from the index, since each row's jq below reads the whole
+# of it; and the merged ones among them, which rework and attribution read.
+cmd_run_index() {
+  local work="$1"
   { cat "$work"/m.*.json; jq -c '{prs: (.prs // [])}' "$work/due.jsonl"; } | jq -cn --slurpfile i "$work/index.json" '
       reduce (inputs | select(. != null) | .prs[]) as $p ({};
         ($p.number | tostring) as $n | ($i[0][$p.repo][$n] // null) as $v
@@ -484,11 +481,14 @@ cmd_run() {
          | select(.value.state == "MERGED" and .value.merged_at and .value.merge_oid)
          | [$r, .key, .value.merge_oid, (.value.merged_at | fromdateiso8601)] | @tsv' "$work/index.due.json" > "$work/merged.tsv" ||
     die_stalled "could not list the merged PRs to read rework for"
+}
 
-  # Rework: one blame pass per repo, over the fixes since the oldest merged PR a due session
-  # names. The clone is fetched first, so a fix merged since its last pull is seen; one that will
-  # not fetch is read as it stands, and the report says so. A repo with no clone stays unmeasured.
-  local rework_note="" dir branch since
+# cmd_run_rework WORK - the rework of each merged PR, one blame pass per repo. Sets the caller's rework_note (declared in cmd_run).
+# Rework: one blame pass per repo, over the fixes since the oldest merged PR a due session
+# names. The clone is fetched first, so a fix merged since its last pull is seen; one that will
+# not fetch is read as it stands, and the report says so. A repo with no clone stays unmeasured.
+cmd_run_rework() {
+  local work="$1" repo dir branch since
   printf '{}' > "$work/rework.json"
   sort -t$'\t' -k1,1 -k4,4n "$work/merged.tsv" | awk -F'\t' '!seen[$1]++ { print $1 "\t" $4 }' > "$work/rework.due"
   while IFS=$'\t' read -r repo since; do
@@ -500,12 +500,15 @@ cmd_run() {
       jq -c --arg r "$repo" --slurpfile i "$work/rw.json" '. + {($r): $i[0]}' "$work/rework.json" > "$work/rework.next" &&
       mv "$work/rework.next" "$work/rework.json" || rework_note="$rework_note; rework: $repo unread"
   done < "$work/rework.due"
+}
 
-  # What each merged PR changed, from its merge commit in the clone (fetched above), credited to an
-  # app by `agent-queue credit-of`, the queue's own rule; a PR no app wins is its repo's project, the
-  # one the repo's name resolves to (project-name.sh). No clone, a commit the clone does not have, or
-  # an unreadable rule leaves the PR's project unknown, and the report says so for the rule.
-  local num oid at proj files win attr_note="" names=()
+# cmd_run_attr WORK - the project each merged PR is credited to (WORK/attr.json). Sets the caller's attr_note (declared in cmd_run).
+# What each merged PR changed, from its merge commit in the clone (fetched above), credited to an
+# app by `agent-queue credit-of`, the queue's own rule; a PR no app wins is its repo's project, the
+# one the repo's name resolves to (project-name.sh). No clone, a commit the clone does not have, or
+# an unreadable rule leaves the PR's project unknown, and the report says so for the rule.
+cmd_run_attr() {
+  local work="$1" repo num oid at proj files win names=()
   local -A rproj=()
   mapfile -t names < <(sed 's|.*/||' "$work/repos")
   PROJECT_MAP_FILE="$PROJECT_MAP" bash -c '. "$1" && shift && project_of_repos_json "$@"' _ \
@@ -525,11 +528,14 @@ cmd_run() {
   done < "$work/merged.tsv"
   jq -Rn '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries' "$work/attr.tsv" > "$work/attr.json" ||
     die_stalled "could not read the PRs' projects"
+}
 
-  # Delivery from the bench, keyed by session and kept to the due ones, since each row's jq
-  # reads the whole map. An unreadable bench leaves delivery null and says so in the
-  # report: the rest of the row does not depend on it.
-  local bench_note=""
+# cmd_run_bench WORK - delivery from the bench and the runner each headless session was. Sets the caller's bench_note (declared in cmd_run).
+# Delivery from the bench, keyed by session and kept to the due ones, since each row's jq
+# reads the whole map. An unreadable bench leaves delivery null and says so in the
+# report: the rest of the row does not depend on it.
+cmd_run_bench() {
+  local work="$1"
   if ! "$BENCH" stats --json > "$work/bench.jsonl" 2>"$work/bench.err"; then
     bench_note="; fleet-bench stats failed: $(head -c 120 "$work/bench.err")"
     : > "$work/bench.jsonl"
@@ -544,16 +550,11 @@ cmd_run() {
   # runner still outside the contract) keeps agent null.
   jq -cn '[inputs | select(.session_id and .agent) | {key: .session_id, value: .agent}] | from_entries' \
     "$AGENTCTL_CALLS" > "$work/agents.json" 2>/dev/null || printf '{}' > "$work/agents.json"
+}
 
-  local observed
-  observed="$(date -u -d "@$NOW" +%Y-%m-%dT%H:%M:%SZ)"
-  : > "$work/lines.jsonl"
-  while IFS= read -r row; do
-    sid="$(jq -r .session_id <<<"$row")"
-    jq -c --argjson row "$row" --slurpfile idx "$work/index.due.json" --slurpfile time_use "$work/t.$sid.json" \
-       --slurpfile bench "$work/bench.json" --slurpfile agents "$work/agents.json" --arg observed "$observed" \
-       --slurpfile rw "$work/rework.json" --argjson now "$NOW" --argjson rdays "$SO_REWORK_DAYS" \
-       --slurpfile attr "$work/attr.json" --slurpfile rp "$work/repoproj.json" --rawfile gone "$work/repos.gone" '
+# cmd_run_line_prs_jq - the first half of a line's jq program: its PRs (state, rework, project) and its project.
+cmd_run_line_prs_jq() {
+  cat <<'JQ'
       . as $m | $idx[0] as $ix
       | ($gone | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $gn
       | ($m // {}) as $mm
@@ -577,6 +578,12 @@ cmd_run() {
             | group_by(.p) | max_by([(map(select(.a)) | length), length]) | .[0].p) // "_unscoped"
          else $row.project end) as $proj
       | ($m == null and $row.harness != "opencode" and ($prs | length) == 0) as $no_tr
+JQ
+}
+
+# cmd_run_line_row_jq - the second half: the line's fields, read with $prs, $proj and $no_tr from the first.
+cmd_run_line_row_jq() {
+  cat <<'JQ'
       | { session_id: $row.session_id,
           project: $proj,
           projects: ([$proj] + [$prs[].project | select(.)] + ($row.item_projects // []) | unique),
@@ -624,20 +631,42 @@ cmd_run() {
           uses: ($mm.uses // null),
           time_use: $time_use[0],
           delivery: ($bench[0][$row.session_id] // (if $row.peak_context != null then {peak_context: $row.peak_context} else null end)) }
-    ' "$work/m.$sid.json" >> "$work/lines.jsonl" || die_stalled "could not build the line for $sid"
-  done < "$work/due.jsonl"
+JQ
+}
 
-  # A session naming a repo whose read failed gets no line this run, so the next run sees it
-  # due again and records its PR's state instead of a lasting UNKNOWN.
+# cmd_run_lines WORK - one outcome line per due session into WORK/lines.jsonl.
+cmd_run_lines() {
+  local work="$1" row sid observed prog
+  prog="$(cmd_run_line_prs_jq; cmd_run_line_row_jq)"
+  observed="$(date -u -d "@$NOW" +%Y-%m-%dT%H:%M:%SZ)"
+  : > "$work/lines.jsonl"
+  while IFS= read -r row; do
+    sid="$(jq -r .session_id <<<"$row")"
+    jq -c --argjson row "$row" --slurpfile idx "$work/index.due.json" --slurpfile time_use "$work/t.$sid.json" \
+       --slurpfile bench "$work/bench.json" --slurpfile agents "$work/agents.json" --arg observed "$observed" \
+       --slurpfile rw "$work/rework.json" --argjson now "$NOW" --argjson rdays "$SO_REWORK_DAYS" \
+       --slurpfile attr "$work/attr.json" --slurpfile rp "$work/repoproj.json" --rawfile gone "$work/repos.gone" \
+       "$prog" "$work/m.$sid.json" >> "$work/lines.jsonl" || die_stalled "could not build the line for $sid"
+  done < "$work/due.jsonl"
+}
+
+# cmd_run_hold WORK - drop the lines of sessions whose Forgejo read failed. Sets the caller's forge_note (declared in cmd_run).
+# A session naming a repo whose read failed gets no line this run, so the next run sees it
+# due again and records its PR's state instead of a lasting UNKNOWN.
+cmd_run_hold() {
+  local work="$1"
   if [ -s "$work/fj.held" ]; then
     jq -c --rawfile h "$work/fj.held" '($h | split("\n")) as $held | select(all(.prs[]?.repo; IN($held[]) | not))' \
       "$work/lines.jsonl" > "$work/lines.keep" || die_stalled "could not hold back the unread Forgejo sessions"
     forge_note="$forge_note; $(( $(wc -l < "$work/lines.jsonl") - $(wc -l < "$work/lines.keep") )) session(s) held for the next run"
     mv "$work/lines.keep" "$work/lines.jsonl"
   fi
+}
 
-  # Append last, all at once: a run that fails above leaves the output untouched.
-  local line proj month written=0
+# cmd_run_append WORK - append WORK/lines.jsonl to the outcomes. Sets the caller's written (declared in cmd_run).
+# Append last, all at once: a run that fails above leaves the output untouched.
+cmd_run_append() {
+  local work="$1" line proj month
   while IFS= read -r line; do
     proj="$(jq -r .project <<<"$line")"
     month="$(jq -r '.updated[0:7]' <<<"$line")"
@@ -645,6 +674,49 @@ cmd_run() {
     printf '%s\n' "$line" >> "$OUT/$proj/$month.jsonl" || die_stalled "append to $OUT/$proj/$month.jsonl failed"
     written=$((written + 1))
   done < "$work/lines.jsonl"
+}
+
+cmd_run() {
+  local work all=false
+  case "${1:-}" in
+    "") ;;
+    --all) all=true ;;
+    *) echo "$NAME run: unknown arg $1" >&2; return 2 ;;
+  esac
+  work="$(mktemp -d)" || die_stalled "mktemp failed"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+
+  so_latest "$OUT" > "$work/seen.jsonl" || die_stalled "could not read $OUT"
+
+  # Headless sessions (opencode, Codex, agy) from this machine's records and each fleet worker's.
+  : > "$work/notes"
+  headless_rows "$work" > "$work/headless.jsonl"
+  worker_rows "$work" >> "$work/headless.jsonl"
+  local oc_note
+  oc_note=$(sed 's/^/; /' "$work/notes" | tr -d '\n')
+
+  cmd_run_due "$work" "$all"
+
+  if [ ! -s "$work/due.jsonl" ]; then
+    echo "$NAME: nothing due"
+    proof_report "$NAME" NOOP "nothing due$oc_note; $(lessons_note); $(gateway_push); $(lf_push "" "$work")"
+    return 0
+  fi
+
+  local queue_note="" forge_note="" list_note="" cloud_note="" rework_note="" attr_note="" bench_note="" n written=0
+  cmd_run_join "$work"
+  n=$(cmd_run_metrics "$work")
+  cmd_run_pr_repos "$work"
+  cmd_run_unstored "$work"
+  cmd_run_links "$work" "$all"
+  cmd_run_index "$work"
+  cmd_run_rework "$work"
+  cmd_run_attr "$work"
+  cmd_run_bench "$work"
+  cmd_run_lines "$work"
+  cmd_run_hold "$work"
+  cmd_run_append "$work"
 
   echo "$NAME: observed $written session(s) ($n due), $(wc -l < "$work/repos") repo(s) checked$bench_note$oc_note$queue_note$forge_note$rework_note$attr_note$cloud_note$list_note"
   local detail="observed $written$bench_note$oc_note$queue_note$forge_note$rework_note$attr_note$cloud_note$list_note; $(lessons_note); $(ledger_push); $(gateway_push); $(lf_push "" "$work")"
