@@ -511,7 +511,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
     let mut c = Card::new(
         "alerts",
         "Alerts",
-        "tripped watches, cc:red_now, the machinery and Alertmanager; a red whose fix item is in hand and not past its due is being fixed",
+        "tripped watches (urgent and high red, normal amber), cc:red_now, the machinery and Alertmanager; a red whose fix item is in hand and not past its due is being fixed",
     )
     .bar(k.being_fixed, warn, red)
     .part("Unfixed", k.unfixed, need)
