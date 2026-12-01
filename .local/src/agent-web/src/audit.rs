@@ -106,10 +106,10 @@ pub const ROUTES: &[Route] = &[
                 |d| action_table::audit_action(&d),
             )
         },
-        &["profile", "target", "line"],
+        &["profile", "target", "line", "session_id"],
         &[
             "account", "hours", "queue", "stage", "promise", "level", "server", "why", "to", "tag",
-            "untag", "usd", "reason",
+            "untag", "usd", "label", "fact", "reason",
         ],
     ),
     route(

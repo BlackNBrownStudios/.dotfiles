@@ -112,4 +112,4 @@ def decide(payload):
 
 
 if __name__ == "__main__":
-    hooklib.run(decide)
+    hooklib.run(decide, "hosted-runner-guard")

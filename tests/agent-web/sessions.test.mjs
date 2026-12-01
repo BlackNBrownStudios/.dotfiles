@@ -62,7 +62,7 @@ const ROWS_ACT = [
 function setup() {
   mq.matches = false;
   run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {};
-    st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap;`, {
+    st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap; sst.snap = null; sst.snapErr = null;`, {
     act: ROWS_ACT,
     table: { rows: ROWS, errors: [], table: TABLE },
     cap: CAP,
@@ -534,4 +534,93 @@ test("a session opened here that wrote since carries the accent dot; the one in 
   store.set("agent-web:seen", JSON.stringify({ ...JSON.parse(store.get("agent-web:seen")), other: Date.now() }));
   run(`markSeen("hub/b:1-id")`);
   assert.ok(JSON.parse(store.get("agent-web:seen")).other, "the other tab's mark survives");
+});
+
+// The session and fleet rows the page draws (hub_core::action_table, GET /api/action), as served.
+const ACT_ROWS = [
+  ["label-add", "Add label", "no", false, [["target", true], ["label", true]]],
+  ["label-clear", "Clear label", "no", false, [["target", true], ["label", true]]],
+  ["mark", "Mark nudged", "once", false, [["target", true], ["fact", true]]],
+  ["escalate", "Mark paged", "once", false, [["target", true], ["fact", true]]],
+  ["park-cancel-ci", "Park, cancel CI", "once", false, [["target", true]]],
+  ["resume", "Resume", "once", false, [["session_id", true]]],
+  ["spin-down", "Spin down", "twice", true, [["reason", false]]],
+  ["spin-up", "Spin up", "once", false, []],
+].map(([name, label, confirm, danger, params]) => ({ name, label, describe: `do ${name}`, confirm, danger, on: name.startsWith("spin") ? "fleet" : "session", params: params.map(([n, required]) => ({ name: n, kind: "word", required })) }));
+const tick = () => new Promise(setImmediate);
+
+test("a live session's Labels and ledger fold carries its labels, a mark and page on the fact read, and a park that cancels CI; an ended one resumes", async () => {
+  setup();
+  ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "WORKING idle 3m", labels: ["manual"] };
+  run(`AB.rows = __d; api = async () => PAGE_STUB; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] }; wst.open = {}`, ACT_ROWS);
+  await run(`loadPage()`);
+  let html = boxes.scroll.innerHTML;
+  assert.match(html, /data-k="page-acts".*Labels and ledger/s);
+  assert.match(html, /<span class="chip">manual <span class="abar" data-abar="page:hub\/a:1-id:label:manual"><button class="btn sm" data-abn="label-clear"[^>]*>x<\/button>/);
+  assert.match(html, /data-abar="page:hub\/a:1-id:labels"><button class="btn sm" data-abn="label-add"/);
+  assert.match(html, /WORKING idle 3m<\/span> <span class="abar" data-abar="page:hub\/a:1-id:ledger"><button class="btn sm" data-abn="mark"[^>]*>Mark nudged<\/button> <button class="btn sm" data-abn="escalate"[^>]*>Mark paged<\/button> <button class="btn sm" data-abn="park-cancel-ci"/);
+  assert.doesNotMatch(html, /data-abn="resume"/, "a live session has nothing to resume");
+  ctx.PAGE_STUB = { ...PAGE, live: false };
+  run(`st.sel = { target: "s9", session: "s9", paneless: true, actions: [] }`);
+  await run(`loadPage()`);
+  html = boxes.scroll.innerHTML;
+  assert.match(html, /data-abar="page:s9:resume"><button class="btn sm" data-abn="resume"/);
+  assert.doesNotMatch(html, /data-abn="(mark|label-add|park-cancel-ci)"/);
+});
+
+test("Mark nudged asks once and posts the fact it was drawn on, a refusal stays on that session's bar, and Add label arms for the label typed", async () => {
+  setup();
+  ctx.CSS = { escape: (x) => x };
+  try {
+    ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "STALLED idle 40m", labels: [] };
+    run(`__posted = []; AB.rows = __d; wst.open = {}; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); if (u.endsWith("/mark")) throw new Error("hub/a:1's fact is now \\"WORKING\\", not \\"STALLED idle 40m\\"; re-read the page"); return { output: "" }; } return PAGE_STUB; }`, ACT_ROWS);
+    await run(`loadPage()`);
+    const ledger = "page:hub/a:1-id:ledger", labels = "page:hub/a:1-id:labels";
+    run(`abPress(__d, { abn: "mark" })`, ledger);
+    assert.equal(run("__posted.length"), 0, "one press only arms it");
+    assert.match(run(`abInner(__d)`, ledger), /Mark nudged\? This will do mark\./);
+    run(`abPress(__d, { abgo: "" })`, ledger);
+    await tick();
+    await tick();
+    assert.deepEqual(plain(run("__posted")), [["/api/action/mark", { confirm: true, target: "hub/a:1", fact: "STALLED idle 40m" }]]);
+    assert.match(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
+    run(`abPress(__d, { abn: "label-add" })`, labels);
+    assert.equal(run("__posted.length"), 1, "a row that needs a typed param arms, though it asks no confirm");
+    assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label">/);
+    run(`AB.vals[__d] = { label: "manual" }; abPress(__d, { abgo: "" })`, labels);
+    await tick();
+    assert.deepEqual(plain(run("__posted"))[1], ["/api/action/label-add", { confirm: true, target: "hub/a:1", label: "manual" }]);
+    ctx.PAGE_STUB = { ...PAGE, live: false };
+    run(`st.sel = { target: "s9", session: "s9", paneless: true, actions: [] }`);
+    await run(`loadPage()`);
+    assert.doesNotMatch(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed/, "another session's page starts with nothing said");
+  } finally { delete ctx.CSS; }
+});
+
+test("the header says whether the fleet is spun down; Spin down asks twice and posts the reason typed, Spin up once", async () => {
+  setup();
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: "up" };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
+    ctx.__d2 = CAP;
+    run("sst.render()");
+    let html = boxes["ov-sessions"].innerHTML;
+    assert.match(html, /title="up">Fleet up<\/span> <span class="abar" data-abar="fleet"><button class="btn sm danger" data-abn="spin-down"/);
+    assert.doesNotMatch(html, /data-abn="spin-up"/);
+    run(`abPress("fleet", { abn: "spin-down" })`);
+    assert.match(run(`abInner("fleet")`), /<input class="abin" data-abin="reason" value="" placeholder="reason \(optional\)">/);
+    run(`AB.vals.fleet = { reason: "kernel upgrade" }; abPress("fleet", { abgo: "" })`);
+    assert.equal(run("__posted.length"), 0, "a twice row asks again");
+    assert.match(run(`abInner("fleet")`), /Sure\? Spin down\? This will do spin-down\./);
+    run(`abPress("fleet", { abgo: "" })`);
+    await tick();
+    await tick();
+    assert.deepEqual(plain(run("__posted")), [["/api/action/spin-down", { confirm: true, reason: "kernel upgrade" }]]);
+    html = boxes["ov-sessions"].innerHTML;
+    assert.match(html, /Spin down: done\.\ndispatch held/);
+    assert.match(html, /title="down since 10:00">Spun down for a reboot<\/span>/, "the header reads the status again");
+    assert.match(html, /data-abn="spin-up"/);
+  } finally { delete ctx.CSS; }
 });

@@ -7,6 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   PUB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SUBJECT="$PUB/.claude/hooks/codex-item-stop.sh"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
   export AGENT_QUEUE_BIN="$BATS_TEST_TMPDIR/agent-queue" AGENT_QUEUE_ITEM=cx
   item '{"slug": "cx", "state": "running", "sessions": "th-0 th-1"}'
 }
@@ -41,4 +42,19 @@ stop() { run bash "$SUBJECT" <<<"{\"hook_event_name\": \"Stop\", \"session_id\":
   printf '#!/bin/sh\nexit 1\n' > "$AGENT_QUEUE_BIN"; stop; assert_success; assert_output ''
   item '{"state": "running", "sessions": "th-1"}'
   AGENT_QUEUE_ITEM= run bash "$SUBJECT" <<<"{\"session_id\": \"th-1\", \"stop_hook_active\": false}"; assert_output ''
+}
+
+@test "hook.codex-item-stop.MODE: report logs the block it would have made and lets the Stop through, off skips it" {
+  printf 'hook.codex-item-stop.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  stop
+  assert_success; assert_output ''
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = codex-item-stop ]
+  rm -f "$SETTINGS_HOOK_REPORT"
+  printf 'hook.codex-item-stop.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  stop
+  assert_success; assert_output ''
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  rm -f "$SETTINGS_OVERRIDES"
+  stop
+  assert_equal "$(jq -r .decision <<<"$output")" block
 }

@@ -162,6 +162,9 @@ pub fn local_actor() -> String {
 pub fn past(verb: &str) -> String {
     match verb {
         "approve-plan" => "plan-approved".into(),
+        "park-cancel-ci" => "parked-ci-canceled".into(),
+        "spin-down" => "spun-down".into(),
+        "spin-up" => "spun-up".into(),
         // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
         v if v == "run" || v.ends_with("-run") => "ran".into(),
         v => match v.rsplit_once('-') {

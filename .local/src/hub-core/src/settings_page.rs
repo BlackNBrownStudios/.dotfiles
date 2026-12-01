@@ -24,6 +24,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("intake", "Intake"),
     ("queue", "Queue"),
     ("propose", "Proposals"),
+    ("model", "Models"),
     ("locked", "Locked"),
 ];
 
