@@ -948,7 +948,7 @@ MD
   local d="$HOME/.agent/queue/done/$(date +%F)"
   : > "$LEDGER_DIR/prs.tsv"
   mkdir -p "$d"
-  printf 'slug: chore-x\nproject: p\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: sid-9\npr: o/r#2118\nmerged: abc\nstatus: ok\nfinished: %s\n---\nchore\n' \
+  printf 'slug: chore-x\nproject: p\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: sid-9\npr: o/r#2118\nmerged: abc\nstatus: ok\noutcome: landed\nfinished: %s\n---\nchore\n' \
     "$(date -u +%FT%TZ)" > "$d/20261108-025157-chore-x.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success

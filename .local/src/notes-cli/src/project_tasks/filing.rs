@@ -65,12 +65,13 @@ const FAULT_LOW: &str = "minor-fault";
 
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
 /// checks it against the board and files it, joins it to a twin or drops it). The class is the
-/// environment's, never a flag's:
+/// derived caller's (agent-core `caller`: cgroup and claude ancestor), never a flag's or the
+/// environment's:
 ///
-/// - a person (no session, queue item or runner) and a vouched direct filer (a plan's phases, a
+/// - a person (no claude ancestor, queue item or service unit) and a vouched direct filer (a plan's phases, a
 ///   name on `agent_direct_filers`) write the row now;
-/// - a hand session (`CLAUDE_CODE_SESSION_ID` set, `AGENT_QUEUE_ITEM` and `AGENTCTL_NAME` unset,
-///   one the human opened) runs triage's checks on its own add ([`self_check`]) and then writes it;
+/// - a hand session (a claude ancestor with no queue item, or one on an item the human started: origin
+///   hand or resume) runs triage's checks on its own add ([`self_check`]) and then writes it;
 /// - an unattended writer (a queue item or a runner) leaves its row, on either lane, in the outbox.
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
@@ -106,8 +107,8 @@ impl Writer {
     pub fn from_env(origin: Option<&str>, checked: Vec<String>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let plan = env("AQ_ITEM_PLAN").is_some();
-        let (item, session) = (env("AGENT_QUEUE_ITEM"), env("CLAUDE_CODE_SESSION_ID"));
-        let runner = env("AGENTCTL_NAME");
+        let (item, session, runner) =
+            Self::parts(&agent_core::caller::current(), env("AGENTCTL_NAME"));
         // Only an automated writer's --origin needs vouching, so only then is the parent read.
         let automated = item.is_some() || session.is_some() || runner.is_some();
         let parent = if origin.is_some() && automated {
@@ -121,6 +122,29 @@ impl Writer {
             checked,
             ..Writer::of(item, session, runner, origin, &parent, plan, filers)
         }
+    }
+
+    /// The queue item, the session and the runner name of a derived caller (`agent-panel caller`):
+    /// the claude ancestor's item and session, never this process's own; a machine is a runner,
+    /// named by its own `AGENTCTL_NAME` (honoured for a machine only, so no session or shell can
+    /// claim a runner), else its systemd unit. A person has none of the three.
+    pub(crate) fn parts(
+        c: &agent_core::caller::Caller,
+        runner_env: Option<String>,
+    ) -> (Option<String>, Option<String>, Option<String>) {
+        use agent_core::caller::Kind;
+        let some = |v: &str| Some(v.to_string()).filter(|v| !v.is_empty());
+        let item = some(&c.item).filter(|_| c.kind != Kind::Human);
+        let session = some(&c.session).filter(|_| c.claude);
+        let machine = c.kind == Kind::Machine
+            || c.kind == Kind::Unknown
+            || ((c.kind == Kind::Dispatch || c.kind == Kind::Land) && !c.claude);
+        let runner = machine.then(|| {
+            runner_env
+                .or_else(|| some(&c.unit))
+                .unwrap_or_else(|| c.kind.as_str().to_string())
+        });
+        (item, session, runner)
     }
 
     /// [`Writer::from_env`] from its parts: the queue item, the session, the runner name, the

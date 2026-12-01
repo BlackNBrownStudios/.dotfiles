@@ -50,7 +50,7 @@
 #              skill is called with that many arguments, so awk '{print $1}' or
 #              "costs $0" turn into argument text. It has no escape for `$N`.
 #   ADMIT      an `agent-queue add` example with a concrete --from other than human and
-#              no --running or AGENT_QUEUE_PULL: agent-queue's pull_ok makes it board-only
+#              no --running: agent-queue's pull_ok makes it board-only
 #              (exit 5, nothing queued), so the reader is shown a queue item that never
 #              exists. Also run over the --docs set.
 #

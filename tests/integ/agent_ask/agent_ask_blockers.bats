@@ -1,0 +1,289 @@
+#!/usr/bin/env bats
+# agent-ask blockers: one ask per blocker, shared across sessions, its answer typed into each, reopen on answer for them, and a gh-login ask against the live login.
+# One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
+# The setup and helpers are in common.bash beside it.
+# shard-seconds: 11 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
+
+load 'common'
+
+# -- one ask per blocker --
+# 2026-11-16: GitHub billing on .dotfiles-private drew 9 pending asks, one per session.
+
+blocked() { # <sid> <project> <blocker> [more post flags...]
+  local sid="$1" project="$2" key="$3"; shift 3
+  CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --blocker "$key" \
+    --options 'fix=fix billing|wait=wait for the runners' "$@" 'GitHub billing blocks the private checks: fix it?'
+}
+
+@test "post --blocker: a joined post adds its context to the ask once, so one card lists every held case" {
+  local first
+  first="$(blocked sid-1 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' 2>/dev/null)"
+  blocked sid-2 demo kblack0610/fleet:gate-change --context 'platform#2: label it' >/dev/null 2>&1
+  blocked sid-3 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' >/dev/null 2>&1
+  # A ref that only ends like a listed one is its own entry; one with a listed key replaces it.
+  blocked sid-4 demo kblack0610/fleet:gate-change --context 'x/dotfiles#1: label it' >/dev/null 2>&1
+  blocked sid-5 demo kblack0610/fleet:gate-change --context 'platform#2: re-add it' >/dev/null 2>&1
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
+  run "$AGENT_ASK" show "$first"
+  assert_line 'context: dotfiles#1: label it; x/dotfiles#1: label it; platform#2: re-add it'
+}
+
+@test "post --blocker: a second session on the same blocker is recorded on the first ask, not a new one" {
+  local first id
+  first="$(blocked sid-1 demo Kblack0610/.dotfiles-private:billing 2>/dev/null)"
+  run --separate-stderr blocked sid-2 other 'https://github.com/kblack0610/.dotfiles-private.git:Billing'
+  assert_success
+  assert_output "$first"
+  [[ "$stderr" == *"already ask $first"* ]]
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
+  run "$AGENT_ASK" show "$first"
+  assert_line 'blocker: kblack0610/.dotfiles-private:billing'
+  assert_line 'claude_session: sid-1'
+  assert_line 'claude_session: sid-2'
+  # Once per session, and the asker stays first.
+  blocked sid-2 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  assert_equal "$(grep -c '^claude_session: sid-2$' "$(ask_file "$first")")" 1
+  assert_equal "$("$AGENT_ASK" show "$first" | sed -n 's/^claude_session: //p' | head -1)" sid-1
+  # A blocker ask is not the session's own question: it can still ask one.
+  run env CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project other 'ship it?'
+  assert_success
+  # Negative controls: another cause, a post with its own resume, and a blocker no ask is pending on.
+  id="$(blocked sid-3 demo kblack0610/.dotfiles-private:quota 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(blocked sid-4 demo kblack0610/.dotfiles-private:billing --resume '/captain resume' 2>/dev/null)"; [ "$id" != "$first" ]
+  "$AGENT_ASK" answer "$first" wait 2>/dev/null
+  id="$(blocked sid-5 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"; [ "$id" != "$first" ]
+  run "$AGENT_ASK" post --project demo --blocker billing 'no repo?'
+  assert_failure 2
+  assert_output --partial '<owner/repo>:<cause>'
+  run "$AGENT_ASK" post --project demo --blocker foo:bar 'no owner?'
+  assert_failure 2
+  # A session already waiting on one blocker is refused a second, different one.
+  run blocked sid-5 demo git@github.com:kblack0610/.dotfiles-private.git:outage
+  assert_failure 2
+  assert_output --partial "already has pending ask $id"
+}
+
+@test "post: two sessions asking for the same human-only action share one ask, with no --blocker" {
+  export AGENT_ASK_ACTIONS_CONF="$REPO_ROOT/.config/agent-ask/human-actions.conf"
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  local first id
+  scope() { # <sid> <project> [more post flags...] <question>: the same action, worded two ways
+    local sid="$1" project="$2"; shift 2
+    CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --options 'run=you run it|skip=leave it' "$@"
+  }
+  first="$(scope sid-1 demo 'Run gh auth refresh -s workflow on the workstation so PR 1413 can merge?' 2>/dev/null)"
+  run --separate-stderr scope sid-2 other 'Add the workflow scope to the workstation GitHub login?'
+  assert_success
+  assert_output "$first"
+  [[ "$stderr" == *"already ask $first"* ]]
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 1
+  run "$AGENT_ASK" show "$first"
+  assert_line 'blocker: kblack0610/fleet:gh-workflow-scope'
+  # A question that only mentions the scope, and a post the human floor makes an approval, stay their own ask.
+  id="$(scope sid-8 demo 'Should the release workflow scope cover the docs job?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-9 demo 'Run gh auth refresh -s workflow and raise the DELAY_RULES limit?' 2>/dev/null)"; [ "$id" != "$first" ]
+  assert_line 'claude_session: sid-2'
+  # Negative controls: another action, one ask naming two actions, a post with its own resume,
+  # and an unrelated question each stay their own ask.
+  id="$(scope sid-3 demo 'Label PR 3737 with the gate-change label?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-4 demo 'Run gh auth refresh -s workflow and apply the gate-change label?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-5 demo --resume 'run: agent-land 9' 'Run gh auth refresh -s workflow on the workstation?' 2>/dev/null)"; [ "$id" != "$first" ]
+  id="$(scope sid-6 demo 'Which name should the new queue lane take?' 2>/dev/null)"; [ "$id" != "$first" ]
+  run "$AGENT_ASK" show "$id"
+  refute_line --regexp '^blocker: '
+  # With no conf the post is its own ask, as before.
+  id="$(AGENT_ASK_ACTIONS_CONF=/nonexistent scope sid-7 demo 'Run gh auth refresh -s workflow on the workstation?' 2>/dev/null)"
+  [ "$id" != "$first" ]
+}
+
+@test "sessions that hit one blocker at once file one ask between them" {
+  local s
+  for s in 1 2 3 4 5 6; do blocked "sid-$s" demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1 & done
+  wait
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 1
+  assert_equal "$(grep -c '^claude_session: ' "$(find "$HOME/.agent/asks" -name '*.md')")" 6
+}
+
+@test "a session that joins a blocker ask during the judge's call has the judge's live answer delivered" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  unset AGENT_ASK_NO_JUDGE AGENT_ASK_NO_RESUME
+  printf '{"session_id":"sid-1","pane":"%%1","status":"idle"}\n{"session_id":"sid-2","pane":"%%2","status":"idle"}\n' \
+    > "$NOTES_FIXTURE/agent-panel.list"
+  # The judge's call is where the second session joins: it posts the same blocker mid-call.
+  cat > "$BATS_TEST_TMPDIR/judge" <<SH
+#!/usr/bin/env bash
+CLAUDE_CODE_SESSION_ID=sid-2 AGENT_ASK_NO_JUDGE=1 "$AGENT_ASK" post --project other \
+  --blocker kblack0610/.dotfiles-private:billing 'GitHub billing blocks the private checks: fix it?' >/dev/null 2>&1
+printf '%s\n' '$(score ship_deploy)'
+SH
+  chmod +x "$BATS_TEST_TMPDIR/judge"
+  export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  local id; id="$(blocked sid-1 demo kblack0610/.dotfiles-private:billing --recommend fix 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+  assert_line 'claude_session: sid-2'
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "agent-panel send --pane %2 "
+  # The asker read the answer at post; it is not typed in again.
+  assert_not_called "agent-panel send --pane %1 "
+}
+
+@test "a shared blocker ask's answer is typed into every live session waiting on it" {
+  unset AGENT_ASK_NO_RESUME
+  printf '{"session_id":"sid-1","pane":"%%1","status":"idle"}\n{"session_id":"sid-2","pane":"%%2","status":"idle"}\n' \
+    > "$NOTES_FIXTURE/agent-panel.list"
+  local id; id="$(blocked sid-1 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"
+  blocked sid-2 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  "$AGENT_ASK" answer "$id" wait 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "agent-panel send --pane %1 Answer to ask $id: wait"
+  assert_called "agent-panel send --pane %2 Answer to ask $id: wait"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'delivery_note: typed into the 2 live sessions waiting on its blocker'
+  assert_not_called 'chore(ask)'
+}
+
+@test "settle-session: a reply in an attached session answers the shared ask, or takes only that session off" {
+  local id; id="$(blocked sid-1 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"
+  blocked sid-2 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  blocked sid-3 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  run "$AGENT_ASK" settle-session sid-2 answered "whats going on here?"
+  assert_success
+  assert_output --partial 'no longer waits on blocker ask'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute_line 'claude_session: sid-2'
+  # The asker going off hands the ask to the next session on it.
+  "$AGENT_ASK" settle-session sid-1 answered "not now" >/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_equal "$(sed -n "s/^claude_session: //p" "$(ask_file "$id")" | head -1)" sid-3
+  # The last session on it: a reply naming an option answers it.
+  "$AGENT_ASK" settle-session sid-3 answered "fix" >/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answer: fix'
+}
+
+@test "settle-session: the last session that asked for a reopen leaving clears the reopen resume" {
+  local id; id="$(blocked sid-1 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"
+  blocked sid-2 demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" reopen-on-answer "$id" 2>/dev/null
+  grep -qx 'resume: run: agent-ask reopen' "$(ask_file "$id")"
+  "$AGENT_ASK" settle-session sid-1 answered "not now" >/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  # sid-2 never asked to be reopened, so nothing is left for the answer to reopen.
+  refute_line --partial 'reopen'
+  # Negative control: sid-2 asking for it sets the resume again.
+  CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" reopen-on-answer "$id" 2>/dev/null
+  grep -qx 'reopen: sid-2' "$(ask_file "$id")"
+}
+
+@test "reopen-on-answer: every session that closed over a shared blocker ask is reopened with the answer" {
+  local id
+  sandbox_worlds
+  mkdir -p "$HOME/.dotfiles" "$HOME/.claude/projects/p"
+  for s in sid-8 sid-9 sid-10; do
+    printf '{"type":"user","cwd":"%s","sessionId":"%s"}\n' "$HOME/.dotfiles" "$s" >"$HOME/.claude/projects/p/$s.jsonl"
+  done
+  printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel"
+  id="$(blocked sid-8 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"
+  blocked sid-9 demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  blocked sid-10 demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  CLAUDE_CODE_SESSION_ID=sid-9 run "$AGENT_ASK" reopen-on-answer "$id"
+  assert_success
+  CLAUDE_CODE_SESSION_ID=sid-8 run "$AGENT_ASK" reopen-on-answer "$id"
+  assert_success
+  grep -qx 'resume: run: agent-ask reopen' "$(ask_file "$id")"
+  "$AGENT_ASK" answer "$id" wait >/dev/null 2>&1
+  queue_stub
+  run "$AGENT_ASK" reopen "$id"
+  assert_success
+  assert_called "--window ask-$id --cwd $HOME/.dotfiles --resume sid-8 --prompt Answer to ask $id: wait"
+  assert_called "--window ask-$id-sid-9 --cwd $HOME/.dotfiles --resume sid-9 --prompt Answer to ask $id: wait"
+  # Each session works the answer under its own item.
+  assert_called "--item ask-$id-sid-9"
+  # Negative control: a session that never closed over it is left alone (its window still has it).
+  assert_not_called '--resume sid-10'
+}
+
+# -- a gh-login ask is checked against the live login --
+# 2026-11-17: gh was back by 16:30, and asks filed at 17:00, 17:02 and 18:18 saying it was signed out
+# waited 6h on the human (uvpJYi, WZSUYM, mPaMUq, G0quqU).
+
+@test "post: an ask that says gh is signed out is refused while gh auth status is clean, and filed while it is not" {
+  local q='gh is signed out on the workstation: can you run gh auth login so the soccer work can land?'
+  run --separate-stderr "$AGENT_ASK" post --project demo "$q"
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"gh auth status is clean on"*"Rerun the step that failed"* ]]
+  [ -z "$(ls "$HOME/.agent/asks/demo" 2>/dev/null)" ]
+  assert_called 'gh auth status --hostname github.com --active'
+  # A blocker on the gh login is the same ask, whatever its question says.
+  run --separate-stderr "$AGENT_ASK" post --project demo --blocker ws/gh:auth 'can you sign the workstation in?'
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"gh auth status is clean on"* ]]
+  [ -z "$(ls "$HOME/.agent/asks/demo" 2>/dev/null)" ]
+  touch "$GH_FIXTURE/auth.fail"
+  local id; id="$(FLEET_HOST=ws "$AGENT_ASK" post --project demo "$q")"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'login: gh'
+  assert_line 'host: ws'
+  # Negative controls: an ask about anything else, one that quotes someone saying it, an approval
+  # and an audit neither run gh nor carry the fields.
+  : > "$NOTES_FIXTURE/calls.log"; rm "$GH_FIXTURE/auth.fail"
+  for q in 'should fleet-node print gh auth status?' 'should fleet-bootstrap run gh auth login on new workers?' \
+    'the judge answered "gh is signed out: will you run gh auth login?" with "a"; your pick?'; do
+    id="$("$AGENT_ASK" post --project other "$q")"
+    run "$AGENT_ASK" show "$id"
+    refute_line --partial 'login:'
+  done
+  id="$("$AGENT_ASK" post --project other --kind approval 'gh is signed out: approve rotating the runner token?')"
+  "$AGENT_ASK" post --project other --audit-of "$id" 'gh is signed out: was that right?' >/dev/null
+  assert_not_called 'gh auth'
+}
+
+@test "assume-due answers a pending gh-login ask as the judge once gh auth status is clean on its host" {
+  touch "$GH_FIXTURE/auth.fail"
+  local id; id="$(FLEET_HOST=ws "$AGENT_ASK" post --project demo 'gh is logged out here: will you run gh auth login?')"
+  FLEET_HOST=ws "$AGENT_ASK" assume-due
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  rm "$GH_FIXTURE/auth.fail"
+  # Another machine's ask is not this one's to check: it stays pending here (the roster has no ws).
+  sandbox_fleet
+  "$AGENT_ASK" assume-due
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  # A parked ask is answered too: what it waits on is done. The post-time judge's cell goes, so an
+  # override of this answer counts against no type.
+  "$AGENT_ASK" park "$id" --until 2099-01-01 >/dev/null 2>&1
+  grep -q '^parked_until: 2099' "$HOME/.agent/asks/demo/$id.md"
+  printf 'judge_type: engineering_design\njudge_level: repo\n' >> "$HOME/.agent/asks/demo/$id.md"
+  FLEET_HOST=ws "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+  assert_line 'judge_rule: gh-login'
+  refute_line --partial 'judge_type:'
+  refute_line --partial 'judge_level:'
+  assert_line --regexp '^answer: gh is signed in again on ws \(gh auth status clean at [0-9:]+\)\. Rerun the step that needed it\.$'
+  assert_line 'delivery: queued'
+}
+
+@test "a gh-login ask from a roster worker is checked there, and sweep answers it too" {
+  sandbox_fleet w1 1
+  touch "$GH_FIXTURE/auth.fail"
+  local id; id="$(FLEET_HOST=w1 "$AGENT_ASK" post --project demo 'GitHub CLI lost its login on w1: run gh auth login?')"
+  "$AGENT_ASK" assume-due
+  assert_called 'ssh'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  sandbox_fleet w1 0
+  run "$AGENT_ASK" sweep demo
+  assert_output --partial "$id	answered gh-login	gh-login	gh auth status is clean on w1"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answered_by: judge'
+}

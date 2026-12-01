@@ -233,3 +233,14 @@ hours_fixture() {
   assert_output ""
 }
 
+
+@test "--json is the status as one document: mode, level, who set it, the part now and every mode" {
+  MACHINE_MODE_NOW=12:00 run "$MM" --json
+  assert_success
+  run jq -c '[.mode, .level, .by, (.part|type), (.window|type), (.clock_mode|type), .dispatch_held_by, (.modes|length > 1), (.modes[0]|keys)]' <<< "$output"
+  assert_output '["open","mid","clock","string","string","string","",true,["level","name"]]'
+  "$MM" reserved >/dev/null
+  run jq -r '"\(.mode) \(.level) \(.by)"' < <("$MM" --json)
+  assert_output "reserved low hand"
+  [ ! -e "$AGENT_HOLD_DIR/dispatch" ]
+}

@@ -11,7 +11,7 @@ setup() {
 
 @test "picker: a script change picks the tests that name it, and only those" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_bench.bats <"$REPO_ROOT/tests/unit/fleet_bench.bats"
+  run test_picked .local/bin/fleet-bench tests/unit/fleet_bench/fleet_bench_sample.bats <"$REPO_ROOT/tests/unit/fleet_bench/fleet_bench_sample.bats"
   assert_success
   run test_picked .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
   assert_failure
@@ -143,15 +143,15 @@ setup() {
   # A changed file with no extension and no bin/ directory is data: read by name, never text.
   run test_picked .config/claude-acct/accounts tests/x.bats <<<'  run cat accounts'
   assert_success
-  # The real files: agent_land_part2.bats writes a fleet-dispatch fake for every test, and
-  # fleet_sessions_bucket.bats asserts one sentence that names it, so neither is picked; agent_land.bats
+  # The real files: agent_land_item.bats gets a fleet-dispatch fake from common.bash for every test, and
+  # fleet_sessions_bucket.bats asserts one sentence that names it, so neither is picked; agent_land_plan_rows.bats
   # runs `fleet-dispatch promote` once for real, so it stays.
   local f
-  for f in unit/agent_land/agent_land_part2 unit/fleet_sessions/fleet_sessions_bucket; do
+  for f in unit/agent_land/agent_land_item unit/fleet_sessions/fleet_sessions_bucket; do
     run test_picked .local/bin/fleet-dispatch "tests/$f.bats" <"$REPO_ROOT/tests/$f.bats"
     assert_failure
   done
-  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land/agent_land.bats <"$REPO_ROOT/tests/unit/agent_land/agent_land.bats"
+  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land/agent_land_plan_rows.bats <"$REPO_ROOT/tests/unit/agent_land/agent_land_plan_rows.bats"
   assert_success
   # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
   # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.
@@ -164,7 +164,7 @@ setup() {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local lib f
   for lib in ask route backlog sizelink held priority; do
-    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage.bats <"$REPO_ROOT/tests/integ/inbox_triage.bats"
+    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage/inbox_triage_sweep.bats <"$REPO_ROOT/tests/integ/inbox_triage/inbox_triage_sweep.bats"
     assert_success
   done
   # Every part in the folder is sourced by name from the entry, or the list above and the entry drift apart.

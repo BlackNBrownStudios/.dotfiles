@@ -43,7 +43,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
 
-Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs. The public CI cannot see a drift: the case that compares the two needs the private checkout (`SETTINGS_PRIVATE_REPO`) and skips without it. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
+Every key is settable. A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs. The case that compares the two needs the private checkout (`SETTINGS_PRIVATE_REPO`) and skips without it, so the private repo's CI (the `queue-doc` workflow) runs it and fails when they differ. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
 
 ## Runners
 
@@ -90,6 +90,21 @@ The Settings tab, Fleet group (agent-web and the hub) lists every registry key b
 
 agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker posts to `/api/settings/set` and `/api/settings/end`, audited as every agent-web write is, so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
 
+The Projects group below the registry keys is each project's switches, tags on its page rather than registry keys: intake (`#intake/paused`: the board takes no new agent row), inbox (`#inbox/off`: inbox-triage leaves its lines waiting), dispatch (`#dispatch/off`: dispatch starts none of its rows, the old `DISPATCH_OFF_PROJECTS`) and share (`#dispatch/share/<percent>`: the most of the starts it gets, the old `DISPATCH_PROJECT_SHARE`). agent-web sets them through `POST /api/settings/project` (`hub_core::projects::set_switch`, audited as `settings.project-set`); the hub shows the ones set, and keeps its `I` intake key on the Projects tab. `notes projects --switches` lists every set switch, the one read dispatch and inbox-triage take.
+
+### Switches and Watches
+
+The Settings tab's Switches and Watches groups are the live state that has a writer of its own. The registry page is event-driven; these are read by `hub_core::settings_live` (one error per section, so an unread store is never drawn as an empty one) and cached for 15 seconds in agent-web, and each write goes through the existing CLI, never a second copy of its rule:
+
+| Switch | Reads | Writes (agent-web only) |
+| --- | --- | --- |
+| Holds | the hold files (`agent-hold`) | `agent-hold set dispatch --by human --kind resource --until @<epoch>` for 1, 4, 12 or 24 hours; Release is `agent-hold release`. Only `dispatch` can be held from the page, and a claim (one session's) is released only by its holder, so the page lists it with no button |
+| Fleet pause | `$STATE_DIR/PAUSED` | `agentctl pause -- <reason>`, `agentctl resume` |
+| Machine mode | `machine-mode --json` | `machine-mode <mode>` or `machine-mode auto`, never a hold |
+| Watches | `~/.agent/watches/*.yaml[.paused]` and the sentinel state | `watch-companion-loop pause NAME` and `resume NAME` (a watch already in the asked state is refused) |
+
+Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode and a watch's Resume go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`, `watch.resumed`) at `/api/settings/{hold,release,pause,resume,mode,watch}`. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
+
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
 ## Apps
@@ -119,9 +134,12 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
 | `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |
+| The Switches or Watches group says "not read: the holds" (or the pause flag, machine mode or watches) | that store failed to read (permissions, a missing `machine-mode`, a malformed `--json`); the other groups still draw | run the tool it names by hand: `agent-hold list`, `machine-mode --json`, `agentctl status`, `watch-companion-loop status` |
+| A hold from the page is refused with "--until is at most 24h ahead" | `agent-hold` ends a human hold on its own within 24h; the page offers 1, 4, 12 and 24 hours only | pick a listed span |
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |
 | `ci-node off X` says "ci.X.ENABLED is not a setting" | the node has no registry row | add `ci.X.ENABLED` to the private registry and the fixture copy |
 | `ci-node apply` says "skipped, this account cannot patch nodes" | this host's login is read-only or kubectl is missing, by design | run it on the workstation; the timer there applies every 5 minutes |
+| `ci-node apply` (or `ci-node-apply.service`) fails with "cannot ask home-k3s whether this login may patch nodes" | the API is unreachable or the login expired (the message carries kubectl's own words; a stderr warning next to a yes is ignored) | `kubectl --context home-k3s auth can-i patch nodes` on the workstation, then renew the login or wait for the API |
 | A node stays tainted `ci-off` after the setting is yes | no host that can patch nodes has run `apply` yet, or the store has not synced | `ci-node apply` on the workstation, or `store-sync` then wait for the timer |
 | `ci-node on X` says a window holds it | a timed `ci.X.ENABLED` window is in force | `settings end ci.X.ENABLED @<from>` |
 | Apps shows "no token: ..." | `forgejo-token` found no env, token file or rbw entry on the host agent-web runs on | give that host a Forgejo token (`~/.config/forgejo/token`, or rbw `forgejo_repo_admin`) |

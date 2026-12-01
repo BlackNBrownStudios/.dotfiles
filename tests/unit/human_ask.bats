@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # lib/human-ask.sh: the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
 # The item tests are written twice, in jq (dispatch) and in shell (agent-queue's cancel guard), so the first
-# test holds the two to one truth table; the rest pin each predicate and the caller tests.
+# test holds the two to one truth table; the rest pin each predicate. The caller questions are lib/caller.sh's
+# (tests/unit/caller_lib.bats).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -79,54 +80,4 @@ jq_item() { . "$LIB"; jq -c "$HUMAN_ASK_JQ"" $2" <<<"$1"; }
   assert_output false
   run jq_item '{"tags":"#requested","asked":"2026-11-28"}' 'fresh_ask(1795905600; 0)'
   assert_output false
-}
-
-# caller <env...> -- <fn> <args> -> the function's exit code with a queue whose item AGENT_QUEUE_ITEM names
-# has origin $ORIGIN (find_item and fm_get are agent-queue's, stubbed).
-caller() {
-  local envs=() ; while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
-  env -u CLAUDE_CODE_ENTRYPOINT -u AGENT_QUEUE_ITEM "${envs[@]}" bash -c '
-    . "$0"
-    find_item() { [ "$1" = known ] && echo /q/known.md; }
-    fm_get() { echo "$ORIGIN"; }
-    "$@" && echo yes || echo no' "$LIB" "$@"
-}
-
-@test "human_ask: hand_caller is the human at a terminal or in a session they opened, never a headless run or an agent's item" {
-  run caller -- hand_caller "" ""
-  assert_output yes
-  run caller -- hand_caller human human
-  assert_output yes
-  run caller -- hand_caller item:x item:x
-  assert_output no
-  run caller CLAUDE_CODE_ENTRYPOINT=sdk-cli -- hand_caller "" ""
-  assert_output no
-  run caller AGENT_QUEUE_ITEM=known ORIGIN=hand -- hand_caller "" ""
-  assert_output yes
-  run caller AGENT_QUEUE_ITEM=known ORIGIN=resume -- hand_caller "" ""
-  assert_output yes
-  run caller AGENT_QUEUE_ITEM=known ORIGIN=dispatch -- hand_caller "" ""
-  assert_output no
-  run caller AGENT_QUEUE_ITEM=gone ORIGIN=hand -- hand_caller "" ""
-  assert_output no
-}
-
-@test "human_ask: human_at_hand is from human with no queue item and no headless run" {
-  run caller -- human_at_hand human
-  assert_output yes
-  run caller -- human_at_hand item:x
-  assert_output no
-  run caller -- human_at_hand ""
-  assert_output no
-  run caller AGENT_QUEUE_ITEM=known ORIGIN=hand -- human_at_hand human
-  assert_output no
-  run caller CLAUDE_CODE_ENTRYPOINT=sdk-cli -- human_at_hand human
-  assert_output no
-}
-
-@test "human_ask: human_session is an interactive session only" {
-  run caller CLAUDE_CODE_ENTRYPOINT=cli -- human_session
-  assert_output yes
-  run caller CLAUDE_CODE_ENTRYPOINT=sdk-cli -- human_session
-  assert_output no
 }

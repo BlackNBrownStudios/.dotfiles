@@ -118,6 +118,9 @@ sandbox_tool_files() {
   # default of its own: every suite runs on the fixture conf, and a test changes a key with dispatch_conf.
   export DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
   cp "$TESTS_DIR/fixtures/fleet-dispatch.conf" "$DISPATCH_CONF"
+  # The off list and the project shares are the project pages' tags (`notes projects --switches`): no tag in a sandbox,
+  # and a test of the read sets its own DISPATCH_SWITCHES_CMD.
+  export DISPATCH_SWITCHES_CMD=true
   # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
   # tier3 section alone, so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
@@ -127,7 +130,7 @@ sandbox_tool_files() {
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
   # hub-figure (a repo bin on PATH) keeps its cache in XDG_RUNTIME_DIR (the sandbox's by now:
   # sandbox_detach_env ran first) and asks the host's `hub` when it is stale: a test with no hub-figure stub read the workstation's
-  # live figure (agent_ask.bats count --all printed 31, not ?). Point both inside the sandbox;
+  # live figure (agent_ask_judge.bats count --all printed 31, not ?). Point both inside the sandbox;
   # hub-figure test sets its own after sandbox_init, and a `hub` stub in $SANDBOX/bin is the one it asks.
   export HUB_FIGURE_CACHE="$SANDBOX/tmp/hub-figure.json" HUB_FIGURE_HUB="$SANDBOX/bin/hub"
 }
@@ -204,8 +207,8 @@ sandbox_detach_env() {
 
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
-  # and agent-land lands on the item. Its entrypoint (cli) makes an agent-queue add a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT
+  # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list
@@ -237,7 +240,7 @@ sandbox_detach_env() {
 
   # agent-queue's order ages a queued item from its ready time to the wall clock (AGENT_QUEUE_AGE_STEP),
   # and fixtures carry fixed past dates, so the date a suite runs would decide their order. Off for
-  # every test; agent_queue.bats "ranks one tier higher" sets a step and a whole AGENT_QUEUE_NOW.
+  # every test; agent_queue_order.bats "ranks one tier higher" sets a step and a whole AGENT_QUEUE_NOW.
   export AGENT_QUEUE_AGE_STEP=0
 
   # A runner shell that exports NO_COLOR or PANEL_NO_COLOR would blank every palette the
@@ -251,7 +254,7 @@ sandbox_detach_env() {
   export AGENT_ASK_NO_RESUME=1
 
   # `agent-ask post` starts the answer judge, a real model call through agentctl-run. Off for
-  # every test; agent_ask.bats turns it on with a fake judge command.
+  # every test; agent_ask/common.bash turns it on with a fake judge command.
   export AGENT_ASK_NO_JUDGE=1
 
   # Detach from every real notification channel. agent-notify is stubbed below, but a few

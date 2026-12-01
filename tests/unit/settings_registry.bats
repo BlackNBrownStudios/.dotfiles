@@ -2,7 +2,8 @@
 # The settings registry against what it describes: each row is well formed, each conf line has a row
 # and each row a default that its own type and bounds take, and the public fixture copy is the private
 # file (~/.config/agentctl/settings.json, in ~/.dotfiles-private). That last case needs the private
-# checkout, which this repo's CI cannot see, so it skips without SETTINGS_PRIVATE_REPO.
+# checkout, which this repo's CI cannot see, so it skips without SETTINGS_PRIVATE_REPO; the private
+# repo's CI runs it through .github/workflows/queue-doc.yml, where a skip fails.
 
 bats_require_minimum_version 1.5.0
 
@@ -101,7 +102,7 @@ setup() {
 }
 
 @test "the fixture is the private registry, byte for byte" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
   run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
   assert_success
 }

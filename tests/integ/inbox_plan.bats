@@ -2,7 +2,7 @@
 # agentctl-inbox-plan: a #plan row gets its plan as detail lines and loses the tag, through
 # `notes ptask --exact edit` and `ptask add` only.
 #
-# The real notes against a sandbox vault, as inbox_triage.bats: the CI rust job builds notes
+# The real notes against a sandbox vault, as tests/integ/inbox_triage/*.bats: the CI rust job builds notes
 # and sets NOTES_BIN; without it every case skips.
 
 setup() {
@@ -49,7 +49,7 @@ record() { cat "$HOME/.local/state/notes/ingest.jsonl" 2>/dev/null; }
   assert_output --partial 'planned 1, split into 2 rows, refused 0'
   grep -qF "type one of $("$NOTES_BIN" row types)," "$NOTES_FIXTURE/args.txt" || fail "the row types never reached the model"
   run cat "$SHEET"
-  assert_output --regexp '- \[ \] feat\(brand\): a brand kit #size/l .*id:sc-1'
+  assert_output --regexp '- \[ \] feat\(brand\): a brand kit .*#size/l .*id:sc-1'
   refute_output --partial '#plan'
   assert_output --partial '  was: brand kit for the studio'
   assert_output --partial '  goal: one kit with logo, colors and type'
@@ -99,6 +99,7 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
 }
 
 @test "the daily cap: a split row the board refuses stays on the plan as a held line, and split: counts only the rows added (ar-6670)" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   printf 'intake_daily_cap = 1\n' | cat - "$NOTES_CONFIG" >"$NOTES_CONFIG.new" && mv "$NOTES_CONFIG.new" "$NOTES_CONFIG"
   agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
   answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
@@ -292,7 +293,8 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   before="$(cat "$SHEET")"
   run "$PLAN" --dry-run
   assert_success
-  assert_output --partial 'would plan [scratch] sc-1 -> feat(brand): a brand kit #size/m'
+  assert_output --partial 'would plan [scratch] sc-1 -> feat(brand): a brand kit:'
+  assert_output --partial 'then tag --add size/m'
   [ "$(cat "$SHEET")" = "$before" ] || fail "a dry run wrote the sheet"
   [ -z "$(record)" ] || fail "a dry run wrote the record"
 }

@@ -162,7 +162,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           CARGO_HIT: ${{ steps.cargo.outputs.cache-hit }}
           CARGO_KEY: ${{ steps.cargo.outputs.cache-primary-key }}
-          NOTES_KEY: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
+          NOTES_KEY: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
         run: |
           if [ "$CARGO_HIT" = true ]; then
             tests/gated.sh "$GITHUB_REPOSITORY" tests.yml "$GITHUB_SHA" "$BEFORE" "$NOTES_KEY" >>"$GITHUB_OUTPUT" 2>"$RUNNER_TEMP/why"
@@ -684,8 +684,8 @@ jobs:
         with:
           pattern: junit-*
           path: junit
-      # bats names a suite by its file's basename, and seven basenames exist in two tiers
-      # (unit/worktree.bats, integ/worktree.bats). The artifact name carries the tier.
+      # bats names a suite by its file's basename, and a basename can exist in two tiers
+      # (unit/dotfiles_drift.bats, integ/dotfiles_drift.bats). The artifact name carries the tier.
       - name: Name each suite by tier
         id: tiers
         if: ${{ env.DRAW == 'true' }}
@@ -831,7 +831,7 @@ jobs:
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
   # test. So the job runs only for what tests/pick.sh notes picks, every step gated on it
   # (tests/unit/ci_gate.bats), and the built binary has a cache of its own keyed on the sources it is
-  # built from: a run whose notes-cli and project-map match main's restores that one file and skips
+  # built from: a run whose notes-cli, agent-core and project-map match main's restores that one file and skips
   # the shared restore and the build. The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
@@ -881,7 +881,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
-          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
+          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
         if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
@@ -898,7 +898,7 @@ jobs:
         if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true'
         env:
           DOCKER_NETWORK: bridge
-        run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml
+        run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
       # Right after the build, so a red test still leaves the next run a binary.
       - name: Save the notes binary
         if: steps.pick.outputs.run == 'true' && steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
@@ -908,10 +908,10 @@ jobs:
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_part2.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager and planner, on the real notes
         if: steps.pick.outputs.run == 'true'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals

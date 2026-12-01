@@ -14,10 +14,10 @@ setup() {
     list) while IFS= read -r r; do printf "p\t1\t%s\t%s\n" "$r" "$r"; done < "$b" ;;
     add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; grep -qxF "$5" "$b" && exit 3; printf "%s\n" "$5" >> "$b" ;;
   esac; exit 0'
-  # The queue: list prints queue.jsonl (exit 1 when it holds "unreadable"), add logs its arguments and who notes would read as its writer.
+  # The queue: list prints queue.jsonl (exit 1 when it holds "unreadable"), add logs its arguments and the runner name notes would credit as its writer.
   stub agent-queue 'case "$1" in
     list) grep -q unreadable "$NOTES_FIXTURE/queue.jsonl" 2>/dev/null && exit 1; cat "$NOTES_FIXTURE/queue.jsonl" 2>/dev/null ;;
-    add) printf "agent-queue %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "writer name=%s item=%s session=%s\n" "${AGENTCTL_NAME-}" "${AGENT_QUEUE_ITEM-}" "${CLAUDE_CODE_SESSION_ID-}" >> "$NOTES_FIXTURE/calls.log" ;;
+    add) printf "agent-queue %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "writer name=%s\n" "${AGENTCTL_NAME-}" >> "$NOTES_FIXTURE/calls.log" ;;
   esac; exit 0'
   # A full board: the picker must not ask, and files regardless, since the board has no limit.
   stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; echo "full: board_days 4 past board_days_max 2, board_open 9"; exit 1'
@@ -43,7 +43,7 @@ repo() {
   AGENTCTL_NAME=dream AGENT_QUEUE_ITEM=x CLAUDE_CODE_SESSION_ID=sid run "$PICK" run
   assert_success
   assert_called "agent-queue add --project hot --from research:hot --tags research interrupt --repeat --slug research-hot --title research(hot) -- /rigor /stack-review research $SANDBOX/hot src, lenses: hot paths, duplication; findings on the b2 agent board tagged #research/hot"
-  assert_called 'writer name=research-pick item= session='
+  assert_called 'writer name=research-pick'
   assert_not_called '--priority'
   assert_not_called 'research(cold)'
   run jq -r .facet "$RESEARCH_DIR/picks.jsonl"
@@ -270,7 +270,7 @@ repo() {
 @test "against the real agent-queue: a script's pick is never queued; it goes to the board, here none, which it says" {
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP"
-  unset AGENT_QUEUE_PULL AGENT_QUEUE_ITEM
+  unset AGENT_CALLER_FAKE AGENT_QUEUE_ITEM
   jq '.facets |= map(select(.id == "hot"))' "$RESEARCH_FACETS" > "$SANDBOX/f" && mv "$SANDBOX/f" "$RESEARCH_FACETS"
   run "$PICK" run
   assert_success
@@ -290,7 +290,7 @@ repo() {
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP" AGENT_QUEUE_START=0
-  unset AGENT_QUEUE_PULL NOTES_PROFILE
+  unset AGENT_CALLER_FAKE NOTES_PROFILE
   dir="$HOME/.notes/lab/projects/current/hot"
   mkdir -p "$dir" "$HOME/.config/notes"
   : >"$dir/summary.md"
@@ -309,7 +309,7 @@ repo() {
   # row <id>: the board line of row <id>, as the sheet holds it.
   row() { grep -E "id:$1( |-->)" "$dir/agent/README.md"; }
 
-  AGENTCTL_NAME=dream CLAUDE_CODE_SESSION_ID=sid run "$PICK" run
+  AGENTCTL_NAME=dream AGENT_CALLER_FAKE='{"kind":"machine"}' run "$PICK" run
   assert_success
   assert_output --regexp 'hot: filed on its board as hot:ht-[0-9]+'
   id="$(sed -n 's/.*filed on its board as hot:\(ht-[0-9]*\).*/\1/p' <<<"$output")"
@@ -319,7 +319,7 @@ repo() {
   [[ "$r" != *'#low'* ]] || fail "the research row is #low: $r"
 
   # negative control: the old add, #low and untagged, from a direct filer whose rows are not judged again
-  AGENTCTL_NAME=inbox-triage AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' run agent-queue add --project hot --priority low \
+  AGENTCTL_NAME=inbox-triage run agent-queue add --project hot --priority low \
     --from research:cold --tags research --slug research-old --title "research(old)" -- "a review filed the old way"
   assert_failure 5
   id="$(sed -n 's/^held research-old -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
@@ -329,7 +329,7 @@ repo() {
 
   # A #low row aimed at the next window is no twin of a pick with its words, so the pick files its
   # own #interrupt row, which the sprint takes.
-  AGENTCTL_NAME=research-pick AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' run agent-queue add --project hot \
+  AGENTCTL_NAME=research-pick run agent-queue add --project hot \
     --from research:cold --tags "research interrupt" --slug research-old2 --title "research(old)" -- "a review filed the old way"
   assert_failure 5
   id2="$(sed -n 's/^held research-old2 -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"

@@ -42,9 +42,9 @@ elif [ "$ALL" = 1 ]; then
   FILES=$(git ls-files)
 else
   if [ -z "$BASE" ]; then
-    for cand in origin/develop origin/main origin/master; do
-      git rev-parse --verify -q "$cand" >/dev/null && { BASE="$cand"; break; }
-    done
+    # merge_proof_ref: the repo's default branch, one reader for the fleet.
+    . "$(dirname "$(readlink -f "$0")")/../../../../../.local/lib/agent-merge-proof.sh" || exit 1
+    BASE=$(merge_proof_ref .)
   fi
   [ -z "$BASE" ] && { echo "could not resolve a base branch; pass --base or explicit paths" >&2; exit 1; }
   MB=$(git merge-base HEAD "$BASE") || exit 1

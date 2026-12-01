@@ -7,14 +7,13 @@
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
 #       A --running add (or a session's own claim) from a worktree session on a machine that is not the fleet lease holder records `host:` too, so the holder's reap checks that worker's tmux (hand_host).
-#       A headless Claude run (`claude -p`, CLAUDE_CODE_ENTRYPOINT sdk-*) is never the human: its add goes to the board and
-#       never starts at add, and its --want is refused (headless_run, lib/human-ask.sh).
+#       A headless Claude run (`claude -p`) is never the human: its add goes to the board and never starts at add, and its
+#       --want is refused (caller_headless, lib/caller.sh: the kind is `agent-panel caller`'s, never an env var's).
 #       --want names the channel a human's want came in by (`notes ptask add --want`): its story row gets #requested from
 #       the notes writer. Without it the row carries no stamp, as a session's own add does not.
 #       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
 #       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
-#       --priority defaults to high only for an add by hand: one from a session ($CLAUDE_CODE_SESSION_ID or
-#       $AGENT_QUEUE_ITEM set) names it, except --running, --want, --dry-run and --check. A --running add
+#       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
 #       that names none takes its linked row's priority, and a session's new story is normal (ar-4374). A session's
 #       --plan queues at high at most: urgent stays for the human's own add, a red, and dispatch's promote.
 #       The human's own add that links a row (--row, the title's row) with an explicit --priority retags that row.
@@ -116,7 +115,7 @@
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
-# the human at hand (human_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
+# the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 # The queue holds no gated work: an add that waits on a hold or an after: item not done is filed as its
 # board row carrying the gate, and exits AQ_EX_HELD (cmd_add). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
@@ -209,7 +208,9 @@ AQ_ASKS="$(ask_root)"
 # shellcheck source=../lib/frontmatter.sh
 . "$AQ_BIN/../lib/frontmatter.sh"   # fm_get, fm_set
 # shellcheck source=../lib/human-ask.sh
-. "$AQ_BIN/../lib/human-ask.sh"   # hand_caller, human_at_hand, human_work, requested_tag: whose work this is
+. "$AQ_BIN/../lib/human-ask.sh"   # human_work, requested_tag: whose work this is
+# shellcheck source=../lib/caller.sh
+. "$AQ_BIN/../lib/caller.sh"      # caller_pull, caller_hand, caller_at_hand: who is adding (agent-panel caller)
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own, and
 # item_write_ok refuses one made without it. The lock this process holds is its own: AQ_LOCKED and
 # AQ_HELD from the environment would let it write with no lock at all.
@@ -285,10 +286,10 @@ AQ_EX_FINISHED=4
 # rank and its whole brief, and dispatch promotes it as the queue drains. A hold writes no item, logs
 # one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
 # Only the board's pull and the human add at all (pull_ok, below); of those, never held: --running, a
-# hand start (AGENT_QUEUE_PULL=hand), a gated add (it queues nothing), dispatch's trainee, canary
+# hand start (fleet-dispatch start by the human), a gated add (it queues nothing), dispatch's trainee, canary
 # and auto:epics verify adds (its board fill stops at the cap, queue_headroom), agent-land's
 # auto:validate add (one per critical PR head, which no merge passes without), its merge-owed steps
-# (AGENT_QUEUE_PULL=land: an after-merge step, one per step while one is queued, and an After deploy:
+# (kind land: an after-merge step, one per step while one is queued, and an After deploy:
 # line, one per line a merged PR's body names), a --plan (an approved
 # plan) and the pull of a phase it filed on its board row (plan_phase_task), cap 0. Urgent and `red`
 # respect the cap too (the human, 2026-11-18): at it, make_room first returns the last-ranked item

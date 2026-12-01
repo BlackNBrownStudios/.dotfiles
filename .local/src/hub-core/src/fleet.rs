@@ -940,8 +940,9 @@ pub fn parse_activity(line: &str) -> Option<Outcome> {
     })
 }
 
-/// agent-proof's verdicts: FAILED and STALLED fail, BLOCKED waits, the rest pass.
-fn word_ok(word: &str) -> Option<bool> {
+/// agent-proof's verdicts: FAILED and STALLED fail, BLOCKED waits, the rest pass. The hub's one
+/// reading of a verdict word; `jobs::systemd` reads a ledger outcome through it.
+pub(crate) fn word_ok(word: &str) -> Option<bool> {
     match word {
         "FAILED" | "STALLED" => Some(false),
         "BLOCKED" => None,

@@ -345,7 +345,7 @@ add_plan_queue() {
 # add_plan's last step: the whole chain is written, so each phase whose wait is met starts.
 add_plan_start() {
   # The whole chain is written: each phase whose wait is met starts now (start_at_add).
-  [ "${AGENT_QUEUE_START:-1}" = 1 ] && [ "${#added[@]}" -gt 0 ] && human_at_hand "$from" || return 0
+  [ "${AGENT_QUEUE_START:-1}" = 1 ] && [ "${#added[@]}" -gt 0 ] && caller_at_hand "$from" || return 0
   # Once per plan, not per phase: the priority and the dispatch hold are the same for every phase.
   takes_raised "$ranked" "$priority" || ! waits_turn "$(basename "$planf")" "$priority" || return 0
   ! dispatch_held "${added[*]}" || return 0

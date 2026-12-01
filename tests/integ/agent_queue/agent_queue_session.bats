@@ -1,0 +1,581 @@
+#!/usr/bin/env bats
+# agent-queue sessions: --running records, mine, claim, start at add, a tmux session and an account on an item.
+# Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 21 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
+
+load 'common'
+
+@test "add --title writes one title line; an item without one has no title key" {
+  "$AQ" add --project game --slug t --title $'Fix the  thing\nnow' "the long task text"
+  [ "$(field "$(item queued t)" title)" = "Fix the thing now" ]
+  "$AQ" add --project game --slug u "no title given"
+  ! grep -q '^title:' "$(item queued u)"
+}
+
+@test "plan mode and --running are recorded; --running starts in running/" {
+  "$AQ" add --project game --mode plan --slug p "plan this"
+  [ "$(field "$(item queued p)" mode)" = plan ]
+  run "$AQ" add --project game --running --session dotfiles-70 --slug by-hand "this session"
+  assert_success
+  f="$(item running by-hand)"
+  [ "$(field "$f" session)" = lab:dotfiles-70 ]
+  [ -n "$(field "$f" started)" ]
+}
+
+# 2026-11-18: 18 live items had no origin, every one a session's own --running record, and
+# fleet-dispatch counted each as one of its runs.
+@test "a --running record writes no origin, so it has no by, and each other item's by is its origin through ORIGIN_BY" {
+  "$AQ" add --project game --running --session dotfiles-71 --slug mine "this session"
+  [ -z "$(field "$(item running mine)" origin)" ]
+  local o
+  for o in run redispatch resume hand scratch ask sweep; do
+    "$AQ" add --project game --running --slug "o-$o" "started by $o" >/dev/null
+    "$AQ" set "o-$o" "origin=$o" >/dev/null
+  done
+  "$AQ" add --project game --slug waits "not started" >/dev/null
+  run "$AQ" list --json --state active
+  assert_success
+  assert_equal "$(jq -sSc 'map({(.slug): .by}) | add' <<<"$output")" \
+    '{"mine":null,"o-ask":"ask","o-hand":"hand","o-redispatch":"dispatch","o-resume":"resume","o-run":"dispatch","o-scratch":"hand","o-sweep":"sweep","waits":null}'
+}
+
+# 2026-11-20: about 800 of a week's 1715 from: human items were sessions' own --running records, so
+# `human` did not mean the human asked (ar-4154).
+@test "add --running is from session in a Claude session, item:<slug> in a queue item's, human only at a terminal or with --want; an ask: item files no story row" {
+  story_notes
+  CLAUDE_CODE_SESSION_ID=s1 "$AQ" add --project level --running --slug hand-own "chore(x): its own work" >/dev/null
+  [ "$(field "$(item running hand-own)" from)" = session ]
+  CLAUDE_CODE_SESSION_ID=s2 AGENT_QUEUE_ITEM=hand-own "$AQ" add --project level --running --slug sub "chore(x): a part of it" >/dev/null
+  [ "$(field "$(item running sub)" from)" = item:hand-own ]
+  CLAUDE_CODE_SESSION_ID=s3 "$AQ" add --project level --running --want human --slug asked "feat(x): the human's want" >/dev/null
+  [ "$(field "$(item running asked)" from)" = human ]
+  CLAUDE_CODE_SESSION_ID=s4 "$AQ" add --project level --running --from shepherd --slug named "chore(x): named" >/dev/null
+  [ "$(field "$(item running named)" from)" = shepherd ]
+  "$AQ" add --project level --running --slug typed "chore(x): typed at a terminal" >/dev/null
+  [ "$(field "$(item running typed)" from)" = human ]
+  # negative control: a queued add from a session keeps its old default; only --running changed.
+  CLAUDE_CODE_SESSION_ID=s5 "$AQ" add --project level --priority low --slug later "chore(x): later" >/dev/null
+  [ "$(field "$(item queued later)" from)" = human ]
+  # The ask is an ask: item's record, so no story row is filed for it; a session's record files one.
+  : > "$NOTES_FIXTURE/calls.log"
+  "$AQ" add --project level --running --from ask:AbC1 --slug ask-resume-abc1 "/captain game go" >/dev/null
+  [ "$(field "$(item running ask-resume-abc1)" from)" = ask:AbC1 ]
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  [ -n "$(field "$(item running hand-own)" row)" ]
+  run "$AQ" add --project level --from ask: --slug bad "x"
+  assert_failure; assert_output --partial "--from is human, session,"
+}
+
+@test "--running records <server>:<session> on any world; only a worktree session (<repo>-agent-N) records; a checkout session, declared or not, or no tmux, records none" {
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" run "$AQ" add --project game --running --slug here "this session"
+  assert_success
+  [ "$(field "$(item running here)" session)" = lab:dotfiles-agent-9 ]
+  printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" run "$AQ" add --project game --running --slug hubbed "from a hub window"
+  assert_success
+  [ -z "$(field "$(item running hubbed)" session)" ]
+  printf 'dotfiles-agent-3\n' > "$NOTES_FIXTURE/tmux.session"
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" run "$AQ" add --project game --running --slug hubwt "from a hub worktree session"
+  assert_success
+  [ "$(field "$(item running hubwt)" session)" = hub:dotfiles-agent-3 ]
+  printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" run "$AQ" add --project game --running --slug hubtools "from an undeclared checkout session"
+  assert_success
+  [ -z "$(field "$(item running hubtools)" session)" ]
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" run "$AQ" add --project game --running --session given --slug given "given"
+  [ "$(field "$(item running given)" session)" = lab:given ]
+  run "$AQ" add --project game --running --slug nowhere "no tmux"
+  [ -z "$(field "$(item running nowhere)" session)" ]
+}
+
+# 2026-11-23: ar-2000-prom-zsh and ar-2000-probe-missing failed while their session was live on razer-laptop (ar-5957).
+@test "--running records host: on a machine that is not the lease holder, and only with a session; the holder and an unknown holder record none" {
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
+  export FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
+  export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
+  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug worker "on a worker"
+  assert_success
+  [ "$(field "$(item running worker)" session)" = lab:dotfiles-agent-9 ]
+  [ "$(field "$(item running worker)" host)" = razer-laptop ]
+  # negative controls: the holder, a holder not known, a session given by name, and no worktree session
+  run "$AQ" add --project game --running --slug holder "on the holder"
+  [ -z "$(field "$(item running holder)" host)" ]
+  FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
+  [ -z "$(field "$(item running unknown)" host)" ]
+  # a non-holder the roster does not list (the workstation) records none: reap reads an unlisted host as gone
+  FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug unlisted "not in the roster"
+  [ -z "$(field "$(item running unlisted)" host)" ]
+  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"
+  [ -z "$(field "$(item running given)" host)" ]
+  printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
+  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug nosess "a checkout session"
+  [ -z "$(field "$(item running nosess)" host)" ]
+}
+
+@test "a bare session is refused when no world declares @agents, and cancel kills nothing on a value with no server" {
+  rm "$HOME/.config/tmux-servers/lab.conf"
+  run "$AQ" add --project game --running --session given --slug given "given"
+  assert_failure
+  assert_output --partial 'no world declares @agents'
+  sandbox_worlds
+  "$AQ" add --project game --running --session lab:x --slug bare "bare"
+  sed -i 's/^session: .*/session: dotfiles/' "$(item running bare)"
+  run "$AQ" cancel bare
+  assert_success
+  assert_not_called 'kill-session'
+}
+
+@test "mine: the active item this tmux session records; none exits 1, two exit 2" {
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
+  export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
+  run "$AQ" mine
+  assert_failure 1
+  "$AQ" add --project game --running --slug here "this session"
+  "$AQ" add --project game --running --session lab:other --slug elsewhere "another session"
+  run "$AQ" mine
+  assert_success
+  assert_output here
+  run "$AQ" mine --session lab:other
+  assert_output elsewhere
+  "$AQ" add --project game --running --slug second "a second task here"
+  run "$AQ" mine
+  assert_failure 2
+  "$AQ" move here done --status ok
+  "$AQ" move second done --status ok
+  run "$AQ" mine
+  assert_failure 1
+}
+
+@test "mine: a waiting item of the same tmux session is not this one's; only a running one is" {
+  printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
+  export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
+  "$AQ" add --project game --running --session lab:dotfiles --slug earlier "an earlier conversation"
+  "$AQ" move earlier waiting
+  run "$AQ" mine
+  assert_failure 1
+}
+
+@test "mine: the Claude session decides first, across tmux sessions and in waiting or review; none with a session id exits 1" {
+  printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
+  export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
+  "$AQ" add --project game --running --session lab:dotfiles --slug tmux-only "an item of the same tmux session"
+  CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug ours "this conversation's item"
+  CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
+  assert_success
+  assert_output ours
+  "$AQ" move ours waiting
+  CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
+  assert_output ours
+  "$AQ" move ours review
+  CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
+  assert_output ours
+  unset TMUX
+  CLAUDE_CODE_SESSION_ID=sid-none run "$AQ" mine
+  assert_failure 1
+}
+
+@test "mine --sid: that Claude session's item only, never the tmux session's; two exit 2" {
+  printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
+  export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
+  "$AQ" add --project game --running --session lab:dotfiles --slug tmux-only "an item of the same tmux session"
+  run "$AQ" mine --sid sid-none
+  assert_failure 1
+  CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug ours "this conversation's item"
+  CLAUDE_CODE_SESSION_ID=sid-other run "$AQ" mine --sid sid-a
+  assert_success
+  assert_output ours
+  CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug second "another"
+  run "$AQ" mine --sid sid-a
+  assert_failure 2
+}
+
+@test "add --running records the Claude session, a queued add does not; the row grammar's type and area; claim adds a session once" {
+  printf '%s\t%s\t%s\t%s\t1\n' "fix(agent-land): mine picks a waiting item" fix agent-land "mine picks a waiting item" \
+    "feat(queue): a ledger" feat queue "a ledger" > "$NOTES_FIXTURE/row.parse"
+  CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug typed "fix(agent-land): mine picks a waiting item"
+  f="$(item running typed)"
+  [ "$(field "$f" sessions)" = sid-a ]
+  CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --priority high --slug later "queued for another session"
+  [ -z "$(field "$(item queued later)" sessions)" ]
+  [ "$(field "$f" type)" = fix ]
+  [ "$(field "$f" area)" = agent-land ]
+  "$AQ" add --project game --slug untyped "Menu: pick sides"
+  assert_called 'notes row parse'
+  [ -z "$(field "$(item queued untyped)" sessions)" ]
+  [ -z "$(field "$(item queued untyped)" type)" ]
+  "$AQ" add --project game --slug titled --title "feat(queue): a ledger" "the long brief"
+  [ "$(field "$(item queued titled)" area)" = queue ]
+  run "$AQ" claim typed --sid sid-b
+  assert_success
+  CLAUDE_CODE_SESSION_ID=sid-b run "$AQ" claim typed
+  assert_output --partial "already claimed"
+  [ "$(field "$f" sessions)" = "sid-a sid-b" ]
+  run "$AQ" claim typed --sid 'x;rm'
+  assert_failure
+  run "$AQ" claim typed
+  assert_failure
+  assert_output --partial "no Claude session"
+  "$AQ" move typed done --status ok
+  # sessions is the history of who worked the item, so a done item takes a later session (agent-land's second-repo PR).
+  run "$AQ" claim typed --sid sid-c
+  assert_success
+  [ "$("$AQ" show typed --json | jq -r .sessions)" = "sid-a sid-b sid-c" ]
+  run "$AQ" claim nosuch --sid sid-c
+  assert_failure
+  assert_output --partial "no item: nosuch"
+}
+
+@test "a session's own claim of a queued item takes it: running, with its tmux session; a --sid claim leaves it queued (ar-1693)" {
+  "$AQ" add --project game --slug phase "a plan phase queued for later"
+  "$AQ" claim phase --sid sid-d >/dev/null
+  [ -n "$(item queued phase)" ] || fail "a starter's --sid claim moved the item"
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" claim phase
+  assert_success
+  assert_output --partial 'phase: queued -> running'
+  f="$(item running phase)"
+  [ "$(field "$f" session)" = lab:dotfiles-agent-9 ]
+  [ "$(field "$f" sessions)" = "sid-d sid-a" ]
+  [ -n "$(field "$f" started)" ]
+  # a claim of a running item adds the session and moves nothing
+  CLAUDE_CODE_SESSION_ID=sid-b run "$AQ" claim phase
+  assert_success
+  refute_output --partial -- '->'
+  [ "$(field "$(item running phase)" sessions)" = "sid-d sid-a sid-b" ]
+  # a session already on a queued item (a --sid claim, a run before a requeue) takes it all the same
+  "$AQ" add --project game --slug again "requeued after a run"
+  "$AQ" claim again --sid sid-e >/dev/null
+  CLAUDE_CODE_SESSION_ID=sid-e run "$AQ" claim again
+  assert_output --partial 'already claimed'
+  assert_output --partial 'again: queued -> running'
+  [ "$(field "$(item running again)" sessions)" = sid-e ]
+}
+
+@test "add --running warns when an active item of the project holds its area; a queued add, another project or another area does not" {
+  printf '%s\t%s\t%s\t%s\t1\n' "fix(menu): the back button" fix menu "the back button" \
+    "feat(Menu): a settings page" feat Menu "a settings page" "fix(save): slots" fix save "slots" > "$NOTES_FIXTURE/row.parse"
+  "$AQ" add --project game --running --session lab:peer --slug first "fix(menu): the back button"
+  run "$AQ" add --project game --running --slug second "feat(Menu): a settings page"
+  assert_success
+  assert_output --partial 'area Menu on game is already held by first (running in lab:peer)'
+  [ -n "$(item running second)" ] || fail "a hand start was refused"
+  run "$AQ" add --project game --running --slug other-area "fix(save): slots"
+  refute_output --partial 'already held'
+  run "$AQ" add --project app --running --slug other-project "fix(menu): the back button"
+  refute_output --partial 'already held'
+  run "$AQ" add --project game --slug later "fix(menu): the back button"
+  refute_output --partial 'already held'
+  # a queued item that turns running (a session's own claim, start --item) is told too, never of itself
+  run env CLAUDE_CODE_SESSION_ID=sid-h "$AQ" claim later
+  assert_output --partial 'area menu on game is already held by first (running in lab:peer)'
+  refute_output --partial 'held by later'
+  [ -n "$(item running later)" ] || fail "a claim on a held area was refused"
+}
+
+@test "a session's own claim records host: on a machine that is not the lease holder (ar-5957)" {
+  "$AQ" add --project game --slug onworker "queued for a worker"
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
+  export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
+  FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
+  assert_success
+  [ "$(field "$(item running onworker)" host)" = razer-laptop ]
+  "$AQ" add --project game --slug onholder "queued for the holder"
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-h run "$AQ" claim onholder
+  assert_success
+  [ -z "$(field "$(item running onholder)" host)" ]
+  # a stale host: from an earlier run does not outlive the claim that rewrites session:
+  "$AQ" add --project game --slug stale "queued with an old host"
+  "$AQ" set stale host=old-worker
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-s run "$AQ" claim stale
+  assert_success
+  [ -z "$(field "$(item running stale)" host)" ]
+}
+
+# ar-5957 review: with host: on a worker's hand item, its own cancel must still spare its own session (ar-4902, ar-5293).
+@test "cancel from a worker hand item's own session leaves that session up even though host: names this machine" {
+  printf 'dotfiles-agent-4\n' > "$NOTES_FIXTURE/tmux.session"
+  export FLEET_HOST=razer-laptop FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true,"item":"mine","origin":"hand"}'
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,1,0" FLEET_LEASE_STUB_RC=1 AGENT_QUEUE_ITEM=mine run "$AQ" add --project game --running --slug mine "mine"
+  assert_success
+  "$AQ" set mine origin=hand
+  [ "$(field "$(item running mine)" host)" = razer-laptop ]
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" cancel mine --why "done another way"
+  assert_success
+  assert_output --partial "left lab:dotfiles-agent-4 open: it is the caller's own session"
+}
+
+@test "a session that takes or lands an item by hand records its account; a --sid claim and a queued add do not" {
+  CLAUDE_CONFIG_DIR=/h/.claude-bnb CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug hand "taken by hand"
+  [ "$(field "$(item running hand)" account)" = .claude-bnb ]
+  CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --priority high --slug later "queued for another session"
+  f="$(item queued later)"
+  [ -z "$(field "$f" account)" ]
+  # fleet-dispatch start claims with --sid and sets the account it launched on itself
+  "$AQ" claim later --sid sid-d >/dev/null
+  [ -z "$(field "$f" account)" ]
+  # agent-land from a hand session on the default config dir: main (its own claim takes the item: running)
+  CLAUDE_CODE_SESSION_ID=sid-b "$AQ" claim later >/dev/null
+  f="$(item running later)"
+  [ "$(field "$f" account)" = main ]
+  # the first account recorded stays
+  CLAUDE_CONFIG_DIR=/h/.claude-max4 CLAUDE_CODE_SESSION_ID=sid-c "$AQ" claim later >/dev/null
+  [ "$(field "$f" account)" = main ]
+  [ "$(field "$f" sessions)" = "sid-d sid-b sid-c" ]
+  # an item another harness worked keeps no account when a Claude session lands it
+  "$AQ" add --project game --slug cx "worked by codex"
+  "$AQ" set cx agent=codex >/dev/null
+  CLAUDE_CODE_SESSION_ID=sid-e "$AQ" claim cx >/dev/null
+  [ -z "$(field "$(item queued cx)" account)" ]
+}
+
+@test "an urgent or high plan item starts its session at once, a normal or low one waits its turn; a failed start leaves it queued; AGENT_QUEUE_START=0 only queues; a dispatch hold only queues" {
+  run "$AQ" add --project game --mode plan --slug p1 "plan this"
+  assert_success
+  assert_called 'fleet-dispatch start --item p1'
+  FD_EXIT=1 run "$AQ" add --project game --mode plan --slug p2 "plan that"
+  assert_success
+  assert_output --partial 'p2 could not start now, so it stays queued'
+  [ -f "$(item queued p2)" ]
+  AGENT_QUEUE_START=0 run "$AQ" add --project game --mode plan --slug p3 "plan later"
+  assert_success
+  assert_not_called 'start --item p3'
+  run "$AQ" add --project game --slug o1 "one shot"
+  assert_not_called 'start --item o1'
+  # A low plan item waits for a dispatch pass; an urgent one still starts.
+  run "$AQ" add --project game --mode plan --priority low --slug lp "plan, low"
+  assert_success
+  assert_output --partial 'lp is low priority, so a dispatch pass starts it in its turn'
+  assert_not_called 'start --item lp'
+  [ -f "$(item queued lp)" ]
+  # A normal one waits its turn too (priority.md: normal waits its turn).
+  run "$AQ" add --project game --mode plan --priority normal --slug np "plan, normal"
+  assert_success
+  assert_output --partial 'np is normal priority, so a dispatch pass starts it in its turn'
+  assert_not_called 'start --item np'
+  run "$AQ" add --project game --mode plan --priority urgent --slug up "plan, urgent"
+  assert_called 'fleet-dispatch start --item up'
+  # 2026-11-12: an urgent plan item started under the human's dispatch hold.
+  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until "+12 hours" "next queue" >/dev/null
+  run "$AQ" add --project game --mode plan --priority urgent --slug held "plan, held"
+  assert_success
+  assert_output --partial 'so held stays queued for the next dispatch pass'
+  assert_not_called 'start --item held'
+  [ -f "$(item queued held)" ]
+}
+
+@test "an urgent oneshot from the human starts at add; high, a machine filer's urgent, a dispatched session's urgent and a held urgent do not (ar-2944)" {
+  story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
+  run "$AQ" add --project game --priority urgent --slug u1 "fix it now"
+  assert_success
+  assert_called 'fleet-dispatch start --item u1'
+  # negative controls
+  run "$AQ" add --project game --priority high --slug h1 "soon"
+  assert_not_called 'start --item h1'
+  run "$AQ" add --project game --priority urgent --from shepherd --slug s1 "shepherd red"
+  assert_not_called 'start --item s1'
+  # an unattended session took the default from: a hand start would skip the load gates
+  AGENT_CALLER_FAKE='{"kind":"dispatch","item":"u1","claude":true}' AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --priority urgent --slug d1 "a session's urgent"
+  assert_success
+  assert_not_called 'start --item d1'
+  # Held work is its board row's, never the queue's: nothing starts.
+  run "$AQ" add --project level --priority urgent --tags at:23:59 --slug n1 "tonight"
+  assert_failure 5
+  assert_output --partial 'held n1 -> level:lv-9 (#at/2359)'
+  assert_not_called 'start --item n1'
+  "$AQ" add --project level --running --slug par "parent" >/dev/null
+  run "$AQ" add --project level --priority urgent --after par --slug a1 "after parent"
+  assert_failure 5
+  assert_output --partial 'held a1 -> level:lv-9 (#after/lv-9)'
+  assert_not_called 'start --item a1'
+}
+
+@test "the human's want added at hand starts at add; the same add without --want, a dispatched session's want and a low want do not" {
+  story_notes
+  unset AGENT_CALLER_FAKE # each add below goes through admission itself, as a real session's does
+  run "$AQ" add --project game --want human --slug w1 "the human asked for this"
+  assert_success
+  assert_called 'fleet-dispatch start --item w1'
+  # negative controls
+  run "$AQ" add --project game --priority high --slug w0 "an agent idea"
+  assert_success
+  assert_not_called 'start --item w0'
+  # a dispatched session (its item not origin hand) is not the human: admission files it on the board
+  "$AQ" set w1 origin=run >/dev/null
+  run env AGENT_CALLER_FAKE='{"kind":"session","item":"w1","claude":true}' AGENT_QUEUE_ITEM=w1 "$AQ" add --project level --want human --slug wd "a dispatched session's want"
+  assert_failure 5
+  assert_output --partial 'only the board fills the queue'
+  [ -z "$(item queued wd)" ]
+  assert_not_called 'start --item wd'
+  run "$AQ" add --project game --want human --priority low --slug wl "a low want"
+  assert_success
+  assert_not_called 'start --item wl'
+}
+
+@test "an add from the human's interactive session starts at add at high; a dispatched session, a headless one, a terminal add and a low one do not (ar-4452)" {
+  story_notes
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
+  run "$AQ" add --project game --priority high --slug i1 "my own task"
+  assert_success
+  assert_called 'fleet-dispatch start --item i1'
+  # NEGATIVE CONTROLS
+  run env AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' "$AQ" add --project game --priority high --slug i2 "headless"
+  assert_not_called 'start --item i2'
+  run env -u AGENT_CALLER_FAKE "$AQ" add --project game --priority high --slug i3 "terminal"
+  assert_not_called 'start --item i3'
+  "$AQ" set i1 origin=hand >/dev/null
+  run env AGENT_CALLER_FAKE='{"kind":"human","claude":true,"item":"i1","origin":"hand"}' AGENT_QUEUE_ITEM=i1 "$AQ" add --project game --priority high --slug i4 "dispatched"
+  assert_not_called 'start --item i4'
+  run "$AQ" add --project game --priority low --slug i5 "low"
+  assert_success
+  assert_not_called 'start --item i5'
+}
+
+@test "a headless Claude run with no queue item is not the human: its add goes to the board, its urgent never starts, its --want is refused (ar-3887)" {
+  story_notes
+  unset AGENT_QUEUE_ITEM
+  export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}'
+  run "$AQ" add --project game --want human --slug hw "a runner claims the human's want"
+  assert_failure
+  assert_output --partial 'a headless Claude run has no human at hand'
+  [ -z "$(item queued hw)" ]
+  run "$AQ" add --project level --priority urgent --slug hu "a runner's urgent"
+  assert_failure 5
+  assert_output --partial 'only the board fills the queue'
+  [ -z "$(item queued hu)" ]
+  assert_not_called 'start --item hu'
+  run "$AQ" add --project level --from human --priority high --slug hf "a runner names the human"
+  assert_failure 5
+  [ -z "$(item queued hf)" ]
+  # A headless run's own record still goes in, from session's default, and starts nothing.
+  run "$AQ" add --project game --running --slug hr "a runner's record of its own work"
+  assert_success
+  assert_not_called 'start --item hr'
+  # NEGATIVE CONTROLS: the same want from the human's interactive session and from an SDK host's entrypoint
+  run env AGENT_CALLER_FAKE='{"kind":"human","claude":true}' "$AQ" add --project game --want human --slug cw "the human's want"
+  assert_success
+  assert_called 'fleet-dispatch start --item cw'
+  run env AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' "$AQ" add --project game --want human --slug tw "an SDK host's want"
+  assert_failure
+  [ -z "$(item queued tw)" ]
+}
+
+@test "start_at_add logs each outcome that is not a start: a low item, a dispatch hold and a failed start (ar-4452)" {
+  story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
+  assert_success
+  grep -qF 'start now: l1 is low priority' "$FLEET_DISPATCH_DIR/log.md" || fail "low not logged"
+  FD_EXIT=1 run "$AQ" add --project game --want human --slug f1 "a start that fails"
+  grep -qF 'start now: f1 could not start now' "$FLEET_DISPATCH_DIR/log.md" || fail "failure not logged"
+  # NEGATIVE CONTROL: a start that works adds no line of its own (fleet-dispatch start logs it).
+  : > "$FLEET_DISPATCH_DIR/log.md"
+  run "$AQ" add --project game --want human --slug ok1 "a start that works"
+  assert_called 'fleet-dispatch start --item ok1'
+  [ ! -s "$FLEET_DISPATCH_DIR/log.md" ] || fail "a start logged a waiting line"
+}
+
+@test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"; unset AGENT_CALLER_FAKE # the human at a terminal
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (independent)' > "$SANDBOX/ch.md"
+  run "$AQ" add --plan "$SANDBOX/ch.md" --project level --slug ch
+  assert_success
+  assert_called 'fleet-dispatch start --item ch-p1'
+  assert_called 'fleet-dispatch start --item ch-p3'
+  # P2 waits on P1, so it is P1's row's waiter on the board, not a queue item.
+  assert_line 'held ch-p2 -> level:lv-2 (#after/lv-1)'
+  assert_not_called 'start --item ch-p2'
+  [ -z "$(item queued ch-p2)" ]
+  printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/lo.md"
+  run "$AQ" add --plan "$SANDBOX/lo.md" --project game --priority low --slug lo
+  assert_success
+  assert_not_called 'start --item lo-p1'
+  assert_line 'agent-queue: lo.md is low priority, so a dispatch pass starts it in its turn'
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (independent)' > "$SANDBOX/rs.md"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/rs.md" --project game --from research:x --slug rs
+  assert_success
+  assert_not_called 'start --item rs-p'
+  printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/dr.md"
+  run "$AQ" add --plan "$SANDBOX/dr.md" --project game --slug dr --dry-run
+  assert_success
+  assert_not_called 'start --item dr-p1'
+  printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/q0.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/q0.md" --project game --slug q0
+  assert_not_called 'start --item q0-p1'
+}
+
+@test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
+  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
+  # lane_run), the launched session's preflight show first, as wt new starts it before the record.
+  export AQ
+  cat > "$SANDBOX/bin/fleet-dispatch" <<'STUB'
+#!/usr/bin/env bash
+echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"
+i=$3
+AGENT_QUEUE_LOCK_WAIT=1 "$AQ" show "$i" --json >/dev/null &&
+  "$AQ" set "$i" session=lab:agent-1 account=main origin=hand model=opus agent=claude routed= >/dev/null &&
+  "$AQ" move "$i" running >/dev/null &&
+  "$AQ" claim "$i" --sid sid-s >/dev/null &&
+  "$AQ" set "$i" lane_run=run1 >/dev/null
+STUB
+  chmod +x "$SANDBOX/bin/fleet-dispatch"
+  run "$AQ" add --project game --mode plan --slug p1 "plan this"
+  assert_success
+  assert_called 'fleet-dispatch start --item p1'
+  refute_output --partial 'could not start now'
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-p1.md 2>/dev/null)" ] || fail "a copy of p1 is still queued"
+  f="$(item running p1)"
+  [ "$(field "$f" session)" = lab:agent-1 ]
+  [ "$(field "$f" sessions)" = sid-s ]
+  [ "$(field "$f" lane_run)" = run1 ]
+  [ -n "$(field "$f" started)" ]
+}
+
+@test "an item in two active states stops every command that resolves it, naming both files, and writes neither; one copy again works (plan cheerful-stardust P12)" {
+  "$AQ" add --project game --slug twin "one item"
+  q="$(item queued twin)"
+  "$AQ" move twin running >/dev/null
+  r="$(item running twin)"
+  # the stale copy a rewrite renamed back after the move (P0's start, 2026-11-29)
+  cp -- "$r" "$q"
+  run "$AQ" set twin note=x
+  assert_failure
+  assert_output --partial 'twin is one item in 2 active files'
+  assert_output --partial "$q"
+  assert_output --partial "$r"
+  refute_output --partial 'twin: note=x'
+  [ -z "$(field "$q" note)" ] && [ -z "$(field "$r" note)" ] || fail "a set wrote a copy of the twin"
+  run "$AQ" claim twin --sid sid-t
+  assert_failure
+  [ -z "$(field "$q" sessions)" ] && [ -z "$(field "$r" sessions)" ] || fail "a claim wrote a copy of the twin"
+  # an add asks whether the slug is queued through the same lookup: no third copy
+  run "$AQ" add --project game --slug twin "again"
+  assert_failure
+  assert_equal "$(find "$AGENT_QUEUE_DIR" -name '*-twin.md' | wc -l)" 2
+  rm -- "$q"
+  run "$AQ" set twin note=x
+  assert_success
+  [ "$(field "$r" note)" = x ]
+}
+
+@test "an item write with no queue lock dies and writes nothing, and AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
+  "$AQ" add --project game --slug solo "one item"
+  f="$(item queued solo)"
+  export AQ
+  # The functions without the entry point: a write that holds no lock is refused before it touches the file.
+  for w in 'fm_set "$1" note x' 'header_del "$1" priority' 'move_to "$1" running'; do
+    run bash -c '. "$AQ"; '"$w" _ "$f"
+    assert_failure
+    assert_output --partial 'was to be written without the queue lock'
+  done
+  [ -z "$(field "$f" note)" ] && [ -n "$(field "$f" priority)" ] && [ -f "$f" ] || fail "an unlocked write reached $f"
+  # A move under another holder's lock waits on it (75 at the wait's end), whatever its environment says.
+  exec {held}>"$AGENT_QUEUE_DIR/.lock"
+  flock -x "$held"
+  AQ_LOCKED=1 AQ_HELD=excl AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" move solo running {held}>&-
+  exec {held}>&-
+  assert_failure 75
+  [ -f "$f" ] || fail "a move with AQ_LOCKED from the environment took no lock"
+}

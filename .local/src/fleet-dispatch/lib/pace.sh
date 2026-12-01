@@ -5,11 +5,11 @@
 # freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (WAITS_JQ frees).
 # fleet-sessions writes `.item` as {slug, is, row, also}: the slugs are slug and also while the item runs or waits
 # there (is own or here), never one that moved on to another session; a bare string is read too. A document older
-# than DISPATCH_STATE_FRESH_MIN, missing or unreadable names none, as pace_target reads it. One read a process.
+# than state_stale_secs, missing or unreadable names none, as pace_target reads it. One read a process.
 # Why: read as a string, it matched nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units
 # while 49 items waited (queue-age red, ar-4554).
 freed_item() {
-  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" "$WAITS_JQ"'
+  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" "$WAITS_JQ"'
     select($now - (.generated_epoch // 0) <= $fresh) | .sessions[] | select(frees) | .item
     | if type == "object" then select((.is // "own") | IN("own", "here")) | (.slug, (.also // [])[]) else . end
     | strings' "$FLEET_STATE_FILE" 2>/dev/null)
@@ -31,7 +31,7 @@ live_runs() {
     if [ "$gw" = --gateway ]; then { [ -n "$host" ] && ! panel_lists "$_agent" && [ "$state" != review ]; } || continue
     else panel_lists "$_agent" || continue   # the target is Claude's (pace_target): a codex or gateway run holds its own source's room, not a unit of it
     fi
-    [ -n "$host" ] || ! parked "$sess" || continue
+    [ -n "$host" ] || ! parked "$sess" "$_sids" || continue
     # A session here waiting on the human or its landing turn holds no unit, as pace_target counts it no live session (a worker's row is a pass behind: it keeps its unit).
     [ -n "$host" ] || [ "$gw" = --gateway ] || ! freed_item "$slug" || continue
     session_live "$sess" "$server" "$host" && printf '%s/%s %s%s\n' "$project" "$area" "$weight" "${host:+ $host}"
@@ -78,13 +78,13 @@ live_units() { live_runs | units_on ''; }
 # counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of TOTAL_LIVE are busy (WORKING, or
 # NEEDS carrying on: headroom `working`), IDLE_LIVE one "<target> <bucket>: <reason>" line for each of
 # the rest (cmd_idle_cap). TARGET_BY says what set TARGET: cap (present or away), spare or floor. It is empty when
-# the document is missing or older than DISPATCH_STATE_FRESH_MIN, and an unknown count holds every start.
+# the document is missing or older than state_stale_secs, and an unknown count holds every start.
 pace_target() {
   if human_here; then TARGET=$DISPATCH_TARGET_PRESENT TARGET_WHEN=present
   else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}" 2>/dev/null)
-  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" \
+  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
     "$FLEET_STATE_FILE" 2>/dev/null)
   # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
@@ -553,7 +553,7 @@ live_hand() {
   while IFS=$'\x1f' read -r slug server sess by project area state weight _agent _started _sids host; do
     [ -n "$sess" ] || continue
     [ "$by" != dispatch ] || continue
-    [ -n "$host" ] || ! parked "$sess" || continue
+    [ -n "$host" ] || ! parked "$sess" "$_sids" || continue
     session_live "$sess" "$server" "$host" && printf '%s/%s %s%s\n' "$project" "$area" "$weight" "${host:+ $host}"
   done < <(item_sessions)
   return 0
@@ -695,7 +695,7 @@ landing_deep() {
   local p d r
   while IFS=$'\t' read -r p d; do
     r=$(item_repo "$p"); [ -n "$r" ] && DEEP_LANDING+="$r $d"$'\n'
-  done < <(jq -r --argjson now "$(date +%s)" --argjson fresh "$(( DISPATCH_STATE_FRESH_MIN * 60 ))" \
+  done < <(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
       --argjson max "$DISPATCH_LANDING_QUEUE_MAX" '
     select($now - (.generated_epoch // 0) <= $fresh)
     | [.sessions[] | select((.landing_queue | type) == "number" and (.project // "") != "")]

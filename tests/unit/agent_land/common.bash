@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/agent_land/agent_land.bats and agent_land_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/unit/agent_land/agent_land_*.bats loads (the file was two halves, agent_land.bats and agent_land_part2.bats, before ar-6688 split them by concern).
 
 bats_require_minimum_version 1.5.0
 
@@ -12,6 +12,8 @@ setup() {
   LOG="$NOTES_FIXTURE/calls.log"
   # No first-run wait before a "none reported" refusal; the cases for that wait set it themselves.
   export AGENT_LAND_CHECKS_FIRST_RUN_TRIES=0
+  # What agent-land's own queue adds see: the process tree puts agent-land above them, so the caller kind is land.
+  export AGENT_CALLER_FAKE='{"kind":"land"}'
 
   # gh: `pr view` answers from fixture files, `pr merge` flips the state to merged.state.
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"
@@ -82,6 +84,8 @@ case "$1 $2" in
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
+# recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
+'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;

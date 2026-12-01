@@ -83,7 +83,7 @@ Picking the probe (deterministic-first):
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
 `expiry`: a duration like `60m` from `created` or an ISO timestamp for a temporary ask, `null` for a standing watch (`--strict` refuses a missing, bare or `~` expiry).
 
-A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, and `fleet-triage triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
+A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `fleet-triage triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
 
 A watch whose trip has one known fix sets `row: <type>(<area>)`, such as `row: fix(tests)`: triage then files each trip as `<type>(<area>): <name> flipped red <day>, expected: ...` in place of `check(watch): <name> tripped since`, one row a trip (a pass on the same trip refreshes it, a new trip files a new one), and its triage-routes line matches that shape (`^fix\(tests\): <name> flipped red`). `--strict` checks the shape; a value of another shape files the plain `check(watch)` row.
 
@@ -180,8 +180,10 @@ watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`
 
-`pause`: rename `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml` glob skips it; state is
-preserved). `resume`: rename back. Use for muting a noisy watch without losing its definition.
+`watch-companion-loop pause NAME` renames `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml`
+glob skips it; state is preserved); `resume NAME` renames it back. Use it for muting a noisy watch
+without losing its definition. It is the one writer: the Settings tab's Watches group calls it, so
+never rename by hand. A watch already in the asked state exits 0, an unknown name 2.
 
 ## How other agents register watches
 

@@ -1,6 +1,6 @@
 name: queue doc
 
-# The one CI run of tests/unit/agent_queue/queue_doc.bats: QUEUE.md (its Intake channels table above all) lives
+# The one CI run of tests/unit/agent_queue/queue_doc.bats and of settings_registry.bats's private case: QUEUE.md (its Intake channels table above all) lives
 # in the private overlay, which this repo's CI cannot see, so every case skips here. The private
 # repo calls this workflow on its PRs, its pushes to main and a daily schedule; the daily run
 # catches an intake caller that landed in this repo (ar-4243). A case that skips fails the run.
@@ -40,4 +40,13 @@ jobs:
           rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc.bats > "$RUNNER_TEMP/tap" || rc=$?
           cat "$RUNNER_TEMP/tap"
           if grep -q '# skip' "$RUNNER_TEMP/tap"; then echo "::error::a queue_doc.bats case skipped: the private checkout is not where QUEUE_DOC_PRIVATE_REPO points"; exit 1; fi
+          exit "$rc"
+      # The settings registry is private too, and the public fixture CI reads must stay its copy:
+      # settings_registry.bats skips that case without the private checkout, so a skip fails here.
+      - name: settings registry against its public fixture
+        if: ${{ !cancelled() }}   # its own check: a red queue doc step must not hide a fixture drift
+        run: |
+          rc=0; SETTINGS_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/settings_registry.bats > "$RUNNER_TEMP/settings-tap" || rc=$?
+          cat "$RUNNER_TEMP/settings-tap"
+          if grep -q '# skip' "$RUNNER_TEMP/settings-tap"; then echo "::error::a settings_registry.bats case skipped: the private checkout is not where SETTINGS_PRIVATE_REPO points"; exit 1; fi
           exit "$rc"

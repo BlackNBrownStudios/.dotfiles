@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/integ/agent_queue/agent_queue.bats and agent_queue_part2.bats both load, so CI shards can spread the two halves.
+# The setup and fixtures every tests/integ/agent_queue/agent_queue_*.bats loads (the file was two halves, agent_queue.bats and agent_queue_part2.bats, before ar-6688 split them by concern).
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -13,7 +13,7 @@ setup() {
   # The wall clock never decides a test: holds read this hour (a test that needs another sets its own).
   export AGENT_QUEUE_NOW=12:00
   # Fixtures add as dispatch's pull; the board-only tests unset it to be an agent or a filer.
-  export AGENT_QUEUE_PULL=dispatch
+  export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   REPO="$SANDBOX/repos/game"
   git init -q "$REPO"
   # Two games in the game repo (level, arena), a repo whose work counts on its owner (tools ->

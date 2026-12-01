@@ -1,11 +1,11 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_bench.bats and fleet_bench_reports.bats both load.
+# The setup and fixtures every tests/unit/fleet_bench/*.bats file loads, plus the helpers two or more of them use.
 # fleet-sessions and every other source fleet-bench reads is a stub serving canned data.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
@@ -307,7 +307,7 @@ chain_fixture() {
   export BENCH_ADMISSION_CMD="echo {\"held_7d\":0}"
   items_stub "$(item run running high board:game:g-1 '{"session":"lab:game-agent-1","pr":"o/r#7"}')"
   DONE="$SANDBOX/done.jsonl"
-  item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123"}' > "$DONE"
+  item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
   jq -cn '{rows: [{project: "game", lane: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
@@ -455,4 +455,69 @@ items_stub() {
 item() {
   jq -cn --arg s "$1" --arg st "$2" --arg p "$3" --arg f "$4" --argjson x "${5:-{\}}" \
     '{slug: $s, state: $st, priority: $p, from: $f, project: "game", queued: "2026-11-04T10:00:00Z"} + $x'
+}
+
+# board_row <state> <text>: an open row on the agent board, as `notes ptask --agent list` prints it
+board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOARD"; }
+
+# lock_route [tags]: the route of the stale-lock log error; cause_of: that route's cause hash
+lock_route() { route 'lock .* held by pid' agent fix-red 'clear the stale lock #2 in alpha' "${1:--}"; }
+cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
+
+# red_item <slug> <state> <title> <queued offset> <finished offset|-> <pr|-> <merged|-> [status] [tags]
+red_item() {
+  iso() { [ "$1" = - ] && echo null || echo "\"$(date -u -d "@$((T0 + $1))" +%FT%TZ)\""; }
+  jq -cn --arg s "$1" --arg st "$2" --arg t "$3" --argjson q "$(iso "$4")" --argjson f "$(iso "$5")" \
+    --arg pr "$6" --arg m "$7" --arg ok "${8:-ok}" --arg tags "${9:-red cause:$1}" \
+    '{slug: $s, state: $st, title: $t, queued: $q, finished: $f, pr: (if $pr == "-" then null else $pr end),
+      merged: (if $m == "-" then null else $m end), status: $ok, tags: $tags}
+      # the outcome agent-queue stamps at close, which fleet-bench counts
+      + if $st != "done" then {} elif $ok == "cancelled" then {outcome: "cancelled"} elif $ok == "failed" then {outcome: "failed"}
+        elif $pr != "-" then {outcome: "landed"} else {outcome: "no-pr"} end' >> "$ITEMS"
+}
+
+# use_fixture: the 2026-10-29 outage replayed, for findings and throughput. A is 06:00 PDT, the start of the recorded day.
+use_fixture() {
+  FX="$REPO_ROOT/tests/fixtures/bench-replay-1029"
+  export BENCH_PROM_TSV="$FX/prom.tsv" BENCH_MERGES_TSV="$FX/merges.tsv" BENCH_RUNS_TSV="$FX/runs.tsv"
+  mkdir -p "$FLEET_BENCH_DIR"
+  cp "$FX/progress.jsonl" "$FLEET_BENCH_DIR/progress.jsonl"
+}
+
+# clock <HH:MM> [next]: that moment on the recorded day, or the morning after
+clock() { echo $((A + (10#${1%:*} - 6) * 3600 + 10#${1#*:} * 60 + ${2:+86400}0 / 10)); }
+
+# canary_fixture: the canary's fixed eval set, a repo where greet.sh says "hi" at base and
+# "hello" at merge, the merge adding tests/check.sh as the oracle, and one task naming the two.
+canary_fixture() {
+  CREPO="$SANDBOX/crepo"; export BENCH_CANARY_DIR="$SANDBOX/canary" BENCH_PROJECT_MAP="$SANDBOX/cmap.json"
+  export BENCH_CANARY_CONFIG_REPOS="$CREPO" BENCH_NOW=$T0
+  mkdir -p "$CREPO" "$BENCH_CANARY_DIR"
+  git -C "$CREPO" init -q -b main
+  git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m root
+  echo 'echo hi' > "$CREPO/greet.sh"
+  git -C "$CREPO" add greet.sh; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m base
+  CBASE=$(git -C "$CREPO" rev-parse HEAD)
+  mkdir -p "$CREPO/tests"; echo 'echo hello' > "$CREPO/greet.sh"
+  printf '[ "$(sh greet.sh)" = hello ]\n' > "$CREPO/tests/check.sh"
+  git -C "$CREPO" add -A; git -C "$CREPO" -c user.email=t@t -c user.name=t commit -q -m 'merge (#7)'
+  CMERGE=$(git -C "$CREPO" rev-parse HEAD)
+  jq -n --arg r "$CREPO" '{paths: {($r): "game"}}' > "$BENCH_PROJECT_MAP"
+  jq -n --arg b "$CBASE" --arg m "$CMERGE" '{id: "greet", project: "game", pr: "o/r#7", base: $b, merge: $m,
+    task: "fix(greet): say hello", pts: 2, accept: ["greets with hello"], oracle: {paths: ["tests/check.sh"], cmd: ["sh", "tests/check.sh"]}}' \
+    > "$BENCH_CANARY_DIR/greet.json"
+  # The queue: one JSON file per item, so show, add and set can be read back. No real queue.
+  export BENCH_CANARY_QUEUE_CMD=cq-stub CQ="$SANDBOX/cq"; mkdir -p "$CQ"; unset CODEX_THREAD_ID
+  cat > "$SANDBOX/bin/cq-stub" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  show) if [ -f "$CQ/$2.json" ]; then cat "$CQ/$2.json"; else jq -nc --arg s "$2" '{slug: $s, agent: "claude", model: "opus"}'; fi ;;   # an item with no file is a dispatched claude run: start records opus
+  list) for f in "$CQ"/*.json; do [ ! -e "$f" ] || jq -c . "$f"; done ;;
+  set) f="$CQ/$2.json"; shift 2; for kv in "$@"; do jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' "$f" > "$f.t" && mv "$f.t" "$f"; done ;;
+  add) printf '%s\n' "$@" >> "$CQ/add.log"; agent=claude
+       while [ $# -gt 0 ]; do case "$1" in --slug) slug=${2:0:40}; slug=${slug%-} ;; --agent) agent=$2 ;; --priority) prio=$2 ;; --title) title=$2 ;; esac; shift; done
+       jq -n --arg s "$slug" --arg a "$agent" --arg p "${prio:-}" --arg t "${title:-}" '{slug: $s, agent: $a, priority: $p, title: $t}' > "$CQ/$slug.json" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/cq-stub"
 }

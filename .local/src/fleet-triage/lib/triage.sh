@@ -280,8 +280,8 @@ cause_tries() {
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
-    | if any(.[]; .state == "queued" or .state == "running" or .state == "review" or .state == "waiting"
-                or (.state == "done" and (.merged // "") != "" and (settles >= $now or after_verdict)))
+    | if any(.[]; .state != "done"
+                or ((.merged // "") != "" and (settles >= $now or after_verdict)))
          or ($owned and any($tries[]; .state == "done" and .status == "ok"))
       then -1 else ($tries | length) end' <<<"$1"
 }
@@ -355,7 +355,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
 # so the watches bound it, and fleet-dispatch widens its red floor by one for each. Outside
-# TRIAGE_FIX_CAP is not outside the queue cap: the promote is a dispatch pull (--dispatch), so at the cap it makes
+# TRIAGE_FIX_CAP is not outside the queue cap: the promote runs under fleet-dispatch, a dispatch pull, so at the cap it makes
 # room or leaves its row on the board for a pass (agent-queue make_room, admit).
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
 # promote that refuses is said with its reason (ar-4654).
@@ -462,7 +462,7 @@ triage_promote() {
         restart=(--restart) ;;
       *) continue ;;
     esac
-    err=$($TRIAGE_PROMOTE_CMD --agent --dispatch "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
+    err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
   done <<<"$1"
@@ -512,7 +512,7 @@ triage_ask_held() {
   # no call. A word missed here shortens the hold to TRIAGE_ASK_HOLD_SEC, never posts at once.
   words=$(grep -oE '[A-Za-z0-9]+(-[A-Za-z0-9]+)*' <<<"$why" | sort -u)
   jq -e --arg w "$words" '($w | split("\n") | map(select(contains("-")))) as $s
-    | any(.[]; (.slug | IN($s[])) and (.state | IN("queued", "running", "review", "waiting")))' <<<"$2" >/dev/null 2>&1 && return 0
+    | any(.[]; (.slug | IN($s[])) and .state != "done")' <<<"$2" >/dev/null 2>&1 && return 0
   for tok in $words; do
     [[ "$tok" =~ ^[A-Za-z0-9]{6}$ && "$tok" =~ [A-Z0-9] ]] || continue
     at=$($TRIAGE_ASK_CMD show "$tok" 2>/dev/null) || continue
@@ -547,7 +547,7 @@ alerts_readable() {
 row_in_hand() {
   local rc
   [[ $2 =~ id:([a-z]+-[0-9]+) ]] || return 0
-  jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; (.state | IN("queued", "running", "waiting", "review"))
+  jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .state != "done"
     and ((.row // "") | . == $id or endswith(":" + $id)))' <<<"$1" >/dev/null 2>&1
   rc=$?; [ "$rc" != 1 ]
 }

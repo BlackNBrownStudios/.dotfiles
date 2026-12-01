@@ -98,11 +98,13 @@ setup() {
   refute_line integ/sessionizer.bats
 }
 
-# A Python tool's package (ar-6827): schedules_sync.bats names `.local/bin/schedules-sync`, never a part.
+# A Python tool's package (ar-6827): tests/unit/schedules_sync/*.bats name `.local/bin/schedules-sync`, never a part.
 @test "a changed part of a tool folder's Python package picks the tests that name its command" {
   PICK_CHANGED=.local/src/schedules-sync/schedules_sync/ledger.py run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/schedules_sync.bats
+  assert_line unit/schedules_sync/schedules_sync_ledger.bats
+  assert_line unit/schedules_sync/schedules_sync_feed.bats
+  assert_line unit/schedules_sync/schedules_sync_prs.bats
 }
 
 # A tool folder (ar-6698): tests/unit/<tool>/x.bats is a file of the tier, so main runs it and a
@@ -110,10 +112,10 @@ setup() {
 @test "a test file in a tool folder is in the tier and is picked by what it names" {
   run --separate-stderr "$SUBJECT" unit
   assert_success
-  assert_line unit/agent_land/agent_land.bats
+  assert_line unit/agent_land/agent_land_plan_rows.bats
   PICK_CHANGED=.local/lib/chain-event.sh run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/agent_land/agent_land.bats
+  assert_line unit/agent_land/agent_land_plan_rows.bats
   # The folder's own helper is not a test file.
   refute_line unit/agent_land/common.bash
 }
@@ -126,7 +128,7 @@ setup() {
   assert_success
   [ "$output" = "$all" ]
   [[ "$stderr" == *"rust: all $n crates (full: not a pull request)"* ]]
-  # agent-panel, hub-core and agent-web name agent-core by path, hub-tui names hub-core: two levels.
+  # agent-panel, hub-core, agent-web and notes-cli name agent-core by path, hub-tui names hub-core: two levels.
   PICK_CHANGED=.local/src/agent-core/src/lib.rs run --separate-stderr "$SUBJECT" rust HEAD
   assert_success
   assert_line .local/src/agent-core
@@ -134,7 +136,8 @@ setup() {
   assert_line .local/src/hub-core
   assert_line .local/src/hub-tui
   assert_line .local/src/agent-web
-  refute_line .local/src/notes-cli
+  assert_line .local/src/notes-cli
+  refute_line .local/src/timebox
   [[ "$stderr" == *"rust: picked ${#lines[@]} of $n crates for 1 changed"* ]]
   PICK_CHANGED=.local/src/timebox/crates/timebox-core/src/lib.rs run --separate-stderr "$SUBJECT" rust HEAD
   [ "$output" = .local/src/timebox ]
@@ -238,13 +241,15 @@ setup() {
   # run (CI run 45759647694 took unit/prepush_hook.bats for this one).
   PICK_CHANGED=.local/src/hub-tui/src/main.rs run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  refute_line unit/agent_land/agent_land.bats
+  refute_line unit/agent_land/agent_land_plan_rows.bats
   [[ "$stderr" != *"(full:"* ]]
 }
 
 @test "notes: a script the job tests picks its file, not the rest" {
   PICK_CHANGED=.local/bin/agent-land run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
-  assert_line unit/agent_land/agent_land.bats
-  refute_line integ/inbox_triage.bats
+  assert_line unit/agent_land/agent_land_plan_rows.bats
+  refute_line integ/inbox_triage/inbox_triage_sweep.bats
+  refute_line integ/inbox_triage/inbox_triage_outbox.bats
+  refute_line integ/inbox_triage/inbox_triage_session.bats
 }

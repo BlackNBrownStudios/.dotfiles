@@ -193,7 +193,7 @@ chain_counts() {
 }
 
 # row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
-# it cannot be read, so merged_open_rows then counts every open row (it can only over-count, never hide a lost close)
+# it cannot be read, so merged_open_rows then counts every reopened row too (an over-count, never a hidden lost close)
 row_reopens() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
   { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
@@ -219,13 +219,18 @@ chain_links() {
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
-    ($b[0].open_of? // null) as $parents | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
+    ($b[0].open_of? // null) as $parents
+    # a parent id -> the newest day a child of it was done in the window (the feed'"'"'s done rows; a dup close took no work)
+    | (reduce (($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
+        | (.tags // [])[] | strings | select(startswith("of/")) | [ltrimstr("of/") | ascii_downcase, $c]) as [$k, $c]
+        ({}; .[$k] |= ([., $c] | max))) as $kidclosed
+    | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
     | (if $a == null or $d == null or $c == null then null
        else (($a + $d) | map(prkeys[]) | INDEX(.)) as $refs
          | {total: ($c | length),
             hit: ($c | map(select($refs[itemkey])) | length)} end) as $cov
     | ($b // [] | map(select(.lane == "agent"))) as $agent
-    | ($b // [] | map("\(.project):\(.id)") | INDEX(.)) as $open
+    | ($b // [] | INDEX("\(.project):\(.id)")) as $open
     | ($agent | map(select(.automation != false and .type != "epic"))) as $linkable
     | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
@@ -233,10 +238,12 @@ chain_links() {
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
         | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
       "merged_open_rows=\(n(if $d == null or $b == null or ($parents | type) != "object" then null
-        else $d | map(select(.merged and .status != "cancelled")
+        else $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and $parents[split(":")[-1] | ascii_downcase] == null
-                and ($f == null or ($reopens[.] // 0) <= $f)))) | length end))",
+                and ($f == null or (($reopens[.] // 0) <= $f
+                  and ($open[.].requested != true
+                    or ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F")))))))) | length end))",
       "ownerless_running=\(n(if $a == null then null
         else $a | map(ownerless) | length end))",
       "epic_linked_share=\(n(if $b == null or $p == null then null
@@ -247,7 +254,7 @@ chain_links() {
         else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
           | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (run_mode_is("canary") | not))) | length; $w | length) end))",
       "requested_unstarted_h=\(n(if $b == null then null else [$b | oldest_request($t) | .h] | first // 0 end))",
-      "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(.merged and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
+      "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(landed and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
         | [.cost_usd, .gateway_cost_usd] | map(tonumber? // empty) | select(length > 0) | add]
         | if length == 0 then null else add / length * 100 | round / 100 end end))"')
   [ -n "$links" ] && printf '%s\n' "$links"

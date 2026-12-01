@@ -70,12 +70,12 @@ priority_batch() {
     fi
     # An untagged started row ranks as normal, so a low answer would lower it too.
     [ "${st[n - 1]}" = open ] || [ "$(prio_rank "$prio")" -ge "$(prio_rank "${cur[n - 1]:-normal}")" ] || continue
-    # The ingest record names the writer inbox-priority, whoever ran the pass: judge-eval scores
-    # these tags as that lane's verdicts (SCORE=priority-kept), so a session or queue item must not
-    # take the credit, and the triager's own score must not count them.
+    # The ingest record names the writer inbox-priority: judge-eval scores these tags as that lane's
+    # verdicts (SCORE=priority-kept), so the triager's own score must not count them. The pass runs as a
+    # machine (agent-panel caller), so the record carries the runner, not a session or queue item.
     local -a sel=(tag --why "$why" "${ids[n - 1]}")
     [ -z "${raws[n - 1]}" ] || sel=(--exact tag --why "$why" -- "${raws[n - 1]}")
-    AGENTCTL_NAME=inbox-priority AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' \
+    AGENTCTL_NAME=inbox-priority \
       pt "$p" "$lane" "${sel[@]}" && TAGGED=$((TAGGED + 1))
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
@@ -97,14 +97,18 @@ priority_batch() {
 # re-judge that turned a high plan phase #low queued the next phase behind every other item (ar-4436), so
 # priority_batch only ever raises it. --reasons adds every open or started row with no #why/, and keeps its priority.
 # An epic is never asked either: it ranks as its most urgent open row, and `ptask tag` refuses it a tag.
+# A row aimed at a later release (the feed's `later`, read with --later) is asked too: the board
+# holds the open version only, so such a row surfaced untriaged the day its release opened, already
+# older than the pass (20 rows at the v0.5.8 roll, 2026-11-30, ar-6525).
 priority_pass() {
   local board rows
-  read_board || return 1
+  read_board --later || return 1
   board="$(managed_board <<<"$BOARD")"
   # shellcheck disable=SC2016 # jq source, not shell
   rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '
-    (reduce (.rows[] | select(.id == null) | "\(.project)\u0000\(.lane)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
-    | [.rows[]
+    (.rows + (.later // [])) as $all
+    | (reduce ($all[] | select(.id == null) | "\(.project)\u0000\(.lane)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
+    | [$all[]
     | select(.id != null or $twins["\(.project)\u0000\(.lane)\u0000\(.raw)"] == 1)
     | select((.lane == "human" or .lane == "agent") and .type != "epic" and ($only == "" or .project == $only)
              and ((.state == "open" and (.untriaged or ($retag != "" and .priority == $retag)))

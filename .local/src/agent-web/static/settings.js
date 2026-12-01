@@ -7,9 +7,19 @@
 // /api/settings/set or /end, which audit it as agent-web; the server's own words come back on a
 // refusal. A standing override older than the page's stale days is a second default: it is flagged,
 // and `settings promote KEY` makes it the default.
+// The Projects group is a table of each project's switches (intake, inbox, dispatch, share), tags on
+// its page: a pick posts /api/settings/project, which `notes projects` writes.
+//
+// Switches and Watches are the live state that has a writer of its own, from /api/settings/live
+// (hub_core::settings_live): the fleet pause, the machine mode, the dispatch hold and every hold in
+// force, and each Sentinel watch with its pause. Each button posts its route (hold, release, pause,
+// resume, mode, watch), which calls that writer and audits the click. What stops work (pause, a
+// release, a watch's pause) asks a second click first, since the page has no confirm dialog.
 
 // The overrides file pushes (main.rs SETTINGS_EVENT), so the poll is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
+// The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
+const SETTINGS_LIVE_MS = 15e3;
 // Spans a setting may last from now, in seconds; "" is a standing override and "until" opens the from and until fields.
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
 const SETTINGS_SOURCE = { override: "ok", window: "warn", unreadable: "bad", default: "muted" };
@@ -26,6 +36,9 @@ const sset = {
   draft: {}, msg: {}, busy: "",
   // Per key: the history read on demand: "loading", { err } or { rows }.
   hist: {},
+  // The live switches from /api/settings/live, the last refusal per section, the action waiting on its second click ("kind:arg"), the one write in flight, and the hold and pause forms.
+  live: null, liveErr: null, lmsg: {}, ask: "", lbusy: "",
+  ldraft: { hours: "4", holdReason: "", pauseReason: "" },
 };
 
 const settingsEpoch = (minute) => (minute ? `@${Math.floor(new Date(minute).getTime() / 1000)}` : "");
@@ -105,6 +118,163 @@ function settingsItem(it) {
   return cfold("set:" + it.key, sum, `<div class="sdet">${inner}</div>`, sset.open);
 }
 
+// One project's switch: a pick of its words, or for the share a percent; a change posts at once.
+function settingsSwitch(r, field, words) {
+  const key = `${r.profile}/${r.name}`, v = r[field], busy = sset.busy === "p:" + key;
+  const pick = `<select data-pp="${esc(key)}" data-pf="${field}"${busy ? " disabled" : ""}>${words.map(([w, l]) => `<option value="${w}"${String(v) === w ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+  return `<td>${pick}</td>`;
+}
+const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
+
+function settingsProjects(g) {
+  if (g.error) return secHead("settings-projects", "Projects", 0) + errPanel(g.error, { card: true });
+  const rows = g.rows.map((r) => {
+    const key = `${r.profile}/${r.name}`;
+    // A share the pick does not list (set by hand, 33) stays shown as it is.
+    const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
+    const share = { ...r, share: r.share == null ? "none" : r.share };
+    return `<tr><td class="n">${esc(key)}</td><td class="muted">${esc(r.stage || "-")}</td>` +
+      settingsSwitch(r, "intake", [["open", "open"], ["paused", "paused"]]) +
+      settingsSwitch(r, "inbox", [["on", "on"], ["off", "off"]]) +
+      settingsSwitch(r, "dispatch", [["on", "on"], ["off", "off"]]) +
+      settingsSwitch(share, "share", shares) + `</tr>`;
+  }).join("");
+  const msg = sset.msg["p:"];
+  return secHead("settings-projects", "Projects", g.rows.length) +
+    `<div class="panel scroll">${errPanel(msg, { id: "set-msg-projects" })}<table class="tbl"><tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
+    `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
+    `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
+    `<th title="off: dispatch starts none of its rows">dispatch</th>` +
+    `<th title="the most of the starts dispatch gives it">share</th></tr>${rows}</table>` +
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>, <code>#dispatch/off</code>, <code>#dispatch/share/N</code>); <code>notes projects --switches</code> lists them.</div></div>`;
+}
+
+// ---- Switches and Watches: the live state, each through its own writer ----
+
+const LIVE_ROUTES = { hold: "hold", release: "release", pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch" };
+// What stops work or silences a check asks twice.
+const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
+const liveReq = (kind, arg) => ({
+  hold: () => ({ resource: "dispatch", hours: Number(sset.ldraft.hours), reason: sset.ldraft.holdReason.trim() }),
+  release: () => ({ resource: arg }),
+  pause: () => ({ reason: sset.ldraft.pauseReason.trim() }),
+  resume: () => ({}),
+  mode: () => ({ mode: arg }),
+  "watch-pause": () => ({ name: arg, paused: true }),
+  "watch-resume": () => ({ name: arg, paused: false }),
+})[kind]();
+// The section a write's refusal shows under.
+const liveSection = (kind) => (kind.startsWith("watch") ? "watch" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
+
+// A button, or for a dangerous one its second click: "Sure?" with a way out.
+function liveButton(kind, arg, label, cls = "btn") {
+  const key = `${kind}:${arg || ""}`, busy = sset.lbusy === key;
+  const a = ` data-lk="${kind}" data-la="${esc(arg || "")}"`;
+  if (LIVE_ASKS.has(kind) && sset.ask === key) {
+    return `<span class="capask">Sure? <button class="btn sm primary"${a} data-yes>Yes</button> <button class="btn sm" data-keep>Keep it</button></span>`;
+  }
+  return `<button class="${cls}"${a}${busy ? " disabled" : ""}>${busy ? "Working..." : label}</button>`;
+}
+
+const liveMsg = (sec) => errPanel(sset.lmsg[sec], { id: `live-msg-${sec}` });
+
+function liveRead(what, err) {
+  return `<div class="panel down">${NOT_READ}: ${what}: ${esc(err)}</div>`;
+}
+
+function settingsPause(p) {
+  if (p.error) return liveRead("the pause flag", p.error);
+  const reason = shownFull(p.reason);
+  const state = p.paused
+    ? `<span class="${levelClass(p.level) || "warn"}">Paused since ${esc(p.since)}${reason ? `: ${esc(reason)}` : ""}</span> <span class="muted">No runner starts a session; running ones continue.</span>`
+    : `<span class="ok">Running</span>`;
+  const act = p.paused
+    ? liveButton("resume", "", "Resume")
+    : `<input type="text" data-lf="pauseReason" value="${esc(sset.ldraft.pauseReason)}" placeholder="reason (optional)" maxlength="200"> ${liveButton("pause", "", "Pause the fleet")}`;
+  return `<div class="panel set-form"><div class="set-row"><b>Fleet pause</b> ${state}</div><div class="set-row">${act}</div>${liveMsg("pause")}` +
+    `<div class="muted fold">The same flag as <code>agentctl pause</code> and <code>agentctl resume</code>.</div></div>`;
+}
+
+function settingsMode(m) {
+  if (m.error) return liveRead("the machine mode", m.error);
+  const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${sset.lbusy === `mode:${name}` ? " disabled" : ""}>${esc(label)}</button>`;
+  const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
+  const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
+  const held = m.dispatch_held_by ? `<div class="warn">Dispatch is held by ${esc(m.dispatch_held_by)}.</div>` : "";
+  return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
+    `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${held}${liveMsg("mode")}` +
+    `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock.</div></div>`;
+}
+
+function settingsHolds(h) {
+  if (h.error) return liveRead("the holds", h.error);
+  const rows = h.rows.map((r) => {
+    const act = r.can_release ? liveButton("release", r.resource, "Release") : `<span class="muted">its holder releases it</span>`;
+    return `<tr>${labelCell("resource", esc(r.resource), "n")}${labelCell("kind", esc(r.kind), "muted")}${labelCell("by", esc(r.by), "muted")}` +
+      `${labelCell("since", esc(r.since), "n")}${labelCell("until", esc(r.until), "n")}${labelCell("why", esc(shownFull(r.reason)), `wrap ${r.level === "warn" ? "warn" : ""}`)}${labelCell("", act)}</tr>`;
+  }).join("");
+  const table = h.rows.length
+    ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
+    : `<div class="panel muted">Nothing is held.</div>`;
+  const form = h.dispatch_held
+    ? `<div class="muted">${h.rows.some((r) => r.resource === "dispatch" && r.can_release) ? "Dispatch is held: release it above to start sessions again." : "Dispatch is held by a session's claim: its holder releases it."}</div>`
+    : `<div class="set-row"><b>Hold dispatch</b><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === sset.ldraft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
+      `<input type="text" data-lf="holdReason" value="${esc(sset.ldraft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
+  return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
+}
+
+function settingsSwitches(d) {
+  const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
+  const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
+  const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
+  return head + settingsPause(d.pause) + settingsMode(d.mode) + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+}
+
+function settingsWatches(d) {
+  const w = d.watches;
+  if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
+  const rows = w.rows.map((r) => {
+    const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
+    const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}</span>`;
+    return `<tr>${labelCell("watch", esc(r.name), "n")}${labelCell("state", state)}${labelCell("severity", esc(r.severity), "muted")}` +
+      `${labelCell("system", esc(r.system), "muted")}${labelCell("checks", esc(shownFull(r.what)), "wrap")}${labelCell("", act)}</tr>`;
+  }).join("");
+  const table = w.rows.length
+    ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">watch</th><th data-role="glance">state</th><th data-role="glance">severity</th><th data-role="glance">system</th><th>checks</th><th></th></tr>${rows}</table></div>`
+    : `<div class="panel muted">No watch is set.</div>`;
+  const note = `<div class="panel"><div>${w.rows.length} watches, ${w.tripped} tripped, ${w.paused} paused</div>${liveMsg("watch")}` +
+    `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. Only the machine holding the fleet lease runs Sentinel.</div></div>`;
+  return secHead("settings-watches", "Watches", w.rows.length, w.tripped ? "bad" : w.paused ? "warn" : "") + note + table;
+}
+
+const settingsLiveBody = (render) => (sset.live ? render(sset.live) : readPanel(sset.liveErr, "Reading the switches..."));
+
+const settingsLiveRefresh = coalesce(async () => {
+  try { sset.live = await api("/api/settings/live"); sset.liveErr = null; } catch (e) { sset.liveErr = e.message; }
+  settingsRender();
+});
+
+// A write: busy until it answers, the refusal under its section, then the switches are read again.
+async function settingsLiveAct(kind, arg) {
+  const sec = liveSection(kind);
+  sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
+  if (document.activeElement) document.activeElement.blur();
+  settingsRender();
+  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; }
+  catch (e) { sset.lmsg[sec] = e.message; }
+  sset.lbusy = "";
+  settingsRender();
+  settingsLiveRefresh();
+}
+
+// The first click of a dangerous button asks, its Yes sends; any other click drops the ask.
+function settingsLiveClick(b) {
+  const kind = b.dataset.lk, arg = b.dataset.la || "";
+  if (b.dataset.yes !== undefined || !LIVE_ASKS.has(kind)) { settingsLiveAct(kind, arg); return; }
+  sset.ask = `${kind}:${arg}`;
+  settingsRender();
+}
+
 const APPS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
 
 function appsFlag(a, f) {
@@ -135,23 +305,26 @@ function appsBody(d) {
 function settingsBody(d) {
   if (d.error) return errPanel(d.error, { card: true });
   return settingsTally(d) + d.groups.map((g) =>
-    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("") + appsBody(sapps.data);
+    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("") +
+    settingsProjects(d.projects) + appsBody(sapps.data);
 }
 
 // The field in use keeps focus through a repaint: a poll or a pushed event redraws the tab.
 const settingsFocus = () => {
   const a = document.activeElement;
-  return a?.dataset?.sk ? [a.dataset.sk, a.dataset.sf] : null;
+  if (a?.dataset?.lf) return [`[data-lf="${a.dataset.lf}"]`];
+  return a?.dataset?.sk ? [`[data-sk="${a.dataset.sk}"][data-sf="${a.dataset.sf}"]`] : null;
 };
 
 function settingsRender() {
   const el = $("settings");
   if (!el || st.tab !== "settings") return;
   const f = settingsFocus();
-  const html = sset.data ? innerStrip("settings") + innerWrap("settings", "settings", settingsBody(sset.data)) + (sset.err ? errPanel(sset.err, { card: true }) : "")
-    : innerStrip("settings") + readPanel(sset.err, "Reading the settings...");
+  const reg = sset.data ? settingsBody(sset.data) + (sset.err ? errPanel(sset.err, { card: true }) : "") : readPanel(sset.err, "Reading the settings...");
+  const html = innerStrip("settings") + innerWrap("settings", "settings", reg) +
+    innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)) + innerWrap("settings", "watches", settingsLiveBody(settingsWatches));
   paint(el, html, sset.open);
-  if (f) el.querySelector(`[data-sk="${f[0]}"][data-sf="${f[1]}"]`)?.focus();
+  if (f) el.querySelector(f[0])?.focus();
 }
 
 // Apart from the registry read: Forgejo and the cluster are slower than the overrides file, and a slow or failing one never holds the other.
@@ -198,6 +371,18 @@ async function settingsAct(key, path, body, done) {
   settingsRefresh();
 }
 
+// A project switch: busy for its write, then the page is read again; a refusal is shown above the table.
+async function settingsProjectSet(key, field, value) {
+  const [profile, name] = key.split("/");
+  sset.busy = "p:" + key; sset.msg["p:"] = "";
+  settingsRender();
+  try { await post("/api/settings/project", { profile, name, field, value }); }
+  catch (e) { sset.msg["p:"] = `${key} ${field}: ${e.message}`; }
+  sset.busy = "";
+  settingsRender();
+  settingsRefresh();
+}
+
 function settingsSend(key) {
   const it = settingsItemOf(key);
   if (!it) return;
@@ -217,6 +402,8 @@ function settingsSend(key) {
 
 const settingsOnEdit = (e) => {
   const t = e.target, key = t.dataset?.sk;
+  if (t.dataset?.pp && e.type === "change") { settingsProjectSet(t.dataset.pp, t.dataset.pf, t.value); return; }
+  if (t.dataset?.lf) { sset.ldraft[t.dataset.lf] = t.value; return; }
   if (!key) return;
   const it = settingsItemOf(key);
   if (!it) return;
@@ -230,14 +417,17 @@ $("settings").addEventListener("change", settingsOnEdit);
 $("settings").addEventListener("click", (e) => {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
-  if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
+  if (b.dataset.lk) settingsLiveClick(b);
+  else if (b.dataset.keep !== undefined) { sset.ask = ""; settingsRender(); }
+  else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
   else if (b.dataset.hist) settingsHistoryLoad(b.dataset.hist);
 });
 
 const pollSettings = poll("settings", settingsRefresh, SETTINGS_REFRESH_MS);
+const pollSettingsLive = poll("settings-live", settingsLiveRefresh, SETTINGS_LIVE_MS);
 TABS.settings = {
-  show() { settingsRender(); pollSettings(); },
-  onEvent(ev) { if (st.tab === "settings" && (ev.kind === "settings" || ev.kind === "resync")) settingsRefresh(); },
+  show() { settingsRender(); pollSettings(); pollSettingsLive(); },
+  onEvent(ev) { if (st.tab === "settings" && (ev.kind === "settings" || ev.kind === "resync")) { settingsRefresh(); settingsLiveRefresh(); } },
 };

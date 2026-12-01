@@ -17,7 +17,7 @@ pt() {
 # row is still byte for byte the same, so the apply writes what the dry run printed (and a person
 # checked). A dry run asks the model about the rest; an apply leaves them as they are, since no one
 # reviewed an answer for them. The apply removes the file after.
-backlog_cache() { printf '%s/inbox-triage/backlog-%s.jsonl' "$STATE" "$1"; }
+backlog_cache() { printf '%s/inbox-triage/backlog-%s.jsonl' "$INBOX_STATE" "$1"; }
 
 # backlog <project> <lane> <board json> <project names> <shared repos> [kept]: one lane's open rows, the
 # cached answers in <kept> replayed first, the rest in batches (or left, see answers_left).
@@ -373,7 +373,8 @@ backlog_pass() {
 }
 
 # The rows board automation may touch: none of a profile with `automation = false`.
-managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))'; }
+managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))
+  | .later |= ((. // []) | map(select(.automation != false)))'; }
 
 # The rows the plain --backlog pass and its --report read: managed_board less each row fleet-bench
 # keys by its prefix (BOARD_KEY_ERE). A rewrite loses the prefix fleet-bench refreshes and closes

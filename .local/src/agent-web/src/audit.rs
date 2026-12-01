@@ -154,13 +154,6 @@ pub const ROUTES: &[Route] = &[
         &["name"],
         &["profile", "prio", "hours"],
     ),
-    route(
-        "POST",
-        "/api/projects/intake",
-        |_| "project.intake-set".into(),
-        &["name"],
-        &["profile", "intake"],
-    ),
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
         "POST",
@@ -196,6 +189,62 @@ pub const ROUTES: &[Route] = &[
         |_| "settings.ended".into(),
         &["key"],
         &["from"],
+    ),
+    route(
+        "POST",
+        "/api/settings/project",
+        |_| "settings.project-set".into(),
+        &["name"],
+        &["profile", "field", "value"],
+    ),
+    route(
+        "POST",
+        "/api/settings/hold",
+        |_| "hold.set".into(),
+        &["resource"],
+        &["hours", "reason"],
+    ),
+    route(
+        "POST",
+        "/api/settings/release",
+        |_| "hold.released".into(),
+        &["resource"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/pause",
+        |_| "fleet.paused".into(),
+        &[],
+        &["reason"],
+    ),
+    route(
+        "POST",
+        "/api/settings/resume",
+        |_| "fleet.resumed".into(),
+        &[],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/mode",
+        |_| "machine.mode".into(),
+        &["mode"],
+        &[],
+    ),
+    route(
+        "POST",
+        "/api/settings/watch",
+        |f| {
+            if f.get("paused") == Some(&Value::Bool(false)) {
+                "watch.resumed"
+            } else {
+                "watch.paused"
+            }
+            .into()
+        },
+        &["name"],
+        &["paused"],
     ),
     route(
         "POST",
