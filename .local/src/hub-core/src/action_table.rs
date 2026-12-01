@@ -185,6 +185,9 @@ fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         n => return Err(format!("no command for {n}")),
     };
     let mut argv = sa::argv(base);
+    if def.name == "recheck" && !args.contains_key("target") {
+        argv.push("--tripped".into());
+    }
     for p in def.params {
         if let Some(v) = args.get(p.name) {
             if p.name == "pr" {
@@ -193,7 +196,13 @@ fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
             argv.push(v.clone());
         }
     }
-    Ok(vec![Step { argv, check: true }])
+    // Recheck and resolve print each watch's state and exit 1 while one is still red.
+    let answers: &[i32] = if def.on == Record::Watch { &[1] } else { &[] };
+    Ok(vec![Step {
+        argv,
+        check: true,
+        answers,
+    }])
 }
 
 /// Sentinel's and the pager's rows: each runs the CLI verb as the human would, and the CLI keeps
@@ -461,7 +470,11 @@ mod tests {
                 args(&[("target", "disk-full")]),
                 "watch-companion-loop recheck disk-full",
             ),
-            ("recheck", args(&[]), "watch-companion-loop recheck"),
+            (
+                "recheck",
+                args(&[]),
+                "watch-companion-loop recheck --tripped",
+            ),
             (
                 "resolve",
                 args(&[("target", "spend"), ("pr", "kb/dotfiles#4319")]),
@@ -480,6 +493,33 @@ mod tests {
         assert_eq!(audit_action(&find("flush").unwrap()), "pager.flushed");
         assert_eq!(find("resolve").unwrap().confirm, Confirm::Once);
         assert_eq!(find("recheck").unwrap().confirm, Confirm::No);
+    }
+
+    #[test]
+    fn a_watch_still_red_is_recheck_s_answer_and_not_a_failure() {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            runner: &fake,
+            gather,
+        };
+        let answers = |name: &str, a: &Args| {
+            let d = find(name).unwrap();
+            (d.build)(&d, a, &ctx).unwrap()[0].answers
+        };
+        let w = args(&[("target", "spend"), ("pr", "kb/dotfiles#1")]);
+        assert_eq!(answers("recheck", &args(&[])), [1]);
+        assert_eq!(answers("resolve", &w), [1]);
+        assert!(answers("sentinel-run", &args(&[])).is_empty());
+        assert!(answers("flush", &args(&[])).is_empty());
+        // The real runner keeps the states a red exit printed, and still fails on any other code.
+        let red = sa::argv(&["sh", "-c", "echo spend TRIP; exit 1"]);
+        assert_eq!(sa::System.answer(&red, &[1]).unwrap().trim(), "spend TRIP");
+        assert!(sa::System.run(&red).is_err());
+        let refused = sa::argv(&["sh", "-c", "echo no watch named x >&2; exit 2"]);
+        assert_eq!(
+            sa::System.answer(&refused, &[1]),
+            Err("no watch named x".into())
+        );
     }
 
     #[test]

@@ -212,12 +212,16 @@ pub fn available(s: &Session) -> Vec<Action> {
 pub struct Step {
     pub argv: Vec<String>,
     pub check: bool,
+    /// Exit codes that are an answer and not a failure: their stdout is the output
+    /// (`watch-companion-loop recheck` prints each state and exits 1 while one is red).
+    pub answers: &'static [i32],
 }
 
 fn step(argv: &[&str]) -> Step {
     Step {
         argv: argv.iter().map(|s| s.to_string()).collect(),
         check: true,
+        answers: &[],
     }
 }
 
@@ -357,6 +361,12 @@ pub fn argv(args: &[&str]) -> Vec<String> {
 pub trait Runner {
     fn run(&self, argv: &[String]) -> Result<String, String>;
 
+    /// As `run`, but an exit code in `answers` is a success too, its stdout the output.
+    fn answer(&self, argv: &[String], answers: &[i32]) -> Result<String, String> {
+        let _ = answers;
+        self.run(argv)
+    }
+
     /// The exit code and stdout, for a command whose non-zero exit still prints its answer
     /// (`project-stage-check --json` exits 1 on a failing row). Err only when it could not run.
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
@@ -382,6 +392,10 @@ impl Runner for System {
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.answer(argv, &[])
+    }
+
+    fn answer(&self, argv: &[String], answers: &[i32]) -> Result<String, String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let out = Command::new(cmd)
             .args(args)
@@ -391,7 +405,7 @@ impl Runner for System {
             .env_remove("AGENT_QUEUE_ITEM")
             .output()
             .map_err(|e| format!("{cmd}: {e}"))?;
-        if out.status.success() {
+        if out.status.success() || out.status.code().is_some_and(|c| answers.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -425,7 +439,7 @@ impl Runner for System {
 pub fn execute(steps: &[Step], runner: &dyn Runner) -> Result<String, String> {
     let mut said = Vec::new();
     for s in steps {
-        match runner.run(&s.argv) {
+        match runner.answer(&s.argv, s.answers) {
             Ok(out) if !out.trim().is_empty() => said.push(out.trim().to_string()),
             Ok(_) => {}
             Err(e) if s.check => return Err(e),

@@ -221,10 +221,11 @@ function alActMsg(name, target) {
 }
 
 // Recheck and Resolve on one watch; Resolve opens its PR form (alWatchForm, or inline in a firing row).
+// The open form is keyed by where it opened ("f:" a firing row, "w:" Watches), so one form is drawn.
 function alWatchActs(name, pr, inTable = false) {
   if (!actionDef("recheck")) return "";
-  const open = alAct.open === name;
-  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(name)}" data-pr="${esc(pr)}">${esc(actionDef("resolve")?.label || "Resolve")}</button>`;
+  const at = `${inTable ? "w" : "f"}:${name}`, open = alAct.open === at;
+  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(actionDef("resolve")?.label || "Resolve")}</button>`;
   const msgs = inTable ? "" : alActMsg("recheck", name) + alActMsg("resolve", name);
   return ` <span class="set-row">${alActButton("recheck", name)} ${resolve}</span>${msgs}`;
 }
@@ -235,7 +236,7 @@ function alResolveForm(name) {
 
 // A watch's row in Watches: the open Resolve form and the last answers, under it.
 function alWatchForm(name) {
-  const body = (alAct.open === name ? alResolveForm(name) : "") + alActMsg("recheck", name) + alActMsg("resolve", name);
+  const body = (alAct.open === `w:${name}` ? alResolveForm(name) : "") + alActMsg("recheck", name) + alActMsg("resolve", name);
   return body ? `<tr class="wdet"><td colspan="8">${body}</td></tr>` : "";
 }
 

@@ -73,12 +73,7 @@ impl Cache {
         let fixes = self.reds().await;
         let infra = infra.infra().await;
         let now = chrono::Utc::now().timestamp();
-        off(move || {
-            let mut a = alerts::read(&infra, fixes, now);
-            alerts::with_pending(&mut a, &System);
-            a
-        })
-        .await
+        off(move || alerts::read(&infra, fixes, now)).await
     }
 
     /// `fleet-bench reds`, kept: this tab's fixes and the Schedules tab's open reds.
@@ -91,7 +86,18 @@ impl Cache {
 
     /// The tab as `q` views it.
     pub async fn get(&self, infra: &infra::Cache, q: Query) -> String {
-        match self.read(infra).await {
+        // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
+        let read = match self.read(infra).await {
+            Ok(mut a) => {
+                off(move || {
+                    alerts::with_pending(&mut a, &System);
+                    a
+                })
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        match read {
             Ok(a) => render(a, &q),
             Err(e) => failed(&["rows"], e),
         }

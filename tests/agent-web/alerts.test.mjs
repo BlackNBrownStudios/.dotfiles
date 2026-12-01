@@ -312,7 +312,7 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   };
   let h = show(page);
   assert.match(h, /data-act="recheck" data-at="disk"/, "each watch has its Recheck");
-  assert.match(h, /data-al-open="disk" data-pr="">Resolve</, "and its Resolve, which opens a form");
+  assert.match(h, /data-al-open="w:disk" data-pr="">Resolve</, "and its Resolve, which opens a form");
   assert.match(h, /Recheck tripped<\/button>/);
   assert.match(h, /data-act="sentinel-run" data-at=""/);
   assert.match(h, /1 page waiting for ntfy<\/span> <button class="btn sm" data-act="flush"/);
@@ -335,9 +335,10 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   // A firing watch's Resolve fills the fix PR it knows; the form posts the PR typed or kept.
   run("alst.sel = alertKey(alst.data.firing[0])");
   run("alst.render()");
-  assert.match(box.innerHTML, /data-al-open="playground-nightly" data-pr="Kblack0610\/.dotfiles#1170"/);
-  press({ "data-al-open": "playground-nightly", "data-pr": "Kblack0610/.dotfiles#1170" });
+  assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610\/.dotfiles#1170"/);
+  press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610/.dotfiles#1170" });
   assert.match(box.innerHTML, /data-al-pr value="Kblack0610\/.dotfiles#1170"/);
+  assert.equal(box.innerHTML.match(/data-al-pr /g).length, 1, "Watches draws no second form for the same watch");
   press({ "data-act": "resolve", "data-at": "playground-nightly" });
   press({ "data-act": "resolve", "data-at": "playground-nightly" });
   await new Promise((r) => setTimeout(r, 0));
