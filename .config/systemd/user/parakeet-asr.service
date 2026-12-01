@@ -9,12 +9,8 @@ Environment=ASR_PRECISION=int8
 Environment=ASR_HOST=127.0.0.1
 Environment=ASR_PORT=8771
 Environment=ASR_THREADS=8
-Environment=ASR_DECODING=modified_beam_search
-Environment=ASR_HOTWORDS_FILE=/home/kblack0610/.local/share/asr/hotwords.txt
-Environment=ASR_HOTWORDS_SCORE=2.0
-Environment=ASR_BPE_VOCAB=/home/kblack0610/.local/share/asr/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/bpe.vocab
-# A take with no speech is never decoded: hotwords type "I'm sorry." on room noise
-Environment=ASR_VAD_MODEL=/home/kblack0610/.local/share/asr/models/silero_vad.onnx
+# Greedy: beam search (and so hotwords) loses whole takes on Parakeet TDT, gungan docs/installation.md "Decoding"
+Environment=ASR_DECODING=greedy_search
 # gungan stream (/v1/stream): why this model, docs/streaming-research.md in the gungan repo
 Environment=ASR_STREAM_MODEL_DIR=/home/kblack0610/.local/share/asr/models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25
 Environment=ASR_STREAM_THREADS=4
