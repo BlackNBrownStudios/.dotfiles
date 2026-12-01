@@ -1,6 +1,6 @@
 # web-kit
 
-The shared site shell for every kblab site: design tokens, the two fonts, and `<kb-shell>`, the top bar with tabs under group headings. It shows as a fixed sidebar from 900px, and as a menu button with a dropdown below that. There is no build step and no dependency: plain CSS and plain JS, in light DOM, so a site's own CSS and server-rendered links work inside it. Beside the shell it holds the renderers every page draws the same way: the section head, error block, fold, clamped record cell and record list.
+The shared site shell for every kblab site: design tokens, the two fonts, and `<kb-shell>`, the top bar with tabs under group headings. It shows as a fixed sidebar from 900px, and as a menu button with a dropdown below that. There is no build step and no dependency (why this stack: `../docs/ui.md` rule 15): plain CSS and plain JS, in light DOM, so a site's own CSS and server-rendered links work inside it. Beside the shell it holds the renderers every page draws the same way: the section head, error block, fold, clamped record cell and record list.
 
 What the tokens should look like, and how a site uses them, is `../docs/ui.md`; a token change follows it.
 
@@ -96,6 +96,7 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 
 - **agent-web** (this repo) embeds the files with `include_bytes!` and serves them flat under `/static/`. A change here ships with the next agent-web build.
 - **trader** (`freqtrade_trading_attempt`) pins a dotfiles commit and a sha256 per file in `web/kit.lock`. A change reaches it only when that lock is bumped.
+- **the playground screens gallery** (`unity-core-playground`) pins the same way in `scripts/shots/kit.lock`.
 
 A pinned site's `kit.lock` is JSON: `repo`, `commit`, `path` (this directory) and `files`, a sha256 per kit file it serves. Its image build fetches `fetch-kit.py` at the pinned commit and runs it, so a file whose hash is not the lock's fails the build before any file is written:
 
@@ -104,7 +105,7 @@ ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com
 RUN python3 /tmp/fetch-kit.py web/kit.lock web/static/kit
 ```
 
-`kit-lock bump <site kit.lock> [<commit>]` moves a site to a kit commit (default `origin/main`): it rewrites the lock's commit and every hash, and the Dockerfile's `ADD` line, so the bump is one commit in the site's repo. To give a site a new kit file, add its name to `files` with any hash and bump. `kit-lock status` lists each site in `~/.config/web-kit/sites` with its pin, the kit commits since, and whether this README changed in between; it exits 1 when one did, since that site then needs a look before its bump. `tests/unit/kit_lock.bats` covers both and the fetch.
+`kit-lock bump <site kit.lock> [<commit>]` moves a site to a kit commit (default `origin/main`): it rewrites the lock's commit and every hash, and the Dockerfile's `ADD` line, so the bump is one commit in the site's repo. To give a site a new kit file, add its name to `files` with any hash and bump. `kit-lock status` lists each site in `~/.config/web-kit/sites` with the pin its origin/HEAD ships, the kit commits since, and whether this README changed in between; it exits 1 when one did, since that site then needs a look before its bump. The Sentinel watch `kit-pin-lag` runs it daily, so a lagging site is a red with a bump item, not a surprise. `tests/unit/kit_lock.bats` covers both and the fetch.
 
 A change that breaks the markup contract updates every site in the list above: agent-web in the same PR, and every pinned site's lock in its own PR.
 
