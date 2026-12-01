@@ -50,6 +50,8 @@ mod later;
 use later::later_rows;
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
+// Running (`run:`) vs queued: the split of the totals' `doing`.
+mod running;
 
 pub(crate) mod id_rows;
 
@@ -713,6 +715,13 @@ struct FeedProject {
 struct Totals {
     open: usize,
     doing: usize,
+    /// `doing` split by `run:` in the row's marker ([`running`]): `running + queued == doing`; `queued` is a
+    /// `doing` row without `run:`, on any lane.
+    running: usize,
+    queued: usize,
+    /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
+    agent_running: usize,
+    agent_queued: usize,
     human: usize,
     agent: usize,
     playtest: usize,
@@ -755,6 +764,7 @@ impl Totals {
             t.open += 1;
             t.doing += usize::from(r.state == "doing");
         }
+        t.count_running(rows);
         t
     }
 }
