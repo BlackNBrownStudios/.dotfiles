@@ -7,7 +7,8 @@
 //! `fleet-bench reds` takes about 6s (more under load) and a fix moves in minutes, so its answer is kept for
 //! `REDS_SECS` or until a queue write (a fix item filed or moved). The watches and the pages
 //! ledger are files, read on every request, so the push that a watch changed state is answered
-//! with that state.
+//! with that state; so is `agent-notify pending`, the pages ntfy has not taken, which History lists
+//! beside its Resend button (`action_table`'s `flush`).
 
 use hub_core::actions::Action;
 use hub_core::alerts::{self, Alert, Alerts};
@@ -85,7 +86,18 @@ impl Cache {
 
     /// The tab as `q` views it.
     pub async fn get(&self, infra: &infra::Cache, q: Query) -> String {
-        match self.read(infra).await {
+        // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
+        let read = match self.read(infra).await {
+            Ok(mut a) => {
+                off(move || {
+                    alerts::with_pending(&mut a, &System);
+                    a
+                })
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        match read {
             Ok(a) => render(a, &q),
             Err(e) => failed(&["rows"], e),
         }

@@ -11,28 +11,56 @@
 //! terminal, the hub TUI and agent-web.
 //!
 //! The rows are the session actions (`session_actions::Action`, which words them), then each later
-//! phase of the agent-web epic's rows (P7: the project, setting and lease rows; P10: the intake
-//! view), each `do` row with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row`
-//! fails when a hub-core hint tells the human to run a CLI command that has no row and is not on
-//! its `PENDING` list.
+//! phase of the agent-web epic's rows (P4: [`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
+//! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
+//! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P7: the project, setting
+//! and lease rows; P8: the notes capture rows, `notes`; P10: the intake view), each `do` row with
+//! the CLI it replaces in `cli`.
+//! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
+//! run a CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+
+mod notes;
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
 
 /// The record an action sits on, so a page draws its button on that record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
+    /// One agentctl runner, by its conf name.
+    Runner,
+    /// Every runner at once (the Runners list).
+    Runners,
+    /// The dispatch passes (the Queue).
+    Dispatch,
+    /// One queue item, by its slug.
+    Item,
+    /// One line the shepherd says is due.
+    Due,
+    /// One Sentinel watch.
+    Watch,
+    /// Sentinel as a whole: its pass over every watch.
+    Sentinel,
+    /// agent-notify's pages that ntfy has not taken yet.
+    Pager,
     /// A project of the notes index: `target` is its name, `profile` its notes profile.
     Project,
     /// A key of the settings registry: `target` is the key.
     Setting,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
+    /// The Daily tab's capture bar.
+    Daily,
+    /// One open task row of today's `## Focus`.
+    Focus,
     /// The intake: the outbox, the project inboxes, the daily cap and the inbox-* runners. One per
     /// fleet, so no target.
     Intake,
@@ -47,7 +75,8 @@ impl Record {
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
 /// confirm when the request carries none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Confirm {
     No,
     /// One prompt saying what the action does.
@@ -57,28 +86,41 @@ pub enum Confirm {
 }
 
 /// What a param may hold, checked before the row builds anything.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A record's name as a page links it: one line, no control characters.
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// Words the human types (a why, a nudge) or a line as a tool printed it: one line, no
+    /// control characters, not read as an option.
+    Text,
+    /// A pull request as `OWNER/REPO#N`, the form `watch-companion-loop resolve --pr` takes.
+    Pr,
     /// A positive number of hours, a fraction allowed (`notes projects --hours` reads an f64).
     Hours,
+    /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
+    /// read it): no control character but a tab.
+    Line,
+    /// A switch: present as `1`, else absent.
+    Flag,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Param {
     pub name: &'static str,
     pub kind: Kind,
     pub required: bool,
 }
 
-/// What a row's build reads: the runner, and the read of the sessions it plans against (a test,
-/// or the hub's own fake, swaps it).
+/// What a row's build reads: the runner, the read of the sessions it plans against and the KIND
+/// of a runner's conf (a test, or the hub's own fake, swaps them).
 pub struct Ctx<'a> {
     pub runner: &'a dyn Runner,
     pub gather: fn(&dyn Runner) -> Snapshot,
+    /// A runner's conf KIND (`oneshot`, `persistent`, `call`), None when it has no conf.
+    pub kind: fn(&str) -> Option<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -86,8 +128,23 @@ impl<'a> Ctx<'a> {
         Ctx {
             runner,
             gather: sa::gather,
+            kind: conf_kind,
         }
     }
+}
+
+/// The KIND of `~/.config/agentctl/agents/<name>.conf` (agentctl's own default, oneshot, when the
+/// conf names none), or None when there is no such conf.
+pub fn conf_kind(name: &str) -> Option<String> {
+    let paths = crate::fleet::Paths::from_env();
+    let text = std::fs::read_to_string(paths.agents.join(format!("{name}.conf"))).ok()?;
+    let home = std::env::var("HOME").unwrap_or_default();
+    let kind = crate::fleet::parse_conf(name, &text, &home, &paths.jobs.agentctl).kind;
+    Some(if kind.is_empty() {
+        "oneshot".into()
+    } else {
+        kind
+    })
 }
 
 /// What a row does: the commands that own the verb, or a read-only status a surface prints.
@@ -97,7 +154,9 @@ pub enum Build {
     View(fn(&Args, &Ctx) -> Result<String, String>),
 }
 
-/// One action.
+/// One action. It serializes as a page reads it (`GET /api/action`): what it asks and records,
+/// without the audit noun, the CLI it stands for or how it is built.
+#[derive(Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -105,11 +164,16 @@ pub struct Def {
     pub danger: bool,
     pub confirm: Confirm,
     pub on: Record,
-    /// The audit noun: the action is logged as `<noun>.<past tense of name>`.
+    /// The audit noun and verb: the action is logged as `<noun>.<past tense of verb>`.
+    #[serde(skip)]
     pub noun: &'static str,
+    #[serde(skip)]
+    pub verb: &'static str,
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
+    #[serde(skip)]
     pub cli: &'static [&'static str],
+    #[serde(skip)]
     pub build: Build,
 }
 
@@ -139,6 +203,25 @@ const ACCOUNT: Param = Param {
 };
 const ON_SESSION: &[Param] = &[TARGET];
 const ON_SESSION_TO_ACCOUNT: &[Param] = &[TARGET, ACCOUNT];
+/// A watch by its file name, which `watch-companion-loop` checks against its registry.
+const WATCH: Param = Param {
+    name: "target",
+    kind: Kind::Word,
+    required: true,
+};
+/// The watch to recheck, or none for every tripped one.
+const WATCH_OR_TRIPPED: &[Param] = &[Param {
+    required: false,
+    ..WATCH
+}];
+const WATCH_BY_PR: &[Param] = &[
+    WATCH,
+    Param {
+        name: "pr",
+        kind: Kind::Pr,
+        required: true,
+    },
+];
 
 fn session_def(a: Action) -> Def {
     Def {
@@ -153,6 +236,7 @@ fn session_def(a: Action) -> Def {
         },
         on: Record::Session,
         noun: "session",
+        verb: a.name(),
         params: if a == Action::Move {
             ON_SESSION_TO_ACCOUNT
         } else {
@@ -178,6 +262,7 @@ fn intake_view() -> Def {
         confirm: Confirm::No,
         on: Record::Intake,
         noun: "intake",
+        verb: "view",
         params: &[],
         cli: &[],
         build: Build::View(|_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner)))),
@@ -196,6 +281,323 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
         &snap.sessions(),
         &snap.accounts,
     )
+}
+
+/// A command that stops the action when it fails.
+fn cmd(argv: &[&str]) -> Step {
+    Step {
+        argv: sa::argv(argv),
+        check: true,
+        ok: &[],
+    }
+}
+
+const NAME: Param = Param {
+    name: "target",
+    kind: Kind::Word,
+    required: true,
+};
+const ON_NAME: &[Param] = &[NAME];
+const SERVER: Param = Param {
+    name: "server",
+    kind: Kind::Word,
+    required: false,
+};
+const LINE: Param = Param {
+    name: "line",
+    kind: Kind::Text,
+    required: true,
+};
+const WHY: Param = Param {
+    name: "why",
+    kind: Kind::Text,
+    required: true,
+};
+const TEXT: Param = Param {
+    name: "text",
+    kind: Kind::Text,
+    required: true,
+};
+
+/// Run now: a oneshot runner's pass starts without waiting for it to end (the page answers at
+/// once and the runner page shows the run); a persistent one is restarted, which is how its next
+/// sweep runs now (inbox-triage's `--watch` sweeps as it starts).
+fn build_run(_: &Def, a: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+    let n = a["target"].as_str();
+    let kind = agentctl_kind(n, ctx)?;
+    Ok(vec![if kind == "persistent" {
+        cmd(&["agentctl", "restart", n])
+    } else {
+        cmd(&["agentctl", "start", n, "--no-block"])
+    }])
+}
+
+/// A runner verb that names a conf: refused when there is none.
+fn runner_verb(verb: &str, a: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+    let n = a["target"].as_str();
+    agentctl_kind(n, ctx)?;
+    Ok(vec![cmd(&["agentctl", verb, n])])
+}
+
+/// The KIND of a runner agentctl starts and stops: refused for no conf, and for a KIND=call one,
+/// which runs only when something calls it.
+fn agentctl_kind(n: &str, ctx: &Ctx) -> Result<String, String> {
+    match (ctx.kind)(n) {
+        None => Err(format!("no runner {n}")),
+        Some(k) if k == "call" => Err(format!(
+            "{n} runs when called; agentctl does not start or stop it"
+        )),
+        Some(k) => Ok(k),
+    }
+}
+
+/// Nudge: only a live, unparked session, checked against the sessions as they are now, so the
+/// target is never a string the script reads as an option.
+fn build_say(_: &Def, a: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+    let t = a["target"].as_str();
+    let snap = (ctx.gather)(ctx.runner);
+    match snap.sessions().iter().find(|s| s.target == t) {
+        None => Err(format!("no live session at {t}")),
+        Some(s) if s.parked => Err(format!("{t} is parked; unpark it first")),
+        Some(_) => Ok(vec![cmd(&["fleet-shepherd", "say", t, a["text"].as_str()])]),
+    }
+}
+
+/// agentctl's verbs on one runner or on all of them.
+fn agentctl_rows() -> Vec<Def> {
+    vec![
+        Def {
+            name: "runner-run",
+            label: "Run now",
+            describe: "start a pass of this runner now (a persistent one restarts, so it sweeps now)",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Runner,
+            noun: "runner",
+            verb: "start",
+            params: ON_NAME,
+            cli: &["agentctl start", "fleet-dispatch run", "fleet-shepherd run"],
+            build: Build::Do(build_run),
+        },
+        Def {
+            name: "runner-stop",
+            label: "Stop",
+            describe: "stop this runner's pass now; its timer starts the next one on schedule",
+            danger: true,
+            confirm: Confirm::Twice,
+            on: Record::Runner,
+            noun: "runner",
+            verb: "stop",
+            params: ON_NAME,
+            cli: &["agentctl stop"],
+            build: Build::Do(|_, a, ctx| runner_verb("stop", a, ctx)),
+        },
+        Def {
+            name: "runner-restart",
+            label: "Restart",
+            describe: "stop this runner's pass and start it again",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Runner,
+            noun: "runner",
+            verb: "restart",
+            params: ON_NAME,
+            cli: &["agentctl restart"],
+            build: Build::Do(|_, a, ctx| runner_verb("restart", a, ctx)),
+        },
+        Def {
+            name: "runners-reload",
+            label: "Reload",
+            describe: "re-read every runner's conf and re-arm the timers of the enabled ones; a runner switched off in Settings stays off",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Runners,
+            noun: "runners",
+            verb: "reload",
+            params: &[],
+            cli: &["agentctl reload"],
+            build: Build::Do(|_, _, _| Ok(vec![cmd(&["agentctl", "reload"])])),
+        },
+    ]
+}
+
+/// The dispatch verbs the human is handed. A dispatch pass is fleet-dispatch's Run now.
+fn dispatch_rows() -> Vec<Def> {
+    vec![
+        Def {
+            name: "dispatch-reap",
+            label: "Reap",
+            describe: "settle every queue item whose session is gone, as each dispatch pass does",
+            danger: true,
+            confirm: Confirm::Twice,
+            on: Record::Dispatch,
+            noun: "dispatch",
+            verb: "reap",
+            params: &[],
+            cli: &["fleet-dispatch reap"],
+            build: Build::Do(|_, _, _| Ok(vec![cmd(&["fleet-dispatch", "reap"])])),
+        },
+        Def {
+            name: "dispatch-restore",
+            label: "Restore",
+            describe: "reopen a lost tmux server's conversations as windows (all of them, or the one server named)",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Dispatch,
+            noun: "dispatch",
+            verb: "restore",
+            params: &[SERVER],
+            cli: &["fleet-dispatch restore"],
+            build: Build::Do(|_, a, _| {
+                let mut argv = vec!["fleet-dispatch", "restore"];
+                if let Some(s) = a.get("server") {
+                    argv.extend(["--server", s.as_str()]);
+                }
+                Ok(vec![cmd(&argv)])
+            }),
+        },
+        Def {
+            name: "dispatch-start",
+            label: "Start now",
+            describe: "start a session on this queued item now, ahead of the next pass",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Item,
+            noun: "item",
+            verb: "start",
+            params: ON_NAME,
+            cli: &["fleet-dispatch start"],
+            build: Build::Do(|_, a, _| Ok(vec![cmd(&["fleet-dispatch", "start", "--item", a["target"].as_str()])])),
+        },
+    ]
+}
+
+/// The shepherd verbs the human is handed. A shepherd pass is fleet-shepherd's Run now.
+fn shepherd_rows() -> Vec<Def> {
+    vec![
+        Def {
+            name: "shepherd-skip",
+            label: "Skip",
+            describe: "leave this due line: the shepherd stops raising it while it stays due",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Due,
+            noun: "due",
+            verb: "skip",
+            params: &[LINE, WHY],
+            cli: &["fleet-shepherd skip"],
+            build: Build::Do(|_, a, _| {
+                Ok(vec![cmd(&[
+                    "fleet-shepherd",
+                    "skip",
+                    a["line"].as_str(),
+                    a["why"].as_str(),
+                ])])
+            }),
+        },
+        Def {
+            name: "shepherd-say",
+            label: "Nudge",
+            describe: "type a shepherd nudge into this session and mark its fact nudged",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Session,
+            noun: "session",
+            verb: "nudge",
+            params: &[TARGET, TEXT],
+            cli: &["fleet-shepherd say"],
+            build: Build::Do(build_say),
+        },
+    ]
+}
+
+/// One fixed command plus the params it takes, in `params` order: `--pr` before the PR.
+fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let base: &[&str] = match def.name {
+        "recheck" => &["watch-companion-loop", "recheck"],
+        "resolve" => &["watch-companion-loop", "resolve"],
+        "sentinel-run" => &["watch-companion-loop", "run"],
+        "flush" => &["agent-notify", "flush"],
+        n => return Err(format!("no command for {n}")),
+    };
+    let mut argv = sa::argv(base);
+    if def.name == "recheck" && !args.contains_key("target") {
+        argv.push("--tripped".into());
+    }
+    for p in def.params {
+        if let Some(v) = args.get(p.name) {
+            if p.name == "pr" {
+                argv.push("--pr".into());
+            }
+            argv.push(v.clone());
+        }
+    }
+    // Recheck and resolve print each watch's state and exit 1 while one is still red.
+    let ok: &[i32] = if def.on == Record::Watch { &[1] } else { &[] };
+    Ok(vec![Step {
+        argv,
+        check: true,
+        ok,
+    }])
+}
+
+/// Sentinel's and the pager's rows: each runs the CLI verb as the human would, and the CLI keeps
+/// its own refusals (a watch it does not know, a PR that has not merged, a pass already running).
+fn sentinel_rows() -> [Def; 4] {
+    [
+        Def {
+            name: "recheck",
+            label: "Recheck",
+            describe: "Probe the watch now, whatever its interval; with no watch named, every tripped one.",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Watch,
+            noun: "watch",
+            verb: "recheck",
+            params: WATCH_OR_TRIPPED,
+            cli: &["watch-companion-loop recheck"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "resolve",
+            label: "Resolve",
+            describe: "Once its fix PR has merged, count the watch's events only from that merge, then recheck it.",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Watch,
+            noun: "watch",
+            verb: "resolve",
+            params: WATCH_BY_PR,
+            cli: &["watch-companion-loop resolve"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "sentinel-run",
+            label: "Run a pass",
+            describe: "One Sentinel pass over every due watch now, as its daemon runs on each tick; it may page.",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Sentinel,
+            noun: "sentinel",
+            verb: "run",
+            params: &[],
+            cli: &["watch-companion-loop run"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "flush",
+            label: "Resend now",
+            describe: "Resend the pages ntfy has not taken yet, as Sentinel's loop does on each pass.",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Pager,
+            noun: "pager",
+            verb: "flush",
+            params: &[],
+            cli: &["agent-notify flush"],
+            build: Build::Do(build_argv),
+        },
+    ]
 }
 
 /// The project's name and its notes profile, which every `notes projects` row takes.
@@ -267,7 +669,11 @@ pub const PROMISE_NONE: &str = "none";
 pub const RELEASE_LEVELS: [&str; 3] = ["patch", "minor", "major"];
 
 fn one(argv: Vec<String>) -> Vec<Step> {
-    vec![Step { argv, check: true }]
+    vec![Step {
+        argv,
+        check: true,
+        ok: &[],
+    }]
 }
 
 fn strings(v: &[&str]) -> Vec<String> {
@@ -350,10 +756,12 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         Step {
             argv: strings(&["fleet-lease", "renew"]),
             check: true,
+            ok: &[],
         },
         Step {
             argv: strings(&["fleet-lease", "status"]),
             check: false,
+            ok: &[],
         },
     ])
 }
@@ -379,6 +787,7 @@ fn row(
         confirm: Confirm::Once,
         on,
         noun,
+        verb: name,
         params,
         cli,
         build: Build::Do(build),
@@ -424,8 +833,13 @@ fn project_and_setting_rows() -> Vec<Def> {
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
+    t.extend(agentctl_rows());
+    t.extend(dispatch_rows());
+    t.extend(shepherd_rows());
+    t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
     t.push(intake_view());
+    t.extend(notes::rows());
     t
 }
 
@@ -436,15 +850,25 @@ pub fn find(name: &str) -> Option<Def> {
 
 /// The audit action of a run (`session.parked`), for the log both surfaces write.
 pub fn audit_action(def: &Def) -> String {
-    format!("{}.{}", def.noun, crate::audit::past(def.name))
+    format!("{}.{}", def.noun, crate::audit::past(def.verb))
 }
 
 const VALUE_MAX: usize = 200;
+/// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
+/// tags and marker comment runs past `VALUE_MAX` too.
+const TEXT_MAX: usize = 2000;
 
 fn valid(kind: Kind, v: &str) -> bool {
+    let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
     match kind {
-        Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
+        Kind::Target => line(VALUE_MAX),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
+        Kind::Line => {
+            v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
+        }
+        Kind::Flag => v == "1",
+        Kind::Pr => is_pr(v),
         // Plain decimal hours; notes owns the range (`commit_window`).
         Kind::Hours => {
             v.len() <= 8
@@ -452,6 +876,21 @@ fn valid(kind: Kind, v: &str) -> bool {
                 && v.parse::<f64>().is_ok_and(|h| h > 0.0)
         }
     }
+}
+
+/// `OWNER/REPO#N`, each name a word and N a number.
+fn is_pr(v: &str) -> bool {
+    let Some((repo, n)) = v.split_once('#') else {
+        return false;
+    };
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    v.len() <= VALUE_MAX
+        && sa::is_word(owner)
+        && sa::is_word(name)
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
 }
 
 /// The args with the empty ones dropped, or why they are refused: a name the row does not
@@ -509,10 +948,32 @@ mod tests {
         }
     }
 
+    /// One live session at lab/x:1 and one parked at lab/y:1.
     fn gather(_: &dyn Runner) -> Snapshot {
+        let at = |target: &str, parked: bool| {
+            (
+                agent_core::agent::Agent::default(),
+                sa::Session {
+                    target: target.into(),
+                    parked,
+                    ..sa::Session::default()
+                },
+            )
+        };
         Snapshot {
-            agents: vec![],
+            agents: vec![at("lab/x:1", false), at("lab/y:1", true)],
             accounts: vec!["bnb".into()],
+        }
+    }
+
+    /// Three runners: inbox-triage persistent, fleet-dispatch oneshot, gate-guard call; no other
+    /// conf.
+    fn kind(name: &str) -> Option<String> {
+        match name {
+            "inbox-triage" => Some("persistent".into()),
+            "fleet-dispatch" => Some("oneshot".into()),
+            "gate-guard" => Some("call".into()),
+            _ => None,
         }
     }
 
@@ -526,7 +987,7 @@ mod tests {
     fn every_session_action_is_a_row_with_its_confirm() {
         let t: Vec<Def> = table()
             .into_iter()
-            .filter(|d| d.on == Record::Session)
+            .filter(|d| d.on == Record::Session && d.name != "shepherd-say")
             .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
@@ -556,6 +1017,7 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            kind,
         };
         let park = find("park").unwrap();
         let go = |a: &Args| run(&park, a, true, &ctx);
@@ -591,9 +1053,10 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            kind,
         };
         let stop = find("stop").unwrap();
-        let a = args(&[("target", "lab/x:1")]);
+        let a = args(&[("target", "lab/z:1")]);
         assert_eq!(
             run(&stop, &a, false, &ctx).unwrap_err(),
             "stop needs a confirm"
@@ -606,11 +1069,151 @@ mod tests {
     }
 
     #[test]
+    fn each_sentinel_and_pager_row_runs_the_verb_the_human_would() {
+        // The row, its params and the argv it runs.
+        type Case = (
+            &'static str,
+            &'static [(&'static str, &'static str)],
+            &'static str,
+        );
+        let cases: [Case; 5] = [
+            (
+                "recheck",
+                &[("target", "disk-full")],
+                "watch-companion-loop recheck disk-full",
+            ),
+            ("recheck", &[], "watch-companion-loop recheck --tripped"),
+            (
+                "resolve",
+                &[("target", "spend"), ("pr", "kb/dotfiles#4319")],
+                "watch-companion-loop resolve spend --pr kb/dotfiles#4319",
+            ),
+            ("sentinel-run", &[], "watch-companion-loop run"),
+            ("flush", &[], "agent-notify flush"),
+        ];
+        for (name, a, want) in cases {
+            assert_eq!(ran(name, a), Ok(vec![want.to_string()]), "{name}");
+        }
+        assert_eq!(audit_action(&find("recheck").unwrap()), "watch.rechecked");
+        assert_eq!(audit_action(&find("sentinel-run").unwrap()), "sentinel.ran");
+        assert_eq!(audit_action(&find("flush").unwrap()), "pager.flushed");
+        assert_eq!(find("resolve").unwrap().confirm, Confirm::Once);
+        assert_eq!(find("recheck").unwrap().confirm, Confirm::No);
+    }
+
+    #[test]
+    fn a_watch_still_red_is_recheck_s_answer_and_not_a_failure() {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            runner: &fake,
+            gather,
+            kind,
+        };
+        let ok = |name: &str, a: &Args| {
+            let d = find(name).unwrap();
+            let Build::Do(b) = d.build else {
+                panic!("{name} is a view")
+            };
+            b(&d, a, &ctx).unwrap()[0].ok
+        };
+        let w = args(&[("target", "spend"), ("pr", "kb/dotfiles#1")]);
+        assert_eq!(ok("recheck", &args(&[])), [1]);
+        assert_eq!(ok("resolve", &w), [1]);
+        assert!(ok("sentinel-run", &args(&[])).is_empty());
+        assert!(ok("flush", &args(&[])).is_empty());
+        // The real runner keeps the states a red exit printed, and still fails on any other code.
+        let red = sa::argv(&["sh", "-c", "echo spend TRIP; exit 1"]);
+        assert_eq!(sa::System.run_ok(&red, &[1]).unwrap().trim(), "spend TRIP");
+        assert!(sa::System.run(&red).is_err());
+        let refused = sa::argv(&["sh", "-c", "echo no watch named x >&2; exit 2"]);
+        assert_eq!(
+            sa::System.run_ok(&refused, &[1]),
+            Err("no watch named x".into())
+        );
+    }
+
+    #[test]
+    fn a_watch_or_pr_that_could_be_read_as_an_option_is_refused_before_anything_runs() {
+        let bad: [&[(&str, &str)]; 8] = [
+            &[("target", "--all")],
+            &[("target", "../x")],
+            &[("target", "spend")],
+            &[("target", "spend"), ("pr", "kb/dotfiles")],
+            &[("target", "spend"), ("pr", "kb/dotfiles#")],
+            &[("target", "spend"), ("pr", "-x/dotfiles#1")],
+            &[("target", "spend"), ("pr", "kb/a/b#1")],
+            &[("target", "spend"), ("pr", "kb/dotfiles#1 --why")],
+        ];
+        for a in bad {
+            assert!(ran("resolve", a).is_err(), "{a:?}");
+        }
+        assert!(ran("flush", &[("target", "x")])
+            .unwrap_err()
+            .contains("no param 'target'"));
+    }
+
+    #[test]
+    fn the_listing_is_every_row_with_its_confirm_and_record() {
+        let l = table();
+        let v = serde_json::to_value(l.iter().find(|r| r.name == "resolve").unwrap()).unwrap();
+        assert_eq!(v["confirm"], "once");
+        assert_eq!(v["on"], "watch");
+        assert_eq!(v["params"][1]["kind"], "pr");
+        assert!(v.get("cli").is_none() && v.get("noun").is_none() && v.get("build").is_none());
+    }
+
+    #[test]
+    fn run_now_starts_a_oneshot_pass_and_restarts_a_persistent_runner() {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            runner: &fake,
+            gather,
+            kind,
+        };
+        let go = |n: &str, a: &[(&str, &str)]| run(&find(n).unwrap(), &args(a), true, &ctx);
+        go("runner-run", &[("target", "fleet-dispatch")]).unwrap();
+        go("runner-run", &[("target", "inbox-triage")]).unwrap();
+        go("runner-restart", &[("target", "fleet-dispatch")]).unwrap();
+        go("runners-reload", &[]).unwrap();
+        go("dispatch-restore", &[("server", "agents")]).unwrap();
+        go("dispatch-restore", &[]).unwrap();
+        go("dispatch-start", &[("target", "ar-1")]).unwrap();
+        go(
+            "shepherd-skip",
+            &[
+                ("line", "stalled: lab/x:1 idle 40m"),
+                ("why", "waits on CI"),
+            ],
+        )
+        .unwrap();
+        go(
+            "shepherd-say",
+            &[("target", "lab/x:1"), ("text", "land #12")],
+        )
+        .unwrap();
+        assert_eq!(
+            *fake.0.borrow(),
+            [
+                "agentctl start fleet-dispatch --no-block",
+                "agentctl restart inbox-triage",
+                "agentctl restart fleet-dispatch",
+                "agentctl reload",
+                "fleet-dispatch restore --server agents",
+                "fleet-dispatch restore",
+                "fleet-dispatch start --item ar-1",
+                "fleet-shepherd skip stalled: lab/x:1 idle 40m waits on CI",
+                "fleet-shepherd say lab/x:1 land #12",
+            ]
+        );
+    }
+
+    #[test]
     fn the_intake_view_is_a_read_with_no_confirm_and_runs_no_write() {
         let fake = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
             runner: &fake,
             gather,
+            kind,
         };
         let v = find("intake").unwrap();
         assert_eq!(
@@ -665,6 +1268,7 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            kind,
         };
         run(&find(name).unwrap(), &args(a), true, &ctx)?;
         Ok(fake.0.into_inner())
@@ -806,6 +1410,13 @@ mod tests {
         "claude-acct unpark",
         "claude-acct move",
         "sessions resume",
+        "notes inbox add",
+        "notes backlog --add",
+        "notes zettel new",
+        "notes meeting new",
+        "notes focus start",
+        "notes focus mv",
+        "notes focus ingest",
     ];
 
     /// The controls a hint still names with no row, each with the phase of the agent-web epic
@@ -816,7 +1427,6 @@ mod tests {
         ("agent-ask batch", "P2"),
         ("agent-hold release", "P2"),
         ("agentctl budget", "P2"),
-        ("fleet-dispatch run", "P4"),
     ];
 
     /// The controls the live (non-test, non-comment) string lines of `src` name.

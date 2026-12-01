@@ -221,7 +221,19 @@ const sessions = {
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
-const capacity = { parts: [{ text: "39 live", warn: false, start: "", confirm: "" }, { text: "2 slots free", warn: true, start: "", confirm: "" }], unlinked: 0, live: 39, errors: [] };
+const capacity = { parts: [{ text: "39 live", warn: false, action: null, confirm: "" }, { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], unlinked: 0, live: 39, errors: [] };
+// GET /api/action: hub-core action_table rows as a page reads them, the ones the bars draw.
+const row = (name, label, on, o = {}) => ({ name, label, describe: `${label.toLowerCase()} it`, danger: false, confirm: "once", on, params: [], ...o });
+const TARGET = [{ name: "target", kind: "word", required: true }];
+// GET /api/action: the P4 runner, queue and shepherd rows.
+const runnerRows = [
+  row("runner-run", "Run now", "runner", { params: TARGET }), row("runner-stop", "Stop", "runner", { danger: true, confirm: "twice", params: TARGET }),
+  row("runner-restart", "Restart", "runner", { params: TARGET }), row("runners-reload", "Reload", "runners"),
+  row("dispatch-reap", "Reap", "dispatch", { danger: true, confirm: "twice" }), row("dispatch-restore", "Restore", "dispatch", { params: [{ name: "server", kind: "word", required: false }] }),
+  row("dispatch-start", "Start now", "item", { params: TARGET }),
+  row("shepherd-skip", "Skip", "due", { params: [{ name: "line", kind: "text", required: true }, { name: "why", kind: "text", required: true }] }),
+  row("shepherd-say", "Nudge", "session", { params: [{ name: "target", kind: "target", required: true }, { name: "text", kind: "text", required: true }] }),
+];
 const watch = { state: { sessions: rows(39, (i) => ({ target: `lab/agent-${i}:1`, bucket: pick(BUCKET, i), age_min: 30 + i * 20 })), vocab: { buckets: sessions.buckets }, generated_at: iso(NOW) }, transitions: [],
   // hub_core::boards::lanes: one lane per live session over the last day, as served.
   lanes: { t0: (NOW - 86400) * 1000, until: NOW * 1000, lanes: [] } };
@@ -283,6 +295,28 @@ const logWork = {
   errors: [], today: iso(NOW).slice(0, 10), items_from: "2026-11-04", prs_from: "2026-10-14",
 };
 logWork.table.pager = { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN };
+
+// Log's Intake table: hub_core::intake_trace, one row a line with its steps as chips under the
+// words: the longest trail a line takes (inbox to merge) down to a refusal's two steps.
+const INTAKE_SHOWN = pageRows("intake");
+const INTAKE_TRAIL = [
+  ["inbox", "captured from outbox"], ["triage", "routed to demo"], ["triage", "filed in demo"], ["gate", "admitted", "ok"], ["row", "row de-1 opened"],
+  ["item", "queued as de-1"], ["dispatch", "started in lab:demo-1"], ["session", "session 4eba05fd"], ["item", "de-1: running -> review (ok)"], ["pr", "merged Kblack0610/.dotfiles#1612 at 01234567", "ok"],
+];
+const INTAKE_STATES = ["landed", "running", "refused", "left", "filed", "queued", "dropped", "review"];
+const INTAKE_TOTAL = 118;
+const logIntake = {
+  table: table(INTAKE_TOTAL, ["when", "state", "reached", "project", "line"], ["all", "refused", "left", "dropped", "filed", "queued", "running", "review", "waiting", "done", "landed"], { project: PROJECTS.slice(0, 5) }),
+  rows: rows(INTAKE_SHOWN, (i) => {
+    const state = pick(INTAKE_STATES, i);
+    const refused = state === "refused";
+    const steps = refused ? [{ phase: "gate", word: "turned away by the daily cap", tone: "bad", n: 2, at: ago(30 + i * 40), last: ago(20 + i * 40), why: "demo has taken its 10 new agent rows for today", by: "fleet-bench", link: null }]
+      : INTAKE_TRAIL.slice(0, state === "landed" ? 10 : 3 + (i % 6)).map(([phase, word, tone], k) => ({ phase, word, tone: tone || null, n: 1, at: ago(30 + i * 40 - k), last: ago(30 + i * 40 - k), why: null, by: "inbox-triage", link: k > 3 ? "#queue?q=de-1" : null }));
+    return { id: `de-${i}`, line: TEXT[i % TEXT.length], project: pick(PROJECTS, i), state, reached: steps[steps.length - 1].phase, when: ago(30 + i * 40), stopped: refused ? "turned away by the daily cap: demo has taken its 10 new agent rows for today" : null, steps };
+  }),
+  errors: [],
+};
+logIntake.table.pager = { page: 1, pages: Math.ceil(INTAKE_TOTAL / INTAKE_SHOWN), per: INTAKE_SHOWN };
 
 // Sessions' Runners: hub_core::fleet::who, live-sized: 42 runners on 2026-11-12, a FOR up to 152
 // characters and a DOING NOW up to 390, so a row that wraps shows here as it does live.
@@ -368,8 +402,17 @@ const alerts = {
   strip: { firing: 7, fixes: 1, watches: 3 },
   watches_table: table(4, ["name", "state", "severity", "project", "system", "since", "lastrun", "place"], ["all", "trip", "error", "new", "ok"], { severity: ["high"], project: PROJECTS.slice(0, 2) }),
   history_table: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),
+  pending: rows(2, (i) => ({ at: iso(ago(5 + i)), priority: pick(["high", "default"], i), title: shown("title", `Sentinel: ${TEXT[i]}`) })),
   errors: [],
 };
+// GET /api/action: hub_core::action_table's Sentinel and pager rows, as Def serializes them.
+const WATCH_PARAM = { name: "target", kind: "word", required: true };
+const sentinelRows = [
+  { name: "recheck", label: "Recheck", describe: TEXT[0], danger: false, confirm: "no", on: "watch", params: [{ ...WATCH_PARAM, required: false }] },
+  { name: "resolve", label: "Resolve", describe: TEXT[1], danger: false, confirm: "once", on: "watch", params: [WATCH_PARAM, { name: "pr", kind: "pr", required: true }] },
+  { name: "sentinel-run", label: "Run a pass", describe: TEXT[2], danger: false, confirm: "once", on: "sentinel", params: [] },
+  { name: "flush", label: "Resend now", describe: TEXT[3], danger: false, confirm: "no", on: "pager", params: [] },
+];
 
 // Schedules: hub_core::schedules.
 const schedules = {
@@ -662,8 +705,8 @@ export const FIXTURES = {
   "/api/queue": queue, "/api/queue/stats": queueStats, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/candidates?counts=1": candCounts, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
-  "/api/alerts": alerts, "/api/infra": infra, "/api/jobs": jobs,
-  "/api/log": log, "/api/log/work": logWork, "/api/log/history": logHistory, "/api/actions": actions,
+  "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
+  "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),

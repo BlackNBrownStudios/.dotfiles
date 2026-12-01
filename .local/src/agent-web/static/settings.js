@@ -1,7 +1,8 @@
 "use strict";
 // The Settings tab: every registry setting, its value in force, where that came from, and the one
 // place to change it, from /api/settings (hub_core::settings_page, the page the hub TUI draws too).
-// A row opens to its editor (typed by the registry: a number in its range, a bool or enum pick, a
+// A locked row (a safety switch) opens to its reason, file and rule with no editor; a who: human row
+// carries a human pill. A row opens to its editor (typed by the registry: a number in its range, a bool or enum pick, a
 // list), how long it lasts (until ended, a span, or a window), its schedule with an End on each
 // window and the standing override, and its history, read when asked. Each write posts
 // /api/settings/set or /end, which audit it as agent-web; the server's own words come back on a
@@ -119,11 +120,24 @@ function settingsHistory(it) {
     h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`).join("") + `</table></div>`;
 }
 
+// Who may set a key, as its registry row says (settings.md, "Who may set a key").
+const SETTINGS_WHO = { human: "the human, here: the CLI refuses an agent session", any: "anyone: this page, the CLI or an agent session" };
+
+// A locked row: a safety switch with no value to set. It shows why, the file a PR changes and its rule.
+function settingsLocked(it) {
+  const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ${statePill("locked")}`;
+  const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
+    kvLine("Why locked", esc(it.reason)) + kvLine("Changed by", `a PR to <code>${esc(it.file)}</code>`) + kvLine("Rule", `<code>${esc(it.rule)}</code>`) +
+    kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) + settingsHistory(it);
+  return cfold("set:" + it.key, sum, `<div class="sdet">${inner}</div>`, sset.open);
+}
+
 function settingsItem(it, extra = "") {
+  if (it.kind === "locked") return settingsLocked(it);
   const cls = SETTINGS_SOURCE[it.source] || "muted";
   const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ` +
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
-    (it.stale ? ` <span class="pill warn">stale</span>` : "") + extra;
+    (it.stale ? ` <span class="pill warn">stale</span>` : "") + (it.who === "human" ? ` ${statePill("human")}` : "") + extra;
   const said = sset.said[it.key];
   const promote = it.source === "override"
     ? kvLine("Make it the default", `<button class="btn sm" data-promote="${esc(it.key)}"${sset.busy === it.key ? " disabled" : ""}>Promote</button> opens the PR (one per repo that holds its default: its conf, or its registry row and the fixture), and the override ends once the last merges`) +
@@ -131,6 +145,7 @@ function settingsItem(it, extra = "") {
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
+    (it.who ? kvLine("Who sets it", esc(SETTINGS_WHO[it.who] || it.who) + (it.rule ? ` (rule <code>${esc(it.rule)}</code>)` : "")) : "") +
     (it.source === "default" ? "" : kvLine("Set by", `${esc(it.by)} (${esc(it.since)})`)) + promote +
     settingsEditor(it) + settingsSchedule(it) + settingsHistory(it);
   return cfold("set:" + it.key, sum, `<div class="sdet">${inner}</div>`, sset.open);
