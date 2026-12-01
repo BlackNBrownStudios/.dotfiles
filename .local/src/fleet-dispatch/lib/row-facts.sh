@@ -536,8 +536,7 @@ cmd_candidates() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       ! floor_pass || floor_project "$name" || continue
-      stage=$(stage_of "$sheet") rollup_only=''
-      if ! dispatchable "$stage"; then stage_work_only "$stage" || continue; rollup_only=1; fi
+      stage=$(stage_of "$sheet"); stage_scope_set "$stage" || continue; rollup_only=$ROLLUP_ONLY
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
       repo=$(repo_dir "$name")

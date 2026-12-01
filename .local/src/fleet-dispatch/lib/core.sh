@@ -61,10 +61,15 @@ stage_of() {
 # a question for the human, so neither gets a session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
-# stage_work_only <stage> -> rc 0 when the project is on the ladder below dev (a draft), where dispatch takes
-# only its stage rollup row (stage_rollup_row): the stage gate refuses a move up while that row's gaps stand,
-# so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
-stage_work_only() { [ -n "${1:-}" ] && ! dispatchable "$1" && lab_stage_at_least "$1" "${LAB_STAGES%% *}"; }
+# stage_scope_set <stage> -> sets ROLLUP_ONLY and returns 0 when the project dispatches: 1 for a draft, which takes
+# only its stage rollup row (stage_rollup_row), else empty. The stage gate refuses a move up while that row's gaps
+# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
+stage_scope_set() {
+  ROLLUP_ONLY=''
+  dispatchable "$1" && return 0
+  lab_stage_at_least "$1" "${LAB_STAGES%% *}" || return 1
+  ROLLUP_ONLY=1
+}
 
 # stage_rollup_row <row text> -> rc 0 for the row project-stage-check files for a stage's gaps,
 # `chore(stage): meet the <target> stage standard` (stages.md, "Requirements").

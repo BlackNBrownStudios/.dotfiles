@@ -677,8 +677,7 @@ t3_rows() {
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       [ -z "$(off_project "$name")" ] || continue
       ! floor_pass || floor_project "$name" || continue
-      stage=$(stage_of "$sheet") rollup_only=''
-      if ! dispatchable "$stage"; then stage_work_only "$stage" || continue; rollup_only=1; fi
+      stage=$(stage_of "$sheet"); stage_scope_set "$stage" || continue; rollup_only=$ROLLUP_ONLY
       repo=$(repo_dir "$name")
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
