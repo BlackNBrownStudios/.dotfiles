@@ -1010,13 +1010,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
-/// count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
+/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
+/// the waybar hover's `all lanes` count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.open_rows(None);
+    let open = f.unheld_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1048,7 +1048,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human, agent and playtest (notes board), never an epic; requested is asked \
+        "open tasks on every sheet, human, agent and playtest (notes board), never an epic or a row held to a later date; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
