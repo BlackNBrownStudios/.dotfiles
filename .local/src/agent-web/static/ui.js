@@ -121,13 +121,24 @@ async function apiKept(path, key = path.split("?")[0]) {
 // "2m ago" for a kept answer's `at`.
 const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// hub-core's action table (GET /api/action), read once a session: a page draws a row's button with
+// the row's own label and asks as many times as its `confirm` says (no, once, twice). A failed read
+// is tried again on the next ask.
+let actionRows = null, actionRead = null;
+const actionDef = (name) => actionRows?.find((r) => r.name === name);
+function actionTable() {
+  actionRead ||= api("/api/action").then((rows) => { actionRows = rows; return rows; }, (e) => { actionRead = null; throw e; });
+  return actionRead;
+}
+const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // Run one row of the action table (POST /api/action/<name>, hub_core::action_table) with its params.
-// `ask` is the row's confirm: none, one prompt, or [first, second] for a row that asks twice. A
-// prompt said no to runs nothing and returns null; else { action, output }, or the server's refusal thrown.
+// `ask` is the row's confirm: none, one prompt, [first, second] for a row that asks twice, or true
+// when the page already asked (a two-click card): that sends the confirm. A prompt said no to runs
+// nothing and returns null; else { action, output }, or the server's refusal thrown.
 async function actRun(name, params, ask) {
-  const asks = ask == null ? [] : [].concat(ask);
+  const asks = ask == null || ask === true ? [] : [].concat(ask);
   for (const q of asks) if (!confirm(q)) return null;
-  return post(`/api/action/${encodeURIComponent(name)}`, asks.length ? { ...params, confirm: true } : params);
+  return post(`/api/action/${encodeURIComponent(name)}`, asks.length || ask === true ? { ...params, confirm: true } : params);
 }
 // One write over the hash it was read at (`notes put --base`): { stale, doc }, the doc as saved
 // or, on a 409, as it is now. Any other refusal throws, naming `what` and the server's words.

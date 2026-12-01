@@ -37,7 +37,7 @@ const ctx = vm.createContext({
 // The document listeners table.js adds (the facet menus' open, tick, outside click and Escape),
 // kept apart from the other scripts' so a test fires only these.
 const docOn = {};
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "table.js"]) {
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js"]) {
   doc.addEventListener = f === "table.js" ? (ev, fn) => { (docOn[ev] ||= []).push(fn); } : () => {};
   vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 }
@@ -204,7 +204,7 @@ test("an open session's action buttons are one fold, and a confirm or a result s
   doc.getElementById = (id) => (id === "acts" ? acts : real(id));
   run(`st.opts = { actions: [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false }, { name: "stop", label: "Stop session", describe: "end it", danger: true }], accounts: [] }`);
   run(`st.sel = { target: "t1", account: "a", actions: ["interrupt"] }; st.act = { confirm: null, busy: false, msg: "done", err: false }; renderActs()`);
-  assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><button class="btn" data-act="interrupt"[^>]*>Interrupt<\/button><\/div><\/details><div class="msg">done<\/div>$/);
+  assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><button class="btn" data-act="interrupt"[^>]*>Interrupt<\/button> <span class="abar" data-abar="say:t1"><\/span><\/div><\/details><div class="msg">done<\/div>$/, "the Nudge bar sits in the fold, empty until the action rows are read");
   run(`st.act.confirm = { action: "interrupt", target: "t1" }; renderActs()`);
   assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
   assert.match(acts.innerHTML, /data-go/);
