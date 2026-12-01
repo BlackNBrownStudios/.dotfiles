@@ -73,6 +73,12 @@ skills of that system in a tripped watch's red item.
 `<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
 `validate --strict` checks its shape; fleet-triage files a value of another shape as the plain row.
 
+`fault: '<ERE>'` is optional: for a watch that many unrelated faults trip, `fleet-triage triage` adds the
+first capture group of the ERE, matched on the first red line of its evidence, to the red's cause, so
+each fault gets its own fix ladder and spent ask (fleet-liveness: `'^([^:]+):'`, the runner). A watch
+without one, or evidence the ERE does not match, keeps the one cause it had. `validate --strict` checks
+it compiles, has a group and is not double-quoted.
+
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
@@ -585,6 +591,27 @@ def row_errors(doc):
     return [f"row {row!r} could not be checked: lib/board-keys.sh watch_row_ok exited {rc} (is notes on PATH?)"]
 
 
+def fault_errors(path, doc):
+    """--strict only: `fault:`, when present, is one single-quoted or bare ERE bash compiles, with a group.
+
+    fleet-triage reads it with awk, not YAML (routes.sh watch_fault), so a double-quoted value would
+    keep its escapes; and a value that does not compile or has no group keys the red by its watch
+    alone, which is the bug the field exists to fix (ar-7122), so only this lint would name it.
+    """
+    if "fault" not in doc:
+        return []
+    with open(path, "r", encoding="utf-8") as fh:
+        if re.search(r'^fault:[ \t]*"', fh.read(), re.M):
+            return ["fault is double-quoted; write it bare or single-quoted (fleet-triage reads it with awk)"]
+    ere = scalar(doc.get("fault")).strip()
+    if not re.search(r"(?<!\\)\(", ere):
+        return [f"fault {ere!r} has no capture group: its first group is the fault that joins the cause"]
+    rc = subprocess.run(["bash", "-c", '[[ "" =~ $1 ]]; [ $? -ne 2 ]', "fault", ere], stderr=subprocess.DEVNULL).returncode
+    if rc != 0:
+        return [f"fault {ere!r} is not an ERE bash compiles"]
+    return []
+
+
 def expiry_errors(path, doc):
     """--strict only: expiry is the literal `null` (standing) or a value.
 
@@ -679,7 +706,7 @@ def cmd_validate(path, strict=False):
     errors = []
     if strict:
         errors.extend(legibility_errors(doc))
-        errors.extend(expiry_errors(path, doc) + route_errors(path))
+        errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
         for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):

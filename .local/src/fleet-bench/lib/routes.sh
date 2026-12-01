@@ -24,6 +24,23 @@ watch_row() {
   return 0
 }
 
+# watch_fault <watch> -> the fault its red stands for: the first capture group of its manifest's
+# `fault: '<ERE>'` on the first red line of its evidence (watch_red_lines, the line its row's why
+# names). A watch whose one sensor many faults trip (fleet-liveness, one per runner) then gives each
+# fault its own cause, fix ladder and spent ask, so a new fault does not inherit the last one's spent
+# tries (ar-7122). Nothing when it declares none, the line does not match or the group is empty: its
+# cause is the watch's alone. The value is bare or single-quoted, never double-quoted.
+watch_fault() {
+  local re line
+  re=$(awk '/^fault:/ { sub(/^fault:[[:space:]]*/, ""); sub(/[[:space:]]+$/, "")
+         if ($0 ~ /^'"'"'.*'"'"'$/) { $0 = substr($0, 2, length($0) - 2); gsub(/'"''"'/, "'"'"'") }
+         print; exit }' "$TRIAGE_WATCHES/$1.yaml" 2>/dev/null)
+  [ -n "$re" ] || return 0
+  line=$(watch_red_lines "$TRIAGE_WATCH_STATE/$1.out" | awk 'NR == 1')
+  [[ "$line" =~ $re ]] && printf '%s' "${BASH_REMATCH[1]:-}"
+  return 0
+}
+
 # watch_title <watch> <since epoch> -> its red row's title up to the expected state: with a `row:`,
 # `<row>: <watch> flipped red <day it tripped>`, which is also its key (lib/board-keys.sh
 # WATCH_KEY_ERE), so a pass on the same trip refreshes the one row and a new trip files a new one
@@ -87,12 +104,15 @@ triage_shape() {
 # text to the first colon; every triage_shape row has one) plus the value, not the ERE: the watch
 # line lists every watch it routes, so each edit to it gave every watch a new cause, cause_tries
 # counted 0 again and a red two fixes did not hold was retried past the cap
-# (the old aggregate work-chain watch and runner-score, 2026-11-07).
+# (the old aggregate work-chain watch and runner-score, 2026-11-07). A watch whose manifest declares
+# `fault:` adds the fault its evidence names (watch_fault) to that, so each fault is a cause of its own;
+# one with none keeps the watch's cause.
 triage_route() {
-  local n ids key text pri re route skill fix tags t note hit cause extra
+  local n ids key text pri re route skill fix tags t note hit cause extra fault
   local -A notes=()
   while IFS=$'\t' read -r key text pri; do
-    hit=0 cause=- extra=
+    hit=0 cause=- fault='' extra=
+    if n=$(key_watch "$key"); then fault=$(watch_fault "$n"); fi
     triage_line "$text" && hit=1
     if [ "$hit" = 1 ]; then
       fix=${fix//#/no.}
@@ -107,14 +127,14 @@ triage_route() {
     if [ "$hit" = 0 ]; then
       # An unrouted watch is still queued (triage_queues), so it is a cause of its own, named as a
       # capture-group line names it, so a line added for it later keeps its tries.
-      if n=$(key_watch "$key"); then cause=$(printf 'check(watch):%s' "$n" | sha256sum | cut -c1-8); fi
+      if n=$(key_watch "$key"); then cause=$(printf 'check(watch):%s%s' "$n" "${fault:+ fault:$fault}" | sha256sum | cut -c1-8); fi
       printf '%s\t%s\t%s\t-\t%s\t\n' "$key" "$text" "$pri" "$cause"
       continue
     fi
     if [[ "$text" =~ $re ]] && [ -n "${BASH_REMATCH[1]:-}" ]; then
       if [[ "$text" == *:* ]]; then re="${text%%:*}:${BASH_REMATCH[1]}"; else re+=${BASH_REMATCH[1]}; fi
     fi
-    cause=$(printf '%s' "$re" | sha256sum | cut -c1-8)
+    cause=$(printf '%s%s' "$re" "${fault:+ fault:$fault}" | sha256sum | cut -c1-8)
     if key_watch "$key" >/dev/null; then
       case "$route" in
         # The note opens on the agent's work, never on the human: the dispatch judge skips a row that
