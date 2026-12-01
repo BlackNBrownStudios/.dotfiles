@@ -55,6 +55,28 @@ pub const EXIT_INBOXED: i32 = 4;
 /// session's `agent-queue add --plan` writes it.
 pub(crate) const ORIGIN_PLAN: &str = "plan";
 
+/// The origins an outbox line carries as `#origin/<name>`: agent-queue's own rows, a plan's phase
+/// and an item's story row, whose `filed` event the cap and the plan-phase gate read once
+/// inbox-triage files them (`gate::counts_toward_cap`, `gate::phase_of`). Only [`inbox_followup`]
+/// writes the tag, for a writer that vouched for the name; it is stripped from any text it is given.
+const CARRIED_ORIGINS: [&str; 2] = [ORIGIN_PLAN, crate::ingest::ORIGIN_STORY];
+
+/// The carried origin an inbox line names (`#origin/plan`, `#origin/agent-queue`), if any.
+pub(super) fn carried_origin(text: &str) -> Option<&'static str> {
+    let tags = md::find_hashtags(text);
+    CARRIED_ORIGINS
+        .into_iter()
+        .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
+}
+
+/// `text` without any `#origin/...` tag: a row on the board never carries one.
+pub(crate) fn without_origin(text: &str) -> String {
+    md::find_hashtags_cased(text)
+        .iter()
+        .filter(|t| t.to_lowercase().starts_with("origin/"))
+        .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
+}
+
 /// The triage runner: its new epics, like a hand session's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
 
@@ -458,7 +480,10 @@ pub(super) fn filing_texts(
         }
         None => texts,
     };
-    let texts: Vec<String> = texts.iter().map(|t| md::without_agent_tag(t)).collect();
+    let texts: Vec<String> = texts
+        .iter()
+        .map(|t| without_origin(&md::without_agent_tag(t)))
+        .collect();
     if let Some(bad) = texts.iter().find(|t| !projects::is_typed(t)) {
         bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
     }
@@ -514,11 +539,18 @@ pub(super) fn inbox_followup(
             return Ok(EXIT_INBOXED);
         }
     }
+    let text = &without_origin(text);
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
+    let origin = writer
+        .name
+        .as_deref()
+        .filter(|n| CARRIED_ORIGINS.contains(n))
+        .map(|o| format!(" #origin/{o}"))
+        .unwrap_or_default();
     let line = format!(
-        "- [ ] {agent}#p:{name} #from/{}{want} {text}",
+        "- [ ] {agent}#p:{name} #from/{}{want}{origin} {text}",
         crate::ingest::writer()
     );
     let mut block = vec![line];
@@ -867,7 +899,7 @@ pub(super) fn files_as_written(how: &How) -> bool {
 /// The detail lines every filing of `line` carries: the human's words as `was: <words>` (none
 /// when filed as written), then the line's own detail lines.
 pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String> {
-    let was = (!as_is).then(|| format!("was: {}", line.text));
+    let was = (!as_is).then(|| format!("was: {}", without_origin(&line.text)));
     was.into_iter()
         .chain(line.details.iter().cloned())
         .collect()
@@ -1127,6 +1159,7 @@ fn report_filing(
     ev.lane = dest.lane.name().into();
     ev.want = how.want.map(str::to_string);
     ev.why = crate::ingest::set(how.why.as_deref());
+    ev.origin = carried_origin(&line.text).map(str::to_string);
     record_filed(&mut ev, dup_id, &filed.written);
     crate::ingest::record(p, &ev);
     println!("filed {}", line.text);

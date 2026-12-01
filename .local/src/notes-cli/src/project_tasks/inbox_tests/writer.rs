@@ -233,3 +233,69 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     crate::ingest::record(&v.p, &new);
     assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
 }
+
+#[test]
+fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_files_with_that_origin() {
+    let v = vault("origin-carry", "", "");
+    let s = |x: &str| Some(x.to_string());
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let add = |w: &Writer, text: &str| {
+        add_via(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Agent,
+            w,
+            None,
+        )
+        .unwrap()
+    };
+    let phase = Writer::of(s("q1"), s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
+    assert_eq!(add(&phase, "feat(x): P2 the switch #size/s"), EXIT_INBOXED);
+    // NEGATIVE CONTROL: a runner cannot claim the origin by writing the tag itself.
+    let runner = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
+    assert_eq!(
+        add(&runner, "fix(bench): forged #origin/plan #size/s"),
+        EXIT_INBOXED
+    );
+    let open: Vec<String> = crate::outbox::lines(&v.p)
+        .unwrap()
+        .into_iter()
+        .map(|l| l.raw)
+        .collect();
+    assert_eq!(open.len(), 2, "{open:?}");
+    assert!(
+        open[0].contains("#origin/plan") && open[0].contains("P2 the switch"),
+        "{open:?}"
+    );
+    assert!(!open[1].contains("#origin/"), "{open:?}");
+    assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
+    // Triage files the line: the event keeps the origin, the row on the board never carries it.
+    let v = vault(
+        "origin-filed",
+        "- feat(x): P2 the switch #origin/plan\n- fix(bench): plain\n",
+        "",
+    );
+    for (pick, row) in [
+        ("P2 the switch", "feat(x): P2 the switch #origin/plan"),
+        ("plain", "fix(bench): plain"),
+    ] {
+        let pick = Pick::new(pick, false).unwrap();
+        assert_eq!(
+            file(&v.p, &v.log, "scratch", &pick, &rows(&[row]), Lane::Human).unwrap(),
+            0
+        );
+    }
+    assert!(!v.read().contains("#origin/"), "{}", v.read());
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let origins: Vec<Option<String>> = crate::ingest::on_day(&v.p, &today)
+        .into_iter()
+        .filter(|e| e.action == "filed")
+        .map(|e| e.origin)
+        .collect();
+    assert_eq!(origins, [Some(ORIGIN_PLAN.to_string()), None]);
+}
