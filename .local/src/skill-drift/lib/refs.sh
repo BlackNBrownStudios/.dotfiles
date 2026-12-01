@@ -207,3 +207,89 @@ check_lineref() {
     | sed -E 's/^[[:space:]`(]//' | sort -u)
   return 0
 }
+
+# WORDS: the Words section of $AGENTCTL_DIR/ARCHITECTURE.md is the one home of the work flow's
+# vocabulary. An entry that ends in `code: <spans>; not: <spans>.` names its entry points (which
+# must exist) and the words retired for it (which no prose in the docs set uses). The checker
+# keeps no list of its own, so a new word is one doc edit, enforced the same night.
+# WORD_NOT[phrase]=word, WORD_CODE[word]=entry points one per line, WORD_LINE[word]=its line.
+# WORDS_STATE: ok, absent (no file or no Words section) or empty (no entry carries code:/not:).
+load_words() {
+  [ "$WORDS_LOADED" = 1 ] && return 0
+  WORDS_LOADED=1 WORDS_STATE=absent
+  local doc="$AGENTCTL_DIR/ARCHITECTURE.md" n line w code nots s
+  [ -f "$doc" ] || return 0
+  local re_word='^- `([^`]+)`:' re_cn=' code: ([^;]*); not: (.*)\.$'
+  while IFS=$'\t' read -r n line; do
+    [ "$WORDS_STATE" = absent ] && WORDS_STATE=empty
+    [[ "$line" =~ $re_word ]] || continue
+    w="${BASH_REMATCH[1]}"
+    [[ "$line" =~ $re_cn ]] || continue
+    code="${BASH_REMATCH[1]}" nots="${BASH_REMATCH[2]}"
+    WORDS_STATE=ok WORD_LINE[$w]=$n WORD_CODE[$w]=""
+    while IFS= read -r s; do [ -n "$s" ] && WORD_CODE[$w]+="${s//\`/}"$'\n'; done < <(grep -o '`[^`]*`' <<<"$code")
+    while IFS= read -r s; do [ -n "$s" ] && WORD_NOT[${s//\`/}]="$w"; done < <(grep -o '`[^`]*`' <<<"$nots")
+  done < <(awk '/^## /{ on = ($0 == "## Words") } on && /^- `/ { print NR "\t" $0 }' "$doc")
+  return 0
+}
+
+# words_code_missing <entry point>: prints why it does not exist, nothing when it does. A path is
+# read from the agentctl dir unless it starts with ~/ or /. A command must be on PATH, and its
+# subcommand (a lowercase word after it) must be a case label or a cmd_ function in the script
+# or the src tree beside it; a binary has no text to read, so only its name is checked.
+words_code_missing() {
+  local first sub path dir fn
+  read -r first sub _ <<<"$1"
+  if [[ "$first" == */* ]]; then
+    expand_home "$first"; path="$HOME_PATH"
+    [[ "$path" == /* ]] || path="$AGENTCTL_DIR/$path"
+    [ -e "$path" ] || echo "no file $first"
+    return 0
+  fi
+  path=$(command -v "$first" 2>/dev/null) || { echo "no command $first"; return 0; }
+  [[ "$sub" =~ ^[a-z][a-z-]*$ ]] || return 0
+  path=$(readlink -f "$path")
+  grep -Iq . "$path" 2>/dev/null || return 0
+  dir=$(dirname "$path"); [ "$(basename "$dir")" = bin ] && dir="$path"
+  fn="${sub//-/_}"
+  grep -rIsqE "(^|[[:space:]|(;])$sub\)|cmd_$fn\(\)|^$sub\(\)" "$dir" || echo "no subcommand $first $sub"
+  return 0
+}
+
+# Once per run: every entry point a Words entry names exists.
+check_words_defs() {
+  local w s why label="${AGENTCTL_DIR/#$HOME/\~}/ARCHITECTURE.md"
+  load_words
+  if [ "$WORDS_STATE" != ok ]; then
+    # A fixture run (DRIFT_DOCS) has no Words section by design; a real run reading none is a fault.
+    [ -z "${DRIFT_DOCS:-}" ] && add WORDS "$label" Words "no Words entry with code: and not: was read, so no word is checked (see ARCHITECTURE.md Words)"
+    return 0
+  fi
+  for w in "${!WORD_CODE[@]}"; do
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      why=$(words_code_missing "$s")
+      [ -n "$why" ] && add WORDS "$label" "$w" "code: \`$s\` of \`$w\` does not exist ($why), line ${WORD_LINE[$w]}"
+    done <<<"${WORD_CODE[$w]}"
+  done
+  return 0
+}
+
+# A retired word in a doc's prose. Code spans, fenced blocks, file names (ingest.jsonl), setting
+# keys and a hyphenated or path word are exempt, and so are lessons, anchors and memory, which
+# are history and quote what was said. `skill-drift: ignore` on a line exempts it.
+check_words() {
+  local prose phrase hits n
+  load_words
+  [ ${#WORD_NOT[@]} -gt 0 ] || return 0
+  case "$2" in */.agent/lessons/*|*/.agent/anchors/*|*/memory/*) return 0 ;; esac
+  prose=$(awk '/^[[:space:]]*```/ { fence = !fence; next }
+    !fence && !/skill-drift: ignore/ { gsub(/`[^`]*`/, ""); print NR ": " $0 }' "$2")
+  for phrase in "${!WORD_NOT[@]}"; do
+    hits=$(grep -iP "(?<![\\w/.-])\\Q$phrase\\E(?![\\w-]|\\.\\w)" <<<"$prose" | cut -d: -f1) || true
+    [ -n "$hits" ] || continue
+    n=$(wc -l <<<"$hits")
+    add WORDS "$1" "$phrase" "retired: say \`${WORD_NOT[$phrase]}\` (ARCHITECTURE.md Words), $n line(s), first at line $(head -1 <<<"$hits")"
+  done
+  return 0
+}
