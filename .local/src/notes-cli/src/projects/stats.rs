@@ -268,6 +268,12 @@ pub(super) struct ProjectStats {
     pub(super) prio: String,
     /// `paused` while the head carries `#intake/paused`, else `open`.
     pub(super) intake: &'static str,
+    /// `off` while the head carries `#inbox/off` (inbox-triage leaves the project's inbox), else `on`.
+    pub(super) inbox: &'static str,
+    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    pub(super) dispatch: &'static str,
+    /// The percent of `#dispatch/share/<percent>`, null with no cap.
+    pub(super) share: Option<u32>,
     /// When the focus ends (`YYYY-MM-DD HH:MM`, local), while `prio` is focus; null otherwise.
     pub(super) focus_until: Option<String>,
     pub(super) version: String,
@@ -929,6 +935,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let progress = project_progress(dir, cur, &ix, today);
     let cadence = cadence_for_dir(dir, &stage);
     let target = target_of(&content);
+    let switches = switches_of(dir);
     let release = release_due(dir, cadence, progress.done, &ix, cur, target, today);
     ProjectStats {
         profile: profile.to_string(),
@@ -938,6 +945,9 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
         stage,
         prio: prio_of(dir),
         intake: intake_of(dir),
+        inbox: switches.0,
+        dispatch: switches.1,
+        share: switches.2,
         focus_until: focus_until(dir),
         version: version_str(dir),
         version_parent: version_parent_dir(dir)

@@ -376,6 +376,8 @@ load 'run'
   assert_equal "$(outcome)" BLOCKED
   assert_not_called 'wt new'
   rm -f "$NOTES_FIXTURE/calls.log"
+  # The cache is keyed by day; re-date it so a run that crosses midnight still reads it (PR 4262 run 46540843648).
+  sed -i "s/^[0-9-]*\t/$(date +%F)\t/" "$FLEET_DISPATCH_DIR/lane-cache"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'fix-menu (claude: no account has room; codex: codex: inside its reserve)'
   assert_not_called 'model-lane classify'

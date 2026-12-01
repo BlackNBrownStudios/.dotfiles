@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// One sheet row (1-based line, text, details) as a feed row of `sheet`.
+pub(super) fn row_of(
+    o: (&str, &str, Lane, &str, &std::path::Path),
+    (n, line, details): (usize, &str, Vec<String>),
+    today: chrono::NaiveDate,
+) -> FeedRow {
+    let (profile, project, lane, version, sheet) = o;
+    let o = Origin {
+        profile,
+        project: Some(project),
+        lane: lane.name(),
+        version: Some(version),
+        game: None,
+        sheet,
+        sheet_row: true,
+        aim: None,
+    };
+    feed_row(&o, (n, line), details, today)
+}
+
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
 /// closed (dropped and dup-closed too) on either lane's sheet, then rolled into
 /// `agent/versions/` or frozen into `versions/`. Live sheets come first, so a reader taking the
@@ -21,35 +41,11 @@ pub(super) fn rows_by_id(
             .map(|l| l.trim().to_string())
             .collect()
     };
-    // One looked-up row (1-based line, text, details) as a feed row of `sheet`.
-    pub(super) fn row_of(
-        o: (&str, &str, Lane, &str, &std::path::Path),
-        (n, line, details): (usize, &str, Vec<String>),
-        today: chrono::NaiveDate,
-    ) -> FeedRow {
-        let (profile, project, lane, version, sheet) = o;
-        let o = Origin {
-            profile,
-            project: Some(project),
-            lane: lane.name(),
-            version: Some(version),
-            game: None,
-            sheet,
-            sheet_row: true,
-            aim: None,
-        };
-        feed_row(&o, (n, line), details, today)
-    }
     let mut out = Vec::new();
     for lane in [Lane::Human, Lane::Agent] {
-        let ldir = lane.dir(dir);
-        let Some(path) = project_tasks::task_sheet(&ldir) else {
+        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let cur = project_tasks::open_version_for(&ldir);
         let lines: Vec<&str> = content.lines().collect();
         let open = crate::sheet::open_rows(&content)
             .into_iter()
@@ -147,7 +143,7 @@ pub(super) fn focus_rows(
 ///
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.
-pub fn print_json(done_days: Option<i64>) -> Result<i32> {
+pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
     let today = Local::now().date_naive();
     let mut feed = Feed {
         today: today.format("%Y-%m-%d").to_string(),
@@ -157,6 +153,7 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
         done: Vec::new(),
         closed_of: Default::default(),
         open_of: Default::default(),
+        later: Vec::new(),
         sprints: Vec::new(),
         windows: Vec::new(),
         tiers: String::new(),
@@ -200,13 +197,18 @@ pub fn print_json(done_days: Option<i64>) -> Result<i32> {
             for e in open_parents(dir) {
                 *feed.open_of.entry(e).or_default() += 1;
             }
+            let mut later = match with_later {
+                true => later_rows(&name, &proj, dir, today),
+                false => Vec::new(),
+            };
             fp.automation = automation;
-            for r in rows.iter_mut().chain(done.iter_mut()) {
+            for r in rows.iter_mut().chain(&mut done).chain(&mut later) {
                 r.automation = automation;
             }
             feed.projects.push(fp);
             feed.rows.extend(rows);
             feed.done.extend(done);
+            feed.later.extend(later);
         }
     }
     // Newest close first across every project; equal days keep feed order.
