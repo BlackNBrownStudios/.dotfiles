@@ -67,8 +67,8 @@ A worktree is not the deployed copy: links point at the main checkout, so run a 
 The beta row of `.local/src/docs/stages.md` that no check can prove (kind `human`), as last verified on 2026-12-01 (ar-6288, epic ar-5121):
 
 - External-channel pipeline: none to run. agent-runtime is infra, so it skips the store rows (`stages.md`, "Infra projects").
-- One rollback done: #2829 (`c5236197ad`, 2026-11-20) reverted a change on `main` through a new PR, and `agent-land`'s live step deployed the revert.
-- Load test at the brief's number (`2026-11-05-one-end-to-end-project-view.md`: a project page opens in under 2 seconds): fails on real use. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); in the 7 days to 2026-12-01 it logged 16 slow opens of `/api/projects/agent-runtime/page`, all on 11-29 and 11-30, mean 8.0 s, max 24.5 s. Measure it again with `journalctl --user -u agent-web --since -7days | rg 'projects/[^/]+/page .*slow'`. Fast opens are not logged, so this counts the slow opens and gives no share of all opens.
+- One rollback done: the roll-back path ran on 2026-11-20, when #2829 (`c5236197ad`) reverted a change on `main` through a new PR. That revert removed a planned one-off exception, so it did not undo a failed deploy. The last revert of a change that broke the runtime is `09bab9ccab` (2026-04-29, the stop-hook screen-file check), from before `agent-land`.
+- Load test at the brief's number (`2026-11-05-one-end-to-end-project-view.md`: a project page opens in under 2 seconds): fails on real use. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); from 2026-11-24 to 2026-12-01 it logged 15 slow opens of `/api/projects/agent-runtime/page` (2 on 11-29, 13 on 11-30), mean 8.5 s, max 24.5 s, and one more dropped before it answered. Measure it again with `journalctl --user -u agent-web --since -7days | rg 'projects/agent-runtime/page .*slow'`. Fast opens are not logged, so this counts the slow opens and gives no share of all opens.
 
 ## Not yet in place
 
