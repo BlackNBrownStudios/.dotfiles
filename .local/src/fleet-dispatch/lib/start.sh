@@ -128,6 +128,260 @@ start_record() {
   return 1
 }
 
+# start_parse_args <args>: cmd_start's flag loop; sets lane start_now qmode project prof key server model brief_file resume cwd session window area item harness host prompt (cmd_start's locals, by dynamic scope). Returns 2 on a bad flag.
+start_parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --agent) lane=agent; shift; continue ;;
+      --now) start_now=1; shift; continue ;;
+      --project | --profile | --row | --server | --model | --brief | --resume | --cwd | --session | --window | --area | --item | --harness | --host | --mode | --prompt) ;;
+      *) say "start: unknown argument: $1"; return 2 ;;
+    esac
+    [ $# -ge 2 ] && [ -n "$2" ] || { say "start: $1 needs a value"; return 2; }
+    case "$1" in
+      --mode) qmode=$2 ;;
+      --project) project=$2 ;;
+      --profile) prof=$2 ;;
+      --row) key=$2; if [[ "$key" =~ ^[A-Za-z]{2,4}-[0-9]+$ ]]; then key=${key,,}; fi ;; # ids are written lower-case, typed both ways
+      --server) server=$2 ;;
+      --model) model=$2 ;;
+      --brief) brief_file=$2 ;;
+      --resume) resume=$2 ;;
+      --cwd) cwd=$2 ;;
+      --session) session=$2 ;;
+      --window) window=$2 ;;
+      --area) area=$2 ;;
+      --item) item=$2 ;;
+      --harness) harness=$2 ;;
+      --host) host=$2 ;;
+      --prompt) prompt=$2 ;;
+    esac
+    shift 2
+  done
+  return 0
+}
+
+# start_check_args: refuses flag combinations that mean nothing (reads cmd_start's locals); returns 2 on the first
+start_check_args() {
+  [ -z "$harness" ] || [ -z "$resume" ] || { say "start: --harness starts an item; a resume stays on what it ran"; return 2; }
+  [ -z "$harness" ] || [ -n "$item" ] || { say "start: --harness needs --item"; return 2; }
+  [ -z "$prompt" ] || [ -n "$resume" ] || { say "start: --prompt is the first message of a --resume"; return 2; }
+  [[ "$prompt" != -* ]] || { say "start: --prompt cannot start with -: claude would read it as a flag"; return 2; }
+  case "$qmode" in '' | oneshot | plan) ;; *) say "start: --mode is oneshot or plan, not $qmode"; return 2 ;; esac
+  [ -z "$qmode" ] || [ -n "$brief_file" ] || { say "start: --mode sets the item --brief makes; a queued item keeps its own"; return 2; }
+  [ -z "$START_NOW" ] || [ -n "$brief_file" ] || { say "start: --now starts a --row past its #after gates and open #of/ children, so it needs --brief"; return 2; }
+  return 0
+}
+
+# start_pick_server: sets cmd_start's hjson (a --host's roster entry) and server (the @agents world); returns 2 or 1 with the reason
+start_pick_server() {
+  if [ -n "$host" ]; then
+    [ -n "$item" ] && [ -z "$resume$brief_file" ] || { say "start: --host starts a queued --item"; return 2; }
+    fleet_hosts >/dev/null
+    hjson=$(fleet_host "$host") || { say "start: $host is not in the fleet roster ($FLEET_HOSTS_GROUP)"; return 2; }
+  fi
+  # A new session goes where the manifests say; --server only puts a resume back where it was.
+  [ -z "$server" ] || [ -n "$resume" ] || { say "start: --server is for --resume; the agent world comes from the manifests"; return 2; }
+  [ -n "$server" ] || server=$(tmux-world agents)
+  [ -n "$server" ] || { say "start: no world declares @agents on this machine"; return 1; }
+  return 0
+}
+
+# start_brief_row: --brief makes the row a queue item; sets cmd_start's brief and lane, and PROMOTED through promote. Returns 2, 1 on a refused one
+start_brief_row() {
+  [ -z "$resume$item" ] || { say "start: give exactly one of --brief, --item or --resume"; return 2; }
+  [ -n "$project" ] || { say "start: --project is required"; return 2; }
+  [ -n "$key" ] || { say "start: --brief needs the --row it works"; return 2; }
+  [ -z "$session" ] || { say "start: --brief cuts its own worktree session; --session is for --resume"; return 2; }
+  brief=$(cat -- "$brief_file") && [ -n "$brief" ] || { say "start: empty or unreadable brief: $brief_file"; return 2; }
+  lane=$(row_lane "$prof" "$project" "$lane" "$key") || { say "start: $key is not on either board of $project"; return 1; }
+  # The row becomes a queue item and the item is what starts: one record and one launch for
+  # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
+  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
+  promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
+    '{profile: $profile, project: $project, lane: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
+  return 0
+}
+
+# start_lock_item: before the start lock, sets cmd_start's harness (cloud routed) and verdict (the lane pick); then holds the lock on fd 7. Returns 1 when another start holds it
+start_lock_item() {
+  [ -n "$harness" ] || [ -n "$model" ] || ! cloud_routed "$item" || harness=claude-cloud
+  # Before the lock: model-lane may ask an LLM (20s timeout), and another start must not wait on it.
+  verdict=${START_VERDICT:-}; [ -n "$verdict" ] || [ -n "$model" ] || verdict=$(lane_pick "$item" "$harness")
+  # One start of a queue item at a time, from the queued check until the item is running: on
+  # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. fd 7
+  # closes when this item is running, or when the caller (start_item, or the process) ends.
+  mkdir -p "$DIR"; exec 7>"$DIR/.start.lock"
+  flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start held the queue lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
+  return 0
+}
+
+# start_resume_check: a --resume of a queue item re-attaches one already started; sets cmd_start's rh. Returns 1 or 2 with the reason
+start_resume_check() {
+  case "$st" in running | waiting | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
+  rh=$(jq -r '.agent // "claude"' <<<"$it")
+  if [ "$rh" = claude ]; then rh=''
+  else
+    # A harness that resumes takes up its last thread, the one id resume_thread names.
+    resumes "$rh" || { say "start: $item ran on $rh, which cannot resume; --resume is for claude or a harness that resumes"; return 2; }
+    [ "$(resume_thread "$it" "$rh" | cut -d' ' -f1)" = "$resume" ] || { say "start: $resume is not the last $rh thread of $item with a rollout, and no PR on the item; nothing to resume"; return 1; }
+    ! process_run_live "$item" "$rh" || { say "start: the $rh run of $item is still live; end it before resuming it"; return 1; }
+  fi
+  return 0
+}
+
+# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2 or 4 (the item was merged) with the reason
+start_load_item() {
+  # --points: a trainee row's points may live on its board row alone (item_points), as in runnable.
+  it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
+  st=$(jq -r .state <<<"$it"); hwhy=$(validate_self_why "$it" "$resume" "$session") || { say "start: $item $hwhy"; return 2; }
+  if [ -n "$resume" ]; then
+    start_resume_check || return
+  else
+    [ -z "$key$session" ] || { say "start: --item is a launch of its own: no --row or --session"; return 2; }
+    [ "$st" = queued ] || { say "start: $item is $st, not queued"; return 1; }
+    # agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
+    # refused start leaves no session working an item still queued.
+    hold=$(jq -r '.hold // empty' <<<"$it")
+    [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; return 1; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
+  fi
+  project=$(jq -r .project <<<"$it")
+  [ -n "$area" ] || area=$(jq -r '.area // empty' <<<"$it")
+  return 0
+}
+
+# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, model and target, and START_PANE. Returns 1 or 2 with the reason
+start_resumed() {
+  [ -z "$key" ] || { say "start: --resume takes the --item it was working, not --row"; return 2; }
+  [ -n "$session" ] && [ -n "$cwd" ] || { say "start: --resume needs --session and --cwd"; return 2; }
+  [ -d "$cwd" ] || { say "start: not a directory: $cwd"; return 2; }
+  # One agent per session: the item and the label belong to the whole session, so a
+  # restore never lands in a session someone already has (a main checkout's, say), unless
+  # --window says it is one window among others.
+  if session_live "$session" "$server"; then
+    [ -n "$window" ] || { say "start: session $session already exists on $server; pass another --session"; return 1; }
+    joined=1
+  fi
+  origin=${START_ORIGIN:-resume}
+  # A resume is an agent's work only when its item came from a start (it has an origin). With no
+  # such item it is the human's own conversation: a scratch send (Prefix+F), a reboot restore of a
+  # session they opened, so it gets no @dispatch label. Its item still records origin=resume, which
+  # is `by` resume, so it holds no run slot (live_runs).
+  [ -n "$(jq -r '.origin // empty' <<<"${it:-null}")" ] || agent_work=''
+  if [ -n "$rh" ]; then
+    [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
+    [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
+    gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
+  else
+    launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
+    eff=$(claude_effort "$it") || return 2
+    [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
+    lane_sandbox "$cwd" || return 1
+    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
+  fi
+  if [ -n "$joined" ]; then
+    target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
+      { say "could not open window $window in $session on $server"; return 1; }
+  else
+    START_PANE=$(new_session "$server" "$session" "$window" "$cwd" "$cmd") ||
+      { say "could not create session $session on $server"; return 1; }
+  fi
+  # A window joined into a live session is one Claude among others there, so the item does not
+  # take that session: reap goes by its `sessions:` ids instead (claude_gone).
+  rec=("origin=$origin"); [ -n "$joined" ] || rec+=("session=$server:$session")
+  # --resume keeps the conversation's session id, so that is the one the item claims.
+  [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
+    say "restored $session, but could not record it on queue item $item"
+  return 0
+}
+
+# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, acct, mode, sid, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
+start_claude_cmd() {
+  # A pin is not the lane's pick, so like --model it logs no lane run.
+  [ -n "$model" ] || { model=$(claude_pin "$it"); [ -z "$model" ] || verdict=''; }
+  [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
+  model=${model:-opus}
+  eff=$(claude_effort "$it") || return 2
+  acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
+  sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
+  lane_sandbox "$cwd" "$host" || return 1
+  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
+  [ "$mode" = plan ] || mode=bypassPermissions
+  launch_mode claude "$mode"
+  cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
+  acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
+  return 0
+}
+
+# start_other_cmd: the launch of a fresh start on another harness; sets cmd_start's model, drc, cmd, acct and on. Returns 2 when the lane sandbox forbids it
+start_other_cmd() {
+  # Only a claude start is held to the profile: the other launchers have no flag for it, and running
+  # one open while the knob says every session is sandboxed is the failure the knob prevents.
+  [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item would run on $harness, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
+  [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"$it")
+  # A cloud session's model is its environment's, so the map's one entry stands for it.
+  [ "$(harness_launcher "$harness")" != claude-cloud ] || model=${model:-cloud}
+  # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
+  [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
+  gateway_launch "$harness" "$model" "$it" "$(item_brief "$it" "$harness")" "$drc" || return
+  # What the run bills: the source the map names for the harness; a cloud session bills the claude
+  # account gateway_launch chose (acct).
+  [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")
+  on=$harness
+  return 0
+}
+
+# start_log_lane <item> <item json> <harness> <model> <trainee or direct pair> <verdict> -> the lane or eval record of a start
+start_log_lane() {
+  local item=$1 it=$2 harness=$3 model=$4 verdict=$6
+  if [ "$harness" = claude ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model"
+  # A trainee or direct run logs under lane trainee (one record per pair, which model-lane score and
+  # its send-back read), with the class of the verdict that routed it when one did.
+  elif [ -n "$5" ]; then
+    lane_log "$item" "$(item_headline "$it")" "$(jq -cn --argjson v "${verdict:-null}" --arg m "$model" '($v // {}) + {lane: "trainee", by: "rule", model: $m}')" "$model" "$harness"
+  # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
+  elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"
+  elif [ "$harness" = claude-cloud ]; then :   # not a pairing the human picked, and no model of ours ran
+  else eval_log "$item" "$(item_headline "$it")" "$harness" "$model"
+  fi
+}
+
+# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
+start_fresh() {
+  [ -n "$cwd" ] || cwd=$(repo_dir "$project")
+  [ -n "$cwd" ] && [ -d "$cwd" ] || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
+  origin=${START_ORIGIN:-hand}
+  [ -n "$harness" ] || harness=$(start_harness "$it")
+  # A worker runs the harness its kit has, and past claude only one its fleet_harnesses
+  # lists (harness_prep refuses an opencode one it cannot run there).
+  [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
+  [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
+  stack_base "$it" "$project" "$item" "$host" || return $?
+  if [ "$harness" = claude ]; then start_claude_cmd || return; else start_other_cmd || return; fi
+  # A worker prepares its own account dirs (shared setup, first-run done) before the pane opens: the
+  # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
+  # 2026-11-18).
+  [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
+  session=$(cd "$cwd" && WT_NEW_CMD="$cmd" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
+  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
+  size=$(item_size "$it")
+  # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
+  # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
+  # `direct:` marks a direct run the same way, for its landing.
+  trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
+  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
+    { exec 7>&-; return 1; }
+  # The id was chosen above, so the claim is made here and not in the session's own start, where
+  # it waited on the queue lock (up to 2.9 s, 2026-11-06). Both outcome joins go through `sessions:`.
+  [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
+  replay_record "$harness" "$item" "$server" "$session" "$host"
+  start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
+  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
+  exec 7>&-
+  [ -z "$host" ] || worker_store_pull "$host" "$item"
+  return 0
+}
+
 # cmd_start -- THE way an agent starts a session, whoever it is: this runner's `run` pass, an
 # agent launching one for a board row, a reboot restore. Each comes out tagged @dispatch on its
 # server, on the session, or on the window for a --window start (the human reads [dispatch] as "an agent started this"), except a resume of the human's
@@ -159,64 +413,15 @@ start_record() {
 #                           only): how agent-ask reopen hands an ended session the answer to its ask.
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
-  local base='' START_NOW='' PROMOTE_RESTART='' project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
+  local base='' start_now='' START_NOW='' PROMOTE_RESTART='' project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
     resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' hold='' brief cmd label origin acct mode rec size
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --agent) lane=agent; shift; continue ;;
-      --now) START_NOW=1; shift; continue ;;
-      --project | --profile | --row | --server | --model | --brief | --resume | --cwd | --session | --window | --area | --item | --harness | --host | --mode | --prompt) ;;
-      *) say "start: unknown argument: $1"; return 2 ;;
-    esac
-    [ $# -ge 2 ] && [ -n "$2" ] || { say "start: $1 needs a value"; return 2; }
-    case "$1" in
-      --mode) qmode=$2 ;;
-      --project) project=$2 ;;
-      --profile) prof=$2 ;;
-      --row) key=$2; if [[ "$key" =~ ^[A-Za-z]{2,4}-[0-9]+$ ]]; then key=${key,,}; fi ;; # ids are written lower-case, typed both ways
-      --server) server=$2 ;;
-      --model) model=$2 ;;
-      --brief) brief_file=$2 ;;
-      --resume) resume=$2 ;;
-      --cwd) cwd=$2 ;;
-      --session) session=$2 ;;
-      --window) window=$2 ;;
-      --area) area=$2 ;;
-      --item) item=$2 ;;
-      --harness) harness=$2 ;;
-      --host) host=$2 ;;
-      --prompt) prompt=$2 ;;
-    esac
-    shift 2
-  done
-  [ -z "$harness" ] || [ -z "$resume" ] || { say "start: --harness starts an item; a resume stays on what it ran"; return 2; }
-  [ -z "$harness" ] || [ -n "$item" ] || { say "start: --harness needs --item"; return 2; }
-  [ -z "$prompt" ] || [ -n "$resume" ] || { say "start: --prompt is the first message of a --resume"; return 2; }
-  [[ "$prompt" != -* ]] || { say "start: --prompt cannot start with -: claude would read it as a flag"; return 2; }
-  case "$qmode" in '' | oneshot | plan) ;; *) say "start: --mode is oneshot or plan, not $qmode"; return 2 ;; esac
-  [ -z "$qmode" ] || [ -n "$brief_file" ] || { say "start: --mode sets the item --brief makes; a queued item keeps its own"; return 2; }
-  [ -z "$START_NOW" ] || [ -n "$brief_file" ] || { say "start: --now starts a --row past its #after gates and open #of/ children, so it needs --brief"; return 2; }
-  if [ -n "$host" ]; then
-    [ -n "$item" ] && [ -z "$resume$brief_file" ] || { say "start: --host starts a queued --item"; return 2; }
-    fleet_hosts >/dev/null
-    hjson=$(fleet_host "$host") || { say "start: $host is not in the fleet roster ($FLEET_HOSTS_GROUP)"; return 2; }
-  fi
-  # A new session goes where the manifests say; --server only puts a resume back where it was.
-  [ -z "$server" ] || [ -n "$resume" ] || { say "start: --server is for --resume; the agent world comes from the manifests"; return 2; }
-  [ -n "$server" ] || server=$(tmux-world agents)
-  [ -n "$server" ] || { say "start: no world declares @agents on this machine"; return 1; }
+  start_parse_args "$@" || return
+  START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
+  start_check_args || return
+  start_pick_server || return
   if [ -n "$brief_file" ]; then
-    [ -z "$resume$item" ] || { say "start: give exactly one of --brief, --item or --resume"; return 2; }
-    [ -n "$project" ] || { say "start: --project is required"; return 2; }
-    [ -n "$key" ] || { say "start: --brief needs the --row it works"; return 2; }
-    [ -z "$session" ] || { say "start: --brief cuts its own worktree session; --session is for --resume"; return 2; }
-    brief=$(cat -- "$brief_file") && [ -n "$brief" ] || { say "start: empty or unreadable brief: $brief_file"; return 2; }
-    lane=$(row_lane "$prof" "$project" "$lane" "$key") || { say "start: $key is not on either board of $project"; return 1; }
-    # The row becomes a queue item and the item is what starts: one record and one launch for
-    # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
-    # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
-    PROMOTE_RESTART=1; promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
-      '{profile: $profile, project: $project, lane: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
+    PROMOTE_RESTART=1
+    start_brief_row || return
     # A plan row's chain may queue no phase to start now: its first open phase waits on its own row.
     [ -n "$PROMOTED" ] || { say "start: row $key queued no item to start now: ${EPIC_TOOK:-the chain of its plan waits on its rows}"; return 0; }
     item=$PROMOTED key=''
@@ -227,152 +432,14 @@ cmd_start() {
   [ -z "$resume" ] || resume_item || return
   [ -z "$item" ] || [ -n "$resume" ] || [ "$(agent-queue show "$item" --json 2>/dev/null | jq -r '.mode // empty')" != job ] || { start_job_item "$item" "$harness$model$host$key$session"; return; }
   if [ -n "$item" ] && [ -z "$resume" ]; then
-    [ -n "$harness" ] || [ -n "$model" ] || ! cloud_routed "$item" || harness=claude-cloud
-    # Before the lock: model-lane may ask an LLM (20s timeout), and another start must not wait on it.
-    verdict=${START_VERDICT:-}; [ -n "$verdict" ] || [ -n "$model" ] || verdict=$(lane_pick "$item" "$harness")
-    # One start of a queue item at a time, from the queued check until the item is running: on
-    # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. fd 7
-    # closes when this item is running, or when the caller (start_item, or the process) ends.
-    mkdir -p "$DIR"; exec 7>"$DIR/.start.lock"
-    flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start held the queue lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
+    start_lock_item || return
   fi
-  if [ -n "$item" ]; then
-    # --points: a trainee row's points may live on its board row alone (item_points), as in runnable.
-    it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
-    st=$(jq -r .state <<<"$it"); hwhy=$(validate_self_why "$it" "$resume" "$session") || { say "start: $item $hwhy"; return 2; }
-    if [ -n "$resume" ]; then
-      case "$st" in running | waiting | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
-      rh=$(jq -r '.agent // "claude"' <<<"$it")
-      if [ "$rh" = claude ]; then rh=''
-      else
-        # A harness that resumes takes up its last thread, the one id resume_thread names.
-        resumes "$rh" || { say "start: $item ran on $rh, which cannot resume; --resume is for claude or a harness that resumes"; return 2; }
-        [ "$(resume_thread "$it" "$rh" | cut -d' ' -f1)" = "$resume" ] || { say "start: $resume is not the last $rh thread of $item with a rollout, and no PR on the item; nothing to resume"; return 1; }
-        ! process_run_live "$item" "$rh" || { say "start: the $rh run of $item is still live; end it before resuming it"; return 1; }
-      fi
-    else
-      [ -z "$key$session" ] || { say "start: --item is a launch of its own: no --row or --session"; return 2; }
-      [ "$st" = queued ] || { say "start: $item is $st, not queued"; return 1; }
-      # agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
-      # refused start leaves no session working an item still queued.
-      hold=$(jq -r '.hold // empty' <<<"$it")
-      [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; return 1; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
-    fi
-    project=$(jq -r .project <<<"$it")
-    [ -n "$area" ] || area=$(jq -r '.area // empty' <<<"$it")
-  fi
+  [ -z "$item" ] || start_load_item || return
   [ -n "$project" ] || { say "start: --project is required"; return 2; }
-
   if [ -n "$resume" ]; then
-    [ -z "$key" ] || { say "start: --resume takes the --item it was working, not --row"; return 2; }
-    [ -n "$session" ] && [ -n "$cwd" ] || { say "start: --resume needs --session and --cwd"; return 2; }
-    [ -d "$cwd" ] || { say "start: not a directory: $cwd"; return 2; }
-    # One agent per session: the item and the label belong to the whole session, so a
-    # restore never lands in a session someone already has (a main checkout's, say), unless
-    # --window says it is one window among others.
-    if session_live "$session" "$server"; then
-      [ -n "$window" ] || { say "start: session $session already exists on $server; pass another --session"; return 1; }
-      joined=1
-    fi
-    origin=${START_ORIGIN:-resume}
-    # A resume is an agent's work only when its item came from a start (it has an origin). With no
-    # such item it is the human's own conversation: a scratch send (Prefix+F), a reboot restore of a
-    # session they opened, so it gets no @dispatch label. Its item still records origin=resume, which
-    # is `by` resume, so it holds no run slot (live_runs).
-    [ -n "$(jq -r '.origin // empty' <<<"${it:-null}")" ] || agent_work=''
-    if [ -n "$rh" ]; then
-      [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
-      [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
-      gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
-    else
-      launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
-      eff=$(claude_effort "$it") || return 2
-      [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
-      lane_sandbox "$cwd" || return 1
-      cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
-    fi
-    if [ -n "$joined" ]; then
-      target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
-        { say "could not open window $window in $session on $server"; return 1; }
-    else
-      START_PANE=$(new_session "$server" "$session" "$window" "$cwd" "$cmd") ||
-        { say "could not create session $session on $server"; return 1; }
-    fi
-    # A window joined into a live session is one Claude among others there, so the item does not
-    # take that session: reap goes by its `sessions:` ids instead (claude_gone).
-    rec=("origin=$origin"); [ -n "$joined" ] || rec+=("session=$server:$session")
-    # --resume keeps the conversation's session id, so that is the one the item claims.
-    [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
-      say "restored $session, but could not record it on queue item $item"
+    start_resumed || return
   else
-    [ -n "$cwd" ] || cwd=$(repo_dir "$project")
-    [ -n "$cwd" ] && [ -d "$cwd" ] || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
-    origin=${START_ORIGIN:-hand}
-    [ -n "$harness" ] || harness=$(start_harness "$it")
-    # A worker runs the harness its kit has, and past claude only one its fleet_harnesses
-    # lists (harness_prep refuses an opencode one it cannot run there).
-    [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
-    [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
-    stack_base "$it" "$project" "$item" "$host" || return $?
-    if [ "$harness" = claude ]; then
-      # A pin is not the lane's pick, so like --model it logs no lane run.
-      [ -n "$model" ] || { model=$(claude_pin "$it"); [ -z "$model" ] || verdict=''; }
-      [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
-      model=${model:-opus}
-      eff=$(claude_effort "$it") || return 2
-      acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
-      sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
-      lane_sandbox "$cwd" "$host" || return 1
-      cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
-      [ "$mode" = plan ] || mode=bypassPermissions
-      launch_mode claude "$mode"
-      cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
-      acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
-    else
-      # Only a claude start is held to the profile: the other launchers have no flag for it, and running
-      # one open while the knob says every session is sandboxed is the failure the knob prevents.
-      [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item would run on $harness, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
-      [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"$it")
-      # A cloud session's model is its environment's, so the map's one entry stands for it.
-      [ "$(harness_launcher "$harness")" != claude-cloud ] || model=${model:-cloud}
-      # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
-      [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
-      gateway_launch "$harness" "$model" "$it" "$(item_brief "$it" "$harness")" "$drc" || return
-      # What the run bills: the source the map names for the harness; a cloud session bills the claude
-      # account gateway_launch chose (acct).
-      [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")
-      on=$harness
-    fi
-    # A worker prepares its own account dirs (shared setup, first-run done) before the pane opens: the
-    # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
-    # 2026-11-18).
-    [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
-    session=$(cd "$cwd" && WT_NEW_CMD="$cmd" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-    [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
-    size=$(item_size "$it")
-    # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
-    # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
-    # `direct:` marks a direct run the same way, for its landing.
-    trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
-    start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
-      { exec 7>&-; return 1; }
-    # The id was chosen above, so the claim is made here and not in the session's own start, where
-    # it waited on the queue lock (up to 2.9 s, 2026-11-06). Both outcome joins go through `sessions:`.
-    [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
-    replay_record "$harness" "$item" "$server" "$session" "$host"
-    if [ "$harness" = claude ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model"
-    # A trainee or direct run logs under lane trainee (one record per pair, which model-lane score and
-    # its send-back read), with the class of the verdict that routed it when one did.
-    elif [ -n "$trn$drc" ]; then
-      lane_log "$item" "$(item_headline "$it")" "$(jq -cn --argjson v "${verdict:-null}" --arg m "$model" '($v // {}) + {lane: "trainee", by: "rule", model: $m}')" "$model" "$harness"
-    # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
-    elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"
-    elif [ "$harness" = claude-cloud ]; then :   # not a pairing the human picked, and no model of ours ran
-    else eval_log "$item" "$(item_headline "$it")" "$harness" "$model"
-    fi
-    dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
-    exec 7>&-
-    [ -z "$host" ] || worker_store_pull "$host" "$item"
+    start_fresh || return
   fi
   [ -z "$ready" ] || start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"
 

@@ -65,7 +65,8 @@ fi
 # such row it exits 2 with no JSON, so a lost baseline reads FAILED, never "no drift".
 snap dups --dups --check --json
 # The copy stock of each repo in copy-stock-repos (default: the two dotfiles checkouts) against
-# copy-stock-baseline: `over` lines are the copy_stock_over KPI, not drift a pass fixes. A scan that cannot
+# copy-stock-baseline: `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one,
+# not drift a pass fixes. A scan that cannot
 # run (exit 2: a baseline not deployed yet, a missing checkout; 124: the timeout) is no reason to skip the pass:
 # it leaves no stock.txt, so the KPI reads ?, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"

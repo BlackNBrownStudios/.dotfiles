@@ -1,6 +1,6 @@
 name: queue doc
 
-# The one CI run of tests/unit/agent_queue/queue_doc.bats and of settings_registry.bats's private case: QUEUE.md (its Intake channels table above all) lives
+# The one CI run of tests/unit/agent_queue/queue_doc.bats and of settings_registry.bats's private case: QUEUE.md (its Doors table above all) lives
 # in the private overlay, which this repo's CI cannot see, so every case skips here. The private
 # repo calls this workflow on its PRs, its pushes to main and a daily schedule; the daily run
 # catches an intake caller that landed in this repo (ar-4243). A case that skips fails the run.
