@@ -55,11 +55,12 @@ load 'common'
 @test "main_state names the start of a later run still open after a one-run red, and nothing after a second red (ar-7198)" {
   # o <name> <status> <sha> <minute> [path]: a run the ledger still holds open
   o() { printf '{"workflowName":"%s","workflowPath":"%s","status":"%s","conclusion":null,"headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-$1.yml}" "$2" "$3" "$4"; }
-  local at3 at4
-  at3="$(date -ud 2026-10-25T10:03:00Z +%s)" at4="$(date -ud 2026-10-25T10:04:00Z +%s)"
-  # 2026-12-01: a curl flake on one run, the next two running; the earliest open run is named
+  local at4
+  at4="$(date -ud 2026-10-25T10:04:00Z +%s)"
+  # 2026-12-01: a curl flake on one run, the next two running; the newest open run is named, so an
+  # older one stuck queued does not end the wait early
   run main_state <<<"[$(r Image success g1 1),$(r Image failure r1 2),$(o Image in_progress n1 4),$(o Image queued n0 3)]"
-  assert_output "$(printf 'Image\tr1\tg1\t%s' "$at3")"
+  assert_output "$(printf 'Image\tr1\tg1\t%s' "$at4")"
   # a cancelled run between them decides nothing
   run main_state <<<"[$(r Image failure r1 2),$(r Image cancelled x 3),$(o Image in_progress n1 4)]"
   assert_output "$(printf 'Image\tr1\t-\t%s' "$at4")"

@@ -100,16 +100,17 @@ quiet_before() {
 # fact holds still while a red streak runs on, and the suspect range ends where it broke.
 # Cancelled, skipped, running and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
 # and so is a workflow MAIN_LIVE drops (no run in MAIN_STALE_HOURS before the branch's newest run).
-# open_epoch is when the workflow's first run after a one-run red started, while the ledger holds
-# it open: that run may already be green on GitHub, which the ledger shows up to ~20 minutes later
-# (main_health's settle). A second red in the streak, or no later open run, is -.
+# open_epoch is when the newest run after a one-run red started, while the ledger holds it open:
+# it may already be green on GitHub, which the ledger shows up to ~20 minutes later (main_health's
+# settle). The newest, so an older run stuck queued does not end the wait early; any decided red
+# after the first ends it. A second red in the streak, or no later open run, is -.
 main_state() {
   jq -r --arg partial "$FLEET_PARTIAL_RUNS" \
     'map(select(.workflowName // "" | test($partial) | not))
      | '"$MAIN_LIVE"' | . as $runs | '"$MAIN_STREAKS"' | .red as $red
      | [$runs[] | select(.workflowPath == $red.workflowPath and (.createdAt // "") > ($red.createdAt // "~"))] as $after
      | (if any($after[]; .status == "completed" and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
-        else [$after[] | select(.status != "completed") | .createdAt | try fromdateiso8601 catch empty] | min end) as $open
+        else [$after[] | select(.status != "completed") | .createdAt // empty | fromdateiso8601] | max end) as $open
      | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
 
@@ -118,7 +119,8 @@ main_state() {
 # (branch_runs rc 4) a fifth field `ledger`: main_rows folds those repos into one run ledger row.
 # A RED's fifth field is its settle epoch, or -: when every red workflow is one red run with a later
 # run still open (main_state's open_epoch), the latest of those starts plus FLEET_NIGHTLY_SETTLE_MIN,
-# the NIGHTLY row's wait_until, so a red a later run already cleared on GitHub pages nobody (ar-7198).
+# the NIGHTLY row's wait_until, so `fleet-shepherd due` does not escalate a red a later run already
+# cleared on GitHub (ar-7198). Suspects' main_red nudges do not wait.
 # A red workflow's range is last-green..red on this clone, and its (#N) squash subjects are
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
