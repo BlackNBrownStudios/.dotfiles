@@ -395,6 +395,7 @@ live_answer_file() {
   old P5 'reviewed live?' fix 2026-11-01T14:00:00-0800 judge $'judge_override: none\n'
   old P6 'typed in the session?' 'in session: no, wait for it' 2026-11-01T15:00:00-0800
   old N1 'decided later?' wait 2026-11-03T10:00:00-0800
+  agent_conf_set ask-judge PRECEDENTS 30
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_success
   assert_equal "${lines[0]}" 'P4 (demo): overridden live? | recommended: fix (fix it now) | the human chose: wait (leave it)'
@@ -405,10 +406,23 @@ live_answer_file() {
   # an offset is read, not compared as text: 16:59 UTC is before P4's override at 17:00 UTC
   run "$AGENT_ASK" precedents 2026-11-02T16:59:00+0000
   refute_output --partial 'P4'
-  # the cap keeps the newest
-  AGENT_ASK_PRECEDENTS=1 run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
+  # the cap keeps the newest; it is the setting runner.ask-judge.PRECEDENTS, so an override moves it
+  # over the conf line, and an unreadable value stops the read instead of becoming a default
+  agent_conf_set ask-judge PRECEDENTS 1
+  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_output --partial 'P4'
   assert_equal "${#lines[@]}" 1
+  agent_conf_set ask-judge PRECEDENTS 30
+  mkdir -p "$HOME/.agent/settings"
+  echo "runner.ask-judge.PRECEDENTS|2|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
+  assert_equal "${#lines[@]}" 2
+  rm "$HOME/.agent/settings/overrides"
+  agent_conf_set ask-judge PRECEDENTS lots
+  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
+  assert_failure
+  assert_output --partial 'runner.ask-judge.PRECEDENTS'
+  agent_conf_set ask-judge PRECEDENTS 30
   # in the judge's input, by the ask's own created time
   fake_judge "$(score knowledge)"
   local id; id="$(post demo 'quarantine this flake?')"
@@ -440,6 +454,7 @@ live_answer_file() {
   count() { rm -f "$BATS_TEST_TMPDIR/jq.calls"
     PATH="$BATS_TEST_TMPDIR/shim:$PATH" run "$AGENT_ASK" precedents 2026-11-02T10:00:00-0800
     assert_success; wc -l < "$BATS_TEST_TMPDIR/jq.calls"; }
+  agent_conf_set ask-judge PRECEDENTS 30
   many 1 5; local few; few="$(count)"
   many 6 60; local lots; lots="$(count)"
   assert_equal "$lots" "$few"

@@ -346,6 +346,9 @@ EOF
   assert_failure 2
 }
 
+# bars: the shipped promote bars, as ask-judge.conf's PROMOTE_BAR_<LEVEL> lines
+bars() { printf 'PROMOTE_BAR_SELF=70\nPROMOTE_BAR_REPO=85\n' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"; }
+
 # cell <type> <level> <right> [wrong]: that many scored shadow answers of the type at the level
 cell() {
   local i
@@ -354,7 +357,7 @@ cell() {
 }
 
 @test "promote: the bar scales with level; fleet, a hard stop, a live cell and a cell over a weak narrower one are not candidates" {
-  echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  bars
   cell slow self 10        # Wilson low bound 72.2: past 70
   cell mid repo 10         # 72.2: under 85
   cell wide repo 25        # 86.7: past 85
@@ -371,10 +374,18 @@ cell() {
   assert_success
   assert_line --regexp '^wide +repo +25/25 +100% \[86.7-100\] +85% +candidate: low bound 86.7% past the 85% bar over 25 scored$'
   assert_line --regexp '^nar +repo .* held: the row would also open self \(low bound 23.7%\), under its bar$'
-  # negative control: with no bars in the conf, nothing is a candidate
-  sed -i '/^PROMOTE_BARS=/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  # a bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>: an override moves it over the conf line
+  mkdir -p "$HOME/.agent/settings"
+  echo "runner.ask-judge.PROMOTE_BAR_REPO|90|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
   run "$JUDGE_EVAL" promote --json
-  assert_equal "$(jq '[.[] | select(.status == "candidate")] | length' <<<"$output")" 0
+  assert_success
+  assert_equal "$(jq -c '[.[] | select(.type == "wide" and .level == "repo") | .bar, .status]' <<<"$output")" '[90,"below"]'
+  rm "$HOME/.agent/settings/overrides"
+  # negative control: a bar the conf no longer sets stops the read, naming the key, instead of promoting nothing
+  sed -i '/^PROMOTE_BAR_/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  run --separate-stderr "$JUDGE_EVAL" promote --json
+  assert_failure 1
+  [[ "$stderr" == *runner.ask-judge.PROMOTE_BAR_SELF* ]] || fail "stderr: $stderr"
   run "$JUDGE_EVAL" promote --sideways
   assert_failure 2
   run "$JUDGE_EVAL" promote --ask --any-prompt
@@ -382,7 +393,7 @@ cell() {
 }
 
 @test "promote: a cell in the demote list is demoted only while a row still opens it" {
-  echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  bars
   export AGENT_ASK_DEMOTED="$HOME/demoted"
   printf 'fast@repo\t%s\toverride\nwide@repo\t%s\toverride\n' "$NOW_ISO" "$NOW_ISO" > "$AGENT_ASK_DEMOTED"
   cell fast repo 25   # fast@repo=0 opens it, the demote list shuts it
@@ -394,7 +405,7 @@ cell() {
 }
 
 @test "promote --ask: one approval ask per candidate, never sent to the judge, and not asked again while pending or lately answered" {
-  echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  bars
   cell slow self 10
   cell wide_scope repo 25
   unset AGENT_ASK_NO_JUDGE
@@ -750,7 +761,7 @@ prompts_fixture() {
   echo 'ask body' > "$HOME/tpl/ask.md"; echo '{"type":"object","title":"verdict-schema"}' > "$HOME/tpl/verdict.schema.json"
   echo '{"kind":"fix"}' > "$HOME/gates/kinds.json"; echo '{"pool":1}' > "$HOME/gates/classes.json"
   export JUDGE_EVAL_GATE_FILES_PRO_CALLER="$HOME/gates/kinds.json:$HOME/gates/classes.json"
-  printf '# the judge - decides things.\n#\n# Called by pro-caller.\n\nSCORE=ask-answers\nMODEL=m-judge\nPROMPT="%s"\nSCHEMA="%s"\nCALLER=pro-caller\nDELAY_RULES=fast@repo=0\nAUDIT_RATES="self=10"\n' \
+  printf '# the judge - decides things.\n#\n# Called by pro-caller.\n\nSCORE=ask-answers\nMODEL=m-judge\nPROMPT="%s"\nSCHEMA="%s"\nCALLER=pro-caller\nDELAY_RULES=fast@repo=0\nPRECEDENTS=7\n' \
     "$HOME/tpl/policy.md" "$HOME/tpl/verdict.schema.json" > "$AGENTCTL_CONF_DIR/the-judge.conf"
   printf '# the runner - two passes.\nSCORE=triage-untouched\nMODEL=m-run\nPROMPT="%s:%s"\n' "$HOME/tpl/route.md" "$HOME/tpl/ask.md" > "$AGENTCTL_CONF_DIR/the-runner.conf"
   mkdir -p "$HOME/callers"
@@ -774,7 +785,7 @@ prompts_fixture() {
   assert_output --partial "(sha $(git hash-object "$HOME/tpl/policy.md"))"
   assert_line --partial 'verdict-schema'
   assert_line 'DELAY_RULES="fast@repo=0"'
-  assert_line 'AUDIT_RATES="self=10"'
+  assert_line 'PRECEDENTS="7"'
   assert_line --regexp '^JUDGE_HARD_STOPS="[^"]*external'
   # the second lane's two prompt files, the first with its include in place
   assert_line 'route head'

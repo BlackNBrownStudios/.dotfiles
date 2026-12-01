@@ -195,8 +195,8 @@
 # (`judge_evidence`), and `judge_call`, its line in calls.jsonl. The human's latest disagreements
 # (`precedents`) go in with the ask, so a past answer changes the next verdict. A type listed in
 # the conf's DELAY_RULES, at or under that row's impact level, is answered live (`answered_by:
-# judge`, see "live answers" below), at once or after its wait, and a sample of those answers goes
-# back to the human as an audit; every other rule is shadow, and the human answers. An approval
+# judge`, see "live answers" below), at once or after its wait, and the human's messages review
+# those answers; every other rule is shadow, and the human answers. An approval
 # is never sent to the model, and an ask flagged `judge_human_only` is never answered live; both
 # are the human's by rule. AGENT_ASK_NO_JUDGE=1 skips the call (the
 # test sandbox sets it), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES replaces the
@@ -236,7 +236,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
 # The scored rows a judge lane's 7-day score and runner KPI need before they show a percent
 # (judge-eval), and the window of live answers a demote counts. A cell goes live on the human's
-# call (ask-judge.conf), weighed by judge-eval promote against PROMOTE_BARS for its level.
+# call (ask-judge.conf), weighed by judge-eval promote against the setting
+# runner.ask-judge.PROMOTE_BAR_<LEVEL>.
 : "${AGENT_ASK_LIVE_BAR:=30}"
 # A live type goes back to shadow when precision over its last AGENT_ASK_LIVE_BAR live answers
 # falls under AGENT_ASK_DEMOTE_PRECISION percent, counted once it has AGENT_ASK_DEMOTE_MIN.

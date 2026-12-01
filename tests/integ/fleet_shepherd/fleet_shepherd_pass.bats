@@ -47,7 +47,7 @@ aged() {
 }
 
 @test "debounce: a line due within DEBOUNCE_MIN of the last pass waits for it, an urgent one does not, and a held line is not the last pass's miss" {
-  export FLEET_SHEPHERD_DEBOUNCE_MIN=30
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
   doc "[$(row a NEEDS false false)]"
   "$SH" run >/dev/null
   local id; id="$(pass_id)"; live "$id" idle
@@ -815,7 +815,8 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "debounce: a line left unhandled is as urgent as the line itself, so an owed red does not wait" {
-  export FLEET_SHEPHERD_DEBOUNCE_MIN=30 STUB_TRIPPED='queue-starved\thigh\n'
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
+  export STUB_TRIPPED='queue-starved\thigh\n'
   doc "[$(row d WORKING false false)]"
   "$SH" run >/dev/null
   live "$(pass_id)" idle
@@ -948,7 +949,8 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   # the pass nudged a (gone now) and left b as it was (owed); a run the debounce holds in between
   # prunes a from .handed, and the score still counts it, from the pass's own lane file
   doc "[$(row b STALLED false false)]"
-  FLEET_SHEPHERD_DEBOUNCE_MIN=30 FLEET_SHEPHERD_URGENT_RE='^$' run "$SH" run
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
+  FLEET_SHEPHERD_URGENT_RE='^$' run "$SH" run
   assert_output --partial 'none urgent'
   refute_output --partial 'started pass'
   run grep -c '^nudge STALLED: a' "$FLEET_SHEPHERD_DIR/.handed"
