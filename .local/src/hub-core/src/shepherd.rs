@@ -6,8 +6,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::display::fmt::dur_secs;
 use crate::session_actions::{argv, Runner};
+use agent_core::fmt::dur_secs;
 
 /// `fleet-shepherd stats`, or why there is none: it did not run, or printed no object. Only an
 /// object counts: an error line or empty output is no stats, not a page of nulls.

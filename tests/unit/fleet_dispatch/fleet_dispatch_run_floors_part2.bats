@@ -99,7 +99,7 @@ load 'fleet_dispatch_run_floors'
   assert_success
   assert_output --partial 'started queue item r on the red floor (DISPATCH_RED_FLOOR=2)'
   refute_output --partial 'started queue item p'
-  assert_called 'account=.claude-personal'
+  assert_called 'account=alt'
   assert_equal "$(outcome)" WORKED
 }
 

@@ -356,7 +356,7 @@ impl Counts {
     pub fn says(&self) -> String {
         format!(
             "{} in {KEEP_DAYS} days: {} running, {} queued, {} red",
-            crate::display::fmt::counted(self.total, "run"),
+            agent_core::fmt::counted(self.total, "run"),
             self.running,
             self.queued,
             self.red

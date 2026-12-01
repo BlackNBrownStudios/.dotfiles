@@ -1,6 +1,7 @@
 //! scoring a window: tally, slip, cut line, freeze and open
 
 use super::*;
+use agent_core::fmt;
 
 /// The window's counts. At a cut, `open` is what was carried.
 #[derive(Debug, Default, PartialEq, serde::Serialize)]
@@ -94,7 +95,7 @@ pub(super) fn tally(snap: &Snapshot, rows: &Rows) -> Tally {
 /// How a cut on `cut` stands against `day`: `ok` on or before it, else `late` and the days.
 pub(super) fn slip(cut: NaiveDate, day: NaiveDate, late: &str, ok: &str) -> String {
     match (cut - day).num_days() {
-        n if n > 0 => format!("{late} {n} day{}", if n == 1 { "" } else { "s" }),
+        n if n > 0 => format!("{late} {}", fmt::counted(n as usize, "day")),
         _ => ok.to_string(),
     }
 }

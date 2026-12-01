@@ -643,3 +643,13 @@ fn a_conf_reads_its_caller() {
     assert_eq!(by("ask-sweep").as_deref(), Some("dream"));
     assert_eq!(by("dream"), None, "a runner has no caller");
 }
+
+#[test]
+fn verdict_classes_come_from_agent_proof() {
+    assert_eq!(verdict_classes().len(), 2, "both class lines parse");
+    assert_eq!(word_ok("FAILED"), Some(false));
+    assert_eq!(word_ok("STALLED"), Some(false));
+    assert_eq!(word_ok("BLOCKED"), None);
+    assert_eq!(word_ok("WORKED"), Some(true));
+    assert_eq!(word_ok("NOOP"), Some(true));
+}

@@ -63,7 +63,7 @@ board_links() {
               | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
          | [$rows[] | select(.lane == "agent" and .state == "open" and .id != null)
              | $by["\(.project)\t\(.id)"] as $x | select($x != null)
-             | (($x.at // "") | try iso_epoch catch null) as $at | select($at != null and $at < $t - 86400)
+             | ($x.at | epoch) as $at | select($at != null and $at < $t - 86400)
              | {project, id, rule: $x.rule, at: $x.at}] end),
        urgent: ([$rows[] | select(.lane == "agent" and .priority == "urgent" and .untriaged != true
                    and (.state == "open" or .section == "next") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))

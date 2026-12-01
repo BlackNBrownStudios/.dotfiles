@@ -431,7 +431,7 @@ impl StuckRun<'_> {
     /// The age as a surface says it, `-` when the series had none.
     pub fn age_text(&self) -> String {
         self.age
-            .map_or("-".into(), |v| crate::display::fmt::age(v as i64))
+            .map_or("-".into(), |v| agent_core::fmt::age(v as i64))
     }
 
     /// `app main` for one branch, `app, 3 branches` for several.

@@ -42,10 +42,6 @@ kind_off_set() {
 
 kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 
-# row_size_set <text> -> sets SIZE to S, M, L or XL from the row's `#size/` tag, '' when it has none: the one
-# size a sized row has. The judge sizes only the rest (size_back writes its answer onto the row).
-row_size_set() { tag_of "$1" size; SIZE=''; case "${TAG,,}" in s | m | l | xl) SIZE=${TAG^^} ;; esac; }
-
 # row_worker <workers> <lane> <row text> -> sets W_RANK, W_NAME and W_TIER for the first worker
 # that may take the row, rc 1 when none may. A row with no tier tag counts as the highest tier
 # an untagged worker takes, and the judge must read it no higher.

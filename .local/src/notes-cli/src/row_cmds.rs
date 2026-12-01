@@ -45,8 +45,7 @@ pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest
     })
 }
 
-/// `notes row parse|types`. Parse reads bytes, so one line that is not UTF-8 still gets its
-/// own output line instead of failing the rest.
+/// `notes row parse|types|id` ([`row_cmd`]) is one of them.
 /// The commands that need no profile, run before one is resolved: the row grammar (agent-queue
 /// and the triage prompts call it where none may resolve) and weighing rows from stdin (day-log
 /// runs it over the notes history).
@@ -59,24 +58,35 @@ pub(super) fn profile_free(cmd: &Cmd) -> Option<Result<()>> {
 }
 
 pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
-    use std::io::{BufRead, Write};
+    use std::io::Write;
     let mut out = std::io::stdout().lock();
     match sub {
         RowCmd::Parse => {
-            let mut stdin = std::io::stdin().lock();
-            let mut buf = Vec::new();
-            while stdin.read_until(b'\n', &mut buf)? > 0 {
-                let line = String::from_utf8_lossy(&buf);
-                let line = line.strip_suffix('\n').unwrap_or(&line);
-                writeln!(out, "{}", projects::row_parse_tsv(line))?;
-                buf.clear();
-            }
+            each_stdin_line(|line| writeln!(out, "{}", projects::row_parse_tsv(line)))?
         }
+        RowCmd::Id => each_stdin_line(|line| match md::row_id(line) {
+            Some(id) => writeln!(out, "{id}"),
+            None => Ok(()),
+        })?,
         RowCmd::Types => writeln!(
             out,
             "{}",
             projects::filer_types().collect::<Vec<_>>().join(" ")
         )?,
+    }
+    Ok(())
+}
+
+/// Each stdin line, its newline cut, to `f`: read as bytes, so a line that is not UTF-8 is still
+/// one line, lossily decoded, instead of failing the rest.
+fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()> {
+    use std::io::BufRead;
+    let mut stdin = std::io::stdin().lock();
+    let mut buf = Vec::new();
+    while stdin.read_until(b'\n', &mut buf)? > 0 {
+        let line = String::from_utf8_lossy(&buf);
+        f(line.strip_suffix('\n').unwrap_or(&line))?;
+        buf.clear();
     }
     Ok(())
 }

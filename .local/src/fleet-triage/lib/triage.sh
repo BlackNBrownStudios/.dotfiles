@@ -55,7 +55,7 @@ board_upsert() {
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
-    [[ "$text" == *'#size/'* ]] || text+=" #size/s"
+    row_size_default text
     # each open row on this key, board order: "id TAB doing TAB lowercased text", id empty when it
     # has no marker
     mapfile -t twins < <(awk -F'\t' -v p="${p,,}" 'index($3, p) == 1 {
@@ -275,7 +275,7 @@ triage_human() {
     case "$route" in human:?*) sheet=${route#human:} ;; *) continue ;; esac
     have=$($BENCH_NOTES_CMD ptask "$sheet" list 2>/dev/null) || continue
     row_open "$have" "$key" && continue
-    [[ $text == *'#size/'* ]] || text+=" #size/s"
+    row_size_default text
     why=$(upsert_why "$key" "$pri")
     rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || rc=$?
     # 4: the row waits in the outbox for inbox-triage; the human is still paged, since the red needs them now.

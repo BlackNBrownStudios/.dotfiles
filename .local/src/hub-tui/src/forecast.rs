@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fleet::short;
 use crate::fmt::{clock, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 pub const BIN: &str = "fleet-bench";
 

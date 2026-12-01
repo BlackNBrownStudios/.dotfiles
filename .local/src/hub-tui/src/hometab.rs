@@ -16,7 +16,7 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Table};
 
 use crate::fmt::{dash, Palette};
-use hub_core::display::fmt::dur_since;
+use agent_core::fmt::dur_since;
 
 /// Home's one table with a view: Needs you.
 #[derive(Debug, Default)]

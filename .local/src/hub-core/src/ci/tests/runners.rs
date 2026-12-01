@@ -671,7 +671,7 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     let mut i = crate::machines::tests::fleet();
     i.derive();
     let g = &i.ci.glance;
-    assert_eq!(g.head, g.head(|s| crate::display::fmt::dur_secs(s as f64)));
+    assert_eq!(g.head, g.head(|s| agent_core::fmt::dur_secs(s as f64)));
     assert!(
         g.head.starts_with("1 running, 2 queued (oldest 15m)"),
         "{}",

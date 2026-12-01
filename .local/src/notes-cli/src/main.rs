@@ -664,6 +664,9 @@ enum RowCmd {
     Parse,
     /// The types a filer may give a row, one space-separated line (`epic` is the human's)
     Types,
+    /// One line per stdin line -> the id in its `<!-- id: -->` marker, one a line, for each line
+    /// that has one (what `ptask add` printed, read for the row it filed); a line with none prints nothing
+    Id,
 }
 
 #[derive(Subcommand)]
@@ -1305,7 +1308,7 @@ enum KnowledgeCmd {
         today: Option<chrono::NaiveDate>,
     },
     /// List the exported repo docs routed to a core or subject domain that the engine has not read
-    /// at their current content, oldest export first, as absolute paths (the gate's source lines)
+    /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
     RepoPending {
         /// At most this many (default: all)
         #[arg(long)]

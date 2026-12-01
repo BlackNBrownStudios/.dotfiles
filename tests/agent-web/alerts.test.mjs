@@ -209,7 +209,7 @@ test("fixes: open rows lead with their ticket, then outcome, red, run, PR, CI an
   assert.equal(openPart.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
   assert.match(openPart, /CI runs of Kblack0610\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
   assert.match(openPart, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
-  assert.match(openPart, /<span class="by">3h<\/span>/);
+  assert.match(openPart, /<span class="by">3h00m<\/span>/);
   assert.match(foldPart, /<summary class="muted fold">\+2 settled<\/summary>/);
   assert.ok(!openPart.includes("Fixed") && foldPart.includes("Fixed"));
 });

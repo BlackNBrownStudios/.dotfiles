@@ -105,6 +105,8 @@ poke_widget_push() {
 SAY_PREFIX='agent-mqtt-publish' SAY_QUIET=$quiet
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(realpath "$0")")/../lib/say.sh"
+# shellcheck source=../lib/agent-proof.sh
+. "$(dirname "$(realpath "$0")")/../lib/agent-proof.sh"   # AGENT_VERDICT_JQ: a runner's failed, blocked and outcome_code (PENDING, the engine seed with no verdict yet, waits: 1)
 
 # Topic-safe id: lowercase, [a-z0-9_] only.
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_'; }
@@ -331,18 +333,18 @@ snapshot() {
             --argjson hand "$hand" \
             --arg active "$(unit_prop "agentctl@$name.service" ActiveState)" \
             --arg next "$(iso_ts "$(unit_prop "agentctl-$name.timer" NextElapseUSecRealtime)")" \
-            '{state: $state, project: $project, item: $item, detail: $detail,
+            "$AGENT_VERDICT_JQ"'($outcome | verdict_class) as $class | {state: $state, project: $project, item: $item, detail: $detail,
               updated: (if $updated == "" then null else $updated end),
               last_outcome: $outcome, unit: $active,
               next_run: (if $next == "" then null else $next end),
               # Booleans, because mqtt2prom drops text: these are what Prometheus sees.
               # A hand-fired runner (no clock) keeps one old verdict: only its state can fail it.
-              failed: ($state == "error" or (($hand | not) and ($outcome == "STALLED" or $outcome == "FAILED"))),
+              failed: ($state == "error" or (($hand | not) and $class == "bad")),
               # Waiting on a human is not a failure, but it is the one state worth a glance.
-              blocked: ($state == "blocked" or $outcome == "BLOCKED"),
+              blocked: ($state == "blocked" or $class == "wait"),
               running: ($active == "active" or $active == "activating"),
               updated_epoch: $updated_epoch, duration_s: $duration,
-              outcome_code: ({WORKED: 0, NOOP: 0, BLOCKED: 1, PENDING: 1, FAILED: 2, STALLED: 2}[$outcome])}')"
+              outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
     done
 
     # Watches: the registry is the manifest dir; a paused manifest stays visible as paused.

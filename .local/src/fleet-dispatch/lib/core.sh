@@ -46,6 +46,8 @@ dispatch_conf_load() {
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
+# shellcheck source=../../../lib/accounts.sh
+. "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
@@ -123,16 +125,6 @@ promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
 # (merged -> done), which the registry folds into the land stage.
 settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
-
-# tag_of <text> <namespace> -> sets TAG to the value of the row's first `#<namespace>/<value>` tag,
-# or empty. Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not
-# routing. It sets a global, with no fork: the board walks read several tags a row (ar-3988).
-tag_of() {
-  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]+)"
-  TAG=''
-  [[ "$body" =~ $re ]] && TAG=${BASH_REMATCH[1]}
-  return 0
-}
 
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
@@ -414,9 +406,13 @@ item_headline() {
 
 # item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
 # board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# any case, as row_size_set reads it; nothing for an unsized or `xl` item, a size model-lane does not
-# take. The one read lane_pick and start's `size=` header share.
-item_size() { jq -r '[(.task // "") | match("#size/([sml])\\b"; "i").captures[0].string | ascii_downcase][0] // empty' <<<"$1"; }
+# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take. The one
+# read lane_pick and start's `size=` header share.
+item_size() {
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
+}
 
 # item_kind <item json> -> the item's row type: its `type:` (promote copies it from the board row),
 # else its title or task parsed as a row (row_kind); nothing for a bare one. The kind the session

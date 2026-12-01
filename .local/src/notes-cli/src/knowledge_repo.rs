@@ -109,8 +109,8 @@ pub fn record(p: &Profile, rows: &[(String, String)], date: &str) -> Result<()> 
 }
 
 /// The exports the engine has not read at their current content, routed to a core or subject
-/// domain, oldest export first (path breaks a tie), at most `limit`. Absolute paths: the gate's
-/// source lines.
+/// domain, at most `limit`: a doc never read goes before one read once and changed since, then
+/// oldest export first (path breaks a tie). Absolute paths: the gate's source lines.
 pub fn pending(p: &Profile, limit: usize) -> Result<Vec<PathBuf>> {
     let Some(reg) = registry::load(p)? else {
         return Ok(Vec::new());
@@ -121,7 +121,7 @@ pub fn pending(p: &Profile, limit: usize) -> Result<Vec<PathBuf>> {
     }
     let facts = Facts::load(&reg, project_map::cached().as_deref());
     let ledger = read(p);
-    let mut due: Vec<(SystemTime, String, PathBuf)> = Vec::new();
+    let mut due: Vec<(bool, SystemTime, String, PathBuf)> = Vec::new();
     for doc in docs {
         let routed = route(&reg, &facts, &doc).and_then(registry::kind);
         if !matches!(routed, Some(Kind::Core | Kind::Subject)) {
@@ -134,19 +134,18 @@ pub fn pending(p: &Profile, limit: usize) -> Result<Vec<PathBuf>> {
             continue;
         };
         let key = format!("{EXPORT_DIR}/{doc}");
-        if ledger
-            .get(&key)
-            .is_some_and(|(s, _)| *s == sha(text.as_bytes()))
-        {
-            continue;
-        }
+        let read_before = match ledger.get(&key) {
+            Some((s, _)) if *s == sha(text.as_bytes()) => continue,
+            Some(_) => true,
+            None => false,
+        };
         let at = fs::metadata(&file)
             .and_then(|m| m.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        due.push((at, doc, file));
+        due.push((read_before, at, doc, file));
     }
     due.sort();
-    Ok(due.into_iter().take(limit).map(|(_, _, f)| f).collect())
+    Ok(due.into_iter().take(limit).map(|(_, _, _, f)| f).collect())
 }
 
 /// `notes knowledge repo-pending [--limit N]`: one absolute path per line.
@@ -239,6 +238,39 @@ mod tests {
         assert_eq!(
             names(pending(&p, 10).unwrap(), &root),
             [".repos/home/docs/b.md", ".repos/home/docs/a.md"]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_doc_never_read_goes_before_a_changed_one() {
+        let root = vault("unread-first");
+        write(&root, "knowledge/domains.toml", REGISTRY);
+        write(&root, ".repos/home/docs/a.md", "# A\n");
+        write(&root, ".repos/home/docs/b.md", "# B\n");
+        let p = config::test_profile(root.to_str().unwrap());
+        record(
+            &p,
+            &[(".repos/home/docs/a.md".into(), sha(b"# A, old\n"))],
+            "2026-11-21",
+        )
+        .unwrap();
+        // a.md sorts first by path and has the same mtime, but it was read once already.
+        // Even with the older mtime, the changed doc stays behind the unread one.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        fs::File::options()
+            .write(true)
+            .open(root.join(".repos/home/docs/a.md"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(
+            names(pending(&p, 10).unwrap(), &root),
+            [".repos/home/docs/b.md", ".repos/home/docs/a.md"]
+        );
+        assert_eq!(
+            names(pending(&p, 1).unwrap(), &root),
+            [".repos/home/docs/b.md"]
         );
         let _ = fs::remove_dir_all(&root);
     }

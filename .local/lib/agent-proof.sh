@@ -44,6 +44,19 @@
 #   FAILED   the run errored: the harness or a step it needs exited non-zero
 #   STALLED  exit 0 but no work and no NOOP marker, or a plan instead of work
 AGENT_VERDICTS='WORKED NOOP BLOCKED FAILED STALLED'
+# The classes every reader acts on, each a line hub-core's fleet.rs (word_ok) reads too: a bad
+# verdict fails a dashboard and counts toward bad_streak, a waiting one is a warning and never a
+# page, and every other verdict is ok.
+AGENT_VERDICTS_BAD='FAILED STALLED'
+AGENT_VERDICTS_WAIT='BLOCKED'
+# AGENT_VERDICT_JQ: the jq defs a reader classes a verdict by, prepended to its program:
+# `verdict_class` -> "bad", "wait", "ok", null for a word that is no verdict (the engine's PENDING);
+# `verdicts_flagged` -> the bad then the waiting words, in that order, for a summary that counts them.
+AGENT_VERDICT_JQ="def verdict_class: . as \$w | if (\"$AGENT_VERDICTS_BAD\" | split(\" \") | any(. == \$w)) then \"bad\"
+  elif (\"$AGENT_VERDICTS_WAIT\" | split(\" \") | any(. == \$w)) then \"wait\"
+  elif (\"$AGENT_VERDICTS\" | split(\" \") | any(. == \$w)) then \"ok\" else null end;
+def verdicts_flagged: \"$AGENT_VERDICTS_BAD $AGENT_VERDICTS_WAIT\" | split(\" \");
+"
 
 # ask_root and ask_open: proof_blocked reads the ask store through them.
 # shellcheck source=ask-store.sh

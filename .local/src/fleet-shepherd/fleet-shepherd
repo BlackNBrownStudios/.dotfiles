@@ -170,6 +170,8 @@ unset _k _v
 . "$SHEPHERD_BIN/../lib/launch-ready.sh"   # launch_ready: what the pass pane shows once bypass is on
 # shellcheck source=../lib/exit-codes.sh
 . "$SHEPHERD_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a held run lock, a refused budget
+# shellcheck source=../lib/row-tags.sh
+. "$SHEPHERD_BIN/../lib/row-tags.sh"   # row_size_set: the size an item's budget is by
 # shellcheck source=../lib/board-keys.sh
 . "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
 # shellcheck source=../lib/live-sessions.sh
