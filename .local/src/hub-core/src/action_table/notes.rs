@@ -8,7 +8,7 @@ use super::{Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::session_actions::{self as sa, Step};
 
 /// The captured text, a new note's title, or the Focus row's whole line.
-const LINE: Param = Param {
+const NOTE_LINE: Param = Param {
     name: "target",
     kind: Kind::Line,
     required: true,
@@ -28,8 +28,8 @@ const UNTAG: Param = Param {
     kind: Kind::Flag,
     required: false,
 };
-const ON_LINE: &[Param] = &[LINE];
-const MOVE: &[Param] = &[LINE, TO, TAG, UNTAG];
+const ON_LINE: &[Param] = &[NOTE_LINE];
+const MOVE: &[Param] = &[NOTE_LINE, TO, TAG, UNTAG];
 
 fn notes(args: &[&str], tail: &str) -> Vec<Step> {
     let mut argv = sa::argv(&["notes"]);
