@@ -133,8 +133,8 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 # jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's weights step that decides
 # the rust, notes and fail-before jobs, run against stubs: curl serves <title> (or fails, with
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
-# <test files>, tests/pick.sh rust prints <crates> and tests/pick.sh notes prints [notes files]
-# (default: one file). Prints the outputs that decide the three jobs.
+# <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
+# (default: one file) and tests/pick.sh ui one file. Prints the outputs that decide the three jobs.
 jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
@@ -142,7 +142,7 @@ jobs_step() {
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
-  printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
+  printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; ui) printf "%%s" ui/a.bats;; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"

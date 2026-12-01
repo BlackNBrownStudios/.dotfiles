@@ -671,25 +671,12 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
-    let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
-    let Some(onto) = ix.open_above(&parent) else {
+    let Some(moved) = relink(&dir, &parent) else {
         return Ok(());
     };
-    let from = format!("#of/{parent}");
-    let to = onto.map(|q| format!("#of/{q}"));
-    let why = match &to {
-        Some(t) => format!("-{from} +{t}: {parent} closed while {id} was closed"),
-        None => {
-            format!("-{from}: {parent} closed while {id} was closed, and no open row is above it")
-        }
-    };
+    let why = format!("{} (reopened {id})", moved.why());
     let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str());
-    let moved = |l: &str| {
-        let l = md::drop_tag(l, &from);
-        to.as_deref()
-            .map_or_else(|| l.clone(), |t| md::add_tag(&l, t))
-    };
-    rewrite_rows(p, log, name, "tagged", &why, hit, moved)?;
+    rewrite_rows(p, log, name, "tagged", &why, hit, |l| moved.apply(l))?;
     println!("  {why}");
     Ok(())
 }
@@ -738,7 +725,8 @@ pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
 /// first matching open task, before its marker. A version tag is refused: `move`, `promote`
-/// and `demote` own a row's release.
+/// and `demote` own a row's release. An added `#of/` naming a closed row goes under the open row
+/// above it, or is not added ([`relink`]).
 #[allow(clippy::too_many_arguments)]
 pub fn tag(
     p: &Profile,
@@ -755,19 +743,56 @@ pub fn tag(
     if add.is_empty() && remove.is_empty() {
         bail!("tag needs --add <tag> or --remove <tag>");
     }
-    refuse_rewrite(p, name, pick, lane, writer, |l| retag(l, &add, &remove))?;
+    let dir = projects::project_dir(p, name)?;
+    let mut moves = Vec::new();
+    let add: Vec<String> = add
+        .into_iter()
+        .filter(
+            |t| match t.strip_prefix("#of/").and_then(|q| relink(&dir, q)) {
+                Some(m) => {
+                    moves.push(m);
+                    false
+                }
+                None => true,
+            },
+        )
+        .collect();
+    let say = || moves.iter().for_each(|m| eprintln!("  {}", m.why()));
+    if add.is_empty() && remove.is_empty() && moves.iter().all(|m| m.onto.is_none()) {
+        say();
+        eprintln!("nothing tagged: no open row is above the closed parent");
+        return Ok(1);
+    }
+    let row = |l: &str| relinked(&retag(l, &add, &remove), &moves);
+    refuse_rewrite(p, name, pick, lane, writer, row)?;
     let change = add
         .iter()
         .map(|t| format!("+{t}"))
+        .chain(
+            moves
+                .iter()
+                .filter_map(|m| Some(format!("+#of/{}", m.onto.as_ref()?))),
+        )
         .chain(remove.iter().map(|t| format!("-{t}")))
         .collect::<Vec<_>>()
         .join(" ");
-    Ok(
-        edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
-            Some(retag(l, &add, &remove))
-        })?
-        .0,
-    )
+    let rc = edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
+        Some(row(l))
+    })?
+    .0;
+    say();
+    Ok(rc)
+}
+
+/// `line` linked under each move's open row, unless that row is `line` itself: a row tagged
+/// under its own closed child would name itself.
+fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
+    moves.iter().fold(line.to_string(), |l, m| match &m.onto {
+        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => {
+            md::add_tag(&l, &format!("#of/{q}"))
+        }
+        _ => l,
+    })
 }
 
 /// `t` as the `#tag` a row carries, or why it is not one. A release tag is refused: moving a

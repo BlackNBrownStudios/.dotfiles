@@ -149,6 +149,26 @@ pub struct ProjectsGroup {
     pub focus_hours: Vec<u32>,
 }
 
+/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct IntakeDay {
+    pub project: String,
+    pub admitted: usize,
+    pub refused: usize,
+}
+
+/// The Intake group's counts for today (`notes ingest cap --days 1 --json`), every board the cap
+/// touched, the most refused first. Its own `error`, so a failed read leaves the switches drawn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct IntakeGroup {
+    pub error: Option<String>,
+    /// The local day the counts are for, `YYYY-MM-DD`.
+    pub date: String,
+    pub admitted: usize,
+    pub refused: usize,
+    pub rows: Vec<IntakeDay>,
+}
+
 /// What the tab draws; `error` says so when `settings` could not be read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Page {
@@ -156,6 +176,7 @@ pub struct Page {
     pub tally: Tally,
     pub groups: Vec<Group>,
     pub projects: ProjectsGroup,
+    pub intake: IntakeGroup,
 }
 
 fn heading(group: &str) -> String {
@@ -373,6 +394,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
         tally,
         groups,
         projects: ProjectsGroup::default(),
+        intake: IntakeGroup::default(),
     }
 }
 
@@ -425,10 +447,59 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
     }
 }
 
-/// Read the registry and the projects, and word the page.
+#[derive(Deserialize)]
+struct CapLine {
+    date: String,
+    project: String,
+    admitted: usize,
+    refused: usize,
+}
+
+/// The Intake group from one read of `notes ingest cap --days 1 --json`, a JSON object a line. A line
+/// that does not parse is the group's error, never a count left out.
+pub fn intake_group(out: Result<String, String>) -> IntakeGroup {
+    let fail = |error: String| IntakeGroup {
+        error: Some(error),
+        ..IntakeGroup::default()
+    };
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => return fail(e),
+    };
+    let mut rows = vec![];
+    let mut date = String::new();
+    for line in out.lines().filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<CapLine>(line) {
+            Ok(c) => {
+                date = c.date;
+                rows.push(IntakeDay {
+                    project: c.project,
+                    admitted: c.admitted,
+                    refused: c.refused,
+                });
+            }
+            Err(e) => return fail(format!("notes ingest cap --days 1 --json: {e}")),
+        }
+    }
+    rows.sort_by(|a, b| {
+        (std::cmp::Reverse(a.refused), &a.project).cmp(&(std::cmp::Reverse(b.refused), &b.project))
+    });
+    IntakeGroup {
+        error: None,
+        date,
+        admitted: rows.iter().map(|r| r.admitted).sum(),
+        refused: rows.iter().map(|r| r.refused).sum(),
+        rows,
+    }
+}
+
+/// Read the registry, the projects and today's intake counts, and word the page.
 pub fn read(runner: &dyn Runner) -> Page {
     let mut p = page(crate::settings::read(runner));
     p.projects = projects_group(crate::projects::stats(runner));
+    p.intake = intake_group(runner.run(&argv_of(&[
+        "notes", "ingest", "cap", "--days", "1", "--json",
+    ])));
     p
 }
 
@@ -779,5 +850,37 @@ mod tests {
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
+    }
+
+    #[test]
+    fn the_intake_counts_total_today_and_list_the_most_refused_first() {
+        let g = intake_group(Ok([
+            r#"{"date":"2026-11-30","project":"zed","cap":10,"admitted":3,"refused":0}"#,
+            r#"{"date":"2026-11-30","project":"home-config","cap":10,"admitted":10,"refused":42}"#,
+            r#"{"date":"2026-11-30","project":"apo","cap":10,"admitted":1,"refused":42}"#,
+            "",
+        ]
+        .join("\n")));
+        assert_eq!(g.error, None);
+        assert_eq!(
+            (g.date.as_str(), g.admitted, g.refused),
+            ("2026-11-30", 14, 84)
+        );
+        let names: Vec<_> = g.rows.iter().map(|r| r.project.as_str()).collect();
+        assert_eq!(names, ["apo", "home-config", "zed"]);
+        // a quiet day with no line is zero, not an error
+        let none = intake_group(Ok(String::new()));
+        assert_eq!((none.error, none.admitted, none.refused), (None, 0, 0));
+    }
+
+    #[test]
+    fn an_intake_read_that_failed_or_cannot_be_parsed_is_the_groups_error_not_zero() {
+        let g = intake_group(Err("notes: boom".into()));
+        assert_eq!(g.error.as_deref(), Some("notes: boom"));
+        let g = intake_group(Ok("not json".into()));
+        assert!(g
+            .error
+            .is_some_and(|e| e.contains("notes ingest cap --days 1 --json")));
+        assert!(g.rows.is_empty());
     }
 }
