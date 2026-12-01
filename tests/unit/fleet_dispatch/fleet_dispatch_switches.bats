@@ -26,3 +26,41 @@ SW
   assert_failure 78
   assert_output --partial "false failed, so which projects are off"
 }
+
+@test "a live dispatch.* setting beats its conf line and the environment beats both; a malformed row exits 78 naming it" {
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  local conf_value
+  conf_value=$(sed -n 's/^DISPATCH_TARGET_PRESENT=//p' "$DISPATCH_CONF")
+  # negative control: no override, the conf line
+  unset DISPATCH_TARGET_PRESENT
+  dispatch_conf_load
+  assert_equal "$DISPATCH_TARGET_PRESENT" "$conf_value"
+  printf 'dispatch.TARGET_PRESENT|%s|0||test\n' "$((conf_value + 7))" > "$SETTINGS_OVERRIDES"
+  unset DISPATCH_TARGET_PRESENT
+  dispatch_conf_load
+  assert_equal "$DISPATCH_TARGET_PRESENT" "$((conf_value + 7))"
+  assert_equal "$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_TARGET_PRESENT)" "$((conf_value + 7))"
+  DISPATCH_TARGET_PRESENT=2
+  dispatch_conf_load
+  assert_equal "$DISPATCH_TARGET_PRESENT" 2
+  printf 'dispatch.TARGET_PRESENT|many|0||test\n' > "$SETTINGS_OVERRIDES"
+  run env -u DISPATCH_TARGET_PRESENT "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_failure 78
+  assert_output --partial "a dispatch.TARGET_PRESENT row in $SETTINGS_OVERRIDES"
+}
+
+@test "a live kinds.<kind>.enabled setting turns a kind off or on over kinds.json, for fill and skip_exits alike" {
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  KINDS_LOADED=0
+  load_kinds
+  assert_equal "${KIND_ON[feat]}" true
+  assert_equal "${KIND_ON[design]}" false
+  printf 'kinds.feat.enabled|false|0||test\nkinds.design.enabled|true|0||test\n' > "$SETTINGS_OVERRIDES"
+  KINDS_LOADED=0
+  load_kinds
+  assert_equal "${KIND_ON[feat]}" false
+  assert_equal "${KIND_ON[design]}" true
+  assert_equal "$(jq -c '[.feat.enabled, .design.enabled, .fix.enabled]' <<<"$KINDS_DOC")" '[false,true,true]'
+  # the file is the default and stays as it was
+  assert_equal "$(jq -c '[.feat.enabled, .design.enabled]' "$DISPATCH_KINDS")" '[true,false]'
+}

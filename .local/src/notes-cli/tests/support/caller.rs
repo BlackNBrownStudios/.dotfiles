@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The admission table every intake exemption is read from: the fixture, never the live overlay's copy.
@@ -5,6 +7,28 @@ pub const ADMISSION_FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../tests/fixtures/admission/admission.json"
 );
+
+/// The settings registry every cap is read from: the public fixture, never the live overlay's copy.
+pub const SETTINGS_REGISTRY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../tests/fixtures/settings/settings.json"
+);
+
+/// A dir holding only a link to this checkout's `settings` CLI, so the binary reads the daily cap
+/// (`intake.daily_cap`) through the worktree's reader and nothing else of `.local/bin` shadows a stub.
+fn settings_bin() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-bin");
+    let link = dir.join("settings");
+    if fs::symlink_metadata(&link).is_err() {
+        fs::create_dir_all(&dir).unwrap();
+        let cli = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin/settings");
+        // Tests run in parallel: another may have made the link first.
+        if let Err(e) = std::os::unix::fs::symlink(cli, &link) {
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+        }
+    }
+    dir
+}
 
 /// The caller `agent-panel caller` would derive for a writer a test describes by the old facts: a queue
 /// item (a dispatched session), a session id alone (one the human opened), an `AGENTCTL_NAME` alone (a
@@ -30,8 +54,10 @@ pub fn fake_caller(env: &[(&str, &str)]) -> String {
     )
 }
 
-/// `c` run as the writer `env` describes: those variables, the caller derived from them, and the fixture
-/// admission table in place of the overlay's.
+/// `c` run as the writer `env` describes: those variables, the caller derived from them, the fixture
+/// admission table in place of the overlay's, and the settings CLI on the fixture registry. Its
+/// overrides are the test HOME's `.agent/settings/overrides` (empty until a test writes a row), so a
+/// cap is the registry's default unless the test sets one.
 pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     for k in [
         "AGENT_QUEUE_ITEM",
@@ -43,6 +69,16 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     for (k, v) in env {
         c.env(k, v);
     }
+    let path = c
+        .get_envs()
+        .find(|(k, _)| *k == "PATH")
+        .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+    for k in ["SETTINGS_OVERRIDES", "SETTINGS_HISTORY", "SETTINGS_NOW"] {
+        c.env_remove(k);
+    }
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
-        .env("AGENT_ADMISSION_FILE", ADMISSION_FILE);
+        .env("AGENT_ADMISSION_FILE", ADMISSION_FILE)
+        .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
+        .env("PATH", format!("{}:{path}", settings_bin().display()));
 }

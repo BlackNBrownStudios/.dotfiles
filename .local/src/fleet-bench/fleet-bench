@@ -1127,7 +1127,7 @@ def cell($label; $v): if $v == null then empty else "\($label)\($v)" end;
 # before the day of $at (a rate is never read from a part day), clipped to the record's first day.
 # filed: a row's first added or filed event, counted once; followups: those no runner or hand wrote, a session's own (its 8-hex id is the writer
 # and no origin); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
-# admitted and refused: the new agent rows the board's daily cap (intake_daily_cap) let in and turned away, as `notes ingest cap` counts them.
+# admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and turned away, as `notes ingest cap` counts them.
 CHURN_JQ='
 def churn_rows($merges; $cap):
   . as $ev

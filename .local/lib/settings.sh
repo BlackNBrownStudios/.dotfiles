@@ -25,25 +25,27 @@ settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
 # The registry, read once per process at source time (a $(...) reader inherits it) and again only
 # when SETTINGS_REGISTRY names another file. US separates the fields: read collapses runs of a
 # whitespace IFS, so an empty field would shift the columns.
-declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=()
+declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=()
 declare -ga _ST_KEYS=()
 _ST_FROM="" _ST_DAYS=""
 
 _settings_load() {
-    local US=$'\x1f' tag a b c d e f out
-    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _ST_KEYS=()
+    local US=$'\x1f' tag a b c d e f g out
+    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_KEYS=()
     _ST_FROM="" _ST_DAYS=""
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
-        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)"),
+        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(.value.json // false)\u001f\(.value.prefix | s)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
             (if has("default") then "=\(.default | s)" else "" end)] | join("\u001f"))
         ' "$SETTINGS_REGISTRY" 2>/dev/null) || return 1
-    while IFS=$US read -r tag a b c d e f; do
+    while IFS=$US read -r tag a b c d e f g; do
         case "$tag" in
             @days) _ST_DAYS=$a ;;
-            @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c; _SC_DIR[$a]=$d; _SC_FILE[$a]=$e ;;
+            @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c; _SC_DIR[$a]=$d; _SC_FILE[$a]=$e
+                   [[ "$f" != true ]] || _SC_JSON[$a]=1
+                   _SC_PREFIX[$a]=$g ;;
             *) _ST_KEYS+=("$tag"); _ST_TYPE[$tag]=$a; _ST_MIN[$tag]=$b; _ST_MAX[$tag]=$c
                _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e
                # a row with a default is set here only, so [[ -v ]] tells it from a conf key's
@@ -82,7 +84,8 @@ settings_window_max_days() { _settings_ready && printf '%s' "$_ST_DAYS"; }
 # settings_conf_file KEY -> the conf file that holds KEY's default (its registry conf's env names a
 # test's copy); empty for a key whose default is its registry row. A conf with a `dir` is one file
 # a key group-id: runner.<id>.<NAME> reads <NAME> from the conf's `file` for <id> in that dir (env
-# names a test's dir), ~ meaning $HOME.
+# names a test's dir), ~ meaning $HOME. A `path` is in this repo, or under $HOME when it starts ~/
+# (a stowed private file, such as fleet-dispatch.conf).
 settings_conf_file() {
     settings_has "$1" || return 0
     local c=${_ST_CONF[$1]} env rest dir
@@ -94,19 +97,36 @@ settings_conf_file() {
         dir=${dir/#\~/$HOME}
         printf '%s/%s' "$dir" "${_SC_FILE[$c]//\{id\}/${rest%.*}}"
     elif [[ -n "$env" && -n "${!env:-}" ]]; then printf '%s' "${!env}"
+    elif [[ "${_SC_PATH[$c]:-}" == \~/* ]]; then printf '%s/%s' "$HOME" "${_SC_PATH[$c]#\~/}"
     else printf '%s/%s' "$SETTINGS_REPO" "${_SC_PATH[$c]:-}"; fi
 }
 
-# settings_default KEY -> the default as written, unchecked: the conf line (the key after its group,
-# or after its id for a conf with a dir; quotes dropped) or the registry row's own default; empty when
-# there is none
+# settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
+# id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
+# DISPATCH_TARGET_PRESENT line); for a `json` conf, a dot path into the file (kinds.feat.enabled is
+# .feat.enabled). Empty for a key whose default is its registry row.
+settings_conf_name() {
+    settings_has "$1" || return 0
+    local c=${_ST_CONF[$1]} name=${1#*.}
+    [[ -n "$c" ]] || return 0
+    [[ -z "${_SC_DIR[$c]:-}" ]] || name=${1##*.}
+    printf '%s%s' "${_SC_PREFIX[$c]:-}" "$name"
+}
+
+# settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
+# (quotes dropped), the value at that path of a json conf, or the registry row's own default; empty
+# when there is none
 settings_default() {
     settings_has "$1" || return 0
     if [[ -v _ST_DEF[$1] ]]; then printf '%s' "${_ST_DEF[$1]}"; return 0; fi
-    local file name=${1#*.} c=${_ST_CONF[$1]}
-    [[ -z "${_SC_DIR[$c]:-}" ]] || name=${1##*.}
-    file=$(settings_conf_file "$1")
-    [[ -n "$file" ]] && sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'"
+    local file name
+    name=$(settings_conf_name "$1"); file=$(settings_conf_file "$1")
+    [[ -n "$file" ]] || return 0
+    if [[ -n "${_SC_JSON[${_ST_CONF[$1]}]:-}" ]]; then
+        jq -j --arg p "$name" 'getpath($p | split(".")) | if . == null then empty else tostring end' "$file" 2>/dev/null
+    else
+        sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'"
+    fi
     return 0
 }
 
@@ -168,21 +188,50 @@ settings_row_ok() {
     settings_type_ok "$1" "$2"
 }
 
-# _settings_in_force KEY -> "<value>\t<source>" from the overrides file: source is `window <until>` for
-# a window in force now, else `override` for the standing one; nothing when neither. Exit 1 on a
-# malformed row of KEY, which settings_get turns into the stop a bad conf line is.
-_settings_in_force() {
-    local now k v f u by win="" std=""
+# _settings_scan KEY|GROUP. -> one "<key>\t<value>\t<source>" line, in registry order, for KEY (or
+# each registry key of GROUP, an argument ending in a dot) that has a window in force now (source
+# `window <until>`) or else a standing override (`override`); nothing for the rest. One read of the
+# overrides file, so a reader of a whole group pays once. On a malformed row of one it prints only
+# "!<key>" and exits 1, which settings_get turns into the stop a bad conf line is.
+_settings_scan() {
+    local now k v f u by
+    local -A win=() std=()
     [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
     now=$(settings_now)
     while IFS='|' read -r k v f u by || [[ -n "$k" ]]; do
-        [[ "$k" == "$1" ]] || continue
-        settings_row_ok "$k" "$v" "$f" "$u" || return 1
-        if [[ -z "$u" ]]; then std="$v"$'\toverride'
-        elif ((f <= now && now < u)); then win="$v"$'\twindow '"$u"
+        if [[ "$1" == *. ]]; then [[ "$k" == "$1"* ]] || continue; else [[ "$k" == "$1" ]] || continue; fi
+        settings_row_ok "$k" "$v" "$f" "$u" || { printf '!%s' "$k"; return 1; }
+        if [[ -z "$u" ]]; then std[$k]=$v
+        elif ((f <= now && now < u)); then win[$k]="$v"$'\twindow '"$u"
         fi
     done < "$SETTINGS_OVERRIDES"
-    printf '%s' "${win:-$std}"
+    for k in "${_ST_KEYS[@]}"; do
+        if [[ -v win[$k] ]]; then printf '%s\t%s\n' "$k" "${win[$k]}"
+        elif [[ -v std[$k] ]]; then printf '%s\t%s\toverride\n' "$k" "${std[$k]}"
+        fi
+    done
+}
+
+# _settings_in_force KEY -> "<value>\t<source>" for KEY from _settings_scan; nothing when it runs on
+# its default; exit 1 on a malformed row of KEY
+_settings_in_force() {
+    local row
+    row=$(_settings_scan "$1") || return 1
+    printf '%s' "${row#*$'\t'}"
+}
+
+# settings_overrides GROUP -> one "<key>\t<value>" line for each GROUP.* key with a live override or
+# window in force, in registry order; nothing for a key on its default. For a reader that holds a
+# whole group's defaults already (fleet-dispatch's conf lines) and lays the live layer over them in
+# one read. Exit 1, naming the file and the key, on a malformed row of one.
+settings_overrides() {
+    local out
+    _settings_ready || return 1
+    if ! out=$(_settings_scan "$1."); then
+        echo "${0##*/}: a ${out#!} row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type (settings end ${out#!} drops it)" >&2
+        return 1
+    fi
+    [[ -z "$out" ]] || cut -f1,2 <<< "$out"
 }
 
 # settings_get KEY -> the value in force; empty and a line naming the file when it is not set or not
@@ -240,6 +289,21 @@ settings_override() {
         return 1
     }
     printf '%s' "${row%%$'\t'*}"
+}
+
+# settings_json_overlay GROUP FILE -> FILE, a json conf, with each live override of a GROUP.* key laid
+# at its path (settings_conf_name) as its type: a bool or a number as JSON, the rest as a string. The
+# file stays the default; a reader takes this in its place (kinds.json under kinds.*, classes.json
+# under classes.*). Exit 1 on a malformed row of one, or when FILE is not JSON.
+settings_json_overlay() {
+    local rows k v sets='[]'
+    rows=$(settings_overrides "$1") || return 1
+    while IFS=$'\t' read -r k v; do
+        [[ -n "$k" ]] || continue
+        sets=$(jq -c --arg p "$(settings_conf_name "$k")" --arg t "${_ST_TYPE[$k]}" --arg v "$v" \
+            '. + [[($p | split(".")), (if $t | IN("bool", "int", "float") then ($v | fromjson) else $v end)]]' <<< "$sets") || return 1
+    done <<< "$rows"
+    jq --argjson s "$sets" 'reduce $s[] as $x (.; setpath($x[0]; $x[1]))' "$2"
 }
 
 # settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line

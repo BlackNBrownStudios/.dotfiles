@@ -2,6 +2,18 @@
 # agent-queue lib/admission.sh: Intake admission and its guards: make_room and admit with their log (the admission verb), board and cap holds, overflow rows, the work-machine and client guards, and job admission.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# aq_cap -> sets AQ_CAP once: AGENT_QUEUE_CAP (a test's, a hand run's), else the setting queue.cap
+# (.local/src/docs/settings.md); 0 is no cap. Exit 1 when neither is a whole number: settings_get has named
+# the fault, and each caller says what it does without a cap.
+aq_cap() {
+  [ -z "$AQ_CAP" ] || return 0
+  AQ_CAP="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"
+  [[ "$AQ_CAP" =~ ^[0-9]+$ ]] && return 0
+  [ -z "$AQ_CAP" ] || echo "agent-queue: the queue cap '$AQ_CAP' is not a whole number (AGENT_QUEUE_CAP, else settings get queue.cap)" >&2
+  AQ_CAP=''
+  return 1
+}
+
 # admission_now -> "<runnable> <cap>": the queued items, and the cap. The queue holds only work that
 # can start (a gate waits on its board row, cmd_add), so every queued item counts.
 admission_now() {
@@ -29,6 +41,7 @@ admission_now() {
 # push each other out.
 make_room() {
   local now r l victim="" cands c f pr=0 top=''
+  aq_cap || return 0   # admit, next, says the add goes in unchecked
   [ "$AQ_CAP" != 0 ] || return 0
   { [ "$1" = urgent ] && admission_exempt aq-room-urgent && top=1; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red && top=1; } ||
     { dispatch_after && admission_exempt aq-room-pull-after; } || return 0
@@ -66,6 +79,7 @@ admission_since() { now_utc "$AQ_HELD_DAYS days ago"; }
 # never blocks work on its own fault. The log keeps the window only, since a filer retries.
 admit() {
   local from=$1 priority=$2 tags=$3 project=$4 slug=$5 title=$6 now r l
+  aq_cap || { echo "agent-queue: admission could not read its cap, so this add goes in unchecked" >&2; return 0; }
   [ "$AQ_CAP" != 0 ] || return 0
   now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
     { echo "agent-queue: admission could not read the queue, so this add goes in unchecked" >&2; return 0; }
@@ -137,6 +151,7 @@ admission_exemptions() {
 cmd_admission() {
   local json='' now r l since held=0 boarded=0 returned=0 day=''
   case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
+  aq_cap || die "the queue cap could not be read"
   now="$(admission_now)" || die "the queue could not be read"
   read -r r l <<<"$now"
   since="$(admission_since)"

@@ -2,13 +2,15 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# dispatch_conf_load -- set each DISPATCH_* the conf names that the environment does not, then exit 78
-# (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset
+# dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
+# conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
+# override row is malformed
 dispatch_conf_load() {
-  local k v missing=()
+  local k v pairs missing=()
+  pairs=$(dispatch_conf_pairs "$DISPATCH_CONF") || exit "$EX_CONFIG"
   while IFS='=' read -r k v; do
-    [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"
-  done < <(dispatch_conf_pairs "$DISPATCH_CONF")
+    [ -z "$k" ] || [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"
+  done <<<"$pairs"
   for k in "${DISPATCH_CONF_KEYS[@]}"; do [ -n "${!k+x}" ] || missing+=("$k"); done
   if [ "${#missing[@]}" -gt 0 ]; then
     printf 'fleet-dispatch: %s does not set %s (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default\n' \
@@ -108,6 +110,9 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
+  # The file with each live kinds.<kind>.enabled setting laid over it (settings_json_overlay); skip_exits reads
+  # the same doc, so a kind turned off by hand takes its exit in the same pass.
+  KINDS_DOC=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
   while IFS=$'\t' read -r k r l e on x c; do
@@ -117,7 +122,7 @@ load_kinds() {
     to_entries[] | [.key, (.value.rank // 1), (.value.label // "" | d), (.value.entry // "" | d), (.value.enabled // false),
       (.value.exit // "" | d),
       (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end)]
-    | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' "$DISPATCH_KINDS")
+    | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$KINDS_DOC")
 }
 
 # load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json `tier3`

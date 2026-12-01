@@ -122,9 +122,10 @@ sandbox_tool_files() {
   # and a test of the read sets its own DISPATCH_SWITCHES_CMD.
   export DISPATCH_SWITCHES_CMD=true
   # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
-  # tier3 section alone, so the idle_pool knob stays off unless a test turns it on.
+  # tier3 section and its `on` (the setting classes.on's default, so `settings --json` reads it) alone, so the idle_pool knob
+  # stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  jq '{tier3}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
+  jq '{tier3, on}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"

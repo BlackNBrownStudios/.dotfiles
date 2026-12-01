@@ -15,7 +15,16 @@ use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::{at, source_text, text, Row, Setting, Settings};
 
 /// A registry group's heading; a group not listed takes its id with a capital.
-pub const HEADINGS: &[(&str, &str)] = &[("pace", "Pace"), ("ci", "CI machines")];
+pub const HEADINGS: &[(&str, &str)] = &[
+    ("pace", "Pace"),
+    ("ci", "CI machines"),
+    ("dispatch", "Dispatch"),
+    ("classes", "Class mix"),
+    ("kinds", "Row kinds"),
+    ("intake", "Intake"),
+    ("queue", "Queue"),
+    ("propose", "Proposals"),
+];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

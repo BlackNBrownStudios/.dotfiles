@@ -222,9 +222,9 @@ for a in $AREAS; do
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;
         # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"); only the cap,
-        # whose refusal names intake_daily_cap (notes-cli gate.rs), clears overnight, so only it is
+        # whose refusal names the setting intake.daily_cap (notes-cli gate.rs), clears overnight, so only it is
         # held and filed again next night, as the rollup does (#3686). A gate refusal stays bad.
-        6) if grep -q intake_daily_cap <<<"$out"; then held+=("$slug held by the board's daily cap, filed again next night")
+        6) if grep -qF intake.daily_cap <<<"$out"; then held+=("$slug held by the board's daily cap, filed again next night")
            else bad+=("the board's intake gate refused pass $slug"); fi ;;
         *) bad+=("could not file pass $slug") ;;
     esac

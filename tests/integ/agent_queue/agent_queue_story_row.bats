@@ -583,7 +583,7 @@ notes ptask game --agent unstart gm-5'
 @test "a story row the board's cap refuses queues no item; any other failed write still does (the next test)" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
-  echo 'level has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config), so nothing was added' > "$NOTES_FIXTURE/story.out"
+  echo 'level has taken its 10 new agent rows for today (10 so far, the setting intake.daily_cap), so nothing was added' > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
   assert_output --partial "no story row filed on level: level has taken its 10 new agent rows for today"

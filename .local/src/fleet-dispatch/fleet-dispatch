@@ -378,7 +378,7 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # (ucp-2709 P15). A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
 declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
-KINDS_LOADED=0
+KINDS_LOADED=0 KINDS_DOC=''   # KINDS_DOC: kinds.json with the live kinds.* settings over it (load_kinds)
 
 # row_kind <text> -> the row's type, from the grammar's one home (`notes row parse`); nothing for a
 # bare or unknown row. ROW_KIND holds the rows a pass has loaded (row_kinds_load), so a lookup in a
