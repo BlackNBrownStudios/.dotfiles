@@ -685,64 +685,64 @@ pub(crate) mod tests {
         assert!(!l.contains("queued"), "the strip never says queued: {l}");
     }
 
+    /// The chip keys `pick` keeps, in strip order.
+    fn keys(st: &Strip, pick: impl Fn(&Chip) -> bool) -> Vec<String> {
+        st.chips
+            .iter()
+            .filter(|c| pick(c))
+            .map(|c| c.key.clone())
+            .collect()
+    }
+
     #[test]
-    fn a_chip_per_registry_state_and_stage_and_a_held_stage_is_stopped() {
+    fn a_chip_per_registry_state_and_one_per_stage_before_the_state_it_feeds() {
         let reg = agent_core::stages::fixture();
-        let hold = crate::settings_live::HoldRow {
-            resource: "promote".into(),
-            by: "human".into(),
-            since: "Dec 01 10:00".into(),
-            reason: crate::display::Shown::note("verify"),
-            ..Default::default()
-        };
-        let held = Stages::of(
-            Ok(reg.clone()),
-            &Holds {
-                rows: vec![hold],
-                ..Holds::default()
-            },
+        let st = Strip::build(Some(&queue()), &stages());
+        let states: Vec<_> = reg.states.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(
+            keys(&st, |c| !c.stage && c.key != "drain"),
+            states,
+            "in registry order"
         );
-        let st = Strip::build(Some(&queue()), &held);
-        let states: Vec<_> = st
-            .chips
-            .iter()
-            .filter(|c| !c.stage && c.key != "drain")
-            .map(|c| c.key.as_str())
-            .collect();
-        let want: Vec<_> = reg.states.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(states, want, "a chip per state, in registry order");
-        let arrows: Vec<_> = st
-            .chips
-            .iter()
-            .filter(|c| c.stage)
-            .map(|c| c.key.as_str())
-            .collect();
-        let want: Vec<_> = reg.stages.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(arrows, want, "a chip per stage");
-        // Each stage sits just before the state it moves work to.
+        let arrows: Vec<_> = reg.stages.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(keys(&st, |c| c.stage), arrows);
         for sw in &reg.stages {
             let at = st.chips.iter().position(|c| c.key == sw.id).unwrap();
             assert_eq!(st.chips[at + 1].key, sw.to, "{}", sw.id);
         }
+        assert!(st.chips.iter().all(|c| c.stop.is_none()), "nothing is held");
+    }
+
+    #[test]
+    fn a_held_stage_is_stopped_with_its_hold_and_no_other_is() {
+        let hold = crate::settings_live::HoldRow {
+            resource: "promote".into(),
+            by: "human".into(),
+            reason: crate::display::Shown::note("verify"),
+            ..Default::default()
+        };
+        let holds = Holds {
+            rows: vec![hold],
+            ..Holds::default()
+        };
+        let held = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         let r = Rail::build(Some(&queue()), None, &held, 0);
         let promote = node_at(&r, "promote");
         assert!(promote.stopped && promote.stage);
-        assert!(promote
-            .stop
-            .as_deref()
-            .unwrap()
-            .contains("agent-hold release promote"));
+        let stop = promote.stop.as_deref().unwrap();
+        assert!(stop.contains("agent-hold release promote"), "{stop}");
         // Negative control: nothing else is held, so no other stage is stopped.
         assert_eq!(r.nodes.iter().filter(|n| n.stopped).count(), 1);
         assert_eq!(r.nodes[r.worst].key, "promote", "a held stage starts open");
-        // Holds that cannot be read stop every stage; a registry that cannot be read leaves the drain and says why.
-        let unread = Stages::of(
-            Ok(reg),
-            &Holds {
-                error: Some("denied".into()),
-                ..Holds::default()
-            },
-        );
+    }
+
+    #[test]
+    fn unread_holds_stop_every_stage_and_an_unread_registry_says_why() {
+        let holds = Holds {
+            error: Some("denied".into()),
+            ..Holds::default()
+        };
+        let unread = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         let st = Strip::build(None, &unread);
         assert!(st
             .chips

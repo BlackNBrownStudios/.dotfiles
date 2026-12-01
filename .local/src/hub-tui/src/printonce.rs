@@ -101,7 +101,7 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
             &hub_core::session_actions::System,
         ));
         // The Queue card's bottleneck is the snapshot's.
-        a.pipeline = Some(hub_core::pipeline::read());
+        a.line.pipeline = Some(hub_core::pipeline::read());
         // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
         // which the live app reads in a worker.
         a.boards = Some(app::Boards::read(&a.files, None));
@@ -150,8 +150,8 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 /// Reads the Queue tab's sources and makes it the page.
 fn once_queue(a: &mut App, section: Option<String>) {
     a.tab = Tab::Queue;
-    a.pipeline = Some(hub_core::pipeline::read());
-    a.stages = hub_core::stage_switch::Stages::read();
+    a.line.pipeline = Some(hub_core::pipeline::read());
+    a.line.stages = hub_core::stage_switch::Stages::read();
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'queue candidates'` opens the fold, as the tab request does.

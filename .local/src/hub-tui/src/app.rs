@@ -563,6 +563,14 @@ impl<T> Polled<T> {
     }
 }
 
+/// The pipeline line's sources: fleet-bench's snapshot (None until the first read) and the stage
+/// registry with its holds (empty until then), read together by `read_pipeline`.
+#[derive(Default)]
+pub struct LineRead {
+    pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
+    pub stages: hub_core::stage_switch::Stages,
+}
+
 pub struct App {
     pub tab: Tab,
     pub p: Palette,
@@ -621,10 +629,8 @@ pub struct App {
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
-    /// The Queue tab's pipeline line: None until the first read.
-    pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
-    /// The flow strip's states and stages, each stage held or running; empty until the first read.
-    pub stages: hub_core::stage_switch::Stages,
+    /// The Queue tab's pipeline line's sources.
+    pub line: LineRead,
     /// Sessions' Runners table: `/` query, `f` state, `s`/`S` sort, `x` clear (datatable), and
     /// the row j/k pick and Enter opens, an index into `fleettab::shown`.
     pub fleet_table: DataTable,
@@ -815,6 +821,12 @@ impl Default for InnerOn {
 }
 
 impl App {
+    /// The Queue tab's pipeline line over the queue `q` at `now`.
+    pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
+        let l = &self.line;
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
+    }
+
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
             tab,
@@ -853,8 +865,7 @@ impl App {
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
-            pipeline: None,
-            stages: Default::default(),
+            line: LineRead::default(),
             focus: None,
             daily_outbox: false,
             fleet_table: DataTable::default(),
