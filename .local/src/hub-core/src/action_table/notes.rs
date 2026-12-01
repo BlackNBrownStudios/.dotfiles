@@ -4,7 +4,7 @@
 //! named by its whole line as the page read it (`--exact`), so a row changed since is no match
 //! and nothing is written. Free text always sits after `--`, so it is never read as an option.
 
-use super::{Args, Confirm, Ctx, Def, Kind, Param, Record};
+use super::{Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::session_actions::{self as sa, Step};
 
 /// The captured text, a new note's title, or the Focus row's whole line.
@@ -90,7 +90,7 @@ fn mv(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(notes(&flags, &a["target"]))
 }
 
-type Build = fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>;
+type Do = fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>;
 
 /// A capture bar row: the line is all it takes, and it only adds, so it asks nothing first.
 fn daily(
@@ -98,7 +98,7 @@ fn daily(
     label: &'static str,
     describe: &'static str,
     cli: &'static [&'static str],
-    build: Build,
+    build: Do,
 ) -> Def {
     Def {
         on: Record::Daily,
@@ -114,7 +114,7 @@ fn focus(
     confirm: Confirm,
     params: &'static [Param],
     cli: &'static [&'static str],
-    build: Build,
+    build: Do,
 ) -> Def {
     Def {
         name,
@@ -126,7 +126,7 @@ fn focus(
         noun: "note",
         params,
         cli,
-        build,
+        build: Build::Do(build),
     }
 }
 
