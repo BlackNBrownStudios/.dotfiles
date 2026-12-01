@@ -98,7 +98,8 @@
 # --model route once its requests since 00:00 UTC reach it (route_rpd); parent names a pool the source spends inside:
 # a source has room only when its parent does. A harness is tied to its source by `source` in
 # harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
-# treat all sources alike. Each source is in exactly one of the two files.
+# treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
+# parent or host) is the setting source.<name>.<opt>: a live override of it wins over the line (sources()).
 # One account per session via CLAUDE_CONFIG_DIR, signed in by its setup token: a long-lived token in
 # rbw (`claude-acct setup-token`) that every launch exports as CLAUDE_CODE_OAUTH_TOKEN. There is no
 # /login and no .credentials.json read: nothing here signs an account in any other way.
@@ -189,9 +190,11 @@ WEEK=604800
 . "$ACCT_BIN/../lib/settings.sh"
 # shellcheck source=../lib/machine-mode.sh
 . "$ACCT_BIN/../lib/machine-mode.sh"   # level_scale, for room
-# The pace numbers, or exit 1 naming the registry. The verbs that never read them (plans-store,
-# token, link, trust) skip this, so a host without the private registry, like the fleet-agent image
-# at build, can still link and sign in.
+# The pace numbers and the live source.* overrides (laid over the sources file's caps by sources()),
+# or exit 1 naming the registry. The verbs that never read them (plans-store, token, link, trust)
+# skip this, so a host without the private registry, like the fleet-agent image at build, can still
+# link and sign in.
+SOURCE_OVERRIDES=''
 case "${1:-}" in
 plans-store|token|token-prefix|setup-token|link|trust|-h|--help) ;;
 *)
@@ -207,6 +210,8 @@ plans-store|token|token-prefix|setup-token|link|trust|-h|--help) ;;
     export CLAUDE_ACCT_BURN_OVER_PCT="$(settings_get pace.BURN_OVER_PCT)"
     BURN_OVER_SRC="$(settings_source pace.BURN_OVER_PCT)"
     [[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
+    SOURCE_OVERRIDES="$(settings_overrides source)" || exit 1
+    SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as sources() reads them
     ;;
 esac
 # BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn

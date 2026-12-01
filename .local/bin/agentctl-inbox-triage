@@ -63,7 +63,6 @@ TYPES=""   # the row types from `notes row types`, read once a pass
 : "${INBOX_ASK_CMD:=agentctl-run --agent inbox-triage --role observe --context full --max-turns 8}"  # a #ask answer: the observe role may look things up and write nothing, so it keeps the tools a lean route call drops
 : "${INBOX_INVESTIGATE_CMD:=agentctl-run --agent inbox-triage --role observe --context full --max-turns 25}"  # a #investigate look: more turns, the same per-call cap
 : "${INBOX_TRIAGE_PASSES:=3}"
-: "${INBOX_TRIAGE_MAX:=40}"   # the most lines one model call carries (route and --backlog); budget_batch sizes each call under it
 : "${INBOX_RETRY_S:=900}"      # --watch: wait before a failed sweep runs again by itself; doubles each failure
 : "${INBOX_RETRY_MAX_S:=7200}" # --watch: the longest that wait grows to
 : "${INBOX_ASK_PROJECT_MAX:=5}" # the most "which project?" asks one sweep posts; provisional, revisit when a paste leaves lines over it
@@ -82,6 +81,8 @@ LIB="$HERE/../lib"
 . "$LIB/settings.sh"
 # --watch: seconds with no save before a sweep runs; a setting, its conf line the default (settings.md)
 INBOX_SWEEP_QUIET="$(settings_require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
+# the most lines one model call carries (every pass); budget_batch sizes each call under it. A setting too.
+INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null

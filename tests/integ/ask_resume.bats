@@ -177,6 +177,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 # live_judge: post's judge answers a ship_deploy ask at once with `approve`.
 live_judge() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  agent_conf_set ask-judge PRECEDENTS 30   # the setting runner.ask-judge.PRECEDENTS, which the judge reads
   unset AGENT_ASK_NO_JUDGE
   cat > "$BATS_TEST_TMPDIR/judge" <<'SH'
 #!/usr/bin/env bash

@@ -707,6 +707,24 @@ ROWS
   [ ! -e "$SANDBOX/wts" ]
 }
 
+@test "an opts conf reads <name>.<opt> from the opt= token on the line named <name>, an override lays over it, and promote refuses it" {
+  export CLAUDE_ACCT_SOURCES="$BATS_TEST_TMPDIR/sources"
+  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 max_live=3\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
+  assert_equal "$(settings_conf_name source.codex.reserve)" codex.reserve
+  assert_equal "$(settings_conf_file source.codex.reserve)" "$CLAUDE_ACCT_SOURCES"
+  assert_equal "$(settings_default source.codex.reserve)" 15
+  assert_equal "$(settings_default source.nim.rpm)" 40
+  # rpm= is not run_rpm=: a token matches only from its start
+  sed -i 's/ rpm=40//' "$CLAUDE_ACCT_SOURCES"
+  assert_equal "$(settings_default source.nim.rpm)" ''
+  "$ST" set source.codex.reserve 25
+  assert_equal "$(settings_get source.codex.reserve)" 25
+  assert_equal "$(settings_overrides source)" "$(printf 'source.codex.reserve\t25')"
+  run "$ST" promote source.codex.reserve
+  assert_failure 1
+  assert_output --partial "a token on a line of"
+}
+
 @test "settings promote of a runner row's own default adds the conf line and turns the row to the conf" {
   runner_registry
   promote_split

@@ -36,7 +36,7 @@ _settings_load() {
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
-        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(if .value.json then "json" elif .value.yaml then "yaml" else "" end)\u001f\(.value.prefix | s)"),
+        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(if .value.json then "json" elif .value.yaml then "yaml" elif .value.opts then "opts" else "" end)\u001f\(.value.prefix | s)"),
         ((.pending // [])[] | "@pending\u001f\(.)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
             (if has("default") then "=\(.default | s)" else "" end), (.path | s),
@@ -175,7 +175,8 @@ settings_conf_path() {
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
 # id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
-# DISPATCH_TARGET_PRESENT line); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
+# DISPATCH_TARGET_PRESENT line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
 settings_conf_name() {
@@ -202,7 +203,7 @@ SETTINGS_JQ_PATH='def path_of($d; $p): ($p | split(".")) as $ss | reduce range(0
       elif ($cur | type) == "object" and ($i == ($ss | length) - 1 or ($cur | has($s))) then $q + [$s] else null end end);'
 
 # settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
-# (quotes dropped), the value at that path of a json or yaml conf, or the registry row's own default; empty
+# (quotes dropped), the opt= token of an opts conf's line, the value at that path of a json or yaml conf, or the registry row's own default; empty
 # when there is none
 settings_default() {
     settings_has "$1" || return 0
@@ -214,6 +215,7 @@ settings_default() {
     case "${_SC_FORM[${_ST_CONF[$1]}]:-}" in
         json) jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" "$file" 2>/dev/null ;;
         yaml) _settings_yaml_json "$file" | jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" 2>/dev/null ;;
+        opts) awk -v s="${name%.*}" -v o="${name##*.}=" '$1 == s { for (i = 4; i <= NF; i++) if (index($i, o) == 1) { printf "%s", substr($i, length(o) + 1); exit } }' "$file" 2>/dev/null ;;
         *) sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'" ;;
     esac
     return 0

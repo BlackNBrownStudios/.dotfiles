@@ -104,7 +104,7 @@
 # read as a second shepherd, so one run at a time holds a lock, and each closes every other pane a
 # pass ran in on the pass server and renames any other window called shepherd.
 # A pass's fresh start is most of its cost, so a run with nothing due starts none and a non-urgent
-# line waits for the debounce (FLEET_SHEPHERD_DEBOUNCE_MIN, below, has the numbers).
+# line waits for the debounce (the setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN; shepherd.conf has the numbers).
 # Talking holds a run only while the pass is answering or young: on 2026-11-04 the human talked
 # to a pass for 70 minutes and no sweep ran. What they said goes to the next pass as a handover.
 # Lease, orders and routing: the fleet-lead skill, "Verb: pass".
@@ -128,7 +128,6 @@ set -uo pipefail
 SHEPHERD_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 : "${FLEET_SHEPHERD_LEASE_MIN:=30}" # how long a human turn reads as talking and a pane's tag stays live
-: "${FLEET_SHEPHERD_NUDGE_GAP_MIN:=60}" # no nudge line for a session sent one this recently, whatever the fact (ar-1576)
 : "${FLEET_SHEPHERD_CHECK_WAIT:=120}" # seconds a check waits for a run that holds the run lock; past it the check exits 75
 : "${FLEET_SHEPHERD_USAGE_WAIT:=20}" # seconds pass_cost waits on `agent-usage session` (Prometheus), so a hung query never holds the run lock
 # Set only for the child the run-lock holder starts (run_locked). Unset at once, so nothing that
@@ -152,7 +151,16 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 # shellcheck source=/dev/null
 . "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/settings.sh
-. "$SHEPHERD_BIN/../lib/settings.sh"   # settings_get: the ghost-run cancel switch
+. "$SHEPHERD_BIN/../lib/settings.sh"   # settings_get, settings_require: the ghost-run cancel switch, the pass timing and budgets
+# The pass timing and the session budgets: settings runner.shepherd.<NAME>, their conf lines the
+# defaults and the why (shepherd.conf). Minutes: DEBOUNCE before a pass after the last, UNHANDLED
+# before an unanswered line pages, NUDGE_GAP between nudges to a session, STUCK before lines due and
+# no pass is stuck. Dollars a queue session spends before budget_sample checks it, by #size/ (USD unsized).
+for _k in DEBOUNCE_MIN UNHANDLED_MIN NUDGE_GAP_MIN STUCK_MIN BUDGET_S BUDGET_M BUDGET_L BUDGET_USD; do
+  _v="$(settings_require "runner.shepherd.FLEET_SHEPHERD_$_k")" || exit 1
+  printf -v "FLEET_SHEPHERD_$_k" '%s' "$_v"
+done
+unset _k _v
 # shellcheck source=../lib/tmux-servers.sh
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # shellcheck source=../lib/launch-ready.sh
@@ -202,16 +210,11 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 # (ci.md). Provisional, 2026-11-23: 24h is the plan's floor (the exporter calls a jobless run stuck at
 # 1h). Cancels are the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL (conf line 1, 0 is the dry run).
 : "${FLEET_SHEPHERD_GHOST_AGE_H:=24}"
-: "${FLEET_SHEPHERD_UNHANDLED_MIN:=60}" # a due line left this long with no answer pages the human, once; DEBOUNCE_MIN more for a line the debounce can hold
 # A skip lasts while its line is due, and at most this long; then the line goes to the next pass
 # plain, with the old why in the log, to act on or skip again. Provisional, 2026-11-18: %247 sat
 # 10h unnudged on a skip whose blocker item finished an hour after the skip. Revisit if the same
 # key is re-skipped more than 3 times a day.
 : "${FLEET_SHEPHERD_SKIP_MAX_MIN:=240}"
-# A run starts a pass only when something is due, and then only this long after the last pass
-# started, unless a due line is urgent. Measured 2026-11-07: a median pass cost $0.89, $0.54 of it
-# the fresh start's 68K cache-write tokens, and 40 of 275 scored passes were given nothing.
-: "${FLEET_SHEPHERD_DEBOUNCE_MIN:=60}"
 # The pass start lands about a minute after its runner tick (measured 2026-11-08: 7 of 18 debounced
 # runs read one minute short), so the run DEBOUNCE_MIN later would read DEBOUNCE_MIN-1 and wait one more
 # tick. The age counts this much extra, so the debounce lands on the tick it names (ar-1082).
@@ -226,11 +229,6 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 : "${FLEET_SHEPHERD_URGENT_RE:=^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)}"
 # An urgent line starts a pass within a run or two, so 60 is a fault; only a line the debounce can
 # hold gets DEBOUNCE_MIN on top (stuck_min).
-: "${FLEET_SHEPHERD_STUCK_MIN:=60}" # lines due and no pass started this long: stuck
-# A queue session's budget, by its item's #size/ tag; unsized is most items. A budget is a
-# checkpoint, not a wall (Ken, 2026-11-05: development comes first): see budget_sample.
-: "${FLEET_SHEPHERD_BUDGET_S:=12}" "${FLEET_SHEPHERD_BUDGET_M:=25}" "${FLEET_SHEPHERD_BUDGET_L:=50}"
-: "${FLEET_SHEPHERD_BUDGET_USD:=25}" # an item with no size tag
 : "${FLEET_SHEPHERD_BUDGET_EXTEND:=3}" # a session still WORKING is parked only at this many budgets
 # A STALLED row nudged and still unmoved this long, quiet since, has its window closed so a fresh agent
 # takes its step over (takeover_sample); a branch taken over this many times that stalls again pages the
