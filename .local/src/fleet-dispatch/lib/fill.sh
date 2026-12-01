@@ -159,8 +159,7 @@ fill_day() {
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
   FILLED=0 ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
-  # The promote hold stops a fill first; a real fill then reads a board brought up to origin, and a dry run names what the
-  # board says. The human's fresh asks (the `ask` floor) never wait on a sync; promote still reads their row's own gates.
+  # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
