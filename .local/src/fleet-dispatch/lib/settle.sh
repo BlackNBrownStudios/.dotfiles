@@ -779,18 +779,22 @@ branch_pr() {
     jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
 }
 
-# item_with_branch_pr <slug> <session> -> the item's JSON as agent-queue shows it, for settle_item. An item with
-# no pr: and no report whose Stop hook pushed a branch, and whose run opened a PR from that head before its
-# session ended without recording it (agent-land never ran), gets that PR recorded first: it then settles by
-# the MERGED/OPEN/CLOSED arms, not as "no PR" and not by a takeover that starts a second copy of work already
-# in review.
+# item_with_branch_pr <slug> <session> -> the item's JSON as agent-queue shows it, for settle_item and
+# settle_sessionless. An item with no pr: and no report gets its PR recorded as pr: first: the one in its
+# open_pr: (agent-land sets it before the checks, pr: only on merge; ar-4551), else the one its pushed branch
+# opened when agent-land never ran. It then settles by the MERGED/OPEN/CLOSED arms, not as "no PR" and not
+# by a takeover that starts a second copy of work already in review. 2026-12-01 let-do-a-pass-dapper-forest-p2
+# failed "no PR" with #4377 open and green in its open_pr:, and its chain stopped behind it.
 item_with_branch_pr() {
-  local it pr
+  local it pr from
   it=$(agent-queue show "$1" --json 2>/dev/null)
-  if [ -z "$(jq -r '(.pr // "") + (.report // "")' <<<"$it" 2>/dev/null)" ] && pr=$(branch_pr "$it") &&
-    agent-queue set "$1" "pr=$pr" >/dev/null; then
-    logline "reaped $2: queue item $1 had no PR recorded; its branch's PR $pr recorded"
-    it=$(agent-queue show "$1" --json 2>/dev/null)
+  if [ -z "$(jq -r '(.pr // "") + (.report // "")' <<<"$it" 2>/dev/null)" ]; then
+    pr=$(jq -r '.open_pr // ""' <<<"$it") from="open_pr:"
+    [ -n "$pr" ] || { pr=$(branch_pr "$it") from="branch's"; } || pr=''
+    if [ -n "$pr" ] && agent-queue set "$1" "pr=$pr" >/dev/null; then
+      logline "reaped $2: queue item $1 had no PR recorded; its $from PR $pr recorded"
+      it=$(agent-queue show "$1" --json 2>/dev/null)
+    fi
   fi
   printf '%s\n' "$it"
 }
@@ -837,29 +841,21 @@ takeover_branch() {
 # settle_sessionless <slug> <started> -- a started item recording no session, tmux or Claude: nothing
 # witnesses it ending and nothing can nudge it, so PRs #909 and #910 sat open with nobody on them. Its
 # PR or report still decides what it can (settle_item): merged or closed settles it, open parks it in
-# review/, a report is done. A PR only in open_pr: (agent-land sets it before the checks, pr: on merge) is
-# recorded as pr: first, as item_with_branch_pr does (ar-4551). Anything else stays put, never failed,
+# review/, a report is done. Its PR is found as item_with_branch_pr finds one. Anything else stays put, never failed,
 # since no-witness is not gone, and is flagged once on the item and in the log, ahead of any note it had. fleet-bench's ownerless_running
 # counts it, so its chain-ownerless_running watch pages it.
 settle_sessionless() {
-  local it pr note flag open_only=''
+  local it pr note flag
   past_reap_grace "$2" || return 0
-  it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
+  it=$(item_with_branch_pr "$1" unrecorded)
+  [ -n "$it" ] || return 0
   pr=$(jq -r '.pr // ""' <<<"$it")
-  if [ -z "$pr" ]; then
-    pr=$(jq -r '.open_pr // ""' <<<"$it")
-    if [ -n "$pr" ] && agent-queue set "$1" "pr=$pr" >/dev/null; then
-      logline "queue item $1 had no pr: recorded; its open_pr: $pr recorded as pr:"
-    else
-      open_only=$pr pr=''
-    fi
-  fi
   if [ -n "$pr$(jq -r '.report // ""' <<<"$it")" ]; then
     settle_item "$1" unrecorded
     settle_row "$1"
     [ "$(item_state "$1")" != "done" ] || return 0
   fi
-  flag="no session recorded${pr:+ (PR $pr)}${open_only:+ (open PR $open_only, not recorded)}: nothing watches this item; agent-queue claim it from a session, or close it"
+  flag="no session recorded${pr:+ (PR $pr)}: nothing watches this item; agent-queue claim it from a session, or close it"
   note=$(jq -r '.note // ""' <<<"$it")
   case "$note" in *"$flag"*) return 0 ;; esac
   agent-queue set "$1" "note=$flag${note:+; was: $note}" >/dev/null || return 0
