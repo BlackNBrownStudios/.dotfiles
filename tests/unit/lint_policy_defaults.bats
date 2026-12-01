@@ -39,29 +39,51 @@ lint() {
   assert_failure 1
   run lint gap $'# mechanism: retry count\n\ncap="${NEW_CAP:-10}"'
   assert_failure 1
+  # One marker speaks for one default: a line of two needs a row or a line each.
+  run lint two $'# mechanism: retry count\nw=$(( ${A_TRIES:-3} * ${B_SECS:-600} ))'
+  assert_failure 1
+  run lint assign ': "${NEW_CAP:=10}"'
+  assert_failure 1
+  assert_output --partial "assign:1: NEW_CAP"
 }
 
-@test "a registry row covers a default by its env name or the variable it is assigned to" {
-  jq '.settings += [{key: "runner.x.NEW_CAP", type: "int"}, {key: "land.MY_TRIES", type: "locked"}]' "$REG" >"$D/reg.json"
-  REG="$D/reg.json" run lint row 'cap="${NEW_CAP:-10}"'
+@test "a row of the file's tool covers a default by its env name or the variable it is assigned to" {
+  jq '.settings += [{key: "runner.x.NEW_CAP", type: "int", reader: "row-tool run"}, {key: "land.MY_TRIES", type: "locked", file: "row-tool"}]' "$REG" >"$D/reg.json"
+  REG="$D/reg.json" run lint row-tool 'cap="${NEW_CAP:-10}"'
   assert_success
   assert_output --partial "1 settings rows"
-  REG="$D/reg.json" run lint alias 'MY_TRIES="${AGENT_MY_TRIES:-3}"'
+  REG="$D/reg.json" run lint row-tool 'MY_TRIES="${AGENT_MY_TRIES:-3}"'
   assert_success
   # A conf prefix: dispatch.X is the DISPATCH_X line of fleet-dispatch.conf.
-  jq '.settings += [{key: "dispatch.NEW_CAP", type: "int", conf: "dispatch"}]' "$REG" >"$D/pre.json"
-  REG="$D/pre.json" run lint prefix 'cap="${DISPATCH_NEW_CAP:-10}"'
+  jq '.settings += [{key: "dispatch.NEW_CAP", type: "int", conf: "dispatch", reader: "row-tool"}]' "$REG" >"$D/pre.json"
+  REG="$D/pre.json" run lint row-tool 'cap="${DISPATCH_NEW_CAP:-10}"'
   assert_success
 }
 
-@test "a Rust int const is a default; a non-int const, one under tests/ or past #[cfg(test)] is not" {
-  run lint lib.rs $'const PAGE_ROWS: usize = 20;\nconst NAME: &str = "x";'
+@test "a row of another tool, or an alias on a line of two defaults, covers nothing" {
+  jq '.settings += [{key: "hook.x.MAX", type: "int", reader: "other-tool"}]' "$REG" >"$D/reg.json"
+  REG="$D/reg.json" run lint row-tool 'MAX="${SOME_LIMIT:-50}"'
+  assert_failure 1
+  assert_output --partial "row-tool:1: SOME_LIMIT"
+  jq '.settings += [{key: "hook.x.MAX", type: "int", reader: "row-tool"}]' "$REG" >"$D/reg2.json"
+  REG="$D/reg2.json" run lint row-tool 'MAX=$(( ${A_TRIES:-3} * ${B_SECS:-600} ))'
+  assert_failure 1
+  assert_output --partial "A_TRIES"
+  assert_output --partial "B_SECS"
+}
+
+@test "a Rust int or float const is a default; a str const, one under tests/ or in a cfg(test) mod is not" {
+  run lint lib.rs $'const PAGE_ROWS: usize = 20;\nconst NAME: &str = "x";\nconst SHARE: f64 = 0.8;'
   assert_failure 1
   assert_output --partial "lib.rs:1: PAGE_ROWS"
+  assert_output --partial "lib.rs:3: SHARE"
   refute_output --partial NAME
+  run lint lib.rs $'#[cfg(test)]\nfn helper() {}\nconst RETRY_MS: u64 = 500;'
+  assert_failure 1
+  assert_output --partial "lib.rs:3: RETRY_MS"
   run lint lib.rs $'pub(crate) const PAGE_ROWS: u64 = 20; // mechanism: one screen'
   assert_success
-  run lint lib.rs $'fn f() {}\n#[cfg(test)]\nmod tests {\n    const NOW: i64 = 5;\n}'
+  run lint lib.rs $'fn f() {}\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    const NOW: i64 = 5;\n}'
   assert_success
   mkdir -p "$D/tests"
   run lint tests/it.rs 'const NOW: i64 = 5;'
@@ -76,8 +98,14 @@ lint() {
   run lint base1 'cap="${NEW_CAP:-10}" # mechanism: retry count' --baseline "$D/bl"
   assert_failure 1
   assert_output --partial "only shrinks, delete it"
+  # A line per default: a second one of the same name in the file is not covered by the first's line.
+  run lint base1 $'cap="${NEW_CAP:-10}"\nother="${NEW_CAP:-14}"' --baseline "$D/bl"
+  assert_failure 1
+  assert_output --partial "1 more than the baseline"
   printf 'just-one-word\n' >"$D/bad"
   run lint base1 'x=1' --baseline "$D/bad"
+  assert_failure 2
+  run python3 "$LINT" --registry "$REG" --baseline "$D/empty" "$D/no-such-file"
   assert_failure 2
 }
 

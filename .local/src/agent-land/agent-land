@@ -141,7 +141,7 @@ CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one 
 # hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
 HANDOFF_AFTER="${AGENT_LAND_HANDOFF_AFTER:-2400}"
 case $HANDOFF_AFTER in '' | *[!0-9]*) HANDOFF_AFTER=2400 ;; esac
-CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count
+CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count, since GitHub has no event for a first check
 # GitHub opens a PR's pull_request run only once it has built the merge ref: seconds on most PRs,
 # minutes on some (80 dotfiles PRs to 2026-11-21: p90 5s, then 111s, 192s, 949s). #1710's came 213s
 # after gh pr create, so a tier-3 land refused "none reported" before the run existed. A land that

@@ -279,8 +279,8 @@ PROC="${CLAUDE_ACCT_PROC:-/proc}"
 REGISTRY="$MAIN_DIR/sessions"
 # A TUI dialog and a new registry entry have no event to await, so move looks at the pane and
 # the registry on this one cadence, for at most MOVE_TIMEOUT seconds each.
-MOVE_POLL="${CLAUDE_ACCT_POLL:-0.5}" # mechanism: the one poll interval
-MOVE_TIMEOUT="${CLAUDE_ACCT_MOVE_TIMEOUT:-60}" # mechanism: a guard on that poll
+MOVE_POLL="${CLAUDE_ACCT_POLL:-0.5}" # mechanism: a poll, since a TUI dialog and a registry entry have no event
+MOVE_TIMEOUT="${CLAUDE_ACCT_MOVE_TIMEOUT:-60}" # mechanism: the bound on that poll, a guard on a stuck pane
 # Flags a resumed claude keeps from the one it replaces; the rest (a brief, --resume) are spent.
 CARRY_VALUE=(--model --permission-mode --disallowedTools)
 CARRY_BARE=(--dangerously-skip-permissions --allow-dangerously-skip-permissions)

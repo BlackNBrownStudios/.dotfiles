@@ -163,8 +163,8 @@ else
 fi
 ran+=("house-rules")
 
-# RULE 5: a hard-coded policy default (a shell ${NAME:-<number>}, a Rust const NAME: <int>) under
-# .local/{bin,lib,src} is a settings row, carries a `mechanism: <reason>` comment, or is in
+# RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
+# .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
 # tests/policy-defaults.baseline, which only shrinks; tests/lint-policy-defaults.py holds the rule. The
 # base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
 # (CI), else the merge base with origin/main. The planted default is the negative control.
