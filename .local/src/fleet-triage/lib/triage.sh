@@ -210,11 +210,21 @@ triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != 
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
+# An alert route's cause whose recorded ask stands (triage_ask_stands) takes none either, so its closed row is
+# not reopened: the ask owns the trip, as it does in triage_promote. An unreadable queue files the row.
+# Why: source-pace's row reopened on a trip after ask dQF5Hu and was started by hand (ar-6100, 2026-11-30).
 triage_filed() {
-  local line key route
+  local line key route cause items='' looked=0 ask
   while IFS= read -r line; do
-    IFS=$'\t' read -r key _ _ route _ <<<"$line"
+    IFS=$'\t' read -r key _ _ route cause _ <<<"$line"
     case "$route" in - | script) ;; *) triage_queues "$key" "$route" || continue ;; esac
+    if [ "$route" = alert ]; then
+      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null) || items=''; }
+      if [ -n "$items" ] && ask=$(triage_ask_stands "$items" "$cause"); then
+        say "triage: $cause (${key:0:60}) stands on ask $ask: no row" >&2
+        continue
+      fi
+    fi
     printf '%s\n' "$line"
   done <<<"$1"
 }
