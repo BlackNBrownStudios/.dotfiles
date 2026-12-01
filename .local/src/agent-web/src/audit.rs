@@ -248,6 +248,20 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
+        "/api/settings/quarantine",
+        |_| "watch.quarantined".into(),
+        &["name"],
+        &["hours", "why"],
+    ),
+    route(
+        "POST",
+        "/api/settings/unquarantine",
+        |_| "watch.unquarantined".into(),
+        &["name"],
+        &[],
+    ),
+    route(
+        "POST",
         "/api/settings/apps/set",
         |_| "settings.flag_flipped".into(),
         &["app", "name"],
