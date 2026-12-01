@@ -1,0 +1,197 @@
+//! The reader of `stages.json`, the one list of the work flow's states and stages (plan
+//! lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three things from it: the states
+//! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
+//! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
+//! write against. It reads `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
+//! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/stages/stages.json`;
+//! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
+//! check a write against, so `ingest record` refuses it and `log --steps` fails, each saying why: a
+//! missing registry stops the ledger loudly, it never lets an unknown name in.
+
+use std::sync::OnceLock;
+
+/// The registry the ledger reads: states in order and each ledger stage's actions.
+#[derive(Debug, PartialEq)]
+pub struct Registry {
+    states: Vec<&'static str>,
+    ledger: Vec<(String, Vec<String>)>,
+}
+
+impl Registry {
+    /// The states, in flow order.
+    pub fn states(&self) -> &[&'static str] {
+        &self.states
+    }
+
+    /// The ledger stages, in registry order (stages first, then `ledger_other`).
+    pub fn ledger_stages(&self) -> impl Iterator<Item = &str> {
+        self.ledger.iter().map(|(s, _)| s.as_str())
+    }
+
+    /// The actions ledger stage `stage` takes, or `None` when it is no ledger stage.
+    pub fn actions(&self, stage: &str) -> Option<&[String]> {
+        self.ledger
+            .iter()
+            .find(|(s, _)| s == stage)
+            .map(|(_, a)| a.as_slice())
+    }
+
+    /// `Ok` when `action` is one ledger stage `stage` takes, else why not, naming what it does take.
+    pub fn check(&self, stage: &str, action: &str) -> Result<(), String> {
+        match self.actions(stage) {
+            None => Err(format!(
+                "`{stage}` is no ledger stage (stages: {})",
+                self.ledger_stages().collect::<Vec<_>>().join(", ")
+            )),
+            Some(a) if a.iter().any(|x| x == action) => Ok(()),
+            Some(a) => Err(format!(
+                "`{action}` is no action of the {stage} stage (it takes: {})",
+                a.join(", ")
+            )),
+        }
+    }
+
+    /// The fixture's registry.
+    #[cfg(test)]
+    pub fn fixture() -> Registry {
+        parse(FIXTURE).expect("the fixture parses")
+    }
+}
+
+#[cfg(test)]
+const FIXTURE: &str = include_str!("../../../../tests/fixtures/stages/stages.json");
+
+/// The registry `text` holds. The state names are leaked once, so a step's name is `&'static str`
+/// as the replay's rows need; a process reads one registry.
+pub fn parse(text: &str) -> Result<Registry, String> {
+    let doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let strs = |v: &serde_json::Value, what: &str| -> Result<Vec<String>, String> {
+        v.as_array()
+            .ok_or_else(|| format!("{what} is not a list"))?
+            .iter()
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("{what} holds a non-string"))
+            })
+            .collect()
+    };
+    let states = doc["states"]
+        .as_array()
+        .filter(|s| !s.is_empty())
+        .ok_or("states is not a non-empty list")?
+        .iter()
+        .map(|s| {
+            s["id"]
+                .as_str()
+                .map(|id| &*Box::leak(id.to_string().into_boxed_str()))
+                .ok_or_else(|| "a state has no id".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = doc["stages"]
+        .as_array()
+        .ok_or("stages is not a list")?
+        .iter()
+        .map(|s| &s["ledger"])
+        .chain(
+            doc["ledger_other"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+    let mut ledger = vec![];
+    for l in rows {
+        let stage = l["stage"].as_str().ok_or("a ledger has no stage")?;
+        ledger.push((stage.to_string(), strs(&l["actions"], stage)?));
+    }
+    Ok(Registry { states, ledger })
+}
+
+/// The registry file: `$AGENT_STAGES_FILE`, else the overlay's.
+fn file() -> String {
+    std::env::var("AGENT_STAGES_FILE")
+        .ok()
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            format!("{home}/.config/agentctl/stages.json")
+        })
+}
+
+/// The registry every reader uses, loaded once, or why it could not be read.
+pub fn registry() -> Result<&'static Registry, &'static str> {
+    static REG: OnceLock<Result<Registry, String>> = OnceLock::new();
+    REG.get_or_init(|| {
+        #[cfg(test)]
+        if std::env::var_os("AGENT_STAGES_FILE").is_none() {
+            return Ok(Registry::fixture());
+        }
+        let f = file();
+        std::fs::read_to_string(&f)
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse(&t))
+            .map_err(|e| format!("the stage registry {f} is unreadable ({e}): the overlay's .config/agentctl/stages.json"))
+    })
+    .as_ref()
+    .map_err(String::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_of_every_ledger_stage_checks_and_an_unknown_one_is_refused_by_name() {
+        let r = Registry::fixture();
+        let stages: Vec<&str> = r.ledger_stages().collect();
+        assert_eq!(stages, ["intake", "promote", "dispatch", "land", "queue"]);
+        for s in &stages {
+            for a in r.actions(s).unwrap() {
+                assert_eq!(r.check(s, a), Ok(()), "{s} {a}");
+            }
+        }
+        let e = r.check("dispatch", "promoted").unwrap_err();
+        assert!(
+            e.contains("no action of the dispatch stage") && e.contains("requeued"),
+            "{e}"
+        );
+        let e = r.check("settle", "settled").unwrap_err();
+        assert!(e.contains("no ledger stage") && e.contains("land"), "{e}");
+    }
+
+    #[test]
+    fn the_writes_the_old_lists_refused_are_taken_under_their_stage() {
+        let r = Registry::fixture();
+        for (s, a) in [
+            ("dispatch", "requeued"),
+            ("dispatch", "rerun"),
+            ("promote", "promoted"),
+            ("promote", "held"),
+            ("land", "settled"),
+        ] {
+            assert_eq!(r.check(s, a), Ok(()), "{s} {a}");
+        }
+    }
+
+    #[test]
+    fn states_come_in_flow_order() {
+        assert_eq!(
+            Registry::fixture().states(),
+            ["inbox", "backlog", "queued", "running", "review", "waiting", "done"]
+        );
+    }
+
+    #[test]
+    fn a_registry_that_is_not_json_or_lacks_states_is_an_error() {
+        assert!(parse("not json").is_err());
+        assert!(parse(r#"{"states":[],"stages":[]}"#).is_err());
+        assert!(parse(
+            r#"{"states":[{"id":"a"}],"stages":[{"ledger":{"stage":"x","actions":[1]}}]}"#
+        )
+        .is_err());
+        let r =
+            parse(r#"{"states":[{"id":"a"}],"stages":[{"ledger":{"stage":"x","actions":["y"]}}]}"#)
+                .unwrap();
+        assert_eq!((r.states(), r.check("x", "y")), (&["a"][..], Ok(())));
+    }
+}

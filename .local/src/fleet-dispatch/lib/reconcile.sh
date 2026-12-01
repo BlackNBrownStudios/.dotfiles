@@ -113,7 +113,7 @@ unstart_orphans() {
     # its item is filed.
     if [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && out=$(agent-queue reclose "$name:$key" 2>/dev/null); then
       logline "settled orphan $name agent row $key: its item closed ok with no PR (${out%%$'\n'*})"
-      dispatch_event settled "$name" "orphan row settled on its item: ${out#*" board row $key "}" --id "$key"
+      settle_event "$name" "orphan row settled on its item: ${out#*" board row $key "}" --id "$key"
       echo "settled $name: $key (${out#*" board row $key "})"
       continue
     fi
@@ -126,7 +126,7 @@ unstart_orphans() {
     jq -cn --arg p "$name" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg h "$DISPATCH_ORPHAN_HOURS" \
       '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "started \($h)h with no queue item", at: $at}' >> "$VERDICTS"
     logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_HOURS}h with no queue item): $key"
-    dispatch_event settled "$name" "orphan row un-started: ${DISPATCH_ORPHAN_HOURS}h with no queue item" --id "$key"
+    settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_HOURS}h with no queue item" --id "$key"
     echo "un-started $name: $key (started with no queue item)"
   done < <(jq -r '.[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
     | [(if (.profile // "") == "" then "-" else .profile end), .lane, .project, (.id // (.text | ascii_downcase)),

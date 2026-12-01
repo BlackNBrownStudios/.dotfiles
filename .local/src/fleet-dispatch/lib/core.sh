@@ -114,9 +114,15 @@ in_repo_dir() {
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
-# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap or
-# settle on the chain log; it has no queue item or session of its own, so it names itself.
+# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
+# rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
+# steps go under their own stage of the registry (stages.json): promote_event, settle_event.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
+# promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
+promote_event() { chain_event promote "$@" --by fleet-dispatch; }
+# settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
+# (merged -> done), which the registry folds into the land stage.
+settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
 # tag_of <text> <namespace> -> sets TAG to the value of the row's first `#<namespace>/<value>` tag,
 # or empty. Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not

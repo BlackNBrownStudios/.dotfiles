@@ -57,6 +57,7 @@ mod report;
 mod sheet;
 mod shipped;
 mod show;
+mod stages;
 mod standing;
 mod status;
 mod steps;
@@ -1092,8 +1093,9 @@ enum OutboxCmd {
 enum IngestCmd {
     /// Record one step the CLI did not make itself: a line the sweep `left` for the human, one
     /// it `asked` the human about (`--why` is the ask's id), one whose write was `refused`, a row the planner `planned`, or a chain step a shell writer
-    /// made (agent-queue's `item-*`, fleet-dispatch's `started`, `reaped`, `settled`,
-    /// agent-land's `merged`, claude-acct's `parked` and `unparked`). An empty flag value is no value.
+    /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps,
+    /// agent-land's `merged`, claude-acct's `parked` and `unparked`). The stage and action must be a pair
+    /// the stage registry (`stages.json`) names, else the write is refused on stderr. An empty flag value is no value.
     Record(Box<RecordArgs>),
     /// Append the queue-item events of a fleet worker's record (JSONL on stdin) this record lacks,
     /// word for word once, then print the newest instant the input carried (fleet-dispatch's
@@ -1131,6 +1133,15 @@ fn ingest_record(prof: &config::Profile, r: RecordArgs) -> i32 {
         near,
         text,
     } = r;
+    // The registry is the one list of stages and actions: a write it does not name is refused here,
+    // on stderr and exit 2, never appended under a name no reader knows.
+    if let Err(why) = stages::registry()
+        .map_err(str::to_string)
+        .and_then(|r| r.check(&stage, &action))
+    {
+        eprintln!("notes ingest record: refused {stage} {action}: {why}");
+        return 2;
+    }
     let set = |v: Option<String>| ingest::set(v.as_deref());
     let mut ev = ingest::Event::new(&action, &from, to.as_deref().unwrap_or(""), &text.join(" "));
     ev.stage = Some(stage);
@@ -1192,11 +1203,8 @@ fn ingest_import(prof: &config::Profile) -> anyhow::Result<i32> {
 /// `notes ingest record`: boxed, so the enum stays small.
 #[derive(clap::Args)]
 struct RecordArgs {
-    #[arg(long, value_parser = [
-        "left", "asked", "refused", "planned", "item-added", "item-moved", "item-set",
-        "item-claimed", "item-cancelled", "started", "reaped", "settled", "merged",
-        "parked", "unparked", "land-failed", "sweep", "sweep-stopped",
-    ])]
+    /// One of the actions `--stage` takes in the stage registry (`stages.json`, [`stages`])
+    #[arg(long)]
     action: String,
     /// `outbox`, or the project whose inbox holds the line (whose board holds the row)
     #[arg(long)]
@@ -1204,7 +1212,8 @@ struct RecordArgs {
     /// Where it went: the item's new state, the project a row moved to
     #[arg(long)]
     to: Option<String>,
-    #[arg(long, default_value = "intake", value_parser = ["intake", "queue", "dispatch", "land"])]
+    /// A ledger stage of the stage registry: a stage's `ledger.stage`, or a `ledger_other` one
+    #[arg(long, default_value = "intake")]
     stage: String,
     #[arg(long)]
     why: Option<String>,

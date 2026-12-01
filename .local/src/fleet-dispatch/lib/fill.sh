@@ -479,6 +479,7 @@ promote() {
         ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then
+    promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
     # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
     # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
     # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_HOURS. A human row goes back now with a failed verdict naming why, marked
@@ -505,6 +506,9 @@ promote() {
   # A chain prints one such line a phase, `held` for each phase it filed on its own row: its first
   # queued phase is what was promoted, and it works its own story row, not this one.
   slug=$(awk '$1 == "queued" && $3 == "->" { print $2; exit }' <<<"$out"); PROMOTED=$slug
+  # The promote stage's step on the chain log (stages.json), and the pass's count of it (pass_record).
+  promote_event promoted "$project" "${title:-$key}" --id "$id" --item "$slug" --to queued ${plan:+--why "the chain of $(basename "$plan")"}
+  PASS_PROMOTED=$(( ${PASS_PROMOTED:-0} + 1 ))
   candidates_drop "$project" "$lane" "$key"
   [ -n "$plan" ] || agent-queue set "$slug" "lane=$lane" ${prof:+"profile=$prof"} ${area:+"area=$area"} ${asked:+"asked=$asked"} ${asker:+"asker=$asker"} ${PROMOTE_MODEL:+"model=$PROMOTE_MODEL"} >/dev/null
   # A chain's phases each carry the row's tags, #requested included, so each carries its asker too.
