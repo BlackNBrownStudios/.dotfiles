@@ -52,7 +52,7 @@ const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project",
 const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
   { text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
   { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
-// GET /api/action's rows the tests press (hub-core action_table::shown).
+// GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
   { name: "runner-stop", label: "Stop", describe: "stop this runner's pass", danger: true, confirm: "twice", on: "runner", params: [{ name: "target", kind: "word", required: true }] },

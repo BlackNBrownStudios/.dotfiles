@@ -6,7 +6,8 @@
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
 //! The rows are the session actions (`session_actions::Action`, which words them), then the runner
-//! and pass rows ([`runner_rows`]: agentctl, fleet-dispatch, fleet-shepherd); a later phase of the
+//! and pass rows ([`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`]; a dispatch or shepherd pass is
+//! its runner's Run now, so it has no row of its own); a later phase of the
 //! agent-web epic appends its rows to [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
 //! a CLI command that has no row and is not on its `PENDING` list.
 
@@ -101,7 +102,9 @@ pub fn conf_kind(name: &str) -> Option<String> {
     })
 }
 
-/// One action.
+/// One action. It serializes as a page reads it (`GET /api/action`): words, confirm, record and
+/// params, not its audit words, CLI or build.
+#[derive(Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -110,11 +113,15 @@ pub struct Def {
     pub confirm: Confirm,
     pub on: Record,
     /// The audit noun and verb: the action is logged as `<noun>.<past tense of verb>`.
+    #[serde(skip)]
     pub noun: &'static str,
+    #[serde(skip)]
     pub verb: &'static str,
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
+    #[serde(skip)]
     pub cli: &'static [&'static str],
+    #[serde(skip)]
     build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
 }
 
@@ -254,11 +261,8 @@ fn build_say(_: &Def, a: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     }
 }
 
-/// The runner and pass rows: agentctl's verbs on one runner or all of them, and the dispatch and
-/// shepherd verbs the human is handed. A dispatch or shepherd pass is its runner's Run now
-/// (`fleet-dispatch run` and `fleet-shepherd run` are those runners' COMMAND), so it has no row
-/// of its own.
-fn runner_rows() -> Vec<Def> {
+/// agentctl's verbs on one runner or on all of them.
+fn agentctl_rows() -> Vec<Def> {
     vec![
         Def {
             name: "runner-run",
@@ -312,6 +316,12 @@ fn runner_rows() -> Vec<Def> {
             cli: &["agentctl reload"],
             build: |_, _, _| Ok(vec![cmd(&["agentctl", "reload"])]),
         },
+    ]
+}
+
+/// The dispatch verbs the human is handed. A dispatch pass is fleet-dispatch's Run now.
+fn dispatch_rows() -> Vec<Def> {
+    vec![
         Def {
             name: "dispatch-reap",
             label: "Reap",
@@ -357,6 +367,12 @@ fn runner_rows() -> Vec<Def> {
             cli: &["fleet-dispatch start"],
             build: |_, a, _| Ok(vec![cmd(&["fleet-dispatch", "start", "--item", a["target"].as_str()])]),
         },
+    ]
+}
+
+/// The shepherd verbs the human is handed. A shepherd pass is fleet-shepherd's Run now.
+fn shepherd_rows() -> Vec<Def> {
+    vec![
         Def {
             name: "shepherd-skip",
             label: "Skip",
@@ -368,7 +384,14 @@ fn runner_rows() -> Vec<Def> {
             verb: "skip",
             params: &[LINE, WHY],
             cli: &["fleet-shepherd skip"],
-            build: |_, a, _| Ok(vec![cmd(&["fleet-shepherd", "skip", a["line"].as_str(), a["why"].as_str()])]),
+            build: |_, a, _| {
+                Ok(vec![cmd(&[
+                    "fleet-shepherd",
+                    "skip",
+                    a["line"].as_str(),
+                    a["why"].as_str(),
+                ])])
+            },
         },
         Def {
             name: "shepherd-say",
@@ -391,35 +414,9 @@ pub fn table() -> Vec<Def> {
     Action::ALL
         .into_iter()
         .map(session_def)
-        .chain(runner_rows())
-        .collect()
-}
-
-/// A row as a page reads it (`GET /api/action`): everything but its build.
-#[derive(Serialize)]
-pub struct Shown {
-    pub name: &'static str,
-    pub label: &'static str,
-    pub describe: &'static str,
-    pub danger: bool,
-    pub confirm: Confirm,
-    pub on: Record,
-    pub params: &'static [Param],
-}
-
-/// Every row as [`Shown`], in [`table`]'s order.
-pub fn shown() -> Vec<Shown> {
-    table()
-        .into_iter()
-        .map(|d| Shown {
-            name: d.name,
-            label: d.label,
-            describe: d.describe,
-            danger: d.danger,
-            confirm: d.confirm,
-            on: d.on,
-            params: d.params,
-        })
+        .chain(agentctl_rows())
+        .chain(dispatch_rows())
+        .chain(shepherd_rows())
         .collect()
 }
 
@@ -727,7 +724,7 @@ mod tests {
                 assert_eq!(d.confirm, Confirm::Twice, "{}", d.name);
             }
         }
-        let mut names: Vec<_> = shown().into_iter().map(|s| s.name).collect();
+        let mut names: Vec<_> = table().into_iter().map(|d| d.name).collect();
         let n = names.len();
         names.sort();
         names.dedup();

@@ -8,7 +8,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx, Shown};
+use hub_core::action_table::{self, Args, Ctx, Def};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
@@ -31,8 +31,8 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// Every row's name, words, confirm, record and params: what a button draws.
-async fn rows() -> Json<Vec<Shown>> {
-    Json(action_table::shown())
+async fn rows() -> Json<Vec<Def>> {
+    Json(action_table::table())
 }
 
 async fn run(

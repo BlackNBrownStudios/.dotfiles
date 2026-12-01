@@ -127,6 +127,17 @@ pub(crate) fn rank(l: Level) -> u8 {
 }
 
 impl Line {
+    /// An exception's line: its words and the Do, link and button its key gives.
+    fn of(level: Level, text: String, key: &str) -> Line {
+        Line {
+            level,
+            text,
+            act: act(key).into(),
+            to: to(key).into(),
+            run: run(key),
+        }
+    }
+
     /// A line with no Do.
     fn plain(level: Level, text: String) -> Line {
         Line {
@@ -207,15 +218,7 @@ impl Verdict {
         let (mut paused, mut accounts_of) = (None, vec![]);
         let dash = |x: Option<i64>| x.map_or("-".to_string(), |n| n.to_string());
         let mut ex: Vec<Line> = vec![];
-        let mut flag = |level: Level, what: String, key: &str| {
-            ex.push(Line {
-                level,
-                text: what,
-                act: act(key).into(),
-                to: to(key).into(),
-                run: run(key),
-            })
-        };
+        let mut flag = |level: Level, what: String, key: &str| ex.push(Line::of(level, what, key));
         let (starved, blocked, held) = (v.starved(), v.blocked(), v.held());
         let mut gate = None;
         if d("runnable").is_none() {
