@@ -46,4 +46,4 @@ The agent runtime itself: the machinery that takes a piece of agent work from in
 - In daily use. The confs, queue, dispatch, shepherd and evals run unattended on the human's workstation.
 - Held by tests: its contract and doc tests run on every PR (`architecture.md`, agent-runtime "Tests").
 - Invariants, each with the test that fails when it breaks: `.local/src/docs/standards.md`.
-- Stage and its gaps: `project-stage-check agent-runtime`. Not yet in place: a deploy workflow that runs on merge and a perf baseline on the target (`operations/deploy.md`).
+- Stage and its gaps: `project-stage-check agent-runtime`. Not yet in place: a deploy workflow that runs on merge, and a perf baseline beyond the project page timings in "Beta record" (`operations/deploy.md`).
