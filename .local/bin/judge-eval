@@ -307,9 +307,10 @@ JQ_EVAL="$JQ_EPOCH"'
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
    # dispatch skip that moves its row to the sheet of a person corrects the lane the writer chose, not the filing; the skip itself
    # is a call of the dispatch lane, scored by its false defers (ar-5230: 52 of 90 inbox-triage misses in a week).
+   # Only the triager files session lines; skip_move reads the two whys skip_exits writes (fleet-dispatch verdicts.sh).
    | def session_line: (.text // "") | test("(^|\\s)#agent(\\s|$)") and test("(^|\\s)#from/\\S");
-   def skip_move: .action == "dropped" and (.by // "") == "fleet-dispatch" and ((.why // "") | contains("dispatch skipped it"));
-   def untouched($src): . as $f | ($f | session_line) as $sl
+   def skip_move: .action == "dropped" and (.by // "") == "fleet-dispatch" and ((.why // "") | test("dispatch (skipped|never starts) it"));
+   def untouched($src): . as $f | ($src == "triage-untouched" and ($f | session_line)) as $sl
       | ([($touch[$f.id] // [])[] | select(.e > $f.e and .e <= ($f.e + $settle) and (planner($f.id; .e) | not)
            and (($sl and skip_move) | not))] | first) as $t
       | {agent: $by[$src], id: $f.id, project: (if ($f.to // "") == "" then $f.from else $f.to end),

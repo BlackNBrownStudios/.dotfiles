@@ -514,17 +514,21 @@ cell() {
     # control: on a line the triager chose the lane for, the same move is a miss
     local skip='why=dropped: on the demo sheet: dispatch skipped it (needs-person): a person must do it'
     ev filed t-skip-session "$(ago '-3 days')" 'text=#agent #from/ar-1 fix(x): rotate it'; ev dropped t-skip-session "$(ago '-3 days +1 hour')" by=fleet-dispatch "$skip"
+    ev filed t-never-session "$(ago '-3 days')" 'text=#agent #from/ar-1 ci(x): merge it'; ev dropped t-never-session "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: on the demo sheet: dispatch never starts it: a person merges workflows'
     ev filed t-skip-person "$(ago '-3 days')" 'text=fix(x): rotate it'; ev dropped t-skip-person "$(ago '-3 days +1 hour')" by=fleet-dispatch "$skip"
   } > "$INGEST"
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success
   # tp: t-kept, t-late (dropped after the window), t-planned, t-sized, t-held (a pass's sizing or gating re-tag is no correction),
-  # t-whyed (the priority pass's label), t-dup, t-due and t-skip-session;
+  # t-whyed (the priority pass's label), t-dup, t-due, t-skip-session and t-never-session;
   # fp: t-edited, t-moved, t-resized (a human's), t-mixed (a non-pass word), t-whyed-human, t-whyswap (a session swapping a why), t-retitled,
   # t-skip-person; pending: t-young, t-young-edited
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending, .scored, .precision], (.misses | map([.id, .answer]) | sort)' <<<"$output"
-  assert_line '[19,9,8,2,17,52.9]'
+  assert_line '[20,10,8,2,18,55.6]'
   assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
+  # the whys above are the ones fleet-dispatch writes on a skip move (skip_exits and the aged-skip drop): a reworded one scores its moves as misses again
+  run grep -cE 'why="dispatch (skipped|never starts) it' "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh"
+  assert_output 4
 }
 
 @test "inbox-priority: a priority the pass set is right when nobody else changes it for 48h; a later pass supersedes; triage ignores it" {
