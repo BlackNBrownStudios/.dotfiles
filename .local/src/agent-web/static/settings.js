@@ -200,7 +200,7 @@ const LIVE_TOAST = {
     const m = w?.mode;
     if (!m || m.error || (arg === "auto" ? m.by !== "hand" : m.by === "hand" && m.mode === arg)) return null;
     const was = `was ${m.mode}, set ${m.by === "hand" ? "by hand" : "by the clock"}`;
-    return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo" } } };
+    return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
   hold: (w) => (w?.holds?.error ? null : { text: `Dispatch held for ${sset.ldraft.hours} hours (was running).`, undo: { kind: "release", arg: "dispatch", body: { resource: "dispatch" } } }),
   resume: (w) => {
@@ -217,7 +217,7 @@ function settingsShowToast(t) {
 }
 
 const settingsToast = () => sset.toast
-  ? `<div class="toast" role="status"><span>${esc(sset.toast.text)}</span> <button class="btn sm primary" data-undo>Undo</button> <button class="btn sm" data-toast-x>Dismiss</button></div>`
+  ? `<div class="toast" role="status"><span>${esc(sset.toast.text)}</span> ${sset.toast.undo ? `<button class="btn sm primary" data-undo>Undo</button> ` : ""}<button class="btn sm" data-toast-x>Dismiss</button></div>`
   : "";
 
 const liveMsg = (sec) => errPanel(sset.lmsg[sec], { id: `live-msg-${sec}` });
@@ -314,12 +314,20 @@ const settingsLiveRefresh = coalesce(async () => {
 // `undo` is the write an Undo posts: its own body, and no toast of its own.
 async function settingsLiveAct(kind, arg, undo = null) {
   const sec = liveSection(kind), was = sset.live;
+  settingsShowToast(null);
   sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   try {
     await post(`/api/settings/${LIVE_ROUTES[kind]}`, undo ? undo.body : liveReq(kind, arg));
-    settingsShowToast(undo ? null : LIVE_TOAST[kind]?.(was, arg) ?? null);
+    const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg) ?? null;
+    // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
+    if (toast && kind === "mode") {
+      try { sset.live = await api("/api/settings/live"); } catch (e) { /* the poll shows it */ }
+      const at = sset.live?.mode?.undo_at;
+      if (at) toast.undo.body.at = at; else delete toast.undo;
+    }
+    settingsShowToast(toast);
     if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; }
   }
   catch (e) { sset.lmsg[sec] = e.message; }

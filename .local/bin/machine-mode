@@ -7,7 +7,7 @@
 #   machine-mode hours      print the day's parts, the mode each runs in, and which one is now
 #   machine-mode clock      the timer's tick: a new part's mode applies once (machine-clock.timer, at each part's start)
 #   machine-mode auto       give the mode back to the clock: apply this part's mode now
-#   machine-mode undo       put back the state before the last hand switch, if nothing has changed it since
+#   machine-mode undo [AT] put back the state before the last hand switch, if nothing has changed it since (AT: only that switch, the --json undo_at)
 #   machine-mode --json     the same as one JSON document: the mode, its level, who set it, the part now and every mode (the Settings tab's read)
 #
 # The clock hours, .config/machine-mode/hours, name the day's parts. When a part begins, `clock`
@@ -81,6 +81,13 @@ clock_line() {
   echo "clock: $part ($window) runs $want; this mode was set $by"
 }
 
+# undo_at -> the id of the hand switch `undo` can take back now, empty when none can.
+undo_at() {
+  [ -f "$UNDO" ] || return 0
+  [ "$(sed 's/^/NOW:/' "$STATE" 2>/dev/null)" = "$(grep '^NOW:' "$UNDO")" ] || return 0
+  sed -n 's/^AT://p' "$UNDO"
+}
+
 # json -> one document for the Settings tab: what status words, as fields.
 json() {
   local part window want by
@@ -88,10 +95,10 @@ json() {
   by="$(state_value MODE_BY)"
   [ -z "$by" ] && [ -n "$(state_value MACHINE_MODE)" ] && by=hand
   jq -n --arg mode "$(current_mode)" --arg level "$(machine_level)" --arg by "${by:-clock}" \
-    --arg part "$part" --arg window "$window" --arg want "$want" --arg dispatch "$(dispatch_holder)" \
+    --arg part "$part" --arg window "$window" --arg want "$want" --arg dispatch "$(dispatch_holder)" --arg undo "$(undo_at)" \
     --argjson modes "$(mode_rows | jq -R 'split("|") | {name: .[0], level: .[1]}' | jq -s .)" \
     '{mode: $mode, level: $level, by: $by, part: $part, window: $window, clock_mode: $want,
-      dispatch_held_by: $dispatch, modes: $modes}'
+      dispatch_held_by: $dispatch, undo_at: $undo, modes: $modes}'
 }
 
 # hours -> one line per part, now marked.
@@ -149,6 +156,7 @@ record_undo() {
   local tmp
   tmp="$(mktemp "$UNDO.XXXXXX")" || return 0
   {
+    printf 'AT:%s\n' "$(date +%s%N)"
     if [ -n "$1" ]; then printf '%s\n' "$1" | sed 's/^/PREV:/'; fi
     sed 's/^/NOW:/' "$STATE"
   } > "$tmp"
@@ -164,6 +172,8 @@ undo_switch() {
     rm -f "$UNDO"
     die "the mode changed since that switch: nothing to undo"
   fi
+  # An Undo shown for an older switch must not take back a newer one.
+  [ -z "${1:-}" ] || [ "$1" = "$(sed -n 's/^AT://p' "$UNDO")" ] || die "a newer switch was made since: nothing to undo"
   prev="$(sed -n 's/^PREV://p' "$UNDO")"
   rm -f "$UNDO"
   if [ -n "$prev" ]; then
@@ -184,7 +194,7 @@ case "${1:-}" in
   -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
   next) MM_RECORD_UNDO=1 switch "$(next_mode)" ;;
   clock) clock ;;
-  undo) undo_switch ;;
+  undo) undo_switch "${2:-}" ;;
   auto) read -r part want <<< "$(clock_target)"; [ -n "$part" ] || exit 1; MM_RECORD_UNDO=1 switch "$want" clock "$part" ;;
   *)
     mode_row "$1" >/dev/null || die "no mode '$1' (modes: $(mode_names | paste -sd' '))"

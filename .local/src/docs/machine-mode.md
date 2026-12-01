@@ -31,7 +31,7 @@ machine-mode next       # the next mode, wrapping
 machine-mode hours      # the day's parts and which one is now
 machine-mode auto       # give the mode back to the clock
 machine-mode undo       # put back the state before the last hand switch
-machine-mode --json     # the status as one JSON document: mode, level, by, part, window, clock_mode, dispatch_held_by, modes
+machine-mode --json     # the status as one JSON document: mode, level, by, part, window, clock_mode, dispatch_held_by, undo_at, modes
 ```
 
 `--json` is the Settings tab's one read of the machine mode (`hub_core::settings_live`); the tab switches it with `machine-mode <mode>` or `machine-mode auto` and nothing else, so a hold or a claim is never set from there. `tests/unit/machine_mode.bats` pins the document's fields.
@@ -51,7 +51,7 @@ The leaves call `machine-mode <mode>`, the only writer, as the command line does
 
 ## Undo
 
-A hand switch (`next`, a mode name, `auto`) keeps the state before it in `~/.agent/machine-mode.env.undo`, with what it wrote. `machine-mode undo` puts the old state back, and refuses with "the mode changed since that switch" once the state file is not what that switch wrote (the clock applied a part, or another switch ran), so an old Undo never reverts a newer change. A clock tick keeps nothing to undo. The waybar popup's Undo and the Settings tab's toast (a mode, hold or Resume click shows was and now with an Undo) both run it, the Settings one as `POST /api/settings/mode {"mode":"undo"}`.
+A hand switch (`next`, a mode name, `auto`) keeps the state before it in `~/.agent/machine-mode.env.undo`, with what it wrote. `machine-mode undo [AT]` puts the old state back (`--json` names the switch it can take back as `undo_at`; an Undo that passes the `AT` it was shown for is refused once a newer switch was made), and refuses with "the mode changed since that switch" once the state file is not what that switch wrote (the clock applied a part, or another switch ran), so an old Undo never reverts a newer change. A clock tick keeps nothing to undo. The waybar popup's Undo and the Settings tab's toast (a mode, hold or Resume click shows was and now with an Undo) both run it, the Settings one as `POST /api/settings/mode {"mode":"undo","at":"<undo_at>"}`.
 
 ## Clock hours
 

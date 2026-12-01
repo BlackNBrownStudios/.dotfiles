@@ -322,14 +322,24 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
 
 test("a mode, hold or Resume click toasts what it was and what it is, and Undo posts the opposite", async () => {
   // A mode pick: was the clock's full, now quiet; Undo is `machine-mode undo`, which the CLI refuses once the mode moved.
-  showLive(live());
+  const undoable = () => live({ mode: { ...live().mode, undo_at: "1764" } });
+  showLive(undoable());
   lclick("mode", "quiet");
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /<div class="toast" role="status"><span>Machine mode quiet \(was full, set by the clock\)\.<\/span>[^]*data-undo>Undo/);
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/settings/mode", JSON.stringify({ mode: "quiet" })], ["/api/settings/mode", JSON.stringify({ mode: "undo" })]]);
+  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/settings/mode", JSON.stringify({ mode: "quiet" })], ["/api/settings/mode", JSON.stringify({ mode: "undo", at: "1764" })]]);
   assert.doesNotMatch(box.innerHTML, /class="toast"/, "an Undo leaves no toast of its own");
+  // A switch nothing can take back (no undo_at) toasts with no Undo.
+  showLive(live());
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /class="toast"/);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+  // A newer write drops the toast of the older one.
+  lclick("hold");
+  assert.doesNotMatch(box.innerHTML, /Machine mode quiet/);
   // Auto from a hand mode says so; the same pick twice, and auto while the clock rules, change nothing and say nothing.
   const hand = { ...live().mode, mode: "quiet", level: "low", by: "hand" };
   showLive(live({ mode: hand }));

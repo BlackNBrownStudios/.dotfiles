@@ -15,6 +15,7 @@ hub() { setsid -f kitty --class floating-term -e "$HOME/.local/bin/hub" --popup 
 was="$("$mm" --json 2>/dev/null)"
 "$mm" next >/dev/null || exit 1
 now="$("$mm" --json 2>/dev/null)" || exit 0
+at="$(jq -r .undo_at <<< "$now")"
 
 body="$(jq -rn --argjson was "${was:-null}" \
   '"was \($was.mode // "?"), set \(if $was.by == "hand" then "by hand" else "by the clock" end)"')"
@@ -23,7 +24,9 @@ act="$("$desk" notify show machine-mode -a "Machine mode" -t "$TOAST_MS" -w \
   "Machine mode: $(jq -r .mode <<< "$now")" "$body" 2>/dev/null)" || exit 0
 
 case "$act" in
-  undo) "$mm" undo >/dev/null ;;
+  undo) if ! err="$("$mm" undo "$at" 2>&1 >/dev/null)"; then
+          "$desk" notify show machine-mode -a "Machine mode" -t "$TOAST_MS" "Undo refused" "${err#machine-mode: }" >/dev/null 2>&1
+        fi ;;
   infra) hub 'infra machines' ;;
   ci) hub 'infra ci' ;;
 esac

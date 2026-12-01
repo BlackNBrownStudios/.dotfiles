@@ -104,6 +104,24 @@ state() { sed -n "s/^$1=//p" "$STATE"; }
   assert_equal "$(state MACHINE_MODE) $(state MODE_BY)" "shared hand"
 }
 
+@test "an Undo shown for an older switch does not take back a newer one" {
+  run "$MM" shared
+  run "$MM" reserved
+  old="$("$MM" --json | jq -r .undo_at)"
+  [ -n "$old" ]
+  run "$MM" full
+  run "$MM" undo "$old"
+  assert_failure
+  assert_output --partial "newer switch"
+  assert_equal "$(state MACHINE_MODE)" full
+  new="$("$MM" --json | jq -r .undo_at)"
+  [ "$new" != "$old" ]
+  run "$MM" undo "$new"
+  assert_success
+  assert_equal "$(state MACHINE_MODE)" reserved
+  assert_equal "$("$MM" --json | jq -r .undo_at)" ""
+}
+
 @test "undo is refused once the mode moved since, and says why" {
   hours_fixture
   export MACHINE_MODE_NOW=12:00

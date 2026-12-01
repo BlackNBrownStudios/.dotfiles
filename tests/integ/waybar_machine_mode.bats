@@ -110,6 +110,25 @@ click_setup() {
   assert_equal "$(sed -n 's/^MACHINE_MODE=//p' "$HOME/.agent/machine-mode.env")" open
 }
 
+@test "an Undo that a newer switch outran is refused in a second popup and leaves the mode alone" {
+  click_setup
+  mode shared
+  # The popup's wait ends in an Undo, but another switch landed while it was up.
+  cat > "$HOME/.local/bin/desk" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = notify ]; then
+  printf '%s\n' "$*" >> "$FX/desk.log"
+  case "$*" in *"Undo refused"*) ;; *) "$HOME/.local/bin/machine-mode" reserved >/dev/null; echo undo ;; esac
+fi
+STUB
+  run "$CLICK"
+  assert_success
+  assert_equal "$(sed -n 's/^MACHINE_MODE=//p' "$HOME/.agent/machine-mode.env")" reserved
+  run cat "$FX/desk.log"
+  assert_output --partial "Undo refused"
+  assert_output --partial "newer switch was made since"
+}
+
 @test "the chip's click runs the wrapper, not the bare switch" {
   run grep -F '"on-click": "$HOME/.config/waybar/machine_mode_click.sh"' "$REPO_ROOT/.config/waybar/config.base"
   assert_success
