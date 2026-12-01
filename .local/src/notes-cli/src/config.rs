@@ -185,30 +185,59 @@ pub fn intake_gated() -> Vec<String> {
 /// once a process: a filing checks it on each row, and the CLI is short-lived.
 pub fn intake_daily_cap() -> Result<u32> {
     static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    const KEY: &str = "intake.daily_cap";
     if let Some(cap) = CAP.get() {
         return Ok(*cap);
     }
-    const KEY: &str = "intake.daily_cap";
+    // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
+    // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
+    #[cfg(test)]
+    let cap = settings_fixture_default(KEY);
+    #[cfg(not(test))]
+    let cap = settings_cli_int(KEY)?;
+    Ok(*CAP.get_or_init(|| cap))
+}
+
+/// `settings get KEY` as a whole number; a value that cannot be read is an error, never a default.
+#[cfg_attr(test, allow(dead_code))]
+fn settings_cli_int(key: &str) -> Result<u32> {
     let out = std::process::Command::new("settings")
-        .args(["get", KEY])
+        .args(["get", key])
         .output()
         .with_context(|| {
-            format!("cannot run `settings get {KEY}` (is ~/.local/bin/settings on PATH?)")
+            format!("cannot run `settings get {key}` (is ~/.local/bin/settings on PATH?)")
         })?;
     let text = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         bail!(
-            "`settings get {KEY}` failed: {}",
+            "`settings get {key}` failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    let cap = text.trim().parse().with_context(|| {
+    text.trim().parse().with_context(|| {
         format!(
-            "`settings get {KEY}` printed {:?}, not a whole number",
+            "`settings get {key}` printed {:?}, not a whole number",
             text.trim()
         )
-    })?;
-    Ok(*CAP.get_or_init(|| cap))
+    })
+}
+
+#[cfg(test)]
+const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
+
+/// The `default` of `key`'s row in the fixture registry, an int setting.
+#[cfg(test)]
+fn settings_fixture_default(key: &str) -> u32 {
+    let doc: serde_json::Value =
+        serde_json::from_str(SETTINGS_FIXTURE).expect("the fixture parses");
+    let rows = doc["settings"]
+        .as_array()
+        .expect("the fixture has settings");
+    let row = rows
+        .iter()
+        .find(|r| r["key"] == key)
+        .expect("the fixture has the key");
+    row["default"].as_u64().expect("an int default") as u32
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
