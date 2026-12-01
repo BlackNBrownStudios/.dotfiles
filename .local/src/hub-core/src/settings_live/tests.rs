@@ -424,7 +424,10 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
         ["machine-mode", "undo", "1764"]
     );
     assert!(mode_argv(&m, &undo("1; rm")).is_err());
-    assert!(mode_argv(&m, &undo("")).is_err(), "an Undo names the switch it was shown for");
+    assert!(
+        mode_argv(&m, &undo("")).is_err(),
+        "an Undo names the switch it was shown for"
+    );
     let err = mode_argv(&m, &req("turbo")).unwrap_err();
     assert!(err.contains("full, quiet"), "{err}");
     // A verb is not a mode, even if a modes file listed one.
