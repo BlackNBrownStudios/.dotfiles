@@ -10,6 +10,7 @@ name: shell tests
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
+#          On a pull request only when tests/pick.sh ui (run by the weights job) picks a file.
 #          The daily schedule and a manual run sweep five tmux versions (the drift sweep).
 #   rust   the tracked crates (tests/rust-crates.sh), in the test image, which pins the toolchain
 #          (tests/rust-toolchain). On a pull request only the crates the change can
@@ -44,7 +45,8 @@ name: shell tests
 #          there for the bug's reason (tests/fail-before.sh).
 #   gate   the one required check: red unless every gating job ran and passed. It also draws the
 #          fast and ui tiers' JUnit on the run's Summary page (bats results): a row per file
-#          and every failed test, so a red reads without opening the logs.
+#          and every failed test, so a red reads without opening the logs. On main it saves
+#          the shard weights table the weights job reads.
 on:
   # `push` is restricted to main on purpose. With `branches: ['**']` every job runs TWICE on
   # a PR branch -- once for the push event, once for the pull_request event -- which doubles
@@ -95,8 +97,9 @@ defaults:
 # runners and never waits behind the pool's backlog (ci.md, Runners), and its shards all go hosted
 # (SHARD_FORK, the fork's switch). fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
-# shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps N shards of a run on the pool, the
-# last ones of the tiers with the most shards, and sends the rest to GitHub-hosted; the split
+# shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps at most N shards of a run on the
+# pool, only those past what hosted fits (tests/shard.sh --matrix), the last ones of the tiers
+# with the most shards, and sends the rest to GitHub-hosted; the split
 # gives a pool shard half a hosted one's load (the matrix `runner` and `pool_shards` fields,
 # tests/shard.sh --matrix), and a fork's shards always
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
@@ -174,8 +177,8 @@ jobs:
 
   # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
   # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
-  # tests/shard.sh splits them across runners, balanced by the seconds the weights job reads from the newest full main run's
-  # JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
+  # tests/shard.sh splits them across runners, balanced by the seconds in the table main's gate job saves
+  # to the Actions cache from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
   # one file of 450-750 s (run_floors, run_harness, reap: about 300 s of wall each), so those
@@ -214,14 +217,17 @@ jobs:
   # of each tier it sizes.
   #
   # The table and the pick are computed once, here, because two shards splitting by two tables
-  # or two picks can each leave a file out. The table comes from a full run (the schedule or a manual
-  # run), since a push's JUnit holds only its pick and every file it left out would weigh the tier
-  # median; the newest push run since then lays its times over it (shard.sh --merge), so a file
-  # added since the full run weighs what it took, not the median: the 6-day-old table of PR #3972's
-  # first run left 37 files of one shard at the median, and that shard ran into its timeout.
-  # No table (no full run on main within the artifacts' 14 days, an API error)
-  # means every shard weighs its files by @test count, said on the Summary
-  # page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
+  # or two picks can each leave a file out. The table is the newest one a main run saved to the
+  # Actions cache (the gate job's table steps): each main run whose fast shards ran lays its JUnit
+  # times over the one before (shard.sh --merge), and a green full run (the schedule, a manual run)
+  # starts it over, so a deleted file leaves it; a red one may lack a shard's files, so it merges. A pull request reads main's caches, so the table
+  # is one restore and always the newest main run with JUnit. Why: listing main's runs and
+  # downloading their JUnit here took 9-22 s on the critical path, where the image job ends first,
+  # and the newest full run it read was 7 days old on 2026-11-30, the day's schedule run cancelled
+  # (plan ar-7120 P5); a file added since a table's run weighs the tier median, and the 6-day-old
+  # table of PR #3972's first run left 37 files of one shard at it, which ran into its timeout.
+  # No table (a cold cache: run the workflow on main by hand to fill it) means every shard weighs
+  # its files by @test count, said on the Summary page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
   # with no table), so a small pick no longer holds 16 runners (ar-3036, tests/shard.sh --matrix).
   # 180 s of bats time is about 100 s of shard wall, which ends before lint, ui and notes do.
@@ -243,13 +249,14 @@ jobs:
       SHARD_FORK: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')) && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
-      table: ${{ steps.junit.outputs.table }}
+      table: ${{ steps.table.outputs.table }}
       picked: ${{ steps.plan.outputs.picked }}
       matrix: ${{ steps.plan.outputs.matrix }}
       rust: ${{ steps.jobs.outputs.rust }}
       crates: ${{ steps.jobs.outputs.crates }}
       notes: ${{ steps.jobs.outputs.notes }}
       fail-before: ${{ steps.jobs.outputs.fail-before }}
+      ui: ${{ steps.jobs.outputs.ui }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
       # A pull request checks out its merge commit; depth 2 brings its first parent, the base
@@ -260,53 +267,27 @@ jobs:
       # type needs a line here. The gated and fast jobs check out the same way (&text-only, in gated).
       - uses: actions/checkout@v4
         with: *text-only
-      # A push the gated job skipped has no JUnit, so its download fails and the full table stands.
-      # A red full run counts too: every shard uploads its JUnit unless cancelled, and its times
-      # are as good as a green run's, so one red night does not leave the table to age out.
-      - name: Weights from the newest full main run
-        id: junit
+      # The key is never saved by a weights job, so the restore takes the newest table by prefix.
+      - name: Restore main's shard weights table
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .shard-weights.tsv
+          key: shard-weights-${{ github.run_id }}
+          restore-keys: shard-weights-
+      - name: Shard weights
+        id: table
         env:
-          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.restore.outputs.cache-matched-key }}
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
-          d=$RUNNER_TEMP/junit table=
-          # newest <event>...: found= the newest finished main run of those events, green or red,
-          # never cancelled; empty when there is none, or gh cannot list them (a warning).
-          newest() {
-            local e r runs=
-            for e in "$@"; do
-              r=$(gh run list -R "$GITHUB_REPOSITORY" -w tests.yml -b main -e "$e" -s completed -L 10 \
-                --json databaseId,createdAt,conclusion \
-                --jq 'first(.[] | select(.conclusion == "success" or .conclusion == "failure")) | "\(.createdAt) \(.databaseId)"') ||
-                { echo "::warning::could not list the $e runs on main"; continue; }
-              runs+=$r$'\n'
-            done
-            found=$(sort -r <<<"$runs" | awk 'NF {print $2; exit}')
-          }
-          # table_of <run> <dir>: that run's table, for each tier it has JUnit of
-          table_of() {
-            local t
-            gh run download "$1" -R "$GITHUB_REPOSITORY" -p 'junit-unit-*' -p 'junit-integ-*' -p 'junit-editors-*' -D "$2" || return
-            for t in unit integ editors; do
-              ! compgen -G "$2/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" "$2"/junit-$t-* || return
-            done
-          }
-          newest schedule workflow_dispatch
-          id=$found
-          if [ -n "$id" ] && full=$(table_of "$id" "$d/full") && [ -n "$full" ]; then
-            table=$full src="main run $id"
-            # A push run since then has newer times for what it picked, the files added since among them.
-            newest push
-            if [ -n "$found" ] && [ "$found" -gt "$id" ] && newer=$(table_of "$found" "$d/push") && [ -n "$newer" ] &&
-              printf '%s\n' "$full" >"$d/full.tsv" && printf '%s\n' "$newer" >"$d/push.tsv" &&
-              merged=$(tests/shard.sh --merge "$d/full.tsv" "$d/push.tsv"); then
-              table=$merged src+=", newer times from push run $found"
-            fi
-            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from $src" | tee -a "$GITHUB_STEP_SUMMARY"
+          table=
+          if [ -s .shard-weights.tsv ]; then
+            table=$(<.shard-weights.tsv)
+            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table main saved as $SAVED" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            table=
-            echo "::warning::no JUnit from a full main run${id:+ (run $id)}; every shard weighs its files by @test count"
+            echo "::warning::no shard weights table in the Actions cache; every shard weighs its files by @test count"
             echo "Shard weights: none, so every shard weighs its files by @test count" >>"$GITHUB_STEP_SUMMARY"
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
@@ -343,13 +324,15 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
-      # The rust, notes and fail-before jobs take a pod only when they have work (ar-7070). At the
+      # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
       # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
       # Their picks run here, in the pod this job already holds; a job with nothing picked skips,
       # and the gate reads a job named in idle (a JSON list) as passed when it skipped. A push to
       # main still runs every crate and every notes file (no base). notes picks from the FILES of
-      # its own steps (tests/pick.sh notes). fail-before needs a pull request titled fix whose
+      # its own steps (tests/pick.sh notes). ui runs its whole tier when tests/pick.sh ui picks any
+      # file, as notes does: it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5),
+      # and a push to main runs it (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs.
       - name: Pick the rust crates, the notes files and the fix tests
@@ -367,6 +350,9 @@ jobs:
           notes=$(tests/pick.sh notes $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -n "$notes" ] || idle+=(notes)
+          ui=$(tests/pick.sh ui $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          [ -n "$ui" ] || idle+=(ui)
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # Two steps, not a pipe: without pipefail a failed curl gave jq no input, an empty title
             # and no fallback, and the fix went unchecked with the gate green.
@@ -384,6 +370,7 @@ jobs:
           { echo "rust=$([ -z "$crates" ] || echo true)"
             echo 'crates<<EOF_CRATES'; printf '%s\n' "$crates"; echo EOF_CRATES
             echo "notes=$([ -z "$notes" ] || echo true)"
+            echo "ui=$([ -z "$ui" ] || echo true)"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
 
@@ -585,8 +572,8 @@ jobs:
 
   ui:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
-    needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    needs: [image, weights]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.ui == 'true' }}
     runs-on: *pool
     timeout-minutes: 25
     env:
@@ -648,7 +635,7 @@ jobs:
   # The one check branch protection requires. It is green only when every gating job ran and
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
   # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job weights named idle,
-  # whose pick found nothing (rust, notes, fail-before), so weights is in needs and must succeed
+  # whose pick found nothing (rust, notes, ui, fail-before), so weights is in needs and must succeed
   # for that list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
@@ -663,6 +650,13 @@ jobs:
   # gated is no gate (a pull request skips it); on a main push whose gated job said skip=true the
   # rest must all have skipped, the draw steps skip with the tiers, and the PR run named on the
   # Summary page is the test run.
+  # On main (not a pull request, not another branch's dispatch) whose fast shards ran, red or green,
+  # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
+  # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
+  # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
+  # them warns and leaves the gate to the tiers. Two main runs that overlap restore the same table
+  # and the later save wins, losing the other's times: a weight is only a balance hint, and the next
+  # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
     needs: [gated, weights, image, fast, ui, rust, notes, skills, lint, fail-before]
@@ -676,6 +670,8 @@ jobs:
     # run only when a tier ran: a main push the gated job skipped has no JUnit to draw.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
+      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.fast.result == 'success' || needs.fast.result == 'failure') }}
+      FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -690,6 +686,46 @@ jobs:
         with:
           pattern: junit-*
           path: junit
+      - uses: actions/cache/restore@v4
+        id: saved
+        if: ${{ env.TABLE == 'true' && env.FULL != 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: .shard-weights.tsv
+          key: shard-weights-${{ github.run_id }}
+          restore-keys: shard-weights-
+      - name: Lay this run's shard times over main's table
+        id: table
+        if: ${{ env.TABLE == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          SAVED: ${{ steps.saved.outputs.cache-matched-key }}
+        run: |
+          for t in unit integ editors; do
+            ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*
+          done >"$RUNNER_TEMP/run.tsv"
+          grep -qv '^#' "$RUNNER_TEMP/run.tsv" || { echo "::warning::no fast JUnit in this run, so main's shard weights table stays as it was"; exit 1; }
+          old=()
+          [ "$FULL" = true ] || [ ! -s .shard-weights.tsv ] || old=(.shard-weights.tsv)
+          tests/shard.sh --merge "${old[@]}" "$RUNNER_TEMP/run.tsv" >"$RUNNER_TEMP/table.tsv"
+          mv "$RUNNER_TEMP/table.tsv" .shard-weights.tsv
+          echo "Shard weights saved: $(grep -vc '^#' .shard-weights.tsv) files, $(grep -vc '^#' "$RUNNER_TEMP/run.tsv") timed in this run${old:+, laid over $SAVED}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v4
+        id: save
+        if: ${{ steps.table.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: .shard-weights.tsv
+          key: shard-weights-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Say when the table was not saved
+        if: ${{ env.TABLE == 'true' && (steps.checkout.outcome != 'success' || steps.junit.outcome != 'success' || steps.table.outcome != 'success' || steps.save.outcome != 'success') }}
+        run: |
+          msg="shard weights table not saved: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, table ${{ steps.table.outcome }}, save ${{ steps.save.outcome }}"
+          echo "::warning::$msg"
+          echo "$msg" >>"$GITHUB_STEP_SUMMARY"
       # bats names a suite by its file's basename, and a basename can exist in two tiers
       # (unit/dotfiles_drift.bats, integ/dotfiles_drift.bats). The artifact name carries the tier.
       - name: Name each suite by tier
@@ -954,7 +990,7 @@ jobs:
       # No long function or file grows and no copy is added (.local/bin/shape-grow, whose header holds
       # the rules; .config/shape-grow/copy.conf and size.conf at the base tune them). A pull request
       # only: it measures what the merge adds to the base tip. The body comes from the API when the
-      # step runs, not from the event, so a re-run after adding a "Split:" or "Dup:" line sees it;
+      # step runs, not from the event, so a re-run after adding a "Dup:" line sees it;
       # agent-land checks that each such row is open and names what it covers. A body that cannot
       # be read counts as empty, so a PR with nothing to escape still passes.
       - name: copy and shape (shape-grow)
@@ -965,7 +1001,7 @@ jobs:
         run: |
           set -o pipefail
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" \
-            | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Split: or Dup: line counts"; : >.git/pr-body; }
+            | jq -r '.body // ""' >.git/pr-body || { echo "shape-grow: could not read the PR body, so no Dup: line counts"; : >.git/pr-body; }
           tests/docker.sh --run .local/bin/shape-grow --body .git/pr-body HEAD^1 HEAD
       # gitleaks over the lines the pull request adds (tests/secret-scan.sh, whose header holds the rule).
       # A pull request only: a push to main is the squash of a head this step already scanned.

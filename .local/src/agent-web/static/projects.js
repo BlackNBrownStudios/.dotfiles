@@ -207,7 +207,7 @@ const pArg = () => pst.open + (pst.inner === "overview" ? "" : "/" + pst.inner +
 // summary word for word under it, every number named.
 const pTop = (c, chips) => cardHead(c.name, chips.filter(Boolean)) +
   cardLine([esc(c.profile)].concat(c.prio ? [`prio ${esc(c.prio)}`] : [])) +
-  `<div class="cline">${c.intake === "paused" ? `<span class="warn">intake paused: no new agent rows</span> <span class="muted">(reopen it in Settings, Projects)</span>` : "intake open "}` +
+  `<div class="cline">${c.intake === "paused" ? `<span class="warn">intake paused: no new agent rows</span> <span class="muted">(reopen it in Settings, Intake)</span>` : "intake open "}` +
   (pst.pfmsg ? ` <span class="warn">${esc(pst.pfmsg)}</span>` : "") + `</div>` +
   `<div class="pprog">${c.window_share == null ? "" : `${meter(c.window_share / 100)}<span class="ppct">${esc(c.window_cell)}</span>`}</div>` +
   `<div class="psum">${esc(c.summary)}</div>`;
