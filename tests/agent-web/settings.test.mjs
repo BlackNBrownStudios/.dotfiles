@@ -59,7 +59,7 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} }); run("settingsRender()"); return box.innerHTML; };
+const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -69,7 +69,7 @@ test("the page opens on the Fleet strip and says what is changed, with its group
   assert.match(h, /1 settings, 1 changed from the default/);
   assert.match(h, /id="sec-settings-pace">Pace <span class="n">1<\/span>/);
   assert.match(h, /<details class="cfold" data-k="set:pace\.PACE_SLACK_PCT"><summary><span class="sname">Pace slack<\/span> <span class="muted">pace\.PACE_SLACK_PCT<\/span> <b>9<\/b> <span class="ok">override since Mon 09:00<\/span>/);
-  assert.match(h, /pace\.PACE_SLACK_PCT.*<code>settings promote pace\.PACE_SLACK_PCT<\/code>/s, "a standing override says how to promote it");
+  assert.match(h, /data-promote="pace\.PACE_SLACK_PCT"[^>]*>Promote<\/button> opens the PR/, "a standing override offers Promote");
 });
 
 test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
@@ -245,7 +245,7 @@ const live = (o = {}) => ({
 const showLive = (l) => {
   nowLive = l; now = page([item()]);
   run("st.tab = 'settings'; st.arg = ''");
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "" });
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", lease: { busy: false, out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -443,5 +443,34 @@ test("a refused flip shows the server's words on its row", async () => {
   click({ flip: "a/X_ENABLED", to: "false" });
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
+  answer = () => done;
+});
+
+test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
+  show(page([item()]));
+  asked = []; prompts = []; yes = false;
+  click({ promote: KEY });
+  await tick();
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(posted(), [], "a no runs nothing");
+  yes = true;
+  answer = (url) => (url === "/api/action/promote" ? json({ action: "setting.promoted", output: "opened PR #9" }) : done);
+  click({ promote: KEY });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/promote", JSON.stringify({ target: KEY, confirm: true })]);
+  assert.match(box.innerHTML, /opened PR #9/);
+  answer = () => done;
+});
+
+test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
+  showLive(live());
+  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew>Renew lease</);
+  prompts = []; yes = true;
+  answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
+  click({ renew: "" });
+  await tick(); await tick(); await tick();
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
+  assert.match(box.innerHTML, /held by this machine<br>until 05:10/);
   answer = () => done;
 });
