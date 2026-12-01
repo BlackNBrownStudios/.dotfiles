@@ -1,13 +1,13 @@
 #!/usr/bin/env perl
 # intake_callers.pl <root>: the files under <root> that run `agent-queue add` or `notes ptask ... add`,
 # one path a line, relative to <root>. tests/unit/agent_queue/queue_doc.bats holds each one to a row of
-# QUEUE.md "Intake channels". A hit is a call, not text about one: a comment, a message in quotes
+# QUEUE.md "Doors". A hit is a call, not text about one: a comment, a message in quotes
 # and a hint with a <placeholder> argument are skipped, and so is notes-cli, which implements the writer.
 #
 # intake_callers.pl --exit4 <root>: the `file:line` of each `ptask add` that dies on a nonzero exit
 # (`|| die`, `|| fail`, `|| exit [N]`, `|| return [N]`, or an `if !` around it, on the add's own line). The writer's exit 4
 # means "sent to the outbox", which is filed, so a caller lists the exits it takes (`case $?` or `|| rc=$?`);
-# QUEUE.md "Intake channels" ("a caller reads exit 4 as filed"). There is no escape: every automated writer may get 4.
+# QUEUE.md "Doors" ("a caller reads exit 4 as filed"). There is no escape: every automated writer may get 4.
 use strict;
 use warnings;
 use File::Find;

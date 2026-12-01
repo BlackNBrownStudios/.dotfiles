@@ -14,6 +14,8 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 | landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
 | verified | the epic closed on proof of its outcome | `notes ptask <p> done --proof` | `ptask done` refuses a PR alone |
 
+These steps run on the work flow of `ARCHITECTURE.md` "Words" (inbox, intake, board row, promote, queue item, dispatch, session, land, ledger): the `rows` step is the board, and `landed` is the land arrow.
+
 ## What an epic is
 
 - An epic is one feature: one system, one outcome the human can check by using it, usually 3 to 15 stories, closed only on proof. Its title names the outcome (`epic(gameplay): school days, choices and the morality meter`), never the work. Its area is a system id from `~/.local/src/docs/systems.md`, so a project reads as system -> feature -> story.

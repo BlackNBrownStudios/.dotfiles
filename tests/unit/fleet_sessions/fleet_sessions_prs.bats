@@ -139,17 +139,25 @@ load 'common'
   assert_failure 3
 }
 
-@test "store_key: a Forgejo alias host is the store's host, any other repo as given (ar-2786)" {
+@test "so_checkout_store_key: a Forgejo alias host is the store's host, a GitHub origin is owner/repo (ar-2786)" {
   printf '{"forges":{"forgejo":"store.example"}}\n' > "$SANDBOX/map.json"
   export SO_PROJECT_MAP="$SANDBOX/map.json" SO_FORGEJO_HOSTS="store.example alias.example"
-  run store_key alias.example/o/r
+  local c="$SANDBOX/clone"
+  git init -q "$c"
+  git -C "$c" remote add origin https://alias.example/o/r.git
+  run so_checkout_store_key "$c"
   assert_output store.example/o/r
-  run store_key store.example/o/r
+  git -C "$c" remote set-url origin https://store.example/o/r.git
+  run so_checkout_store_key "$c"
   assert_output store.example/o/r
-  run store_key o/r
+  git -C "$c" remote set-url origin https://github.com/o/r.git
+  run so_checkout_store_key "$c"
   assert_output o/r
-  run store_key other.example/o/r
-  assert_output other.example/o/r
+  # negative control: no origin is no key, so prs_for reads no PRs rather than a wrong repo's
+  git -C "$c" remote remove origin
+  run so_checkout_store_key "$c"
+  assert_failure
+  assert_output ''
 }
 
 @test "session_prs: a PR printed under a Forgejo alias host is read under the store's host (ar-2786)" {

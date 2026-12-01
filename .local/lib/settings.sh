@@ -434,15 +434,28 @@ settings_json_overlay() {
 # dropped), each value replaced by the live override or window of its kpi.<name> row: the one reading of
 # the bars, so fleet-bench, comms-lint and skill-drift agree with the Settings page. A locked bar (a
 # ratchet) has no override, so its line is the file's. A bar with no row (buzzes_per_day_max: notify.) is
-# the file's too. Exit 1, naming the row, on a malformed override; nothing for an unreadable FILE.
+# the file's too. A burn-down bar, `name=<base> -<n>/week from <YYYY-MM-DD>`, reads <base> less <n> for each
+# whole week since that UTC date (settings_now), never below 0, so it steps down with no PR.
+# Exit 1, naming the row, on a malformed override; nothing for an unreadable FILE.
 settings_kpi_lines() {
     local ov k v map=''
     ov=$(settings_overrides kpi) || return 1
     while IFS=$'\t' read -r k v; do
         [[ -z "$k" ]] || map+="${k#kpi.}=$v"$'\n'
     done <<< "$ov"
-    awk -v ov="$map" 'BEGIN { n = split(ov, a, "\n"); for (i = 1; i <= n; i++) if ((p = index(a[i], "="))) o[substr(a[i], 1, p - 1)] = substr(a[i], p + 1) }
-        /^[a-z0-9_]+=/ { p = index($0, "="); k = substr($0, 1, p - 1); print k "=" ((k in o) ? o[k] : substr($0, p + 1)) }' "$1" 2>/dev/null
+    awk -v ov="$map" -v today="$(( $(settings_now) / 86400 ))" '
+        # days(y, m, d) -> days since 1970-01-01 (the civil-from-days inverse; mawk has no mktime)
+        function days(y, m, d) { y -= (m <= 2); return int(y / 400) * 146097 + (y % 400) * 365 + int((y % 400) / 4) - int((y % 400) / 100) + int((153 * (m > 2 ? m - 3 : m + 9) + 2) / 5) + d - 1 - 719468 }
+        # bar(v) -> v, or a burn-down bar stepped to today
+        function bar(v,   f, d, w) {
+            if (v !~ /^[0-9]+ -[0-9]+\/week from [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return v
+            split(v, f, " "); split(f[4], d, "-")
+            w = int((today - days(d[1] + 0, d[2] + 0, d[3] + 0)) / 7)
+            v = f[1] - (w > 0 ? w : 0) * substr(f[2], 2, index(f[2], "/") - 2)
+            return v > 0 ? v : 0
+        }
+        BEGIN { n = split(ov, a, "\n"); for (i = 1; i <= n; i++) if ((p = index(a[i], "="))) o[substr(a[i], 1, p - 1)] = substr(a[i], p + 1) }
+        /^[a-z0-9_]+=/ { p = index($0, "="); k = substr($0, 1, p - 1); print k "=" ((k in o) ? o[k] : bar(substr($0, p + 1))) }' "$1" 2>/dev/null
     return 0
 }
 

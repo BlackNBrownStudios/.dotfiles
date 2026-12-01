@@ -171,7 +171,7 @@ load 'main'
   assert_equal "$stderr" ''
 }
 
-@test "candidates: a draft project's stage rollup row dispatches, its other rows do not, and a project with no stage gets neither (ar-7190)" {
+@test "candidates: a draft project's stage rollup row and the rows under it dispatch, its other rows do not, and a project with no stage gets neither (ar-7190, ar-7218)" {
   board_workers
   mkdir -p "$SANDBOX/repos/sketch" "$SANDBOX/repos/nostage"
   project sketch draft "$SANDBOX/repos/sketch"
@@ -179,10 +179,16 @@ load 'main'
   row sketch agent sk-1 "- [ ] chore(stage): meet the dev stage standard #of/sk-9 #size/m <!-- id:sk-1 -->"
   row sketch agent sk-2 "- [ ] fix(ui): the button is off <!-- id:sk-2 -->"
   row nostage agent ns-1 "- [ ] chore(stage): meet the dev stage standard #size/m <!-- id:ns-1 -->"
+  # Rows under the rollup by #of/, to any depth (a parent is skipped, so the leaves dispatch: sk-1 and sk-5 do not, sk-6 does), and an older rollup titled by its first gap's area (mkt-32);
+  # a row under a row that is no rollup (sk-7 under sk-2) stays out.
+  row sketch agent sk-5 "- [ ] docs(docs): write the one-pager brief #of/sk-1 <!-- id:sk-5 -->"
+  row sketch agent sk-6 "- [ ] docs(docs): name the target load #of/sk-5 <!-- id:sk-6 -->"
+  row sketch agent sk-7 "- [ ] fix(ui): the label clips #of/sk-2 <!-- id:sk-7 -->"
+  row sketch agent sk-8 "- [ ] chore(deploy): meet the dev stage standard #of/sk-9 #size/m <!-- id:sk-8 -->"
 
   run cmd_candidates
   assert_success
-  assert_equal "$(jq -r '"\(.project)/\(.key)=\(.stage)"' <<<"$output" | paste -sd,)" 'sketch/sk-1=draft'
+  assert_equal "$(jq -r '"\(.project)/\(.key)=\(.stage)"' <<<"$output" | sort | paste -sd,)" 'sketch/sk-6=draft,sketch/sk-8=draft'
   # The tier-3 walk (t3_rows) reads the same rule.
   row sketch agent sk-3 "- [ ] chore(stage): meet the beta stage standard #tier/3 <!-- id:sk-3 -->"
   row sketch agent sk-4 "- [ ] fix(ci): retry the runner probe #tier/3 <!-- id:sk-4 -->"
@@ -190,14 +196,14 @@ load 'main'
   pr_lane_verdict sk-4 ci true S sketch
   run t3_rows ''
   assert_success
-  assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | paste -sd,)" 'sketch/sk-1,sketch/sk-3'
+  assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'sketch/sk-3,sketch/sk-6,sketch/sk-8'
   # Negative control: at dev the plain row dispatches too (sk-3 and sk-4 hold verdicts).
   printf 'Version: v1.0.0 #dev\n' > "$SANDBOX/sheets/sketch/README.md"
   run cmd_candidates
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-1,sk-2'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-6,sk-7,sk-8'
   run t3_rows ''
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'sk-1,sk-2,sk-3,sk-4'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-3,sk-4,sk-6,sk-7,sk-8'
   # The fixture's title is the one project-stage-check files, so a reword there fails here.
   grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
 }
@@ -751,6 +757,51 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_failure
   assert_equal "$(jq -r 'select((.key | startswith("gk-")) and .exit) | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
   grep -q 'id:gk-1 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "gk-1 left the agent board: $(grep gk-1 "$NOTES_FIXTURE/rows.game.agent")"
+}
+
+@test "human lane: the board worker judges a human row, so a human row is a candidate; an epic on it is never judged (ar-7225)" {
+  board_workers
+  project game beta "$SANDBOX/repos/game"
+  # no #worker tag: the board worker is the only one that may take them
+  row game human gh-1 "- [ ] feat(game): the human's row <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] epic(game): the whole season #high <!-- id:gh-2 -->"
+  row game agent ga-1 "- [ ] feat(game): the agent's row <!-- id:ga-1 -->"
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r '"\(.lane):\(.key):\(.worker)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1:board,human:gh-1:board'
+  # negative control: a worker pinned to the agent lane (the old workers.json) leaves the human row out
+  jq '.board.lane = "agent"' "$DISPATCH_WORKERS" > "$SANDBOX/workers-pinned.json"
+  DISPATCH_WORKERS="$SANDBOX/workers-pinned.json" run cmd_candidates
+  assert_equal "$(jq -r '"\(.lane):\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1'
+}
+
+@test "skip_exits: a human-lane skip takes hold whatever its rule, touches no board, and is not taken twice; an epic on the lane takes none (ar-7225)" {
+  exits_fixture
+  row game human gh-1 "- [ ] row gh-1 #high $T <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] row gh-2 #high $T <!-- id:gh-2 -->"
+  row game human gh-3 "- [ ] epic(game): the season #high <!-- id:gh-3 -->"
+  board_row game human gh-1 '[]' '[]'; board_row game human gh-2 '[]' '[]'; board_row game human gh-3 '[]' '[]'
+  jq -c 'if .id == "gh-3" then .type = "epic" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  # a plan rule and a person's rule: on the agent lane they would be tagged for a plan and filed on the sheet
+  verdict game human gh-1 skip; verdict game human gh-2 skip; verdict game human gh-3 skip
+  jq -c 'if .lane == "human" and .key == "gh-1" then .rule = "unclear" elif .lane == "human" then .rule = "design" | .agent_only = false else . end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  : > "$NOTES_FIXTURE/calls.log"
+  run skip_exits --dry-run
+  assert_output --partial 'hold	game	gh-1	unclear'
+  assert_output --partial 'hold	game	gh-2	design'
+  refute_output --partial 'gh-3'
+  skip_exits
+  assert_equal "$EXITS_HELD" 2
+  assert_equal "$(jq -r 'select(.exit and .lane == "human") | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" 'gh-1=hold,gh-2=hold'
+  # the agent lane's rows took their own exits, and the human rows touched no sheet
+  assert_equal "$PLAN_TAGGED" 2
+  run grep -E 'gh-[123]' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  assert_equal "$EXITS_HELD" 0
+  assert_equal "$EXITS_TAKEN" 0
 }
 
 @test "skip_exits: an agent row of a kind kinds.json turns off leaves the lane, #high to the human sheet and #low to improvements.md; an epic, a parent and a fix stay" {

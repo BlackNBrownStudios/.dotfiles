@@ -746,16 +746,16 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   archived_bundle feat/x
   # NEGATIVE CONTROL: a merged PR at another head does not land it
   git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "0000000000000000000000000000000000000000" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store 0000000000000000000000000000000000000000
   run cmd_bundle_state "$BUNDLE"
   assert_failure 1
   # a squash-merged PR whose head is the archived commit lands it
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "$HEAD_OID" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store "$HEAD_OID"
   run cmd_bundle_state "$BUNDLE"
   assert_success
   assert_output 'landed'
   # a push of the commit to any remote branch lands it too
-  rm -f "$GH_FIXTURE/prs.me-repo"
+  rm -f "$SS_FIXTURE/ss.prs.me_repo.out"
   git -C "$MAIN" remote set-url origin "$ORIGIN"
   run cmd_bundle_state "$BUNDLE"
   assert_failure 1

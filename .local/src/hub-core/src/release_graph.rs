@@ -28,6 +28,9 @@ use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
 
+mod link_checks;
+use link_checks::{deploy_workflows, registry_targets, unnamed_environments, Trackers};
+
 /// Branches that belong to no session or PR: a session sitting on one is not what ran it.
 pub const SHARED_BRANCHES: [&str; 4] = ["main", "master", "develop", "HEAD"];
 
@@ -982,192 +985,17 @@ impl<'a> Graph<'a> {
     /// frozen into a version its PR did not ship in, and a deploy workflow the registry's
     /// `deployWorkflows` does not map (or that deploys a project below alpha).
     fn check_links(&self, links: &Links, f: &Facts, now: i64) -> Vec<String> {
-        let mut out = vec![];
         let reg = self.i.registry;
-        let trackers: Vec<(&str, &serde_json::Map<String, Value>)> =
-            reg.map_or(vec![], |r| r.trackers().collect());
-        let targets: HashMap<&str, &str> = trackers
-            .iter()
-            .flat_map(|(p, t)| {
-                t.get("targets")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|x| x.get("id")?.as_str())
-                    .map(move |id| (id, *p))
-            })
-            .collect();
-        let mut keys: Vec<&String> = links.environments.keys().collect();
-        keys.sort();
-        for key in keys {
-            let e = &links.environments[key];
-            for name in e.names.iter().filter(|n| !targets.contains_key(n.as_str())) {
-                out.push(format!(
-                    "{}: environment {name} holds recorded Deployments and no registry target is named {name}",
-                    e.slug
-                ));
-            }
-        }
-        let shipped_versions = |p: &str| -> Option<&Vec<LabVersion>> {
-            links
-                .versions
-                .get(p)
-                .filter(|v| v.error.is_none())
-                .map(|v| &v.list)
-        };
-        let recording = |id: &str| self.deployed(id) == Some(&Value::Bool(true));
-        // Workflow path -> the targets it deploys, per app repo (registry key).
-        let mut deploys_to: HashMap<(String, &str), Vec<&str>> = HashMap::new();
-        for (key, w) in &links.workflows {
-            if w.error.is_some() {
-                continue;
-            }
-            let declared = reg
-                .and_then(|r| r.tracker(key))
-                .and_then(|t| t.get("deployWorkflows"))
-                .and_then(Value::as_object);
-            let files: HashSet<&str> = w.files.iter().map(|f| f.path.as_str()).collect();
-            for (path, v) in declared.into_iter().flatten() {
-                if !files.contains(path.as_str()) {
-                    out.push(format!(
-                        "{key} deployWorkflows {path}: not a workflow on origin/{}",
-                        w.branch
-                    ));
-                }
-                match v {
-                    Value::Array(ids) => {
-                        for id in ids {
-                            match id.as_str() {
-                                Some(id) if targets.contains_key(id) => deploys_to
-                                    .entry((key.clone(), path.as_str()))
-                                    .or_default()
-                                    .push(id),
-                                _ => out.push(format!(
-                                    "{key} deployWorkflows {path}: {id} is no registry target"
-                                )),
-                            }
-                        }
-                    }
-                    Value::String(why) if !why.trim().is_empty() => {}
-                    _ => out.push(format!(
-                        "{key} deployWorkflows {path}: give the targets it deploys, or a reason it deploys none"
-                    )),
-                }
-            }
-            for wf in w.files.iter().filter(|f| f.deploy) {
-                if declared.is_some_and(|d| d.contains_key(&wf.path)) {
-                    continue;
-                }
-                out.push(format!(
-                    "{key} {}: a deploy workflow no registry target maps to (add it to deployWorkflows)",
-                    wf.path
-                ));
-            }
-        }
+        let trackers: Trackers = reg.map_or(vec![], |r| r.trackers().collect());
+        let targets = registry_targets(&trackers);
+        let mut out = unnamed_environments(links, &targets);
+        let (found, deploys_to) = deploy_workflows(reg, links, &targets);
+        out.extend(found);
         if let Some(runs) = f.runs {
             let from = links.since.max(now - CHECK_SECS);
-            let key_of: HashMap<String, &str> = trackers
-                .iter()
-                .filter_map(|(k, t)| Some((repo_key(t.get("github")?.as_str()?), *k)))
-                .collect();
-            for r in runs.iter().filter(|r| {
-                r.conclusion.as_deref() == Some("success")
-                    && crate::fleet::ts(&r.created_at).is_some_and(|c| c >= from)
-            }) {
-                let Some(key) = key_of.get(&repo_key(&r.repo)) else {
-                    continue;
-                };
-                let records = deploys_to
-                    .get(&(key.to_string(), r.path.as_str()))
-                    .is_some_and(|ids| ids.iter().any(|id| recording(id)));
-                if records && self.release(r).is_none() && !proof_tag(&r.branch) {
-                    out.push(format!(
-                        "{} run {} ({}) deployed and resolves to no release",
-                        r.repo, r.id, r.path
-                    ));
-                }
-            }
+            out.extend(self.unreleased_deploys(runs, from, &trackers, &deploys_to));
         }
-        let mut projects: Vec<&String> = self.i.lines.keys().collect();
-        projects.sort();
-        for p in projects {
-            let line = &self.i.lines[p];
-            let Some(versions) = shipped_versions(p) else {
-                continue;
-            };
-            if line.line == "none" && line.error.is_none() {
-                if let Some(g) = &line.glob {
-                    if !versions.is_empty() {
-                        out.push(format!(
-                            "{p}: tag glob {g} matches no tag, and the lab has {} shipped version(s)",
-                            versions.len()
-                        ));
-                    }
-                }
-            }
-            if line.line != "release" {
-                continue;
-            }
-            let repo = line.repo.as_deref().map(repo_key);
-            for t in line
-                .tags
-                .iter()
-                .filter(|t| t.at.is_some_and(|a| a >= links.since) && !legacy(&t.provenance))
-            {
-                if plain_version(&t.version)
-                    && t.at.is_some_and(|a| now - a >= ROLL_GRACE_SECS)
-                    && !versions
-                        .iter()
-                        .any(|v| v.version.trim_start_matches('v') == t.version)
-                {
-                    out.push(format!("{p} {}: no lab version v{}", t.tag, t.version));
-                }
-                let Some(repo) = &repo else { continue };
-                for n in &t.prs {
-                    let Some(pr) = self
-                        .i
-                        .prs
-                        .iter()
-                        .find(|x| x.number == *n && repo_key(&x.repo) == *repo)
-                    else {
-                        continue;
-                    };
-                    // A PR landed before the date is history nobody recorded, never a red.
-                    let history = pr
-                        .landed_at()
-                        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-                        .is_some_and(|t| t.timestamp() < links.since);
-                    if !history
-                        && !pr.by_bot()
-                        && self.item(repo, *n).and_then(Item::board_row).is_none()
-                    {
-                        out.push(format!("{p} {}: {repo}#{n} has no board row", t.tag));
-                    }
-                }
-            }
-            for v in versions
-                .iter()
-                .filter(|v| v.rolled.is_some_and(|r| r >= links.since) && !legacy(&v.provenance))
-            {
-                let bare = v.version.trim_start_matches('v');
-                if !line.tags.iter().any(|t| t.version == bare) {
-                    out.push(format!("{p} lab {}: no tag of the line", v.version));
-                }
-                for n in &v.prs {
-                    match line.tags.iter().find(|t| t.prs.contains(n)) {
-                        Some(t) if !shipped_by(&t.version, bare) => out.push(format!(
-                            "{p} lab {}: row PR #{n} shipped in {}",
-                            v.version, t.tag
-                        )),
-                        Some(_) => {}
-                        None => out.push(format!(
-                            "{p} lab {}: row PR #{n} is in no tag of the line",
-                            v.version
-                        )),
-                    }
-                }
-            }
-        }
+        out.extend(self.line_findings(links, now));
         out
     }
 }

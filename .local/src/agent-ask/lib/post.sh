@@ -69,12 +69,8 @@ resume_form_ok() {
   return 1
 }
 
-# cmd_post: a queue item's session asks for its item, so `task:` is $AGENT_QUEUE_ITEM unless --task names one:
-# requeue_waiting and ask-resume (the resume item takes that item's row) find it without the session. The
-# floor check reads only the poster's own words, never that default.
-cmd_post() {
-  local project="" profile="" session="" agent="" task="" kind="question" \
-        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker=""
+# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
+post_args_parse() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) project="$2"; shift 2 ;;
@@ -99,137 +95,145 @@ cmd_post() {
       *)  question="$*"; break ;;
     esac
   done
-  [ -n "$question" ] || { echo "agent-ask post: no question given" >&2; return 2; }
-  question="$(oneline "$question")"
-  { question_form_ok "$question" && resume_form_ok "$resume"; } || return 2
-  # `slug=meaning` options: the slugs alone stay in `options:`, the meanings go pipe-aligned
-  # into `option_notes:`.
-  local option_notes="" o bare=""
-  if [ -n "$options" ]; then
-    local parts=()
-    IFS='|' read -r -a parts <<< "$options"
-    options=""
-    for o in "${parts[@]}"; do
-      local slug="${o%%=*}" note=""
-      [ "$slug" != "$o" ] && note="${o#*=}"
-      slug="$(oneline "$slug")"; note="$(oneline "$note")"
-      options+="${options:+|}$slug"; option_notes+="${option_notes:+|}$note"
-      [ -n "$note" ] || bare+="${bare:+, }$slug"
-    done
-    # Every option carries its meaning: a bare label is what the judge defers on (unclear-ask)
-    # and what the human cannot weigh from a board.
-    if [ -n "$bare" ]; then
-      echo "agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: $bare)." >&2
-      return 2
-    fi
+  return 0
+}
+
+# post_options_split: `slug=meaning` options: the slugs alone stay in `options:`, the meanings go pipe-aligned
+# into `option_notes:`. Reads and sets cmd_post's locals options and option_notes by dynamic scope. Returns 2 when an option has no meaning.
+post_options_split() {
+  local o bare="" parts=()
+  IFS='|' read -r -a parts <<< "$options"
+  options=""
+  for o in "${parts[@]}"; do
+    local slug="${o%%=*}" note=""
+    [ "$slug" != "$o" ] && note="${o#*=}"
+    slug="$(oneline "$slug")"; note="$(oneline "$note")"
+    options+="${options:+|}$slug"; option_notes+="${option_notes:+|}$note"
+    [ -n "$note" ] || bare+="${bare:+, }$slug"
+  done
+  # Every option carries its meaning: a bare label is what the judge defers on (unclear-ask)
+  # and what the human cannot weigh from a board.
+  if [ -n "$bare" ]; then
+    echo "agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: $bare)." >&2
+    return 2
   fi
-  blocker="$(derive_blocker "$blocker" "$resume$audit_of" "$kind" "$question ${option_notes//|/ }" "$task $question $context $options $option_notes $why")" # a known human-only action joins its pending ask
-  # A term the human reads before the context (the question, each option's meaning, the why)
-  # that --context never names is a warning, not a refusal (the human released that gate,
-  # 2026-11-22: it refused 318 posts). 2026-11-09: YVyqvq led with scale.net.botsPredicted, its
-  # context with "ucp-526 phase 3", and the human could only reply "whats happening here?".
+}
+
+# post_warn_undefined <context> <question> <option_notes, pipes as spaces> <why> -> a stderr warning for a session term the context never names
+# A term the human reads before the context (the question, each option's meaning, the why)
+# that --context never names is a warning, not a refusal (the human released that gate,
+# 2026-11-22: it refused 318 posts). 2026-11-09: YVyqvq led with scale.net.botsPredicted, its
+# context with "ucp-526 phase 3", and the human could only reply "whats happening here?".
+post_warn_undefined() {
   local undefined
-  undefined="$(undefined_terms "$context" "$question" "${option_notes//|/ }" "$why" | paste -sd, - | sed 's/,/, /g')"
+  undefined="$(undefined_terms "$1" "$2" "$3" "$4" | paste -sd, - | sed 's/,/, /g')"
   if [ -n "$undefined" ]; then
     echo "agent-ask post: warning: the human reads this ask cold, and its session terms ($undefined) are not defined: open --context with one plain-words line naming each and saying what it is and why it matters to them, or say it in plain words instead." >&2
   fi
-  if [ -n "$project" ]; then
-    # An explicit --project must be the canonical name, or the ask files where no reader looks
-    # for it. The resolver's own answer (no --project) is canonical by construction.
-    project_known "$project"
-    [ $? = 1 ] && { echo "agent-ask post: '$project' is not a canonical project (project-map.json)" >&2; return 2; }
-  else
-    project="$(resolve_project)"
-  fi
-  # A supervised runner names itself, so its pass can be scored BLOCKED: agent-proof.sh's
-  # proof_blocked matches a pending ask on this field, which is how "waiting on the human"
-  # stops reading as WORKED or NOOP.
-  [ -n "$agent" ] || agent="${AGENTCTL_NAME:-}"
-  # An ask from inside tmux names its tmux session unless told otherwise; that name is a
-  # label for people. Ownership is the asking Claude session's id, recorded always: agents pass
-  # their own tmux name as --session, and the tmux name is shared by every window in it and by
-  # every later session that reuses it, so matching on it held unrelated sessions open.
-  local owner="${CLAUDE_CODE_SESSION_ID:-}"
+}
+
+# post_check_project <project>: an explicit --project must be the canonical name, or the ask files where no reader looks
+# for it. The resolver's own answer (no --project) is canonical by construction. Returns 2 when it is not.
+post_check_project() {
+  project_known "$1"
+  [ $? = 1 ] && { echo "agent-ask post: '$1' is not a canonical project (project-map.json)" >&2; return 2; }
+  return 0
+}
+
+# post_session_name <session> -> the session label: an ask from inside tmux names its tmux session unless told otherwise; that name is a
+# label for people. Ownership is the asking Claude session's id, recorded always: agents pass
+# their own tmux name as --session, and the tmux name is shared by every window in it and by
+# every later session that reuses it, so matching on it held unrelated sessions open.
+post_session_name() {
+  local session="$1"
   if [ -z "$session" ] && [ -n "${TMUX:-}" ]; then
     session="$(tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{session_name}' 2>/dev/null)"
   fi
-  # One open question per session: the board is then one row per session, and a session with
-  # several decisions asks them as one. 2026-11-05: 22 sessions had posted bursts of 2 to 6 asks
-  # minutes apart (54 extra rows), one trader session 6 in the same second.
-  if [ -n "$owner" ]; then
-    local f mine
-    while IFS= read -r f; do
-      [ "$(field "$f" status)" = pending ] || continue
-      mine="$(basename "$f" .md)"
-      # An ask a queue item holds is handed over: the item waits on it, the session does not.
-      ! queue_waits "$mine" || continue
-      # A blocker ask is shared by every session it stops, not this session's own question: it leaves
-      # room for one question of the session's own, and the same blocker attaches below. A second,
-      # different blocker is a second question.
-      local b; b="$(field "$f" blocker)"
-      [ -z "$b" ] || { [ -n "$blocker" ] && [ "$b" != "$blocker" ]; } || continue
-      echo "agent-ask post: this session already has pending ask $mine: \"$(field "$f" question)\"" >&2
-      echo "One open question per session. Fold this decision into that one: agent-ask cancel $mine superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If $mine is moot, cancel it and post this one." >&2
-      return 2
-    done < <(grep -lx "claude_session: $owner" "$ASKS_ROOT"/*/*.md 2>/dev/null)
-  fi
+  printf '%s' "$session"
+}
+
+# post_one_per_session <owner> <blocker>: One open question per session: the board is then one row per session, and a session with
+# several decisions asks them as one. 2026-11-05: 22 sessions had posted bursts of 2 to 6 asks
+# minutes apart (54 extra rows), one trader session 6 in the same second. Returns 2 when <owner> has one pending.
+post_one_per_session() {
+  [ -n "$1" ] || return 0
+  local f mine b
+  while IFS= read -r f; do
+    [ "$(field "$f" status)" = pending ] || continue
+    mine="$(basename "$f" .md)"
+    # An ask a queue item holds is handed over: the item waits on it, the session does not.
+    ! queue_waits "$mine" || continue
+    # A blocker ask is shared by every session it stops, not this session's own question: it leaves
+    # room for one question of the session's own, and the same blocker attaches below. A second,
+    # different blocker is a second question.
+    b="$(field "$f" blocker)"
+    [ -z "$b" ] || { [ -n "$2" ] && [ "$b" != "$2" ]; } || continue
+    echo "agent-ask post: this session already has pending ask $mine: \"$(field "$f" question)\"" >&2
+    echo "One open question per session. Fold this decision into that one: agent-ask cancel $mine superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If $mine is moot, cancel it and post this one." >&2
+    return 2
+  done < <(grep -lx "claude_session: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null)
+  return 0
+}
+
+# post_kind_floor <kind> <ask text> -> the kind to file: a known kind stays, an unknown one is a question, and an ask on the human's floor is an approval
+post_kind_floor() {
+  local kind="$1" floor
   case "$kind" in question|gate|approval) ;; *) kind="question" ;; esac
-  local floor
-  if [ "$kind" != approval ] && floor="$(human_floor "$task $question $context $options $option_notes $why")"; then
+  if [ "$kind" != approval ] && floor="$(human_floor "$2")"; then
     kind=approval
     echo "agent-ask post: the ask $floor, so it is an approval for the human" >&2
   fi
-  # a gate with no explicit options defaults to a yes/hold decision
-  [ "$kind" != question ] && [ -z "$options" ] && options="approve|hold"
-  # A recommendation that is not one of the offered options is a bug in the caller, and a
-  # silent one: the picker would mark nothing and the human would never know it was meant to
-  # advise. Refuse rather than drop it.
-  if [ -n "$recommend" ]; then
-    case "|$options|" in
-      *"|$recommend|"*) ;;
-      *) echo "agent-ask post: --recommend '$recommend' is not one of '$options'" >&2; return 2 ;;
+  printf '%s' "$kind"
+}
+
+# post_check_recommend <options> <recommend> <why>: A recommendation that is not one of the offered options is a bug in the caller, and a
+# silent one: the picker would mark nothing and the human would never know it was meant to
+# advise. Refuse (return 2) rather than drop it.
+post_check_recommend() {
+  if [ -n "$2" ]; then
+    case "|$1|" in
+      *"|$2|"*) ;;
+      *) echo "agent-ask post: --recommend '$2' is not one of '$1'" >&2; return 2 ;;
     esac
   fi
-  [ -z "$why" ] || [ -n "$recommend" ] ||
+  [ -z "$3" ] || [ -n "$2" ] ||
     { echo "agent-ask post: --why says why the --recommend option is the one; give --recommend too" >&2; return 2; }
-  # An ask that says gh is signed out is checked against the live login first (see "THE GH LOGIN").
-  # An approval is the human's by rule, and an audit quotes another ask's question.
-  local gh_login="" blk="" shared=""
-  if [ "$kind" != approval ] && [ -z "$audit_of" ] && gh_login_ask "$question" "$blocker"; then
+}
+
+# post_gh_login <kind> <audit_of> <question> <blocker>: sets cmd_post's local gh_login (dynamic scope, so the GH_CLEAN cache survives); returns 2 when gh is signed in
+# An ask that says gh is signed out is checked against the live login first (see "THE GH LOGIN").
+# An approval is the human's by rule, and an audit quotes another ask's question.
+post_gh_login() {
+  if [ "$1" != approval ] && [ -z "$2" ] && gh_login_ask "$3" "$4"; then
     if gh_clean_on "$FLEET_HOST"; then
       echo "agent-ask post: gh auth status is clean on $FLEET_HOST, so gh is signed in and this ask would wait on nothing. Rerun the step that failed; if it still fails, the cause is something else, so find it and ask about that." >&2
       return 2
     fi
     gh_login=1
   fi
+  return 0
+}
 
-  # One blocker, one ask: a pending ask on the same blocker takes this session as another
-  # `claude_session:` line and post prints its id, so the answer reaches every session waiting on
-  # it. 2026-11-16: GitHub billing on .dotfiles-private drew 9 pending asks, one per session. A post
-  # with its own --resume stays apart: that command is its poster's. The blocker lock spans the
-  # lookup and the new file, so sessions that hit the blocker at once file one ask between them.
-  if [ -n "$blocker" ] && [ -z "$resume" ]; then
-    mkdir -p "$ASKS_ROOT" 2>/dev/null
-    exec {blk}>"$ASKS_ROOT/.blocker.lock"
-    command -v flock >/dev/null 2>&1 && flock "$blk"
-    shared="$(blocker_ask "$blocker")"
-    if [ -n "$shared" ] && join_blocker "$shared" "$owner" "$context"; then
-      exec {blk}>&-
-      joined_reply "$shared" "This blocker" "blocker $blocker" "$wait"
-      return
-    fi
-  fi
+# post_blocker_lock: takes the blocker lock on cmd_post's local fd variable blk; dynamic scope, because the fd must outlive this call
+post_blocker_lock() {
+  mkdir -p "$ASKS_ROOT" 2>/dev/null
+  exec {blk}>"$ASKS_ROOT/.blocker.lock"
+  command -v flock >/dev/null 2>&1 && flock "$blk"
+}
 
-  local dir="$ASKS_ROOT/$project"
+# post_new_file <project> -> the path of a new ask file under that project's dir; returns 1 when the dir or the file cannot be made
+post_new_file() {
+  local dir="$ASKS_ROOT/$1" file
   mkdir -p "$dir" 2>/dev/null || { echo "agent-ask: cannot mkdir $dir" >&2; return 1; }
-
   # mktemp gives an atomic, collision-free id; strip dir + .md for the bare id.
-  local file id
   file="$(mktemp "$dir/XXXXXX.md")" || { echo "agent-ask: mktemp failed" >&2; return 1; }
-  id="$(basename "$file" .md)"
+  printf '%s\n' "$file"
+}
 
+# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker gh_login)
+post_write_ask() {
   {
-    printf 'id: %s\n'         "$id"
+    printf 'id: %s\n'         "$2"
     printf 'project: %s\n'    "$project"
     printf 'profile: %s\n'    "$(oneline "$profile")"
     printf 'session: %s\n'    "$(oneline "$session")"
@@ -260,42 +264,108 @@ cmd_post() {
     [ -z "$previews" ] || printf 'previews: %s\n' "$(oneline "$previews")"
     [ -z "$blocker" ] || printf 'blocker: %s\n' "$blocker"
     [ -z "$gh_login" ] || printf 'login: gh\nhost: %s\n' "$FLEET_HOST"
-  } > "$file"
-  [ -z "$blk" ] || exec {blk}>&-
-  human_work_approval "$file" || return; queue_changed
+  } > "$1"
+}
 
-  # The judge runs before the asker is told anything: a type it answers live comes back as the
-  # answer, and the asker goes on. The timeout is a guard on an external model call (a stuck one
-  # leaves the pending ask an error verdict, which the next assume-due pass judges once more), not
-  # a wait for an event.
-  if ! ask_runner_off ask-judge; then
-    judge_guarded "$file" "$(timed_out_reason)"
-    # A same-question ask or a knowledge route settles it before any answer of the judge's own.
-    local rc=0
-    post_settle "$file" "$kind" "$blocker$audit_of$resume" "$wait" || rc=$?
-    [ "$rc" -eq 10 ] || return "$rc"
-    if answer_live "$file"; then
-      if [ "$wait" -eq 1 ]; then field "$file" answer; else printf '%s\n' "$id"; fi
-      return 0
-    fi
+# post_judge_step <file> <id> <kind> <settle key> <wait> -> returns 10 to go on filing, else the status cmd_post returns
+# The judge runs before the asker is told anything: a type it answers live comes back as the
+# answer, and the asker goes on. The timeout is a guard on an external model call (a stuck one
+# leaves the pending ask an error verdict, which the next assume-due pass judges once more), not
+# a wait for an event.
+post_judge_step() {
+  ask_runner_off ask-judge && return 10
+  judge_guarded "$1" "$(timed_out_reason)"
+  # A same-question ask or a knowledge route settles it before any answer of the judge's own.
+  local rc=0
+  post_settle "$1" "$3" "$4" "$5" || rc=$?
+  [ "$rc" -eq 10 ] || return "$rc"
+  if answer_live "$1"; then
+    if [ "$5" -eq 1 ]; then field "$1" answer; else printf '%s\n' "$2"; fi
+    return 0
   fi
+  return 10
+}
 
-  # A session the human is attached to asks in the conversation AND here: the file is what every
-  # board and the shepherd read, and the session shows the same text, rendered from the file, in
-  # its own pane. No page per ask: the pane already has it, and `hub needs --page` pages asks new
-  # above the bar, grouped and capped by channels.toml [pager.needs]. A page per ask was 53 a day.
+# post_deliver <file> <id> <wait>: tells the asker: renders the ask in an attended session, then waits for the answer (--wait) or prints the id
+# A session the human is attached to asks in the conversation AND here: the file is what every
+# board and the shepherd read, and the session shows the same text, rendered from the file, in
+# its own pane. No page per ask: the pane already has it, and `hub needs --page` pages asks new
+# above the bar, grouped and capped by channels.toml [pager.needs]. A page per ask was 53 a day.
+post_deliver() {
   if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then
-    { render_ask "$file"
-      echo "End your turn on this question and its numbered options as written above, never on 'filed as ask $id'."
+    { render_ask "$1"
+      echo "End your turn on this question and its numbered options as written above, never on 'filed as ask $2'."
     } >&2
   fi
 
   # SECONDARY path: block until answered, then print the answer to stdout.
   # Producers that are headless must NOT use this.
-  [ "$wait" -eq 0 ] || { wait_answer "$file"; return; }
+  [ "$3" -eq 0 ] || { wait_answer "$1"; return; }
 
   # async default: just print the id (the producer records it, then exits)
-  printf '%s\n' "$id"
+  printf '%s\n' "$2"
+}
+
+# cmd_post: a queue item's session asks for its item, so `task:` is $AGENT_QUEUE_ITEM unless --task names one:
+# requeue_waiting and ask-resume (the resume item takes that item's row) find it without the session. The
+# floor check reads only the poster's own words, never that default.
+cmd_post() {
+  local project="" profile="" session="" agent="" task="" kind="question" \
+        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker=""
+  post_args_parse "$@" || return
+  [ -n "$question" ] || { echo "agent-ask post: no question given" >&2; return 2; }
+  question="$(oneline "$question")"
+  { question_form_ok "$question" && resume_form_ok "$resume"; } || return 2
+  local option_notes=""
+  [ -z "$options" ] || post_options_split || return
+  blocker="$(derive_blocker "$blocker" "$resume$audit_of" "$kind" "$question ${option_notes//|/ }" "$task $question $context $options $option_notes $why")" # a known human-only action joins its pending ask
+  post_warn_undefined "$context" "$question" "${option_notes//|/ }" "$why"
+  if [ -n "$project" ]; then
+    post_check_project "$project" || return
+  else
+    project="$(resolve_project)"
+  fi
+  # A supervised runner names itself, so its pass can be scored BLOCKED: agent-proof.sh's
+  # proof_blocked matches a pending ask on this field, which is how "waiting on the human"
+  # stops reading as WORKED or NOOP.
+  [ -n "$agent" ] || agent="${AGENTCTL_NAME:-}"
+  local owner="${CLAUDE_CODE_SESSION_ID:-}"
+  session="$(post_session_name "$session")"
+  post_one_per_session "$owner" "$blocker" || return
+  kind="$(post_kind_floor "$kind" "$task $question $context $options $option_notes $why")"
+  # a gate with no explicit options defaults to a yes/hold decision
+  [ "$kind" != question ] && [ -z "$options" ] && options="approve|hold"
+  post_check_recommend "$options" "$recommend" "$why" || return
+  local gh_login="" blk="" shared=""
+  post_gh_login "$kind" "$audit_of" "$question" "$blocker" || return
+
+  # One blocker, one ask: a pending ask on the same blocker takes this session as another
+  # `claude_session:` line and post prints its id, so the answer reaches every session waiting on
+  # it. 2026-11-16: GitHub billing on .dotfiles-private drew 9 pending asks, one per session. A post
+  # with its own --resume stays apart: that command is its poster's. The blocker lock spans the
+  # lookup and the new file, so sessions that hit the blocker at once file one ask between them.
+  if [ -n "$blocker" ] && [ -z "$resume" ]; then
+    post_blocker_lock
+    shared="$(blocker_ask "$blocker")"
+    if [ -n "$shared" ] && join_blocker "$shared" "$owner" "$context"; then
+      exec {blk}>&-
+      joined_reply "$shared" "This blocker" "blocker $blocker" "$wait"
+      return
+    fi
+  fi
+
+  local file id
+  file="$(post_new_file "$project")" || return
+  id="$(basename "$file" .md)"
+
+  post_write_ask "$file" "$id"
+  [ -z "$blk" ] || exec {blk}>&-
+  human_work_approval "$file" || return; queue_changed
+
+  local rc=0
+  post_judge_step "$file" "$id" "$kind" "$blocker$audit_of$resume" "$wait" || rc=$?
+  [ "$rc" -eq 10 ] || return "$rc"
+  post_deliver "$file" "$id" "$wait"
 }
 
 # wait_answer <file>: post --wait's poll until the ask is answered (print the answer) or cancelled.
