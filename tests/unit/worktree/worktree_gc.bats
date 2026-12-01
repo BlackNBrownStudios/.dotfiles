@@ -8,7 +8,7 @@ load 'common'
 # ── Squash merges, editors, submodule worktrees, and reaping with submodules ─
 
 # A worktree with one local commit and no upstream, its origin renamed to a GitHub URL so
-# wt_merged_pr_heads asks the gh stub. Pushes are done before the rename.
+# wt_merged_pr_heads reads the store under me/repo. Pushes are done before the rename.
 make_squash_candidate() {
   make_repo
   git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-1" -b feat/x origin/main
@@ -31,8 +31,8 @@ trunk_moves() {
 }
 
 # The home-config shape: a Forgejo-canonical checkout (it commits the mirror marker) whose
-# origin is the GitHub mirror and whose `forgejo` remote is the forge. curl answers
-# pulls/main/feat/x with $SANDBOX/forgejo.pr when it exists, else Forgejo's 404.
+# origin is the GitHub mirror and whose `forgejo` remote is the forge, so its PRs are in the
+# store under git.example.test/me/repo.
 make_forgejo_candidate() {
   make_squash_candidate
   mkdir -p "$WT_ROOT/repo-agent-1/.forgejo/workflows"
@@ -41,22 +41,7 @@ make_forgejo_candidate() {
   git -C "$WT_ROOT/repo-agent-1" commit --quiet -m marker
   HEAD_OID=$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)
   git -C "$MAIN" remote add forgejo https://git.example.test/me/repo.git
-  export SO_FORGEJO_HOSTS=git.example.test SO_CURL="$SANDBOX/bin/fj-curl" FJ_FIX="$SANDBOX"
-  printf 'tok\n' > "$RBW_FIXTURE/forgejo_repo_admin"
-  cat > "$SO_CURL" <<'EOF'
-#!/usr/bin/env bash
-cat >> "$FJ_FIX/curl.stdin"
-url=${*: -1}
-printf '%s\n' "$url" >> "$FJ_FIX/curl.log"
-if [ "$url" = https://git.example.test/api/v1/repos/me/repo/pulls/main/feat/x ] && [ -f "$FJ_FIX/forgejo.pr" ]; then
-  cat "$FJ_FIX/forgejo.pr"
-else
-  printf '{"message":"The target couldn'"'"'t be found."}'
-  exit 22
-fi
-EOF
-  chmod +x "$SO_CURL"
-  export HEAD_OID
+  export SO_FORGEJO_HOSTS=git.example.test HEAD_OID
 }
 
 # queue_item <state> <slug> <session> [body] -- one agent-queue item file in the sandbox store.
@@ -75,7 +60,7 @@ held_slot() {
 
 @test "a squash-merged branch whose PR head is this HEAD is reapable" {
   make_squash_candidate
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "$HEAD_OID" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store "$HEAD_OID"
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output ''
@@ -83,7 +68,7 @@ held_slot() {
 
 @test "a commit made AFTER the merged PR's head still pins the worktree" {
   make_squash_candidate
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "$HEAD_OID" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store "$HEAD_OID"
   printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
   git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
@@ -100,7 +85,7 @@ held_slot() {
 
 @test "a squash-merged branch that only merged the trunk since its PR is reapable" {
   make_squash_candidate
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "$HEAD_OID" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store "$HEAD_OID"
   trunk_moves
   git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit origin/main
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
@@ -111,7 +96,7 @@ held_slot() {
 @test "an edit made inside a merge after the PR pins the worktree" {
   # The merge's own change is on this disk only; --cc shows it, a clean merge shows nothing.
   make_squash_candidate
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "$HEAD_OID" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store "$HEAD_OID"
   trunk_moves
   git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit --no-commit origin/main
   printf 'resolved by hand\n' > "$WT_ROOT/repo-agent-1/file.txt"
@@ -123,7 +108,7 @@ held_slot() {
 
 @test "a merge that brings in a local-only commit after the PR pins the worktree" {
   make_squash_candidate
-  printf '[{"headRefName":"feat/x","headRefOid":"%s","state":"MERGED"}]\n' "$HEAD_OID" > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store "$HEAD_OID"
   git -C "$WT_ROOT/repo-agent-1" switch --quiet -c side origin/main
   printf 'side\n' > "$WT_ROOT/repo-agent-1/side.txt"
   git -C "$WT_ROOT/repo-agent-1" add side.txt
@@ -153,7 +138,7 @@ held_slot() {
 
 @test "a merged PR whose head is not an oid pins the worktree and reaches git as no rev" {
   make_squash_candidate
-  printf '[{"headRefName":"feat/x","headRefOid":"--all","state":"MERGED"}]\n' > "$GH_FIXTURE/prs.me-repo"
+  merged_in_store --all
   run wt_merged_pr_heads "$WT_ROOT/repo-agent-1" feat/x
   assert_output ''
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
@@ -161,47 +146,48 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
-@test "a Forgejo-canonical branch merged on Forgejo is reapable, and gh is never asked" {
+@test "a Forgejo-canonical branch merged on Forgejo is reapable: the store is read under the forge, not the mirror" {
   make_forgejo_candidate
-  printf '{"number":7,"merged":true,"head":{"ref":"refs/pull/7/head","sha":"%s"}}\n' "$HEAD_OID" > "$SANDBOX/forgejo.pr"
+  merged_in_store "$HEAD_OID" git.example.test/me/repo
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output ''
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 0
   run grep -c 'pr list' "$GH_FIXTURE/calls.log"
   assert_output 0
-  run grep -c 'token tok' "$SANDBOX/curl.stdin"
-  assert_output 1
 }
 
-@test "a Forgejo PR that is closed unmerged, or none at all, pins the worktree" {
+@test "negative control: a merge the store holds only under the GitHub mirror's key pins a Forgejo-canonical tree" {
   make_forgejo_candidate
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
-  assert_failure
-  assert_output --partial 'not merged'
-  printf '{"number":7,"merged":false,"head":{"ref":"feat/x","sha":"%s"}}\n' "$HEAD_OID" > "$SANDBOX/forgejo.pr"
+  merged_in_store "$HEAD_OID" me/repo
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'not merged'
 }
 
-@test "a Forgejo merge with no token to read it pins the worktree" {
+@test "a PR the store holds closed unmerged, or none at all, pins the worktree" {
   make_forgejo_candidate
-  printf '{"number":7,"merged":true,"head":{"ref":"feat/x","sha":"%s"}}\n' "$HEAD_OID" > "$SANDBOX/forgejo.pr"
-  rm "$RBW_FIXTURE/forgejo_repo_admin"
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'not merged'
-  [ ! -e "$SANDBOX/curl.log" ]
-}
-
-@test "a Forgejo branch name is percent-encoded in the PR path, its slashes kept" {
-  make_forgejo_candidate
-  git -C "$WT_ROOT/repo-agent-1" branch -m 'feat/x#1'
-  printf '{"number":7,"merged":true,"head":{"sha":"%s"}}\n' "$HEAD_OID" > "$SANDBOX/forgejo.pr"
+  merged_in_store "$HEAD_OID" git.example.test/me/repo CLOSED
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
-  run grep -x 'https://git.example.test/api/v1/repos/me/repo/pulls/main/feat/x%231' "$SANDBOX/curl.log"
-  assert_success
+  assert_output --partial 'not merged'
+}
+
+@test "a store that cannot answer (stale or unlisted) pins the worktree, though it holds the merge" {
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  ss_answer prs.rc 1
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.rc 3
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
 }
 
 @test "a Unity editor with the worktree open pins it" {

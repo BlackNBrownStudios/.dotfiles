@@ -158,8 +158,8 @@ wt_submodule_pushed() {
 # that is only ever pushed would never be reapable under the first test alone, and waiting
 # for the merge to land locally would keep worktrees alive for days after they are done.
 #
-# A third: a PR from this branch was MERGED (wt_merged_pr_heads: GitHub, or Forgejo for a
-# Forgejo-canonical repo), and HEAD is that PR's head, or has moved on from it by clean merges
+# A third: a PR from this branch was MERGED (wt_merged_pr_heads: the PR store, read under the
+# forge the repo lands on), and HEAD is that PR's head, or has moved on from it by clean merges
 # of the trunk only (wt_nothing_only_here). A squash merge puts a new commit on the trunk, so
 # HEAD is never its ancestor, and the forge deletes the branch, so there is no upstream left
 # either. Without this every squash-merged worktree was held as "not merged" forever
@@ -247,30 +247,17 @@ wt_work_reason_fetched() {
   return "$rc"
 }
 
-# wt_merged_pr_heads <dir> <branch> -- the head oid of each MERGED PR from <branch>, one a line,
-# read from the forge <dir> lands on (so_forge_remote, the rule agent-land uses): Forgejo through
-# its API, else GitHub through gh. home-config's origin is the GitHub mirror, which has no PRs,
-# so asking gh held its trees merged on Forgejo (2026-11-18). Fails closed: no jq, gh or token,
-# an unlisted host, a network error or an oid that is not hex print nothing, which keeps a tree.
+# wt_merged_pr_heads <dir> <branch> -- the head oid of each MERGED PR from <branch>, one a line, read
+# from the PR store (pr_store) under the key of the forge <dir> lands on (so_checkout_store_key: Forgejo
+# for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18). The store keeps a PR's
+# branch after the forge deletes it. Fails closed: no jq, no key, a store that cannot answer (stale,
+# unlisted) or an oid that is not hex prints nothing, which keeps a tree; a merge the store has not
+# read yet (it is up to 10 minutes behind) keeps the tree until the next gc.
 wt_merged_pr_heads() {
-  local fj rc main def slug
-  panel_have jq || return 1
-  fj=$(so_forge_remote "$1")
-  rc=$?
-  if [ "$rc" -eq 0 ]; then
-    main=$(wt_main_repo "$1") && def=$(wt_default_branch "$main") || return 1
-    so_forgejo_auth "${fj#* }" || return 1
-    # One PR for the base/head pair, found after its branch is deleted too (a branch with more than one may
-    # read as not merged, which only keeps it). Both are percent-encoded; the branch keeps its slashes, read as the head.
-    # One try: a proxy that refuses with a plain 403 would otherwise sleep ~35 s per tree.
-    SO_FORGEJO_GATE_TRIES=1 so_forgejo_get "${fj#* }" "pulls/$(uri_enc "$def")/$(uri_enc "$2" | sed 's|%2F|/|g')" 2>/dev/null |
-      jq -r 'select(.merged == true) | .head.sha // empty' 2>/dev/null | grep -E '^[0-9a-f]{40,64}$'
-    return 0
-  fi
-  [ "$rc" -eq 1 ] || return 1
-  slug=$(origin_repo "$1" github.com) && panel_have gh || return 1
-  timeout 20 gh pr list -R "$slug" --head "$2" --state merged --json headRefName,headRefOid,state 2>/dev/null |
-    jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .headRefName == $b) | .headRefOid' 2>/dev/null |
+  local key
+  panel_have jq && key=$(so_checkout_store_key "$1") || return 1
+  pr_store "$key" --state merged --branch "$2" 2>/dev/null |
+    jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .branch == $b) | .head_sha // empty' 2>/dev/null |
     grep -E '^[0-9a-f]{40,64}$'
   return 0
 }

@@ -134,6 +134,21 @@ so_store_key() {
   printf '%s\n' "$out"
 }
 
+# so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forge_remote, the rule
+# agent-land shares): its Forgejo repo under the store's host (so_store_key), else origin's (origin_store_name).
+# rc 1, and nothing, when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a
+# mirror-only clone, whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules
+# --changed read a checkout's PRs from the store under this key.
+so_checkout_store_key() {
+  local fj rc=0
+  fj=$(so_forge_remote "$1") || rc=$?
+  case "$rc" in
+    0) so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "${fj#* }" ;;
+    1) origin_store_name "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
 # so_mapped_repos MAP - the PR-store keys of the repos the project map lists, one per line, lower-cased:
 # a tracker's Forgejo slug on the `forges.forgejo` host, else its GitHub slug. A tracker with both is
 # Forgejo-canonical, so its GitHub slug is the mirror and is not expected in the store. A claim in a
@@ -623,6 +638,7 @@ so_pr_view() {
 # a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
 # pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
 # PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
+# It reads the forge live, never the PR store: dispatch asks it about a PR opened seconds ago (pr-state row).
 # fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 so_branch_prs() {
