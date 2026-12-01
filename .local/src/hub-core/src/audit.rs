@@ -174,7 +174,7 @@ pub fn past(verb: &str) -> String {
 fn past_word(verb: &str) -> String {
     match verb {
         "done" => "done".into(),
-        "stop" | "drop" => format!("{verb}ped"),
+        "stop" | "drop" | "skip" => format!("{verb}ped"),
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
         v if v.ends_with('e') => format!("{v}d"),
@@ -204,6 +204,9 @@ mod tests {
             ("done", "done"),
             ("start", "started"),
             ("drop", "dropped"),
+            ("skip", "skipped"),
+            ("reload", "reloaded"),
+            ("nudge", "nudged"),
             ("promote", "promoted"),
             ("demote", "demoted"),
             ("edit", "edited"),

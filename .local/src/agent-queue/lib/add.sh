@@ -126,11 +126,12 @@ row_brief() {
 # <keep> non-empty files the row un-started (an add over the cap, see overflow_row). <gates>, board gate
 # tags with no #, go on the row it files, and onto an open twin it links (gate_row). <tags>, the item's,
 # add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
-# Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) file directly, and so does
-# the row of work already on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed): its own record,
-# not new work. Any other row names no origin: notes judges it by its writer, and the daily cap holds it
-# like any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0); a
-# queue item's or runner's such row goes to the outbox (exit 4) and the item is queued with no row.
+# Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
+# on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
+# daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
+# any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
+# way notes files it only from the human, a hand session or an ingest runner (its unit): a queue item's
+# or any other runner's row goes to the outbox (exit 4) and the item is queued with no row.
 # A kept row from a queue item or runner is its follow-up: notes sends
 # it to the outbox (exit 4), and this prints `inbox` instead of a row; from a session the human opened,
 # notes checks it first and a shortlist of similar rows (exit 5) is reported on stderr, with no row, and an

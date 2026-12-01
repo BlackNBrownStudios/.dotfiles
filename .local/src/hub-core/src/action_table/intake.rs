@@ -131,6 +131,7 @@ fn view(
         confirm: Confirm::No,
         on: Record::Intake,
         noun: "intake",
+        verb: "view",
         params: &[],
         cli: &[],
         build: Build::View(build),
@@ -200,6 +201,7 @@ mod tests {
                 agents: vec![],
                 accounts: vec![],
             },
+            kind: |_| None,
         };
         let args: Args = kv
             .iter()
