@@ -127,8 +127,6 @@ pub struct WriteBody {
     #[serde(default)]
     to: String,
     #[serde(default)]
-    game: String,
-    #[serde(default)]
     proof: String,
     #[serde(default)]
     unverified: String,
@@ -179,7 +177,6 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
                 b.priority
             },
             to: some(b.to),
-            game: some(b.game),
         },
         "done" => Verb::Done {
             raw: b.raw,
@@ -406,7 +403,7 @@ mod tests {
     #[test]
     fn an_add_defaults_to_normal_and_blank_fields_are_absent() {
         let w = to_write(body(
-            r#"{"verb":"add","profile":"bnb","project":"demo","lane":"human","text":"x","to":" ","game":""}"#,
+            r#"{"verb":"add","profile":"bnb","project":"demo","lane":"human","text":"x","to":" "}"#,
         ))
         .unwrap();
         assert_eq!(
@@ -415,7 +412,6 @@ mod tests {
                 text: "x".into(),
                 priority: "normal".into(),
                 to: None,
-                game: None
             }
         );
     }

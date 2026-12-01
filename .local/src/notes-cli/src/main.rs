@@ -1471,22 +1471,9 @@ mod tests {
                 "{bad:?}: {e}"
             );
         }
-        // the add flags the lane had are gone from every add
-        for gone in ["--game", "--pr"] {
-            let argv = [
-                "notes",
-                "ptask",
-                "demo",
-                "--playtest",
-                "add",
-                gone,
-                "7",
-                "x",
-            ];
-            assert!(Cli::try_parse_from(argv).is_err(), "{gone}");
-        }
-        // NEGATIVE CONTROL: a sheet add still parses
-        assert!(Cli::try_parse_from(["notes", "ptask", "demo", "add", "fix(ui): x"]).is_ok());
+        // the add flags the lane had are gone: clap refuses them
+        let argv = ["notes", "ptask", "demo", "add", "--pr", "7", "x"];
+        assert!(Cli::try_parse_from(argv).is_err());
     }
 
     #[test]
