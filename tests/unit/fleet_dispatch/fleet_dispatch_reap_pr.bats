@@ -61,7 +61,7 @@ fj_pr_json() {
     '{number: $n, merged: $m, state: $st, head: {ref: $r, sha: $s}, base: {repo: {full_name: "o/game"}}}'
 }
 
-@test "reap: a waiting item with no ask, PR or report goes back to queued once; one with an ask, or in review, stays parked (ar-5661)" {
+@test "reap: a waiting item with no ask, PR or report goes back to queued once; one with an ask waits behind it, one in review stays parked (ar-5661)" {
   project game beta "$SANDBOX/repos/game"
   started_item idle lab:game-agent-2 run '' auto:epics waiting
   started_item blocked lab:game-agent-1 run '' human waiting
@@ -77,13 +77,13 @@ fj_pr_json() {
   [ -n "$(qitem queued idle)" ] || fail "a waiting item with no ask was not requeued"
   assert_equal "$(qfield "$(qitem queued idle)" note)" 'session game-agent-2 ended: waiting with no ask, PR or report; requeued'
   grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_DIR/log.md"
-  # NEGATIVE CONTROLS: a pending ask with no row keeps the item waiting and its note; a review item with no PR stays in review.
-  assert_equal "$(agent-queue show blocked --json | jq -r .state)" waiting
-  assert_equal "$(qfield "$(qitem waiting blocked)" note)" "waiting for the human to answer ask $id"
+  # A pending ask, row or no row, requeues the item behind it (ar-3628 P3); a review item with no PR stays in review.
+  assert_output --partial "requeued queue item blocked behind ask $id (game-agent-1 ended)"
+  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=a+b"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
   assert_equal "$(qfield "$(qitem review parked)" note)" 'session game-agent-3 ended; review without a PR'
   assert_not_called 'model-lane'
-  mtime=$(stat -c %y "$(qitem waiting blocked)")
+  mtime=$(stat -c %y "$(qitem queued blocked)")
   dispatch_event() { echo "$*" >> "$NOTES_FIXTURE/events.log"; }
 
   # Its requeued run ends waiting again: it stays parked, with one row, and is not requeued a second time.
@@ -99,7 +99,7 @@ fj_pr_json() {
   assert_equal "$(agent-queue show idle --json | jq -r .state)" waiting
   assert_equal "$(grep -c 'twice ended waiting with no ask, PR or report' "$NOTES_FIXTURE/calls.log")" 1
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
-  assert_equal "$(stat -c %y "$(qitem waiting blocked)")" "$mtime"
+  assert_equal "$(stat -c %y "$(qitem queued blocked)")" "$mtime"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
 }
 
@@ -481,7 +481,7 @@ OUT
 }
 
 # ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
-@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item goes back to its row behind that ask (ar-4892)" {
+@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits in the queue behind that ask (ar-4892)" {
   local h1=1111111111111111111111111111111111111111 it id x
   pr_item OPEN
   agent-queue claim fix-crash --sid run-2 >/dev/null
@@ -506,7 +506,7 @@ OUT
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
-  assert_output --partial "returned queue item fix-crash to its board row behind ask $id"
+  assert_output --partial "requeued queue item fix-crash behind ask $id"
   refute_output --partial 'land queue item fix-crash'
 }
 

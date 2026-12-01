@@ -142,17 +142,16 @@ real_epic_board() {
   [ -n "$(qitem queued now-one)" ] || fail "the urgent item started past the load hold"
 }
 
-@test "reap files an approved plan whose session is gone as its phase rows, queues nothing, and files it once" {
-  # dispatch's pass is not a pull: only the board fills the queue (agent-queue pull_ok)
+@test "reap queues an approved plan whose session is gone as its phase items, chained by after:, and files it once" {
+  # A plan's phases are the queue's from any caller (agent-queue pull_ok): they need no board row (ar-3628 P3).
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session
-  # game has no board here: agent-queue files nothing and fails, so the plan is not marked filed
   run reconcile_plans
   assert_success
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
-  assert_output --partial 'could not file the phases of'
-  [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan nothing was filed for is marked filed"
+  assert_equal "$(agent-queue list --json --state queued | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 ,orphan-p3 orphan-p2'
+  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_DIR/log.md"
+  rm -f "$FLEET_DISPATCH_DIR/plans-filed"
   # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)
   stub agent-queue 'case "$1" in add) echo "agent-queue: x.md waits on its epic: new proposal in inbox-triage; nothing filed" >&2; exit 5 ;; esac; exit 0'
   run reconcile_plans
