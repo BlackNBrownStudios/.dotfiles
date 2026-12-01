@@ -143,6 +143,16 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md" || fail "the outboxed item was linked to a row"
 }
 
+# inbox-triage moves the outbox line into a project's `## Inbox` before it files it: still on the way.
+@test "backfill-briefs: an open item whose row waits in a project's inbox gets no second row" {
+  item queued menu-art - 'feat(menu): new art' 'feat(menu): new art' 'Paint the menu.'
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '- [ ] #agent feat(menu): new art' \
+    '  Paint the menu.' '  item: menu-art' '' '## Tasks' '' >"$dir/README.md"
+  run "$AQ" backfill-briefs --dry-run
+  assert_output --partial 'and file 0 rows for items with none;'
+  assert_output --partial '; 1 whose row waits in the outbox, an inbox or not yet linked'
+}
+
 @test "backfill-briefs: an item that copies its row and was: lines is no brief, and a line already on the row is not written twice" {
   # gm-7, gm-8 and gm-9 are dispatch promotions: the item's body is the row and its was: line (ar-5817).
   # gm-8's item adds one line the row lacks, after a blank. gm-9's adds an older was: line the row no

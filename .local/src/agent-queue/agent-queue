@@ -90,7 +90,7 @@
 #       the one field every reader counts; a set on a done item stamps it again.
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
-#       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox) gets a story row with its brief: the row is the one record of a brief
+#       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox or an inbox) gets a story row with its brief: the row is the one record of a brief
 #   link <slug> <board>:<id> [profile=<p>]    give an item that ran with no row its filed story row and mark the row by the item's state (triage's link_item); refused when it has a row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
@@ -613,8 +613,9 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # `full:` detail) or any `was:`/`full:` line is the row's own history, as in a dispatch promotion's body,
 # which copies the row (ar-5817), and is never written to it again. An open item with no row
 # (canary, trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their brief) gets a story row,
-# unless its row waits in the outbox (`$outboxed`, the slugs of its `item: <slug>` lines): an automated add's row goes there
-# (file_story, exit 4) and inbox-triage links it when it files the line (ar-7103), so a second row would be a copy. A
+# unless its row is on the way: an `item: <slug>` line in the outbox or a project's inbox (`$outboxed`, waiting_item_slugs)
+# or on a board row not yet linked (link_item failed). An automated add's row goes to the outbox (file_story, exit 4) and
+# inbox-triage links the item when it files the line (ar-7103), so a second row would be a copy. A
 # row with `brief: ` lines (keep_brief's format, retired by #2406) gets them back without the prefix.
 # Rows are written through `notes ptask` alone, matched by their exact line, so a row that changed
 # since the read is not written. --dry-run lists each row and its source; --check prints one doctor
@@ -629,7 +630,8 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
   def stamp: "(\(.state), queued \((.queued // "-") | split("T")[0]))";
   def out: [.kind, .key, .prof // "", .proj // "", .text // "", .slug // "", .stamp // "", .brief // "", .prio // ""]
     | map(tostring + "\u0000") | add;
-  ($items | map(select(.row) | (body) as $b | . + {open: (.state != "done"), lines: $b, n: ($b | join("\n") | norm)})
+  ($outboxed + [$board.rows[].details[]? | select(startswith("item: ")) | ltrimstr("item: ")]) as $waiting
+  | ($items | map(select(.row) | (body) as $b | . + {open: (.state != "done"), lines: $b, n: ($b | join("\n") | norm)})
     | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $by
   | (($board.rows[] | select(.lane == "agent" and all(.details[]; test("^(full|was):"))))
       | (.raw | norm) as $t | ([.raw, .details[]] | map(held | select(. != ""))) as $on | (.project + ":" + .id) as $key | ($by[$key] // []) as $all
@@ -646,7 +648,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
     ($items[] | select(.state != "done" and (.row | not)
         and ((.from // "") | startswith("board:") or startswith("ask:") or IN("auto:epics", "canary", "trainee") | not)
         and ((.tags // "") | test("(^| )canary( |$)") | not))
-      | if IN(.slug; $outboxed[]) then {kind: "outbox", key: .slug}
+      | if IN(.slug; $waiting[]) then {kind: "outbox", key: .slug}
         else {kind: "new", key: .slug, proj: .project, slug: .slug, stamp: stamp, brief: (body | join("\n")), prio: .priority} end)
   | out'
 

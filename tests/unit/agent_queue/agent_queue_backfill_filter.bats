@@ -18,9 +18,9 @@ stub_item() {
   jq -nc --arg s "$1" --arg f "$2" '{slug: $s, state: "queued", project: "game", queued: "2026-11-10T00:00:00Z", from: $f, tags: "", task: "body of \($s)", priority: "low"}'
 }
 
-# filter <outboxed json>: the kind and key of each record BRIEF_JQ prints for the stub items on an empty board.
+# filter <outboxed json> [<board json>]: the kind and key of each record BRIEF_JQ prints for the stub items (an empty board by default).
 filter() {
-  jq -j -n --slurpfile i "$BATS_TEST_TMPDIR/items" --argjson board '{"rows": []}' --argjson outboxed "$1" \
+  jq -j -n --slurpfile i "$BATS_TEST_TMPDIR/items" --argjson board "${2:-{\"rows\": []\}}" --argjson outboxed "$1" \
     "\$i[0] as \$items | $BRIEF_JQ" | tr '\0' '\n' | paste -d' ' - - - - - - - - - | cut -d' ' -f1,2
 }
 
@@ -53,5 +53,15 @@ filter() {
   assert_success
   assert_line 'outbox adopt-pr'
   assert_line 'new plain'
+  refute_line 'new adopt-pr'
+}
+
+# A row triage filed whose `agent-queue link` failed carries the item's line but the item has no row: a
+# second row would be a copy of it, so the item waits like an outboxed one.
+@test "backfill-briefs filter: an item named by a board row's item: line it is not linked to gets no story row" {
+  stub_item adopt-pr auto:adopt | jq -sc . >"$BATS_TEST_TMPDIR/items"
+  run filter '[]' '{"rows": [{"lane": "human", "details": ["item: adopt-pr"]}]}'
+  assert_success
+  assert_line 'outbox adopt-pr'
   refute_line 'new adopt-pr'
 }
