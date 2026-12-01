@@ -14,7 +14,8 @@
 //! phase of the agent-web epic's rows (P4: [`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P7: the project, setting
-//! and lease rows; P10: the intake view), each `do` row with the CLI it replaces in `cli`.
+//! and lease rows; P8: the notes capture rows, `notes`; P10: the intake view), each `do` row with
+//! the CLI it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -23,6 +24,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+
+mod notes;
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
@@ -54,6 +57,10 @@ pub enum Record {
     Setting,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
+    /// The Daily tab's capture bar.
+    Daily,
+    /// One open task row of today's `## Focus`.
+    Focus,
     /// The intake: the outbox, the project inboxes, the daily cap and the inbox-* runners. One per
     /// fleet, so no target.
     Intake,
@@ -93,6 +100,11 @@ pub enum Kind {
     Pr,
     /// A positive number of hours, a fraction allowed (`notes projects --hours` reads an f64).
     Hours,
+    /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
+    /// read it): no control character but a tab.
+    Line,
+    /// A switch: present as `1`, else absent.
+    Flag,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -827,6 +839,7 @@ pub fn table() -> Vec<Def> {
     t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
     t.push(intake_view());
+    t.extend(notes::rows());
     t
 }
 
@@ -841,7 +854,8 @@ pub fn audit_action(def: &Def) -> String {
 }
 
 const VALUE_MAX: usize = 200;
-/// A due line can be long, and `fleet-shepherd skip` refuses one cut short.
+/// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
+/// tags and marker comment runs past `VALUE_MAX` too.
 const TEXT_MAX: usize = 2000;
 
 fn valid(kind: Kind, v: &str) -> bool {
@@ -850,6 +864,10 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Target => line(VALUE_MAX),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
         Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
+        Kind::Line => {
+            v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
+        }
+        Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
         // Plain decimal hours; notes owns the range (`commit_window`).
         Kind::Hours => {
@@ -1392,6 +1410,13 @@ mod tests {
         "claude-acct unpark",
         "claude-acct move",
         "sessions resume",
+        "notes inbox add",
+        "notes backlog --add",
+        "notes zettel new",
+        "notes meeting new",
+        "notes focus start",
+        "notes focus mv",
+        "notes focus ingest",
     ];
 
     /// The controls a hint still names with no row, each with the phase of the agent-web epic
