@@ -311,13 +311,14 @@ function keepTyping(sel, draw) {
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 const toBottom = (el) => { el.scrollTop = el.scrollHeight; };
 
-// Replace a board's HTML without moving the reader. Three rules keep a board still (ui.md):
+// Replace a board's HTML without moving the reader. Three rules keep a board still:
 //  - the folds: each <details data-k> is remembered in the `open` map its root was painted with,
 //    by the one document-level toggle listener below, so a fold opened since the last paint is
 //    drawn open by the next build, on every tab, with no listener of its own;
 //  - unchanged html is not painted again, so the scroll, the folds and a draft in an input all stay;
 //  - a native select in use (focused, not yet picked) holds its root's paint, and the pending html
 //    draws on the select's focusout, because a repaint closes an open dropdown.
+// tests/agent-web/paint.test.mjs checks all three; the rule is dashboards.md's Folded section.
 // A text input is not held (a frozen page while typing): its tab restores the value and caret.
 const PAINT_OPEN = new WeakMap(); // root el -> the fold map it was painted with
 const PAINT_LAST = new WeakMap(); // root el -> { html, first }: what it shows, and its first node then
@@ -328,7 +329,8 @@ const selectIn = (el) => {
   return a && a.tagName === "SELECT" && !PAINT_PICKED.has(a) && el.contains(a) ? a : null;
 };
 function paint(el, html, open) {
-  if (open) PAINT_OPEN.set(el, open);
+  // A paint with no map leaves its root unregistered, so folds another tab's html drew there never reach a stale map.
+  if (open) PAINT_OPEN.set(el, open); else PAINT_OPEN.delete(el);
   const map = PAINT_OPEN.get(el);
   if (selectIn(el)) { PAINT_HELD.set(el, { html, open }); return; }
   PAINT_HELD.delete(el);
@@ -354,7 +356,8 @@ if (typeof document !== "undefined" && document.addEventListener) {
     }
   }, true);
   document.addEventListener("change", (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.add(e.target); }, true);
-  document.addEventListener("focusin", (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.delete(e.target); }, true);
+  // Opening the same select again (a click or a key) after a pick holds again, though it kept focus.
+  for (const t of ["focusin", "mousedown", "keydown"]) document.addEventListener(t, (e) => { if (e.target && e.target.tagName === "SELECT") PAINT_PICKED.delete(e.target); }, true);
   document.addEventListener("focusout", (e) => {
     if (!e.target || e.target.tagName !== "SELECT") return;
     PAINT_PICKED.delete(e.target);

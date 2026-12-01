@@ -670,7 +670,6 @@ $("ci-tests").addEventListener("click", (e) => {
   if (hit) openSuite(key, ...hit);
 });
 
-
 // A new ledger line re-reads each while Infra is open, and a state.json write Pipelines too;
 // TABS.infra (infra.js) drives them.
 const bldFeed = pushed("infra", ["builds"], bld.refresh);

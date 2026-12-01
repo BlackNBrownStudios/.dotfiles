@@ -104,3 +104,21 @@ test("a select in another root does not hold this one", () => {
   assert.equal(a.nodes[0].open, true);
   doc.activeElement = null;
 });
+
+test("a paint with no map unregisters its root, so another tab's folds never reach a stale map", () => {
+  const el = new Root(), open = {};
+  paint(el, body(open), open);
+  paint(el, body({}));
+  el.nodes[0].open = true; fire("toggle", el.nodes[0]);
+  assert.deepEqual(open, {});
+});
+
+test("a picked select held again once it is opened again", () => {
+  const el = new Root(), open = {};
+  paint(el, body(open), open);
+  const sel = el.nodes[2];
+  doc.activeElement = sel; fire("change", sel); fire("mousedown", sel);
+  paint(el, body({ a: true }), open);
+  assert.equal(el.nodes[0].open, false);
+  doc.activeElement = null; fire("focusout", sel);
+});
