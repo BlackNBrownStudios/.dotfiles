@@ -810,6 +810,21 @@ prompts_fixture() {
   assert_output --partial 'lanes: the-judge the-runner'
 }
 
+@test "prompts: a gate with a settings row prints the value in force, and an unreadable one fails the lane naming it" {
+  prompts_fixture
+  printf 'SCORE=ask-answers\nPROMPT="%s"\nPRECEDENTS=7\n' "$HOME/tpl/policy.md" > "$AGENTCTL_CONF_DIR/ask-judge.conf"; bars
+  mkdir -p "$HOME/.agent/settings"
+  echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  run "$JUDGE_EVAL" prompts ask-judge
+  assert_success
+  assert_line 'PRECEDENTS="9"'
+  echo "runner.ask-judge.PRECEDENTS|lots|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  run --separate-stderr "$JUDGE_EVAL" prompts ask-judge
+  assert_failure
+  [[ "$stderr" == *runner.ask-judge.PRECEDENTS* ]] || fail "stderr: $stderr"
+  refute_line --partial 'PRECEDENTS='
+}
+
 @test "prompts: a missing PROMPT file is an error and the other lanes still print (negative control)" {
   prompts_fixture
   rm "$HOME/tpl/ask.md"

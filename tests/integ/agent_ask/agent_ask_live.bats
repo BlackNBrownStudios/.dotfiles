@@ -439,6 +439,17 @@ live_answer_file() {
   "$AGENT_ASK" judge "$id"
   run cat "$BATS_TEST_TMPDIR/judge.calls"
   refute_output --partial '## Past disagreements'
+  # an unreadable cap is an error verdict and no call, never a judge run without the precedents
+  rm "$BATS_TEST_TMPDIR/judge.calls"
+  agent_conf_set ask-judge PRECEDENTS lots
+  id="$(post demo 'judged blind?')"
+  run --separate-stderr "$AGENT_ASK" judge "$id"
+  assert_failure
+  [[ "$stderr" == *'runner.ask-judge.PRECEDENTS'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: error'
+  assert_line 'judge_reason: the precedents could not be read (runner.ask-judge.PRECEDENTS)'
 }
 
 @test "precedents: the jq count does not grow with the asks, so the judge's 30s guard is not spent on them" {

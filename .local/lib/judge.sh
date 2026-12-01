@@ -13,8 +13,6 @@
 
 # shellcheck source=../src/agent-run/lib/calls.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib/calls.sh"
-# shellcheck source=settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings.sh"   # settings_require, for the runner.ask-judge.* settings its callers read
 
 # JQ_EPOCH: a jq def, an ISO time with its offset to epoch seconds; null on anything else. jq's own
 # date parsers ignore the offset.

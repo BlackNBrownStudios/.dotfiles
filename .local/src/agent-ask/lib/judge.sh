@@ -73,7 +73,7 @@ cmd_judge() {
   local prompt precedents older out wd rc verdict call rule answer cid settled said_in="${AGENT_ASK_SAID:-}"
   # An ask once judged with what the human already said is judged with it on every pass, in one call.
   [ -n "$said_in" ] || [ -z "$(field "$f" judge_human_said)" ] || said_in="$(human_said "$f")"
-  precedents="$(cmd_precedents "$(field "$f" created)" 2>/dev/null)"
+  precedents="$(cmd_precedents "$(field "$f" created)")" || { judge_record "$f" error "" "the precedents could not be read (runner.ask-judge.PRECEDENTS)" ""; return 1; }
   # What can settle the ask with no human (policy, Settled already): the older asks still waiting,
   # one of which may be this same question.
   older="$(older_asks "$f")"
