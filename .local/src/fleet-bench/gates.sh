@@ -65,10 +65,11 @@ rules_new() {
                else "\($k) by an agent without your ask: \($shown)" end)
             + (if $k > $n then ", and \($k - $n) more" else "" end)
             + ". List: fleet-bench rules --new \($list).";
-          # As many names as fit the briefing line (channels.toml [channel.briefing] max_line 200), at
-          # least one; bare ids when even one name with its PR or plan does not fit.
-          (if line($full; [$k, 1] | min) | length <= 200 then $full else $a | map(.id) end) as $names
-        | ([range(1; $k + 1) | select(line($names; .) | length <= 200)] | max // ([$k, 1] | min)) as $n
-        | line($names; $n)
+          # How many names fit the briefing line (channels.toml [channel.briefing] max_line 200).
+          def fit($names): [range(1; $k + 1) | select(line($names; .) | length <= 200)] | max // 0;
+          # Names with their PR or plan, or bare ids when those show more; at least one either way.
+          ($a | map(.id)) as $ids
+        | (if fit($full) >= fit($ids) then $full else $ids end) as $names
+        | line($names; [fit($names), $k, 1] | sort | .[1])
       end' "$RULES_REGISTER"
 }

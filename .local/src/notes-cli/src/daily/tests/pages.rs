@@ -129,7 +129,7 @@ fn morning_says_what_is_missing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Five Needs you items: Morning copies the top `MORNING_ITEMS` as written and counts the rest
+/// Five Needs you items: Morning copies the top `morning_items()` (3) as written and counts the rest
 /// on the briefing line, so the block stays inside its eight lines (comms-lint morning, ar-3865).
 /// Control: three items fit, so none is counted.
 #[test]
@@ -154,7 +154,12 @@ fn morning_copies_the_top_items_and_counts_the_rest() {
         out.contains("- Briefing: [[journal/refs/2026-09-30/briefing]], 2 more there\n  - Answer ask 1.\n  - Answer ask 2.\n  - Answer ask 3.\n- Shipped:"),
         "{out}"
     );
-    assert_eq!(out.lines().skip(1).count(), 5 + MORNING_ITEMS, "{out}");
+    assert_eq!(
+        morning_items(),
+        3,
+        "8 lines in channels.toml less the 5 fixed ones"
+    );
+    assert_eq!(out.lines().skip(1).count(), 8, "{out}");
     let out = briefing(3);
     assert!(
         out.contains("- Briefing: [[journal/refs/2026-09-30/briefing]]\n  - Answer ask 1.\n"),

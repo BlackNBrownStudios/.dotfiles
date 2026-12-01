@@ -21,7 +21,9 @@ option_meanings = false
 # Names for machines, not people. A message may carry them, after the point.
 patterns = [
   '^\[[\w.:-]+\]',                                  # [watch-name]
-  '^(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*\d|[A-Za-z0-9]+[A-Z])[A-Za-z0-9]{6}\b(?=\s*[(:])',  # ask id: lusBbd (, Ikr9tF:; a word (Outbox:, Alpaca () has no inner capital or digit
+  # ask id: lusBbd (, Ikr9tF: (mixed case, and a digit or a capital past the first letter). A titlecase
+  # word (Outbox:, Alpaca () or lowercase label (sha256:) is not one; GitHub: still reads as one.
+  '^(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*\d|[A-Za-z0-9]+[A-Z])[A-Za-z0-9]{6}\b(?=\s*[(:])',
   '^[\w.-]+/[\w.-]+:\d+\b',                         # hub/dotfiles:3
   '^[\w.-]*agent-\d+\b',                            # agent-60, unity-core-playground-agent-6
   '^[\w.-]+#\d+\b',                                 # dotfiles#910

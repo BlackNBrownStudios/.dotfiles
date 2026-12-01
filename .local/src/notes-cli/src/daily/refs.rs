@@ -20,17 +20,34 @@ pub(crate) fn briefing(p: &Profile, day: &str) -> (std::path::PathBuf, String) {
 /// The day log's file stem under today's refs dir. Written by `day-log`.
 pub(super) const SHIPPED: &str = "shipped";
 
-/// The briefing's Needs you items `## Morning` copies: its five fixed lines (outbox, inbox,
-/// briefing, shipped, knowledge) plus these fill the eight lines `channels.toml
-/// [channel.morning] max_lines` allows.
-pub(super) const MORNING_ITEMS: usize = 3;
+/// The channels comms-lint grades, whose `[channel.morning] max_lines` caps `## Morning`.
+const CHANNELS: &str = include_str!("../../../../../.config/comms-lint/channels.toml");
+/// The lines `## Morning` always writes: outbox, inbox, briefing, shipped, knowledge.
+const MORNING_FIXED: usize = 5; // mechanism: the count of lines morning_section writes
+
+/// The briefing's Needs you items `## Morning` copies: what `[channel.morning] max_lines` leaves
+/// after its fixed lines.
+pub(super) fn morning_items() -> usize {
+    let max = toml::from_str::<toml::Table>(CHANNELS)
+        .ok()
+        .and_then(|t| {
+            t.get("channel")?
+                .get("morning")?
+                .get("max_lines")?
+                .as_integer()
+        })
+        .expect("channels.toml has [channel.morning] max_lines");
+    usize::try_from(max)
+        .unwrap_or(0)
+        .saturating_sub(MORNING_FIXED)
+}
 
 /// `## Morning`: what happened while you were away, below Notes and Focus. It leads with the
 /// two intake links, the outbox to post to and the inbox page saying what the sweep did with
 /// each line, count-free so a sweep never rewrites the note. Then the briefing's link and its
-/// top `MORNING_ITEMS` "Needs you" items (its headline is the line under the title, `briefing_line`), YESTERDAY's
-/// day log headline (today's log is a partial day until it ends), then what the knowledge
-/// engine compiled since the last note listed it.
+/// top `morning_items()` "Needs you" items (its headline is the line under the title,
+/// `briefing_line`), YESTERDAY's day log headline (today's log is a partial day until it
+/// ends), then what the knowledge engine compiled since the last note listed it.
 pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> String {
     let today_s = today.format("%Y-%m-%d").to_string();
     let (briefing, link) = briefing(p, &today_s);
@@ -75,7 +92,7 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
     s
 }
 
-/// The briefing's link line and its top `MORNING_ITEMS` Needs you items as sent; the rest are
+/// The briefing's link line and its top `morning_items()` Needs you items as sent; the rest are
 /// counted on the link line, never re-cut.
 fn briefing_lines(link: &str, text: &str) -> String {
     let lines = md::section_lines(text, "Needs you").unwrap_or_default();
@@ -85,13 +102,14 @@ fn briefing_lines(link: &str, text: &str) -> String {
         .map(str::trim)
         .filter(|b| !b.is_empty() && *b != "nothing")
         .collect();
-    let more = items.len().saturating_sub(MORNING_ITEMS);
+    let shown = morning_items();
+    let more = items.len().saturating_sub(shown);
     let mut s = if more > 0 {
         format!("- Briefing: [[{link}]], {more} more there\n")
     } else {
         format!("- Briefing: [[{link}]]\n")
     };
-    for body in items.iter().take(MORNING_ITEMS) {
+    for body in items.iter().take(shown) {
         s.push_str(&format!("  - {body}\n"));
     }
     s

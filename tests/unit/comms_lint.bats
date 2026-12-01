@@ -77,6 +77,8 @@ EOF
   assert_success
   run "$SUBJECT" --channel briefing-agents - <<< $'## Money\n\n- Alpaca (paper): flat yesterday.'
   assert_success
+  run "$SUBJECT" --channel page - <<< "sha256: mismatch on the release asset."
+  assert_success
 }
 
 @test "a page has a length budget" {
