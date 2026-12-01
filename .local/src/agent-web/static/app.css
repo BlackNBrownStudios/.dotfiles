@@ -240,7 +240,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .capwarn { color: var(--b-stalled); font-weight: 600; }
 .capask { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 /* The Settings toast of a mode, hold or Resume click (settings.js): pinned under the strip while it lasts. */
-.toast { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 8px 0; padding: 8px 12px; background: var(--panel, var(--bg)); border: 1px solid var(--line); border-left: 3px solid var(--accent, var(--line)); border-radius: var(--radius); }
+.toast { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 8px 0; padding: 8px 12px; background: var(--accent-bg); border: 1px solid var(--line); border-radius: var(--radius); }
 .ovbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 8px; }
 h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .row-end { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 6px; }
