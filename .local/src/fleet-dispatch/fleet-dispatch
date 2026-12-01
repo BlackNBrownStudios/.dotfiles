@@ -185,6 +185,8 @@ esac
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+# shellcheck source=../lib/row-tags.sh
+. "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
 # shellcheck source=../lib/fmt.sh
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
 # shellcheck source=../lib/judge.sh

@@ -101,11 +101,11 @@ improve_show() {
 # improve file <kpi> <text>: add the row tagged #kpi/<kpi> with its check as a detail line, and
 # claim it with the KPI's 7d value now as the baseline
 improve_file() {
-  local json t text id rc=0
+  local SIZE json t text id rc=0
   json=$(improve_kpis) || return 2
   t=$(improve_target "$json" "$1") || return 1
   text="$2 #kpi/$1"
-  [[ "$text" == *"#size/"* ]] || text+=" #size/s"
+  row_size_set "$text"; [ -n "$SIZE" ] || text+=" #size/s"
   id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
     '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")") || rc=$?
   case $rc in

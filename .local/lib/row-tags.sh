@@ -1,0 +1,20 @@
+# shellcheck shell=bash
+# This file is SOURCED, never executed.
+#
+# row-tags.sh - the one shell reader of a board row's `#<namespace>/<value>` tags, sourced by
+# fleet-dispatch, fleet-triage and fleet-shepherd. Both set a global, with no fork: the board walks
+# read several tags a row (ar-3988).
+#
+#   tag_of <text> <namespace>  sets TAG to the value of the row's first `#<namespace>/<value>` tag, or empty
+#   row_size_set <text>        sets SIZE to S, M, L or XL from the row's `#size/` tag (any case), '' when it has none
+
+# Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not routing.
+tag_of() {
+  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]+)"
+  TAG=''
+  [[ "$body" =~ $re ]] && TAG=${BASH_REMATCH[1]}
+  return 0
+}
+
+# The one size a sized row has. The dispatch judge sizes only the rest (size_back writes its answer onto the row).
+row_size_set() { tag_of "$1" size; SIZE=''; case "${TAG,,}" in s | m | l | xl) SIZE=${TAG^^} ;; esac; }

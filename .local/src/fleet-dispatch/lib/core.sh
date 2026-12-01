@@ -105,16 +105,6 @@ pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 # settle on the chain log; it has no queue item or session of its own, so it names itself.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
 
-# tag_of <text> <namespace> -> sets TAG to the value of the row's first `#<namespace>/<value>` tag,
-# or empty. Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not
-# routing. It sets a global, with no fork: the board walks read several tags a row (ar-3988).
-tag_of() {
-  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]+)"
-  TAG=''
-  [[ "$body" =~ $re ]] && TAG=${BASH_REMATCH[1]}
-  return 0
-}
-
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
@@ -395,9 +385,13 @@ item_headline() {
 
 # item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
 # board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# any case, as row_size_set reads it; nothing for an unsized or `xl` item, a size model-lane does not
-# take. The one read lane_pick and start's `size=` header share.
-item_size() { jq -r '[(.task // "") | match("#size/([sml])\\b"; "i").captures[0].string | ascii_downcase][0] // empty' <<<"$1"; }
+# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take. The one
+# read lane_pick and start's `size=` header share.
+item_size() {
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
+}
 
 # item_kind <item json> -> the item's row type: its `type:` (promote copies it from the board row),
 # else its title or task parsed as a row (row_kind); nothing for a bare one. The kind the session
