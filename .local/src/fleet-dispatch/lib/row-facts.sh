@@ -2,17 +2,7 @@
 # fleet-dispatch lib/row-facts.sh: Reads the facts of each board row (stage, kind, tier, worker, size, sprint, priority, gates, signatures, scope and holds) and emits the eligible rows (candidates, covered).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# prio_rank <text> -> 0 urgent, 1 high, 2 normal, 3 low; prio_rank_set sets PRIO.
-prio_rank_set() {
-  case "$1" in
-    *'#urgent'*) PRIO=0 ;;
-    *'#high'*) PRIO=1 ;;
-    *'#low'*) PRIO=3 ;;
-    *) PRIO=2 ;;   # #normal, or a bare row: the row grammar's default (priority.md), and the queue priority it gets
-  esac
-}
-
-prio_rank() { prio_rank_set "$1"; echo "$PRIO"; }
+# A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
 
 # row_tier <text> -> 1|2|3, or nothing when the row carries no tier. A row typed or scoped ci
 # or infra (`ci:`, `ci(area):`, `fix(ci):`) is tier 3 however it is tagged. row_tier_set sets TIER
@@ -487,20 +477,16 @@ row_lane() {
 
 # row_priority <raw line> [project] -> the queue priority the row asks for: a bare row is normal, the
 # row grammar's default, and a cleanup row is high whatever its #low (agent-queue's ORDER ranks it so).
-# row_priority_set sets PRIORITY; prio_word_set <prio_rank> <cleanup_row> sets it from the two, which a walk has.
+# row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
 prio_word_set() {
-  case "$1" in
-    0) PRIORITY=urgent ;;
-    1) PRIORITY=high ;;
-    3) if [ "$2" = 0 ]; then PRIORITY=high; else PRIORITY=low; fi ;;
-    *) PRIORITY=normal ;;
-  esac
+  PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}
+  [ "$1" != "$((${#PRIO_WORDS[@]} - 1))" ] || [ "$2" != 0 ] || PRIORITY=high   # the last word, #low, is high on a cleanup row
 }
 
 row_priority_set() {
   local c=1
-  prio_rank_set "$1"
-  if [ "$PRIO" = 3 ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
+  prio_text_rank_set "$1"
+  if [ "$PRIO" = "$((${#PRIO_WORDS[@]} - 1))" ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
   prio_word_set "$PRIO" "$c"
 }
 
@@ -594,7 +580,7 @@ cmd_candidates() {
           planned=${x%%$'\t'*} dj=${x#*$'\t'}
           detail_sig_set "$dj"; dsig=$DSIG
           held "$name" "$lane" "$key" "$line" "$dsig" && continue
-          prio_rank_set "$text"; prio=$PRIO
+          prio_text_rank_set "$text"; prio=$PRIO
           cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
           prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
           row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED

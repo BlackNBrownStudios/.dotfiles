@@ -116,7 +116,9 @@ ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}"
 # out agent-queue's own lock window, so there is no pause here. Without it one busy window left a
 # merged PR with no item record (#1074 needed 4 runs, 2026-11-14).
 # Only the last attempt's stderr is passed on, so a failed attempt's lock line never reaches a caller.
-QUEUE_BUSY=75
+# shellcheck source=../lib/exit-codes.sh
+. "$LAND_BIN/../lib/exit-codes.sh"
+QUEUE_BUSY=$EX_TEMPFAIL
 QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}"
 
 # Until a CI job starts, a PR reports no checks, and GitHub has no event for the first one: that

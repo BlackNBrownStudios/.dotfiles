@@ -345,9 +345,9 @@ cmd_stats() {
        by_end: ($done | map(select((.end_reason // "") != "")) | count_by(.end_reason)),
        done_by_tag: ([$done[] | (.tags // "" | split(" ") | map(select(. != ""))[]) as $t | {t: $t}] | count_by(.t))}')" || exit 1
   if [ -n "$json" ]; then printf '%s\n' "$stats"; return 0; fi
-  jq -r 'def dur: if . == null then "-" elif . >= 120 then "\(. / 60 | floor)h" else "\(.)m" end;
+  jq -r --argjson rank "$PRIO_RANK_JSON" 'def dur: if . == null then "-" elif . >= 120 then "\(. / 60 | floor)h" else "\(.)m" end;
     def pairs: to_entries | map("\(.key) \(.value)") | join(", ");
-    def chain_line: if . == {} then "none" else to_entries | sort_by(.key | {urgent: 0, high: 1, normal: 2, low: 3}[.] // 4)
+    def chain_line: if . == {} then "none" else to_entries | sort_by(.key | $rank[.] // ($rank | length))
       | map("\(.key) \(.value.p50)/\(.value.p90) (\(.value.n))") | join(", ") end;
     "since \(.since)",
     "active:  \(.active | pairs | if . == "" then "none" else . end)",
