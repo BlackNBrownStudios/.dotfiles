@@ -1009,12 +1009,11 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
 /// What a write does to one row, or the row it adds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verb {
-    /// `to` aims it at a later release (`vX.Y.Z`); `game` is the playtest heading.
+    /// `to` aims it at a later release (`vX.Y.Z`).
     Add {
         text: String,
         priority: String,
         to: Option<String>,
-        game: Option<String>,
     },
     /// Exactly one of `proof` and `unverified`; `notes` refuses a bare done.
     Done {
@@ -1273,12 +1272,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
         _ => {}
     }
     let tail = match &w.verb {
-        Verb::Add {
-            text,
-            priority,
-            to,
-            game,
-        } => {
+        Verb::Add { text, priority, to } => {
+            if playtest {
+                return Err("nothing adds a playtest check: the lane is retired".into());
+            }
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
@@ -1287,16 +1284,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             a.push("add".into());
             if let Some(v) = to.as_deref().filter(|v| !v.is_empty()) {
-                if playtest || !is_version(v) {
-                    return Err("a version is vX.Y.Z, and a playtest check has none".into());
+                if !is_version(v) {
+                    return Err("a version is vX.Y.Z".into());
                 }
                 a.extend(["--to".into(), v.into()]);
-            }
-            if let Some(g) = game.as_deref().filter(|g| !g.is_empty()) {
-                if !playtest || !one_line(g) {
-                    return Err("a game heading is for a playtest check".into());
-                }
-                a.extend(["--game".into(), g.trim().into()]);
             }
             with_priority(text, priority)
         }
@@ -1413,15 +1404,10 @@ impl Write {
     pub fn audit_entry(&self, actor: &str, via: &str) -> crate::audit::Entry {
         use serde_json::{json, Value};
         let (verb, raw, to) = match &self.verb {
-            Verb::Add {
-                text,
-                priority,
-                to,
-                game,
-            } => (
+            Verb::Add { text, priority, to } => (
                 "add",
                 "",
-                json!({"text": text, "priority": priority, "to": to, "game": game}),
+                json!({"text": text, "priority": priority, "to": to}),
             ),
             Verb::Done {
                 raw,

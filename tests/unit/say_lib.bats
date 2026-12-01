@@ -106,6 +106,16 @@ sayrun() { run --separate-stderr env -u SAY_PREFIX -u SAY_COLOR -u SAY_QUIET bas
   assert_output "in%20progress%2Fa%26b%3Dc"
 }
 
+@test "JQ_EPOCH reads a Z, +HH:MM, +HHMM and fractional time to one epoch, and null on anything else" {
+  . "$ROOT/.local/lib/fmt.sh"
+  local t got=()
+  for t in 2026-12-01T18:00:00Z 2026-12-01T10:00:00-08:00 2026-12-01T10:00:00-0800 2026-12-01T19:00:00.250+01:00 \
+    2026-12-01T18:00:00+00:00 2026-12-01 '' x; do
+    got+=("$(jq -rn --arg t "$t" "$JQ_EPOCH"'$t | epoch | tostring')")
+  done
+  assert_equal "${got[*]}" "1796148000 1796148000 1796148000 1796148000 1796148000 null null null"
+}
+
 @test "waybar_unknown emits the amber ? chip with the escaped reason, class warn, and exits 0" {
   run bash -c ". '$ROOT/.config/waybar/pango.sh'; waybar_unknown I '<b>T</b>' 'cannot read a<b>&c'; echo not reached"
   assert_success
