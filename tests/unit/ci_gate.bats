@@ -866,11 +866,12 @@ print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["with"][
   assert_output 'True shard-weights-${{ github.run_id }}-${{ github.run_attempt }}'
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
   # files, so it merges like a push. A fast tier with a shard past its timeout reads cancelled and
-  # still saves: on a cold cache, a run that dropped those shards' times never seeded the table.
+  # still saves the other shards' times: a run that saved nothing then never seeded a cold cache.
   run python3 -I -c 'import sys, yaml
 env = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["env"]
-print("refs/heads/main" in env["TABLE"], "needs.fast.result != '"'"'skipped'"'"'" in env["TABLE"], "needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
-  assert_output 'True True True'
+print(env["TABLE"]); print("needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
+  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
+True"
   # Negative control: a step that lays a full run over the old table keeps a deleted file.
   sed 's/\[ "\$FULL" = true \] || //' "$WF" >"$BATS_TEST_TMPDIR/keep.yml"
   STUB_RUN='b.bats:9 n.bats:3' run run_gate_table "$BATS_TEST_TMPDIR/keep.yml" true

@@ -651,7 +651,8 @@ jobs:
   # rest must all have skipped, the draw steps skip with the tiers, and the PR run named on the
   # Summary page is the test run.
   # On main (not a pull request, not another branch's dispatch) whose fast shards ran, green, red or
-  # cancelled (a shard past its timeout reads cancelled, and the other shards' JUnit still counts),
+  # cancelled (a shard past its timeout reads cancelled and uploads no JUnit, but the other shards'
+  # times still count, so a cold cache is seeded from the first main run),
   # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
   # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
   # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
