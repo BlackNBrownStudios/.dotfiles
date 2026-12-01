@@ -47,25 +47,7 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
     let inbox = config::wikilink(&p.root, &status::page_path(&p.root, status::Feed::Inbox));
     s.push_str(&format!("- Inbox: [[{inbox}]]\n"));
     match fs::read_to_string(&briefing) {
-        Ok(text) => {
-            let lines = md::section_lines(&text, "Needs you").unwrap_or_default();
-            let items: Vec<&str> = lines
-                .iter()
-                .filter_map(|l| l.strip_prefix("- "))
-                .map(str::trim)
-                .filter(|b| !b.is_empty() && *b != "nothing")
-                .collect();
-            // The top items as sent; the rest are counted on the link line, never re-cut.
-            let more = items.len().saturating_sub(MORNING_ITEMS);
-            if more > 0 {
-                s.push_str(&format!("- Briefing: [[{link}]], {more} more there\n"));
-            } else {
-                s.push_str(&format!("- Briefing: [[{link}]]\n"));
-            }
-            for body in items.iter().take(MORNING_ITEMS) {
-                s.push_str(&format!("  - {body}\n"));
-            }
-        }
+        Ok(text) => s.push_str(&briefing_lines(&link, &text)),
         Err(_) => s.push_str("- Briefing: not written yet\n"),
     }
     // Yesterday's day log, as one line: its first sentence is the count of what merged. Today's
@@ -90,6 +72,28 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
         Err(_) => s.push_str("- Shipped: not written yet\n"),
     }
     s.push_str(&crate::knowledge::morning_lines(p, prev_note, today));
+    s
+}
+
+/// The briefing's link line and its top `MORNING_ITEMS` Needs you items as sent; the rest are
+/// counted on the link line, never re-cut.
+fn briefing_lines(link: &str, text: &str) -> String {
+    let lines = md::section_lines(text, "Needs you").unwrap_or_default();
+    let items: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("- "))
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && *b != "nothing")
+        .collect();
+    let more = items.len().saturating_sub(MORNING_ITEMS);
+    let mut s = if more > 0 {
+        format!("- Briefing: [[{link}]], {more} more there\n")
+    } else {
+        format!("- Briefing: [[{link}]]\n")
+    };
+    for body in items.iter().take(MORNING_ITEMS) {
+        s.push_str(&format!("  - {body}\n"));
+    }
     s
 }
 
