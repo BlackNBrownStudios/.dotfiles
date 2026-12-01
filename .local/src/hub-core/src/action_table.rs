@@ -5,14 +5,17 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows today are the session actions (`session_actions::Action`, which words them); a later
-//! phase of the agent-web epic appends its rows to [`table`], each with the CLI it replaces in
-//! `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
-//! a CLI command that has no row and is not on its `PENDING` list.
+//! The rows today are the session actions (`session_actions::Action`, which words them) and the
+//! notes capture rows (`notes`); a later phase of the agent-web epic appends its rows to
+//! [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row`
+//! fails when a hub-core hint tells the human to run a CLI command that has no row and is not on
+//! its `PENDING` list.
 
 use std::collections::BTreeMap;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+
+mod notes;
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
@@ -21,6 +24,10 @@ pub type Args = BTreeMap<String, String>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Record {
     Session,
+    /// The Daily tab's capture bar.
+    Daily,
+    /// One open task row of today's `## Focus`.
+    Focus,
 }
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
@@ -41,6 +48,11 @@ pub enum Kind {
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// One line of free text up to `LINE_MAX` (a capture, a title, a note's line as the page
+    /// read it): no control character but a tab.
+    Line,
+    /// A switch: present as `1`, else absent.
+    Flag,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,7 +152,11 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
-    Action::ALL.into_iter().map(session_def).collect()
+    Action::ALL
+        .into_iter()
+        .map(session_def)
+        .chain(notes::rows())
+        .collect()
 }
 
 /// The row named `name`.
@@ -154,11 +170,17 @@ pub fn audit_action(def: &Def) -> String {
 }
 
 const VALUE_MAX: usize = 200;
+/// A Focus row with its tags and marker comment runs past `VALUE_MAX`.
+const LINE_MAX: usize = 2000;
 
 fn valid(kind: Kind, v: &str) -> bool {
     match kind {
         Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Line => {
+            v.chars().count() <= LINE_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
+        }
+        Kind::Flag => v == "1",
     }
 }
 
@@ -229,7 +251,10 @@ mod tests {
 
     #[test]
     fn every_session_action_is_a_row_with_its_confirm() {
-        let t = table();
+        let t: Vec<Def> = table()
+            .into_iter()
+            .filter(|d| d.on == Record::Session)
+            .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
         assert_eq!(confirm("approve-plan"), Confirm::No);
@@ -352,6 +377,13 @@ mod tests {
         "claude-acct unpark",
         "claude-acct move",
         "sessions resume",
+        "notes inbox add",
+        "notes backlog --add",
+        "notes zettel new",
+        "notes meeting new",
+        "notes focus start",
+        "notes focus mv",
+        "notes focus ingest",
     ];
 
     /// The controls a hint still names with no row, each with the phase of the agent-web epic

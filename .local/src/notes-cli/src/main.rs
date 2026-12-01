@@ -165,6 +165,9 @@ enum Cmd {
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
+        /// With --add, file this one task instead of reading stdin (agent-web's capture bar)
+        #[arg(long, requires = "add")]
+        task: Option<String>,
     },
     /// Today's cockpit: the daily note's `## Focus` active-task list (list / add / done).
     /// No subcommand = list. Same items the session-start hook surfaces.
@@ -699,6 +702,11 @@ enum FocusCmd {
         /// A word (or two) from the task to move
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the task's whole line as `notes show` prints it, not words from it.
+        /// For agent-web's row buttons: a row changed since the page read it matches nothing,
+        /// so nothing is written. Pass the line after `--`, since it starts with `-`
+        #[arg(long)]
+        exact: bool,
         /// Destination profile (default: stay in the current one)
         #[arg(long)]
         to: Option<String>,
@@ -720,6 +728,11 @@ enum FocusCmd {
         /// A word (or two) from the task
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the task's whole line as `notes show` prints it, not words from it.
+        /// For agent-web's row buttons: a row changed since the page read it matches nothing,
+        /// so nothing is written. Pass the line after `--`, since it starts with `-`
+        #[arg(long)]
+        exact: bool,
     },
     /// Hand the first open item whose text matches, with its indented lines, to the outbox
     /// for the inbox sweep to file, and take it out of Focus. Nothing else ingests Focus.
@@ -727,6 +740,11 @@ enum FocusCmd {
         /// A word (or two) from the task to ingest
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+        /// The query is the task's whole line as `notes show` prints it, not words from it.
+        /// For agent-web's row buttons: a row changed since the page read it matches nothing,
+        /// so nothing is written. Pass the line after `--`, since it starts with `-`
+        #[arg(long)]
+        exact: bool,
     },
     /// Reorganize today's `## Focus` by status (todo / in progress / done); moves nothing out
     Sweep,

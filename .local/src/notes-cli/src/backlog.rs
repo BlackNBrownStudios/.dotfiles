@@ -21,7 +21,8 @@ pub const MAX_DAYS: i64 = 90;
 pub const DESC: &str =
     "Tasks with no date. `<leader>tb` files one here; one left 90 days returns to Focus at #low.";
 
-pub fn run(p: &Profile, log: &Logger, name: &str, add: bool) -> Result<()> {
+/// `task` is `--task`: with `add`, the one task filed in place of stdin.
+pub fn run(p: &Profile, log: &Logger, name: &str, add: bool, task: Option<&str>) -> Result<()> {
     let file = match name {
         "backlog" => &p.backlog,
         // `carryover`/`carry` name the file that became scheduled.md.
@@ -59,7 +60,9 @@ pub fn run(p: &Profile, log: &Logger, name: &str, add: bool) -> Result<()> {
     }
 
     let mut input = String::new();
-    if add {
+    if let Some(t) = task {
+        input = task_line(t)?;
+    } else if add {
         std::io::stdin().read_to_string(&mut input)?;
     }
     let _lock = lock(p)?;
@@ -83,6 +86,20 @@ pub fn run(p: &Profile, log: &Logger, name: &str, add: bool) -> Result<()> {
 
     println!("{}", file.display());
     Ok(())
+}
+
+/// `--task`'s text as the one open task line `add_lines` files: the text itself when it is
+/// already an open task line, else `- [ ] <text>`. One line only, so it is one task and no prose.
+fn task_line(text: &str) -> Result<String> {
+    let t = text.trim();
+    if t.is_empty() || t.contains('\n') {
+        bail!("--task takes one line of task text");
+    }
+    Ok(if md::is_open_task(t) {
+        t.to_string()
+    } else {
+        format!("- [ ] {t}")
+    })
 }
 
 /// The lock every read-modify-write of the backlog holds (`notes backlog`, `notes today`), so a
@@ -320,6 +337,18 @@ mod tests {
             out.contains("- [ ] a task #b261118\n  why it matters\n"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_task_flag_is_one_open_task_line() {
+        assert_eq!(task_line(" fix the chip ").unwrap(), "- [ ] fix the chip");
+        assert_eq!(task_line("- [/] doing it").unwrap(), "- [/] doing it");
+        assert!(task_line("  ").is_err());
+        assert!(task_line("a\nb").is_err());
+        let (out, n) =
+            add_lines(FILE, &task_line("from the web").unwrap(), d("2026-11-18")).unwrap();
+        assert_eq!(n, 1);
+        assert!(out.contains("- [ ] from the web #b261118\n"), "{out}");
     }
 
     #[test]

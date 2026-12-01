@@ -48,9 +48,9 @@ day.places = day.note.links;
 
 const run = (code) => vm.runInContext(code, ctx);
 const reply = (status, body) => async () => ({ ok: status < 300, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
-function draw(data, { raw = false, arg = "" } = {}) {
-  ctx.input = { data, raw, arg };
-  vm.runInContext(`st.tab = "daily"; st.arg = input.arg; fcs.data = input.data; fcs.err = null; fcs.raw = input.raw; fcs.open = {}; fcs.undo = null; renderFocus();`, ctx);
+function draw(data, { raw = false, arg = "", acts = null, menu = null } = {}) {
+  ctx.input = { data, raw, arg, acts, menu };
+  vm.runInContext(`st.tab = "daily"; st.arg = input.arg; fcs.data = input.data; fcs.err = null; fcs.raw = input.raw; fcs.open = {}; fcs.undo = null; fcs.acts = input.acts; fcs.menu = input.menu; fcs.did = null; renderFocus();`, ctx);
   return box("d-note").innerHTML;
 }
 
@@ -406,4 +406,69 @@ test("the day's briefing comes with the day and is drawn as one open fold after 
   assert.match(nav, /data-jump="brief">Briefing</);
   assert.doesNotMatch(nav, /href="#daily\/journal\/refs\/2026-11-05\/briefing"/, "drawn on the page, so not a place too");
   assert.doesNotMatch(draw(day), /data-k="brief"/, "a day with no briefing draws none");
+});
+
+// The notes rows of GET /api/action as agent-web's `action.rs` describes them (its test pins the shape).
+const param = (name, kind, required = false) => ({ name, kind, required });
+const LINE = param("target", "line", true);
+const ACTS = [
+  { name: "inbox-capture", label: "Inbox", describe: "append the line to today's captures inbox", danger: false, confirm: "no", on: "daily", params: [LINE] },
+  { name: "zettel-create", label: "Zettel", describe: "create a zettel titled with the line", danger: false, confirm: "no", on: "daily", params: [LINE] },
+  { name: "focus-start", label: "Start / back to todo", describe: "toggle the row between todo and doing", danger: false, confirm: "no", on: "focus", params: [LINE] },
+  { name: "focus-move", label: "Move", describe: "move the row to another profile's Focus", danger: false, confirm: "once", on: "focus", params: [LINE, param("to", "word"), param("tag", "word"), param("untag", "flag")] },
+];
+// Answers POST /api/action/{name} with `action` (status and body) and every note read with `live`.
+function acting(status, body) {
+  const sent = [];
+  ctx.fetch = async (url, opts) => {
+    if (String(url).startsWith("/api/action/")) { sent.push({ url, body: JSON.parse(opts.body) }); return reply(status, body)(); }
+    return reply(200, live)();
+  };
+  return sent;
+}
+
+test("today's note has a capture bar and a ... on each open or doing Focus row; another day or no table has neither", () => {
+  const h = draw(live, { acts: ACTS });
+  assert.match(h, /<form class="capbar" data-id="capture">.*<option value="inbox-capture" selected>Inbox<\/option><option value="zettel-create">Zettel<\/option><\/select>/s);
+  for (const n of [8, 9, 10]) assert.match(h, new RegExp(`<button class="tact" data-act="${n}"`), `line ${n}`);
+  assert.doesNotMatch(h, /data-act="1[58]"/, "a done row and a section's row have no actions");
+  assert.match(h, /<li class="task"><button class="trm" data-rm="8"[^>]*>-<\/button><input type="checkbox" data-ln="8"> fix the menu/);
+  const other = draw(live, { acts: ACTS, arg: "daily:2026-11-05" });
+  assert.match(other, /class="capbar"/, "a capture goes to today's inbox from any day");
+  assert.doesNotMatch(other, /class="tact"/, "the focus verbs act on today's note only");
+  assert.doesNotMatch(draw(live, { acts: [] }), /capbar|tact/, "a table that could not be read draws neither");
+});
+
+test("a row's ... opens its actions under its lane, a field per param, and Move sends the row's whole line", async () => {
+  const h = draw(live, { acts: ACTS, menu: 8 });
+  assert.match(h, /<div class="tmenu" data-menu="8"><span class="muted">fix the menu #p:demo #urgent<\/span>/);
+  assert.match(h, /<form class="tactf" data-id="act:focus-move" data-act-name="focus-move"[^>]*><input name="to" data-free[^>]*><input name="tag" data-free[^>]*><label class="muted"><input type="checkbox" name="untag"> untag<\/label><button class="btn sm">Move<\/button><\/form>/);
+  const asked = [];
+  ctx.confirm = (q) => (asked.push(q), true);
+  const sent = acting(200, { action: "focus-move", output: "moved to work - [ ] fix the menu" });
+  ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: " work " }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: true }] };
+  await run("submitAction(null, input)");
+  assert.deepEqual(sent, [{ url: "/api/action/focus-move", body: { target: "- [ ] fix the menu #p:demo #urgent", to: "work", untag: "1", confirm: true } }]);
+  assert.equal(asked.length, 1, "a once row asks once");
+  const after = box("d-note").innerHTML;
+  assert.match(after, /<span class="muted">moved to work - \[ \] fix the menu<\/span>/);
+  assert.doesNotMatch(after, /class="tmenu"/, "the menu closes after an action");
+});
+
+test("a stale row is refused by the CLI and shown, a declined confirm sends nothing, and a new zettel links to itself", async () => {
+  draw(live, { acts: ACTS, menu: 8 });
+  ctx.confirm = () => false;
+  let sent = acting(200, {});
+  await run(`runAction("focus-move", { target: "- [ ] fix the menu #p:demo #urgent", to: "work" })`);
+  assert.deepEqual(sent, [], "no confirm, no send");
+  ctx.confirm = () => true;
+  sent = acting(400, "no open focus item matches '- [ ] fix the menu'");
+  assert.equal(await run(`runAction("focus-start", { target: "- [ ] fix the menu" })`), false);
+  assert.match(box("d-note").innerHTML, /<div class="panel down">Could not send to action \(HTTP 400\): .*no open focus item matches/);
+  draw(live, { acts: ACTS });
+  sent = acting(200, { action: "zettel-create", output: "/n/zettel/20261130T1200-an-idea.md\n" });
+  assert.equal(await run(`runAction("zettel-create", { target: "an idea" })`), true);
+  assert.deepEqual(sent[0].body, { target: "an idea", confirm: false });
+  assert.match(box("d-note").innerHTML, /<span class="muted">\/n\/zettel\/20261130T1200-an-idea.md<\/span><a class="btn sm" href="#daily\/zettel\/20261130T1200-an-idea">Open<\/a>/);
+  run("fcs.acts = null; fcs.did = null;");
 });

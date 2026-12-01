@@ -679,10 +679,21 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 /* A day note's row actions: `-` at the row's end (on hover with a mouse, always on touch), `+` at a lane's end. */
 .md li.task { position: relative; }
 .md li.task:has(> .trm) { padding-right: 30px; }
+.md li.task:has(> .tact) { padding-right: 58px; }
 .trm { position: absolute; right: 0; top: 5px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font: 600 var(--fs-lg)/1 var(--sans); text-indent: 0; cursor: pointer; opacity: 0; }
 .md li.task:hover:not(:has(li.task:hover)) > .trm, .trm:focus-visible { opacity: 1; }
 .trm:hover { background: var(--fill); color: var(--b-needs); }
-@media (hover: none) { .trm { opacity: .55; } }
+.tact { position: absolute; right: 28px; top: 5px; height: 26px; padding: 0 4px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font: 600 var(--fs-md)/1 var(--sans); cursor: pointer; opacity: 0; }
+.md li.task:hover:not(:has(li.task:hover)) > .tact, .tact:focus-visible { opacity: 1; }
+.tact:hover { background: var(--fill); color: var(--accent); }
+@media (hover: none) { .trm, .tact { opacity: .55; } }
+/* A Focus row's actions under its lane, and the day note's capture bar. */
+.tmenu { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); }
+.tmenu > .muted { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tactf, .capbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tactf input[data-free] { width: 8em; }
+.capbar { margin: 0 0 10px; }
+.capbar input { flex: 1; min-width: 10em; }
 .tadd { display: flex; align-items: center; gap: 8px; padding: 6px 0 0; border-top: 1px solid var(--line); }
 .tplus { flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--muted); font: 600 var(--fs-lg)/1 var(--sans); cursor: pointer; }
 .tadd input { flex: 1; min-width: 0; padding: 6px 0; border: 0; outline: none; background: transparent; color: var(--ink); font: var(--fs-md) var(--sans); }

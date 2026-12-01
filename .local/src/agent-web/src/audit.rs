@@ -107,7 +107,7 @@ pub const ROUTES: &[Route] = &[
             )
         },
         &["target"],
-        &["account"],
+        &["account", "to", "tag", "untag"],
     ),
     route(
         "POST",
@@ -575,6 +575,17 @@ mod tests {
             ("session.moved", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/focus-move",
+            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("note.focus-moved", "- [ ] a")
+        );
+        assert_eq!(e.to, serde_json::json!({"to": "work"}));
         let e = entry(
             "ken",
             &Method::POST,

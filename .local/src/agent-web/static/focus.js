@@ -17,11 +17,20 @@
 // The day's Briefing comes with the day (hub-core View.brief) and is drawn as one fold after
 // the lanes. Each lane and section carries its lines in the note (`line`, `lines`), which is
 // where a row action writes.
+// The notes verbs that are not one line of this note are hub-core action table rows (GET
+// /api/action, `on: daily` and `on: focus`), run by POST /api/action/{name}: the capture bar on a
+// day note files a line to the captures inbox, the backlog, a new zettel or a new meeting log, and
+// an open Focus row's `...` opens its actions (start, move, to outbox). A row action names the row
+// by its whole line as the page read it (`--exact`), so a row changed since matches nothing and
+// nothing is written; the note is read again after every action.
 
 // `links` are the nav's places from the last read (View.places: a day's own links, else
 // today's), kept while the outbox is open or a read's places are null; null until a read. `undo` is the note as it was
 // before the last row removed.
-const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, busy: false, undo: null };
+// `acts` are the notes rows of the action table, null until read and empty when the read failed;
+// `menu` is the line whose actions are open, `capTo` the capture bar's choice, `did` the last
+// action's answer ({ text, href }).
+const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, busy: false, undo: null, acts: null, menu: null, capTo: null, did: null };
 
 const DRAFT = "focus-draft:";
 function loadDraft(path) { try { return JSON.parse(localStorage.getItem(DRAFT + path) || "null"); } catch { return null; } }
@@ -97,7 +106,8 @@ function laneCard(l) {
   const own = new RegExp(`(^|\\s)#${l.name.replace(/\W/g, "")}(?![\\w:/-])`, "gim");
   const text = l.markdown.replace(own, "$1");
   const at = liveRows() ? l.lines : null;
-  return fold(`dlane${tint}`, head, `<div class="md">${md(text, { notes: true, rows: at })}${addRow(l)}</div>`,
+  const acts = rowActs() && actsOn("focus").length > 0;
+  return fold(`dlane${tint}`, head, `<div class="md">${md(text, { notes: true, rows: at, acts })}${rowMenu(l)}${addRow(l)}</div>`,
     { k, open: fcs.open[k], sum: ' class="dlh"' });
 }
 
@@ -342,6 +352,71 @@ function addTask(lane, text) {
   });
 }
 
+// The action table's notes rows, read once; a failed read draws no capture bar and no `...`.
+let actsAsked = false;
+async function loadActs() {
+  if (actsAsked) return;
+  actsAsked = true;
+  try { fcs.acts = (await api("/api/action")).filter((a) => a.on === "daily" || a.on === "focus"); } catch { fcs.acts = []; }
+  redraw();
+}
+// The focus verbs act on today's note, so only the page read as `daily` offers them.
+const rowActs = () => liveRows() && focusTarget() === "daily";
+const actsOn = (on) => (fcs.acts || []).filter((a) => a.on === on);
+
+// The capture bar: a line and where it goes, each choice a `daily` row.
+function captureBar() {
+  const acts = actsOn("daily");
+  if (!liveRows() || !acts.length) return "";
+  const to = acts.some((a) => a.name === fcs.capTo) ? fcs.capTo : acts[0].name;
+  const opts = acts.map((a) => `<option value="${esc(a.name)}"${a.name === to ? " selected" : ""}>${esc(a.label)}</option>`).join("");
+  return `<form class="capbar" data-id="capture"><input name="t" data-free placeholder="Capture a line" aria-label="Capture a line" autocomplete="off" enterkeyhint="send">` +
+    `<select name="a" aria-label="Where the line goes">${opts}</select><button class="btn sm">Capture</button></form>`;
+}
+
+// The open row's actions, under its lane: one form per `focus` row, a field per param but the
+// row's line, which is the line as read.
+function rowMenu(l) {
+  const n = fcs.menu;
+  if (n == null || !rowActs() || !l.lines.includes(n)) return "";
+  const line = fcs.data.note.markdown.split("\n")[n] || "";
+  const forms = actsOn("focus").map((a) => {
+    const fields = a.params.filter((p) => p.name !== "target").map((p) => p.kind === "flag"
+      ? `<label class="muted"><input type="checkbox" name="${esc(p.name)}"> ${esc(p.name)}</label>`
+      : `<input name="${esc(p.name)}" data-free placeholder="${esc(p.name)}" aria-label="${esc(p.name)}" autocomplete="off" size="8">`).join("");
+    return `<form class="tactf" data-id="act:${esc(a.name)}" data-act-name="${esc(a.name)}" title="${esc(a.describe)}">${fields}<button class="btn sm">${esc(a.label)}</button></form>`;
+  }).join("");
+  return `<div class="tmenu" data-menu="${n}"><span class="muted">${esc(line.replace(TASK, "").trim())}</span>${forms}<button class="btn sm" data-f="menu-close">Close</button></div>`;
+}
+
+// What an action printed, and when it is a note it made (a zettel or meeting path in the vault),
+// its link.
+function didLine(out) {
+  const text = String(out || "").trim().split("\n").pop() || "done";
+  // The vault is the read note's path less its `rel` and `.md`.
+  const n = fcs.data && fcs.data.note, root = n && n.path.endsWith(n.rel + ".md") ? n.path.slice(0, -(n.rel.length + 3)) : null;
+  const href = root && text.startsWith(root) && text.endsWith(".md") ? focusHref(text.slice(root.length, -3)) : null;
+  return { text, href };
+}
+
+// Runs a notes row of the action table with `params`, asking first when the row says to; then
+// reads the note again and says what it printed or why it refused. True when it ran.
+async function runAction(name, params) {
+  const a = (fcs.acts || []).find((x) => x.name === name);
+  if (!a) return false;
+  if (fcs.busy) { fcs.err = "Still saving the last change; do that again in a moment."; renderFocus(); return false; }
+  if (a.confirm !== "no" && !confirm(`${a.label}: ${a.describe}?`)) return false;
+  if (a.confirm === "twice" && !confirm(`Sure? ${a.label} cannot be undone here.`)) return false;
+  let out = null, err = null;
+  fcs.busy = true; fcs.undo = null;
+  try { out = (await post("/api/action/" + encodeURIComponent(name), { ...params, confirm: a.confirm !== "no" })).output; } catch (e) { err = e.message; }
+  fcs.busy = false; fcs.menu = null;
+  await refreshFocus();
+  fcs.err = err; fcs.did = err ? null : didLine(out);
+  redraw();
+  return !err;
+}
+
 // Undo writes the note back as it was, over the hash the remove left; a change since writes nothing.
 function undoRemove() {
   const u = fcs.undo;
@@ -355,8 +430,10 @@ function renderFocus() {
   let html = focusHead(v);
   if (fcs.err) html += `<div class="panel down">${esc(fcs.err)}</div>`;
   if (fcs.undo && fcs.undo.path === v.note.path && !fcs.edit) html += `<div class="opts tundo"><span class="muted">Removed ${esc(fcs.undo.what)}</span><button class="btn sm" data-f="undo">Undo</button></div>`;
-  // A task being typed into a lane's `+` line survives a redraw.
-  keepTyping("form.tadd", () => paint(el, html + (fcs.edit ? editBody() : focusBody(v)), fcs.open));
+  if (fcs.did && !fcs.edit) html += `<div class="opts tundo"><span class="muted">${esc(fcs.did.text)}</span>${fcs.did.href ? `<a class="btn sm" href="${fcs.did.href}">Open</a>` : ""}</div>`;
+  if (!fcs.edit) html += captureBar();
+  // A line being typed into a lane's `+` line, the capture bar or a row action survives a redraw.
+  keepTyping("form.tadd, form.capbar, form.tactf", () => paint(el, html + (fcs.edit ? editBody() : focusBody(v)), fcs.open));
   if (fcs.edit) fcs.edit.drawn = true;
   dayNav();
 }
@@ -364,11 +441,14 @@ function renderFocus() {
 $("d-note").addEventListener("click", (e) => {
   const rm = e.target.closest("[data-rm]");
   if (rm) { e.preventDefault(); removeRow(Number(rm.dataset.rm)); return; }
+  const act = e.target.closest("[data-act]");
+  if (act) { e.preventDefault(); const n = Number(act.dataset.act); fcs.menu = fcs.menu === n ? null : n; renderFocus(); return; }
   const b = e.target.closest("[data-f]");
   if (!b) return;
   const f = b.dataset.f;
   if (f === "refresh") refreshFocus();
   else if (f === "undo") undoRemove();
+  else if (f === "menu-close") { fcs.menu = null; renderFocus(); }
   else if (f === "rendered" || f === "raw") { fcs.raw = f === "raw"; fcs.copied = false; renderFocus(); }
   else if (f === "edit" && fcs.data) startEdit();
   else if (f === "cancel" || f === "discard") discardEdit();
@@ -385,8 +465,11 @@ $("d-note").addEventListener("click", (e) => {
 $("d-note").addEventListener("change", (ev) => {
   const b = ev.target;
   if (b && b.dataset && b.dataset.ln) tickRow(b);
+  else if (b && b.name === "a" && b.closest("form.capbar")) fcs.capTo = b.value;
 });
 $("d-note").addEventListener("submit", (ev) => {
+  const cap = ev.target.closest("form.capbar"), row = ev.target.closest("form.tactf");
+  if (cap || row) { ev.preventDefault(); submitAction(cap, row); return; }
   const form = ev.target.closest("form.tadd");
   if (!form) return;
   ev.preventDefault();
@@ -401,6 +484,26 @@ $("d-note").addEventListener("submit", (ev) => {
     if (again && !again.elements.t.value) again.elements.t.value = text;
   });
 });
+// The capture bar files its line; a row's action names the row by its line as read, with the
+// form's filled fields (a ticked flag is "1"). A capture that did not run keeps its line.
+function submitAction(cap, row) {
+  if (cap) {
+    const input = cap.elements.t, text = input.value;
+    if (!text.trim()) { input.focus(); return Promise.resolve(false); }
+    input.value = "";
+    return runAction(cap.elements.a.value, { target: text.trim() }).then((ok) => {
+      const again = $("d-note").querySelector("form.capbar");
+      if (!ok && again && !again.elements.t.value) again.elements.t.value = text;
+    });
+  }
+  const n = fcs.menu, ls = fcs.data ? fcs.data.note.markdown.split("\n") : [];
+  if (n == null || !(n < ls.length)) return Promise.resolve(false);
+  const params = { target: ls[n].trimEnd() };
+  for (const el of row.querySelectorAll("input[name]")) {
+    if (el.type === "checkbox") { if (el.checked) params[el.name] = "1"; } else if (el.value.trim()) params[el.name] = el.value.trim();
+  }
+  return runAction(row.dataset.actName, params);
+}
 $("d-note").addEventListener("input", (ev) => {
   const e = fcs.edit;
   if (!e || ev.target.id !== "f-edit") return;
@@ -444,7 +547,8 @@ TABS.daily = {
     // Another note than the one being edited closes the editor; the draft stays on the device.
     if (fcs.edit && fcs.edit.target !== focusTarget()) fcs.edit = null;
     if (fcs.edit) fcs.edit.drawn = false;
-    renderFocus(); refreshFocus();
+    fcs.menu = null; fcs.did = null;
+    renderFocus(); refreshFocus(); loadActs();
   },
   onEvent(ev) {
     OUTBOX.onEvent(ev);

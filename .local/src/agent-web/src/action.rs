@@ -5,7 +5,7 @@
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::action_table::{self, Args, Ctx};
 use hub_core::session_actions::System;
@@ -22,9 +22,36 @@ pub struct Body {
     params: Args,
 }
 
-/// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
+/// The routes; `main.rs` merges them, and `audit::ROUTES` names the write.
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/action/{name}", post(run))
+    Router::new()
+        .route("/api/action", get(list))
+        .route("/api/action/{name}", post(run))
+}
+
+/// The table as a page draws it: each row's name, words, confirm, record and params, so a
+/// button and its prompt say what the table says and the page keeps no copy of them.
+async fn list() -> Json<serde_json::Value> {
+    Json(serde_json::Value::Array(
+        action_table::table().iter().map(described).collect(),
+    ))
+}
+
+fn described(d: &action_table::Def) -> serde_json::Value {
+    let lower = |s: String| s.to_lowercase();
+    serde_json::json!({
+        "name": d.name,
+        "label": d.label,
+        "describe": d.describe,
+        "danger": d.danger,
+        "confirm": lower(format!("{:?}", d.confirm)),
+        "on": lower(format!("{:?}", d.on)),
+        "params": d.params.iter().map(|p| serde_json::json!({
+            "name": p.name,
+            "kind": lower(format!("{:?}", p.kind)),
+            "required": p.required,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 async fn run(
@@ -60,6 +87,32 @@ mod tests {
         let b: Body = serde_json::from_str(r#"{"target":"lab/x:1"}"#).unwrap();
         assert!(!b.confirm, "no confirm is not a confirm");
         assert!(serde_json::from_str::<Body>(r#"{"confirm":"yes"}"#).is_err());
+    }
+
+    #[test]
+    fn a_row_is_described_in_the_words_the_page_keys_on() {
+        let d = described(&action_table::find("focus-move").unwrap());
+        assert_eq!(d["on"], "focus");
+        assert_eq!(d["confirm"], "once");
+        let kinds: Vec<_> = d["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap(), p["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("target", "line"),
+                ("to", "word"),
+                ("tag", "word"),
+                ("untag", "flag")
+            ]
+        );
+        assert_eq!(
+            described(&action_table::find("inbox-capture").unwrap())["on"],
+            "daily"
+        );
     }
 
     #[test]
