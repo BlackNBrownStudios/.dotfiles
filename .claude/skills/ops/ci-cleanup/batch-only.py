@@ -68,7 +68,10 @@ def fetch_test_runs(repo, run, dest):
     script, env = lister(repo), {**os.environ, "GITHUB_REPOSITORY": repo}
     ls = subprocess.run([sys.executable, "-I", script, "ls", "test-runs-playmode-", "--run", run],
                         env=env, stdout=subprocess.PIPE, text=True, check=True).stdout
-    for name in sorted({f[0] for f in (l.split() for l in ls.splitlines()) if f}):
+    names = sorted({f[0] for f in (l.split() for l in ls.splitlines()) if f})
+    if not names:
+        sys.exit(f"batch-only.py: the store holds no test-runs-playmode-* artifact for run {run} of {repo}")
+    for name in names:
         d = pathlib.Path(dest, name)
         d.mkdir(parents=True)
         subprocess.run([sys.executable, "-I", script, "get", name, "--run", run, "--dir", str(d)],

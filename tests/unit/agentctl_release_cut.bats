@@ -117,7 +117,7 @@ board() {
   assert_equal "$(wc -l < "$F/dispatched")" 1
 }
 
-@test "the tested commit is the store's tested-sha; with no artifactStore the cut is at the head, and a store that cannot be read cuts nothing (ar-5734)" {
+@test "the tested commit is the store's tested-sha; a run with no pin is cut at its head, and a store that is not declared or cannot be read cuts nothing (ar-5734)" {
   board 2026-11-20T21:59 g-1:done g-2:open
   touch "$F/store.fail"
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
@@ -125,6 +125,10 @@ board() {
   assert_output --partial 'no green Tests (all) run on main to cut at'
   [ ! -e "$F/dispatched" ]
   rm "$F/store.fail"; touch "$F/nostore"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_output --partial 'game: declares no artifactStore'
+  [ ! -e "$F/dispatched" ]
+  rm "$F/nostore"; : > "$F/store.5"
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_success
   assert_output --partial 'dispatched cut.yml for game v1.2.0 at aaa'

@@ -34,6 +34,8 @@ CUT_HEADROOM=300
 # Re-sends of one version's failed cut at the same commit after a main-side change (cut_inputs);
 # past this the lane pages and waits for a newer green run, since an unrelated change also counts.
 CUT_RESENDS=2
+# Seconds one artifact-store lister call may take before green_sha calls the store unreadable.
+STORE_SECS=60
 # The local minute, in the `cut=` stamp's own format, so the two compare as strings.
 NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 
@@ -72,21 +74,20 @@ repo_of() {
 # green_sha NAME REPO WORKFLOW TITLE: the commit the newest green full run on main tested: its
 # tested-sha-<sha> artifact (a pinned night) in the project's home artifact store, through the
 # artifactStore lister its project-map tracker declares in its clone, else its head (playground
-# scripts/ci/tested-runs.py). A project with no artifactStore cuts at the head: GitHub holds no
-# tested-sha artifact since playground #3063. A store that cannot be read is no green run.
+# scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no green run:
+# GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
 green_sha() {
-  local id head tested="" store
+  local id head tested store
   read -r id head < <(gh run list -R "$2" --workflow "$3" --branch main --status success -L 40 \
     --json databaseId,displayTitle,headSha \
     --jq "first(.[] | select(.displayTitle == \"$4\")) | \"\(.databaseId) \(.headSha)\"") || return 1
   [ -n "${id:-}" ] || return 1
   store="$(project_field "$1" artifactStore)"
-  if [ -n "$store" ]; then
-    store="$(project_repo_path "$1")/$store"
-    tested="$(GITHUB_REPOSITORY="$2" python3 -I "$store" ls tested-sha- --run "$id")" ||
-      { echo "release-cut: $1: artifact store ls tested-sha- --run $id failed" >&2; return 1; }
-    tested="$(awk 'NR == 1 { sub(/^tested-sha-/, "", $1); print $1 }' <<<"$tested")"
-  fi
+  [ -n "$store" ] || { echo "release-cut: $1: declares no artifactStore in project-map.json, so its tested sha cannot be read" >&2; return 1; }
+  store="$(project_repo_path "$1")/$store"
+  tested="$(GITHUB_REPOSITORY="$2" timeout "$STORE_SECS" python3 -I "$store" ls tested-sha- --run "$id")" ||
+    { echo "release-cut: $1: artifact store ls tested-sha- --run $id failed" >&2; return 1; }
+  tested="$(awk 'NR == 1 { sub(/^tested-sha-/, "", $1); print $1 }' <<<"$tested")"
   printf '%s' "${tested:-$head}"
 }
 
