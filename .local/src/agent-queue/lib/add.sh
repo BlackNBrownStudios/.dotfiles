@@ -606,6 +606,7 @@ add_check_args() {
   local row_id='^[a-z0-9]+-[0-9]+$'
   [ -z "$epic" ] || [[ "$epic" =~ $row_id ]] || die "--epic is a row id, <code>-<N>, not $epic"
   row_guard "$row" "$epic$want" "$from"
+  row_door "$row" "$running" "$project"
   check_tags "$tags"
 }
 
@@ -838,7 +839,6 @@ cmd_add() {
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   add_check_args
   add_resolve
-  row_door "$row" "$running" "$project"
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
   GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit

@@ -1003,6 +1003,8 @@ OUT
   "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up" 2>"$SANDBOX/err" || true
   grep -qF "similar open rows" "$SANDBOX/err"
   grep -qF "dm-4" "$SANDBOX/err"
+  # ar-7240: the start it names reaches the row: the board and its notes profile, as promote reads them
+  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
   run grep -c ' ptask level --agent start ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
