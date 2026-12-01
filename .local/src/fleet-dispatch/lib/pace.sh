@@ -765,19 +765,32 @@ firing_findings() {
     | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope, repos, bind}'
 }
 
-# pending_load -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
+# pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
 # (the `started` lines the log already holds) and the load they have
-# not yet put on the 1-min average. A start's load arrives minutes late, so a loop of starts that
+# not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
 # pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
 # restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
 # count instead, and it stops where the real pass would. An unreadable window refuses, like every gate.
+# When the cores busy now are the lower reading (pace_load), a start counts only until that reading
+# shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
+# old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
+# the span. Counted whole for the window on top of the busy reading it was counted twice, and the
+# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). The log keeps a start
+# to its minute, so its age is taken as the least it can be (the minute's end), counting a start in the
+# last minute whole rather than short.
 pending_load() {
-  local n
+  local cores=${1:-$(pace_cores)} eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
-  n=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c' "$LOG" 2>/dev/null | grep -c . || true)
-  [ "${DRY:-0}" != 1 ] || n=$(( ${n:-0} + ${STARTED:-0} ))
-  LC_ALL=C awk -v n="${n:-0}" -v l="$DISPATCH_START_LOAD" 'BEGIN { printf "%d %.1f\n", n, n * l }'
+  eps=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null | date -f - +%s 2>/dev/null || true)
+  read -r busy span < <(cpu_busy "$cores") || true
+  load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
+  if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
+  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}")" '
+    NF { age = now - $1 - 59; if (age < 0) age = 0
+         w = (decay && span > 0) ? 1 - age / span : 1
+         if (w > 0) { n++; s += w } }
+    END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
 }
 
 # load_why <red 0|1> -> why this machine's load holds a start, or nothing; a red floor start goes past it.
@@ -820,15 +833,16 @@ cpu_sample() {
   { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 4 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
 }
 
-# cpu_busy <cores> reads only the samples taken over its own CPU set: a delta between two sets (a pinned
+# cpu_busy <cores> -> "<busy cores> <span>", span the age in seconds of the sample it read against (pending_load
+# decays a start over it). It reads only the samples taken over its own CPU set: a delta between two sets (a pinned
 # timer's sample read from an unpinned shell, or a line from before the set was recorded) means nothing.
 cpu_busy() {
   local j
   j=$(cpu_jiffies) && [ -n "$j" ] || return 0
   awk -v now="$(date +%s)" -v j="$j" -v c="$1" -v lo="$CPU_SPAN_MIN" -v hi="$CPU_SPAN_MAX" '
     BEGIN { split(j, n, " ") }
-    NF == 4 && $4 == n[3] && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; got = 1 }
-    END { if (got && n[2] > t) printf "%.1f\n", (n[1] - b) / (n[2] - t) * c }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
+    NF == 4 && $4 == n[3] && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; ts = $1; got = 1 }
+    END { if (got && n[2] > t) printf "%.1f %d\n", (n[1] - b) / (n[2] - t) * c, now - ts }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
 # pace_load <cores> -> "<load> <load1> <busy>": the load this machine's pace judges, the lower of the
@@ -839,7 +853,7 @@ cpu_busy() {
 pace_load() {
   local load1 busy
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
-  busy=$(cpu_busy "$1")
+  busy=$(cpu_busy "$1"); busy=${busy%% *}
   if [ -n "$busy" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then
     echo "$busy ${load1:--} $busy"
   else
@@ -851,7 +865,7 @@ load_why() {
   local load load1 busy cores starts pend
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   [ "$1" = 0 ] && over_pace "$load" "$cores" "$pend" &&
     echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0

@@ -396,6 +396,30 @@ load 'common'
   [ -z "$(qitem queued gm-2)" ] || fail "restarted a row whose item records a PR"
 }
 
+# 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
+# own code (parent_gate, sprint_rows_ready, the brief), on top of the one agent-queue gate makes.
+@test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
+  row game agent 'fix the saver' '- [ ] fix the saver <!-- id:gm-2 -->'
+  row game agent 'drop the cache' '- [ ] drop the cache <!-- id:gm-3 -->'
+  boards() { grep -c '^notes board --json' "$NOTES_FIXTURE/calls.log" || true; }
+  promote_reads() {   # the board reads one promote of the row id made
+    local before; before=$(boards)
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] $2 <!-- id:$1 -->"
+    assert_success
+    [ -n "$(qitem queued "$1")" ] || fail "$1 was not queued"
+    echo $(( $(boards) - before ))
+  }
+  local first second none
+  first=$(DISPATCH_FEED_TTL=60 promote_reads gm-1 'tidy the loader')
+  second=$(DISPATCH_FEED_TTL=60 promote_reads gm-2 'fix the saver')
+  # negative control: no time to live, every read goes to the board
+  none=$(promote_reads gm-3 'drop the cache')
+  assert_equal "$(( first - second ))" 1
+  [ "$none" -ge $(( first + 1 )) ] || fail "reads: $first with the cache cold, $second warm, $none with none"
+}
+
 # 2026-11-19: a start of an open agent row without --agent was told "row no longer open".
 @test "start --brief without --agent finds an agent row on the agent board; a row on neither board is named as missing" {
   project game beta "$SANDBOX/repos/game"
