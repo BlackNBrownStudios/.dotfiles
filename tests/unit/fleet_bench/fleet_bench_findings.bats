@@ -332,6 +332,26 @@ SH
   assert_output "cc:pool_match_unread	-	1"
 }
 
+@test "findings: a pool whose own slots are 0 is off, never demand over the fleet's capacity, and never reaches the human" {
+  use_fixture
+  # ar-7201, 2026-12-01: arc-unity-build maxRunners 0 on purpose read 0/580 slots busy, demand over capacity.
+  { grep -v '^cc:pool_slots	unity	' "$FX/prom.tsv"
+    printf 'cc:pool_slots\tunity\t%s\t0\ncc:pool_slots\tunity\t%s\t0\n' "$(clock 09:30)" "$(clock 10:30)"; } > "$SANDBOX/off.tsv"
+  BENCH_PROM_TSV="$SANDBOX/off.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.decision_class) \(.evidence.numbers.slots) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "off report 0 pool off, 37 jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity"
+  # Past the hour it stays a report: nothing in an off pool is the human's to fix.
+  BENCH_PROM_TSV="$SANDBOX/off.tsv" eval_at 10:30
+  run jq -r 'select(.scope == "pool:unity") | .decision_class' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "report
+report"
+  # Negative control: the same pool with slots is the capacity finding again.
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | .bind' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output capacity
+}
+
 @test "findings: a starved pool whose label match went unread says so, and falls back to the pool's slots" {
   use_fixture
   { cat "$FX/prom.tsv"; printf 'cc:pool_match_unread\t-\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
