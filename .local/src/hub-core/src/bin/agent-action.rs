@@ -105,12 +105,12 @@ fn list(record: Option<&str>) -> Result<String, String> {
         ));
     }
     let mut out = vec![format!(
-        "{:<14} {:<9} {:<5} {:<8} {:<26} {}",
+        "{:<16} {:<8} {:<5} {:<8} {:<26} {}",
         "NAME", "RECORD", "KIND", "CONFIRM", "PARAMS", "DOES"
     )];
     out.extend(rows.iter().map(|d| {
         format!(
-            "{:<14} {:<9} {:<5} {:<8} {:<26} {}",
+            "{:<16} {:<8} {:<5} {:<8} {:<26} {}",
             d.name,
             d.on.name(),
             d.kind(),
