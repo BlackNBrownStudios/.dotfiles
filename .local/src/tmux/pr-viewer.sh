@@ -52,7 +52,8 @@ read_repos() {
 }
 
 # ── Rows ─────────────────────────────────────────────────────────────────────
-# One `gh` call per repo, live by design (the pr-state row): the store holds no review decision or checks. The heredoc is QUOTED, so nothing from the config or from a PR
+# One `gh` call per repo, live by design (the pr-state row): the store holds no review decision or checks.
+# The heredoc is QUOTED, so nothing from the config or from a PR
 # title is ever interpolated into python source -- the old form used an unquoted <<PYTHON
 # and spliced $json_file and $repo straight into the program text.
 #

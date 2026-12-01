@@ -166,6 +166,19 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
+@test "a Forgejo PR the store first read after its branch was deleted (no branch) is reapable by its head" {
+  make_forgejo_candidate
+  ss_answer prs.git.example.test_me_repo.out "$(printf '[{"number":7,"branch":null,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # negative control: a branchless merged PR whose head is another commit is not this tree's
+  ss_answer prs.git.example.test_me_repo.out '[{"number":7,"branch":null,"state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
 @test "a PR the store holds closed unmerged, or none at all, pins the worktree" {
   make_forgejo_candidate
   run wt_reap_reason "$WT_ROOT/repo-agent-1"

@@ -37,6 +37,7 @@ echo "$*" >> "$GH_FIX/calls"
 case "$1 $2" in
   "api graphql")
     [ ! -e "$GH_FIX/graphql.bad" ] || { echo "rate limit exceeded"; exit 0; }
+    [ ! -e "$GH_FIX/graphql.null" ] || { echo '{"data":{"repository":{"p1179":null}},"errors":[{"message":"x"}]}'; exit 0; }
     q=""; for a in "$@"; do case "$a" in query=*) q="${a#query=}" ;; esac; done
     for n in $(grep -o 'p[0-9]*: pullRequest' <<<"$q" | tr -dc '0-9\n'); do
       jq -n --arg n "$n" --argjson f "$(cat "$GH_FIX/$n.files")" --argjson t "$(cat "$GH_FIX/$n.total" 2>/dev/null || echo null)" \
@@ -121,6 +122,9 @@ EOF
   assert_output 1
   run grep -cx 'schedules-sync prs git.example.test/o/.dotfiles-private --state merged --since 2026-11-06T00:00:00Z' "$SS_FIXTURE/calls.log"
   assert_output 1
+  # each store is refreshed before it is read, so a merge since the last pass is in the window
+  run grep -x -A1 'schedules-sync sync-prs --wait o/.dotfiles' "$SS_FIXTURE/calls.log"
+  assert_line --index 1 'schedules-sync prs o/.dotfiles --state merged --since 2026-11-06T00:00:00Z'
   # negative control: the private repo's GitHub mirror holds no PRs, so it is never asked, and gh never lists PRs
   run grep -c 'prs o/.dotfiles-private' "$SS_FIXTURE/calls.log"
   assert_output 0
@@ -183,4 +187,25 @@ DIFF
   run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
   assert_failure
   assert_output --partial "the files of o/.dotfiles's merged PRs are not JSON"
+}
+
+@test "rules --changed fails when GitHub leaves a PR out of the file read, never drops it unseen" {
+  : > "$GH_FIX/graphql.null"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_failure
+  assert_output --partial "GitHub left one out"
+}
+
+@test "a Forgejo repo with no merge in the window needs no token" {
+  ss_answer prs.git.example.test_o_.dotfiles-private.out '[]'
+  unset FORGEJO_TOKEN
+  export SO_FORGEJO_ENTRY=no-such-entry PATH="$SANDBOX/bin:/usr/bin:/bin"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_success
+  refute_output --partial "dotfiles-private"
+  # negative control: with its merge back, the same missing token fails the run
+  ss_answer prs.git.example.test_o_.dotfiles-private.out "$(jq -nc '[{number: 507, title: "t", state: "MERGED", merged_at: "2026-11-06T12:00:00Z"}]')"
+  run "$SUBJECT" rules --changed 2026-11-06T00:00:00Z
+  assert_failure
+  assert_output --partial "git.example.test/o/.dotfiles-private unread"
 }

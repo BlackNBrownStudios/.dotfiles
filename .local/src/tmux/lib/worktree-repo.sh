@@ -250,14 +250,18 @@ wt_work_reason_fetched() {
 # wt_merged_pr_heads <dir> <branch> -- the head oid of each MERGED PR from <branch>, one a line, read
 # from the PR store (pr_store) under the key of the forge <dir> lands on (so_checkout_store_key: Forgejo
 # for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18). The store keeps a PR's
-# branch after the forge deletes it. Fails closed: no jq, no key, a store that cannot answer (stale,
-# unlisted) or an oid that is not hex prints nothing, which keeps a tree; a merge the store has not
-# read yet (it is up to 10 minutes behind) keeps the tree until the next gc.
+# branch after the forge deletes it, but a Forgejo PR it first read after the merge deleted the branch
+# has none (fj_pr_row), so on Forgejo a merged PR with no branch whose head is <dir>'s HEAD counts too.
+# Fails closed: no jq, no key, a store that cannot answer (stale, unlisted) or an oid that is not hex
+# prints nothing, which keeps a tree; a merge the store has not read yet keeps it until the next gc.
 wt_merged_pr_heads() {
-  local key
-  panel_have jq && key=$(so_checkout_store_key "$1") || return 1
-  pr_store "$key" --state merged --branch "$2" 2>/dev/null |
-    jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .branch == $b) | .head_sha // empty' 2>/dev/null |
+  local key head by=()
+  panel_have jq && key=$(so_checkout_store_key "$1" 2>/dev/null) || return 1
+  head=$(git -C "$1" rev-parse -q --verify HEAD) || return 1
+  [[ "$key" == */*/* ]] || by=(--branch "$2")
+  pr_store "$key" --state merged "${by[@]}" 2>/dev/null |
+    jq -r --arg b "$2" --arg h "$head" '.[] | select(.state == "MERGED")
+      | select(.branch == $b or (.branch == null and .head_sha == $h)) | .head_sha // empty' 2>/dev/null |
     grep -E '^[0-9a-f]{40,64}$'
   return 0
 }

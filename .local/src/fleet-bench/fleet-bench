@@ -337,7 +337,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 : "${RULES_CHANGED_NOISE_ERE:=^(reviewed|last_reviewed): }"   # frontmatter dates, not rule text
 export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${RULES_CHANGED_BATCH:=50}"       # mechanism: merged PRs one GraphQL read of their files names, kept under its node limit
-: "${RULES_CHANGED_GH_TIMEOUT:=60}"  # seconds per gh call; the briefing waits on it
+: "${RULES_CHANGED_GH_TIMEOUT:=60}"  # seconds per gh call (a Forgejo diff has so_forgejo_get's own); the briefing waits on it
 : "${ASK_STALE_DAYS:=14}"            # a pending ask older than this is stale
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change

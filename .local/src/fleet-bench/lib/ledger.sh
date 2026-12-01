@@ -559,13 +559,16 @@ rules_changed() {
   for dir in "${dirs[@]}"; do
     key=$(so_checkout_store_key "$dir") || { say "rules --changed: $dir lands on no repo the PR store keys"; return 1; }
     name="${key##*/}"; name="${name#.}"
+    # Refreshed first, as fleet-bench review does: a merge since the last pass (a human's on the forge) is
+    # in the window, and a store a boot catch-up finds stale answers. A failed refresh leaves pr_store to decide.
+    "$SCHEDULES_SYNC" sync-prs --wait "$key" >&2 || true
     prs=$(pr_store "$key" --state merged --since "$iso") || { say "rules --changed: the PR store cannot answer for $key (rc $?)"; return 1; }
     rows=$(jq -r --arg iso "$iso" 'sort_by(.merged_at) | .[] | select((.merged_at // "") >= $iso)
       | [.number, (.title | gsub("\t"; " "))] | @tsv' <<<"$prs") ||
       { say "rules --changed: the PR store's answer for $key is not a PR list"; return 1; }
     rows=$(rc_rule_prs "$key" "$rows") || return 1
     # Authed in this shell, so each diff read below (a subshell) carries the one token.
-    [[ "$key" != */*/* ]] || forgejo_ready "$key" || return 1
+    [ -z "$rows" ] || [[ "$key" != */*/* ]] || forgejo_ready "$key" || return 1
     while IFS=$'\t' read -r n title; do
       [ -n "$n" ] || continue
       diff=$(rc_diff "$key" "$n") || { say "rules --changed: the diff of $key#$n could not be read"; return 1; }
@@ -598,9 +601,11 @@ rc_rule_prs() {
     out=$(timeout "$RULES_CHANGED_GH_TIMEOUT" gh api graphql -f owner="${1%%/*}" -f name="${1#*/}" \
       -f query="query(\$owner: String!, \$name: String!) { repository(owner: \$owner, name: \$name) {$q } }") ||
       { say "rules --changed: reading the files of $1's merged PRs failed"; return 1; }
-    keep+=$(jq -r --arg ere "$RULES_CHANGED_ERE" --arg skip "$RULES_CHANGED_SKIP_ERE" '.data.repository[]
+    # A PR GitHub answers null (a partial error) fails the read: it would drop out of the list unseen.
+    keep+=$(jq -r --arg ere "$RULES_CHANGED_ERE" --arg skip "$RULES_CHANGED_SKIP_ERE" '.data.repository
+      | if . == null or any(.[]; . == null) then error("a PR is missing") else . end | .[]
       | select(.files.totalCount >= 100 or any(.files.nodes[]?.path; test($ere) and (test($skip) | not))) | .number' <<<"$out") ||
-      { say "rules --changed: the files of $1's merged PRs are not JSON"; return 1; }
+      { say "rules --changed: the files of $1's merged PRs are not JSON, or GitHub left one out"; return 1; }
     keep+=$'\n'
   done
   awk -F'\t' 'NR == FNR { k[$1]; next } $1 in k' <(printf '%s\n' "$keep") <(printf '%s\n' "$2")

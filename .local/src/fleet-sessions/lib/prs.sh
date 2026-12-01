@@ -61,7 +61,7 @@ prs_for() {
   local dir="$1" key repo out rc=0
   key="$(prs_key "$dir")" || return 0
   if [ ! -f "$key" ]; then
-    repo="$(so_checkout_store_key "$dir")" || return 0
+    repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
     out="$(repo_prs "$repo")" || rc=$?
     if [ "$rc" = 0 ] && jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
          <<<"$out" > "$key" 2>/dev/null; then
