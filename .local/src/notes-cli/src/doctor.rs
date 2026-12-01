@@ -162,19 +162,20 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
         Err(e) => r.add(Status::Warn, "zettel scan", &e.to_string()),
     }
 
-    // 7. Version pairing: an agent note belongs to a version that was frozen or is open
+    // 7. Version pairing: an agent note belongs to a version that was frozen or is open, and a
+    // frozen version's sheet holds every closed row its agent note does
     let pairing = projects::pairing_findings(p);
     if pairing.is_empty() {
         r.add(
             Status::Pass,
             "version pairing",
-            "every agent note has its version",
+            "every agent note has its version and its rows frozen",
         );
     } else {
         r.add(
             Status::Warn,
             "version pairing",
-            &format!("{} unpaired ({})", pairing.len(), pairing.join("; ")),
+            &format!("{} finding(s) ({})", pairing.len(), pairing.join("; ")),
         );
     }
 

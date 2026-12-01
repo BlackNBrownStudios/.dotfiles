@@ -1408,3 +1408,51 @@ fn no_org_holds_it_says_so() {
     let err = choose_project_dir("ghost", vec![]).unwrap_err().to_string();
     assert!(err.contains("ghost") && err.contains("any org"), "{err}");
 }
+
+/// nc-147: a closed row left in a frozen version's agent note under `## Sheet done rows` (where
+/// `ship_earlier` sends an earlier tag's rows) is on no frozen record, so the doctor names it by
+/// id, or by title when it has none. A row the frozen sheet holds, and an agent-lane row, pass.
+#[test]
+fn unfrozen_rows_names_sheet_rows_the_frozen_sheet_lacks() {
+    let dir = board_scratch("unfrozen-rows");
+    fs::create_dir_all(dir.join("versions")).unwrap();
+    fs::create_dir_all(agent_dir(&dir).join("versions")).unwrap();
+    fs::write(
+        dir.join("versions/v0.1.0.md"),
+        "# demo\nVersion: v0.1.0\n\n## Tasks\n\
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n",
+    )
+    .unwrap();
+    let note = agent_note_path(&dir, "v0.1.0");
+    fs::write(
+        &note,
+        "# demo v0.1.0 - agent notes\n\n## Done rows\n\
+         - [x] fix(b): an agent row <!-- id:nc-9 done:2026-11-02 -->\n\n\
+         ## Sheet done rows\n\
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n\
+         - [x] fix(c): shipped late into a frozen version <!-- id:nc-2 done:2026-11-03 -->\n  \
+         detail under it\n\
+         - [x] chore(d): no id <!-- done:2026-11-04 -->\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        unfrozen_rows(&dir, "v0.1.0"),
+        vec!["nc-2".to_string(), "'chore(d): no id'".to_string()]
+    );
+
+    // Frozen with every row, the note passes; with no frozen sheet the row check has nothing
+    // to compare (the "never frozen" finding covers that note).
+    fs::write(
+        dir.join("versions/v0.1.0.md"),
+        "## Tasks\n\
+         - [x] feat(a): frozen with its sheet <!-- id:nc-1 done:2026-11-01 -->\n\
+         - [x] fix(c): shipped late into a frozen version <!-- id:nc-2 done:2026-11-03 -->\n\
+         - [x] chore(d): no id <!-- done:2026-11-04 -->\n",
+    )
+    .unwrap();
+    assert!(unfrozen_rows(&dir, "v0.1.0").is_empty());
+    fs::remove_file(dir.join("versions/v0.1.0.md")).unwrap();
+    assert!(unfrozen_rows(&dir, "v0.1.0").is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -512,9 +512,11 @@ pub(super) fn layout_findings_with(p: &Profile, others: &[(String, PathBuf)]) ->
         .collect()
 }
 
-/// Agent notes for a version that was never frozen, as `"<project> <detail>"` lines. The OPEN
-/// version is exempt: its human side is the live sheet, not a frozen note. So is a queued sprint's
-/// version past it ([`crate::window::is_queued`]), not shipped yet either.
+/// Agent notes that do not pair with a frozen version, as `"<project> <detail>"` lines: one for
+/// a version that was never frozen, and one naming the closed rows its note holds that the frozen
+/// sheet does not ([`unfrozen_rows`]). The OPEN version is exempt: its human side is the live
+/// sheet, not a frozen note. So is a queued sprint's version past it
+/// ([`crate::window::is_queued`]), not shipped yet either.
 pub fn pairing_findings(p: &Profile) -> Vec<String> {
     let mut out = Vec::new();
     for (name, summary) in indexed(p) {
@@ -530,17 +532,58 @@ pub fn pairing_findings(p: &Profile) -> Vec<String> {
                     continue;
                 };
                 if parse_version(ver).is_none_or(|v| crate::window::is_queued(dir, v))
-                    || dir.join("versions").join(format!("{ver}.md")).exists()
                     || open.as_deref() == Some(ver)
                 {
                     continue;
                 }
-                out.push(format!(
-                    "{name} {ver}: agent/ note for a version never frozen"
-                ));
+                if !dir.join("versions").join(format!("{ver}.md")).exists() {
+                    out.push(format!(
+                        "{name} {ver}: agent/ note for a version never frozen"
+                    ));
+                }
+                let rows = unfrozen_rows(dir, ver);
+                if !rows.is_empty() {
+                    out.push(format!(
+                        "{name} {ver}: closed row(s) in the agent/ note, not in the frozen sheet: {}",
+                        rows.join(", ")
+                    ));
+                }
             }
         }
     }
     out.sort();
     out
+}
+
+/// The closed rows under `## Sheet done rows` of `ver`'s agent note that its frozen sheet
+/// ([`frozen_note`]) does not hold, each named by its id, or by its title when it has none. A
+/// release moves that section into the frozen sheet, so a row still there once the version froze
+/// (one `ship_earlier` sent to an earlier tag) is on no frozen record. Empty
+/// when `ver` has no frozen sheet. Why: nc-11, the doctor checked the file pairs, not the rows.
+pub(super) fn unfrozen_rows(dir: &Path, ver: &str) -> Vec<String> {
+    let (Ok(note), Ok(frozen)) = (
+        fs::read_to_string(agent_note_path(dir, ver)),
+        fs::read_to_string(frozen_note(dir, ver)),
+    ) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = note.lines().collect();
+    let Some(span) = md::section_span(&lines, project_tasks::SHEET_DONE_ROWS) else {
+        return Vec::new();
+    };
+    let ids: std::collections::HashSet<String> = frozen.lines().filter_map(md::row_id).collect();
+    let held: std::collections::HashSet<&str> = frozen.lines().map(str::trim_end).collect();
+    let body = lines[span].join("\n");
+    let rows: Vec<&str> = body.lines().collect();
+    project_tasks::done_rows(&body)
+        .into_iter()
+        .map(|r| rows[r.start])
+        .filter_map(|l| match md::row_id(l) {
+            Some(id) => (!ids.contains(&id)).then_some(id),
+            None => (!held.contains(l.trim_end())).then(|| {
+                let title = l.split("<!--").next().unwrap_or(l);
+                format!("'{}'", title.get(6..).unwrap_or(title).trim())
+            }),
+        })
+        .collect()
 }
