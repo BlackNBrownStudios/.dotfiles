@@ -33,6 +33,16 @@ pub enum Record {
     Fleet,
 }
 
+impl Record {
+    /// The audit noun: an action on it is logged as `<noun>.<past tense of name>`.
+    pub const fn noun(self) -> &'static str {
+        match self {
+            Record::Session => "session",
+            Record::Fleet => "fleet",
+        }
+    }
+}
+
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
 /// confirm when the request carries none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -95,8 +105,6 @@ pub struct Def {
     pub danger: bool,
     pub confirm: Confirm,
     pub on: Record,
-    /// The audit noun: the action is logged as `<noun>.<past tense of name>`.
-    pub noun: &'static str,
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
     pub cli: &'static [&'static str],
@@ -129,7 +137,6 @@ fn session_def(a: Action) -> Def {
             _ => Confirm::Once,
         },
         on: Record::Session,
-        noun: "session",
         params: if a == Action::Move {
             ON_SESSION_TO_ACCOUNT
         } else {
@@ -176,7 +183,7 @@ pub fn find(name: &str) -> Option<Def> {
 
 /// The audit action of a run (`session.parked`), for the log both surfaces write.
 pub fn audit_action(def: &Def) -> String {
-    format!("{}.{}", def.noun, crate::audit::past(def.name))
+    format!("{}.{}", def.on.noun(), crate::audit::past(def.name))
 }
 
 const VALUE_MAX: usize = 200;

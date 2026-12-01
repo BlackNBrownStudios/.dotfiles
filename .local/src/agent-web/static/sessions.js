@@ -17,12 +17,16 @@ const sst = tblTab({
 const SESSION_COLS = { bucket: ["bucket"], activity: ["activity"], project: ["project"], task: ["task"], by: ["started by"], pr: ["PR/CI"], phases: ["phases", "n"], idle: ["idle", "n"], ctx: ["ctx", "n"], acct: ["acct"], harness: ["harness"], close: ["close"], machine: ["machine"] };
 
 const refreshCapacity = coalesce(async () => {
-  const snap = api("/api/sessions/snapshot").then((v) => { sst.snap = v; sst.snapErr = null; }, (e) => { sst.snapErr = e.message; });
   try { sst.cap = await api("/api/sessions/capacity"); sst.capErr = null; } catch (e) { sst.capErr = e.message; }
-  await snap;
   sst.render();
 });
-actBar("fleet", () => sst.render(), () => refreshCapacity());
+// The spin-down marker moves only on a spin-down or up, so it is read when the inner tab shows and
+// after a spin here, never on the table's events (each read runs `session-snapshot status`).
+const refreshSnap = coalesce(async () => {
+  try { sst.snap = await api("/api/sessions/snapshot"); sst.snapErr = null; } catch (e) { sst.snapErr = e.message; }
+  sst.render();
+});
+actBar("fleet", () => sst.render(), () => { refreshSnap(); refreshCapacity(); });
 
 // Whether the fleet is spun down for a reboot (`session-snapshot status`), with the action that
 // flips it: Spin down asks twice and takes an optional reason, Spin up asks once.
@@ -223,19 +227,18 @@ function pageHtml(p) {
     outcome + (s ? ovFold("page-state", "Fleet state", card(s, Date.now())) : "") + pageActs(p);
 }
 
-// The Details page's Actions fold: the action table's session rows (act.js). A live session takes
+// The Details page's Labels and ledger fold: the action table's session rows (act.js). A live session takes
 // labels, a mark or page on the fact this page read (the server refuses one the state has moved
 // past) and a park that cancels its CI; an ended one with a transcript reopens.
 function pageActs(p) {
   if (!actT.rows.length) return "";
   const t = { target: p.target };
   const labels = (p.labels || []).map((l) => `<span class="chip">${esc(l)} ${actBtn("page", "label-clear", { ...t, label: l }, { text: "x" })}</span>`).join(" ");
-  const live = !p.live ? "" :
-    `<div class="actrow">${labels} ${actBtn("page", "label-add", t, { ask: "label" })}</div>` +
-    `<div class="actrow">${p.fact ? `<span class="muted">${esc(p.fact)}</span> ${actBtn("page", "mark", { ...t, fact: p.fact })} ${actBtn("page", "escalate", { ...t, fact: p.fact })}` : ""} ${actBtn("page", "park-cancel-ci", t)}</div>`;
-  const ended = !p.live && p.session_id ? `<div class="actrow">${actBtn("page", "resume", { session_id: p.session_id })}</div>` : "";
-  const body = live + ended;
-  return body ? ovFold("page-acts", "Actions", body + actSaid("page")) : "";
+  const body = p.live
+    ? `<div class="actrow">${labels} ${actBtn("page", "label-add", t, { ask: "label" })}</div>` +
+      `<div class="actrow">${p.fact ? `<span class="muted">${esc(p.fact)}</span> ${actBtn("page", "mark", { ...t, fact: p.fact })} ${actBtn("page", "escalate", { ...t, fact: p.fact })}` : ""} ${actBtn("page", "park-cancel-ci", t)}</div>`
+    : p.session_id ? `<div class="actrow">${actBtn("page", "resume", { session_id: p.session_id })}</div>` : "";
+  return body ? ovFold("page-acts", "Labels and ledger", body + actSaid("page")) : "";
 }
 
 const loadPage = coalesce(async () => {
@@ -293,7 +296,7 @@ TABS.sessions = {
     this.inner(sessInner());
   },
   inner(id) {
-    if (id === "sessions") { sst.render(); watchFeed.show(!wst.data); tableFeed.show(!sst.data); }
+    if (id === "sessions") { sst.render(); refreshSnap(); watchFeed.show(!wst.data); tableFeed.show(!sst.data); }
     else if (id === "runners") runnersShow();
     else if (id === "shepherd") { renderShepherd(); shepFeed.show(!shst.data); }
   },

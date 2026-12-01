@@ -11,10 +11,12 @@ const actT = { rows: [], arm: null, busy: null, said: {}, bars: {} };
 api("/api/action").then((r) => { actT.rows = r; Object.values(actT.bars).forEach((b) => b.redraw()); }).catch((e) => console.warn(e));
 
 const actRow = (name) => actT.rows.find((r) => r.name === name);
+// The open prompt, when it is this button's.
+const actArmed = (key) => (actT.arm?.key === key ? actT.arm : null);
 
 // Register a record's bar: `redraw` paints it again (arming, busy, the answer), `done` re-reads
 // the record after an action ran.
-function actBar(key, redraw, done = redraw) { actT.bars[key] = { redraw, done }; }
+function actBar(key, redraw, done) { actT.bars[key] = { redraw, done }; }
 
 const actKey = (bar, name, params) => `${bar}|${name}|${JSON.stringify(params)}`;
 
@@ -24,7 +26,7 @@ const actKey = (bar, name, params) => `${bar}|${name}|${JSON.stringify(params)}`
 function actBtn(bar, name, params = {}, o = {}) {
   const r = actRow(name);
   if (!r) return "";
-  const key = actKey(bar, name, params), arm = actT.arm && actT.arm.key === key ? actT.arm : null;
+  const key = actKey(bar, name, params), arm = actArmed(key);
   const data = `data-tact-bar="${esc(bar)}" data-tact="${esc(name)}" data-tact-params="${esc(JSON.stringify(params))}"`;
   const danger = r.danger ? " danger" : "";
   if (actT.busy === key) return `<button class="btn sm" disabled><span class="spin"></span>${esc(r.label)}...</button>`;
@@ -71,7 +73,7 @@ function actClick(e) {
   const params = JSON.parse(btn.dataset.tactParams || "{}"), key = actKey(bar, name, params), b = actT.bars[bar];
   if (btn.dataset.tactNo !== undefined) { actT.arm = null; b?.redraw(); return; }
   if (btn.dataset.tactGo !== undefined) {
-    const arm = actT.arm && actT.arm.key === key ? actT.arm : null;
+    const arm = actArmed(key);
     if (!arm) return;
     if (r.confirm === "twice" && arm.step === 1) { arm.step = 2; b?.redraw(); return; }
     actRun(bar, name, { ...params, ...arm.typed });

@@ -49,12 +49,12 @@ const REASON: Param = Param {
     required: false,
 };
 
+/// A row on a session; a fleet row sets `on` over it.
 const fn row(
     name: &'static str,
     label: &'static str,
     describe: &'static str,
     confirm: Confirm,
-    on: Record,
     params: &'static [Param],
     cli: &'static [&'static str],
     build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
@@ -65,11 +65,7 @@ const fn row(
         describe,
         danger: false,
         confirm,
-        on,
-        noun: match on {
-            Record::Session => "session",
-            Record::Fleet => "fleet",
-        },
+        on: Record::Session,
         params,
         cli,
         build,
@@ -83,7 +79,6 @@ pub(super) const ROWS: &[Def] = &[
         "Add label",
         "add the label to it (manual keeps the shepherd from closing it, chat marks your conversation)",
         Confirm::No,
-        Record::Session,
         &[TARGET, LABEL],
         &["fleet-sessions label"],
         |_, a, c| label(a, c, '+'),
@@ -93,7 +88,6 @@ pub(super) const ROWS: &[Def] = &[
         "Clear label",
         "clear the label from it",
         Confirm::No,
-        Record::Session,
         &[TARGET, LABEL],
         &["fleet-sessions label"],
         |_, a, c| label(a, c, '-'),
@@ -103,7 +97,6 @@ pub(super) const ROWS: &[Def] = &[
         "Mark nudged",
         "record its current fact as nudged, so the shepherd does not nudge it again for that fact",
         Confirm::Once,
-        Record::Session,
         &[TARGET, FACT],
         &["fleet-sessions mark"],
         |_, a, c| ledger(a, c, "mark"),
@@ -113,7 +106,6 @@ pub(super) const ROWS: &[Def] = &[
         "Mark paged",
         "record its current fact as already sent to you, so it does not page you for that fact",
         Confirm::Once,
-        Record::Session,
         &[TARGET, FACT],
         &["fleet-sessions escalate"],
         |_, a, c| ledger(a, c, "escalate"),
@@ -123,7 +115,6 @@ pub(super) const ROWS: &[Def] = &[
         "Park, cancel CI",
         "exit its claude and keep the pane, and cancel its branch's CI runs that have not started; unpark resumes it",
         Confirm::Once,
-        Record::Session,
         &[TARGET],
         &["claude-acct park"],
         park_cancel_ci,
@@ -133,19 +124,18 @@ pub(super) const ROWS: &[Def] = &[
         "Resume",
         "reopen the conversation in a new tmux window in its working directory",
         Confirm::Once,
-        Record::Session,
         &[SESSION_ID],
         &["sessions resume"],
         resume,
     ),
     Def {
+        on: Record::Fleet,
         danger: true,
         ..row(
             "spin-down",
             "Spin down",
             "hold dispatch and pause the agentctl runners for a planned reboot; nothing is parked or killed, and Spin up undoes it",
             Confirm::Twice,
-            Record::Fleet,
             &[REASON],
             &["session-snapshot down"],
             |_, a, _| {
@@ -155,16 +145,18 @@ pub(super) const ROWS: &[Def] = &[
             },
         )
     },
-    row(
-        "spin-up",
-        "Spin up",
-        "undo what the spin-down set and hand the sessions to reopen to the restore walk",
-        Confirm::Once,
-        Record::Fleet,
-        &[],
-        &["session-snapshot up"],
-        |_, _, _| Ok(vec![checked_step(&["session-snapshot", "up"])]),
-    ),
+    Def {
+        on: Record::Fleet,
+        ..row(
+            "spin-up",
+            "Spin up",
+            "undo what the spin-down set and hand the sessions to reopen to the restore walk",
+            Confirm::Once,
+            &[],
+            &["session-snapshot up"],
+            |_, _, _| Ok(vec![checked_step(&["session-snapshot", "up"])]),
+        )
+    },
 ];
 
 fn checked_step(argv: &[&str]) -> Step {

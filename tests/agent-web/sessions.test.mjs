@@ -501,6 +501,10 @@ const ACT_ROWS = [
   ["spin-up", "Spin up", "once", false, []],
 ].map(([name, label, confirm, danger, params]) => ({ name, label, describe: `do ${name}`, confirm, danger, on: name.startsWith("spin") ? "fleet" : "session", params: params.map(([n, required]) => ({ name: n, kind: "word", required })) }));
 
+// act.js as freshly loaded with the table read: no prompt open, nothing said.
+run(`function actReset(rows) { actT.rows = rows; actT.said = {}; actT.arm = null; actT.busy = null; }`);
+const tick = () => new Promise(setImmediate);
+
 // A click on a drawn button, through act.js's one handler; `typed` is what its input holds.
 const button = (html, name, extra = "", typed = []) => {
   const m = html.match(new RegExp(`data-tact-bar="([^"]+)" data-tact="${name}" data-tact-params="([^"]*)"${extra}`));
@@ -516,10 +520,10 @@ const button = (html, name, extra = "", typed = []) => {
 test("a live session's Actions fold carries its labels, a mark and page on the fact read, and a park that cancels CI; an ended one resumes", async () => {
   setup();
   ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "WORKING idle 3m", labels: ["manual"] };
-  run(`actT.rows = __d; actT.said = {}; actT.arm = null; api = async () => PAGE_STUB; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] }; wst.open = {}`, ACT_ROWS);
+  run(`actReset(__d); api = async () => PAGE_STUB; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] }; wst.open = {}`, ACT_ROWS);
   await run(`loadPage()`);
   let html = boxes.scroll.innerHTML;
-  assert.match(html, /data-k="page-acts"/);
+  assert.match(html, /data-k="page-acts".*Labels and ledger/s);
   assert.match(html, /<span class="chip">manual <span class="tactgrp"><button class="btn sm" data-tact-bar="page" data-tact="label-clear" data-tact-params="\{&quot;target&quot;:&quot;hub\/a:1&quot;,&quot;label&quot;:&quot;manual&quot;\}"/);
   assert.match(html, /data-tact-in="label"/, "Add label takes the label typed beside it");
   assert.match(html, /data-tact="mark" data-tact-params="\{&quot;target&quot;:&quot;hub\/a:1&quot;,&quot;fact&quot;:&quot;WORKING idle 3m&quot;\}"/);
@@ -537,7 +541,7 @@ test("a live session's Actions fold carries its labels, a mark and page on the f
 test("Mark nudged asks once in place and posts the fact it was drawn on; a refusal shows under the bar", async () => {
   setup();
   ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "STALLED idle 40m", labels: [] };
-  run(`__posted = []; actT.rows = __d; actT.said = {}; actT.arm = null; wst.open = {}; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] };
+  run(`__posted = []; actReset(__d); wst.open = {}; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] };
     api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); throw new Error("hub/a:1's fact is now \\"WORKING\\", not \\"STALLED idle 40m\\"; re-read the page"); } return PAGE_STUB; }`, ACT_ROWS);
   await run(`loadPage()`);
   ctx.CLICK = button(boxes.scroll.innerHTML, "mark");
@@ -546,14 +550,14 @@ test("Mark nudged asks once in place and posts the fact it was drawn on; a refus
   assert.match(boxes.scroll.innerHTML, /Mark nudged\? This will do mark\./);
   ctx.CLICK = button(boxes.scroll.innerHTML, "mark", " data-tact-go");
   await run(`actClick(CLICK)`);
-  await new Promise(setImmediate);
+  await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(run("__posted"))), [["/api/action/mark", { target: "hub/a:1", fact: "STALLED idle 40m", confirm: true }]]);
   assert.match(boxes.scroll.innerHTML, /msg err">Mark nudged failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
 });
 
 test("the header says whether the fleet is spun down; Spin down asks twice and posts the reason typed, Spin up once", async () => {
   setup();
-  run(`__posted = []; actT.rows = __d; actT.said = {}; actT.arm = null; sst.snap = { down: false, text: "up" };
+  run(`__posted = []; actReset(__d); sst.snap = { down: false, text: "up" };
     api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
   ctx.__d2 = CAP;
   run("sst.render()");
@@ -570,8 +574,8 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
   assert.match(boxes["ov-sessions"].innerHTML, /Sure\? Spin down do spin-down\./);
   ctx.CLICK = button(boxes["ov-sessions"].innerHTML, "spin-down", " data-tact-go");
   run(`actClick(CLICK)`);
-  await new Promise(setImmediate);
-  await new Promise(setImmediate);
+  await tick();
+  await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(run("__posted"))), [["/api/action/spin-down", { reason: "kernel upgrade", confirm: true }]]);
   html = boxes["ov-sessions"].innerHTML;
   assert.match(html, /Spin down: done\ndispatch held/);
