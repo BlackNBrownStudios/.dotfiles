@@ -712,8 +712,10 @@ canary_open() {
   return 0
 }
 
-# canary_step <slug> -> what an open canary does next, as its brief words it (canary-queue.sh canary_brief).
-canary_step() { echo "canary $1 still open: fleet-bench canary score unless it scored, then fleet-dispatch canary-close $1; a canary opens no PR"; }
+# canary_step <slug> -> what an open canary does next, as its brief words it (canary-queue.sh canary_brief). A score
+# that recorded no row is not the brief's one score: lab agent-9 read its rowless pre-#4184 run as final and
+# refused this step's re-score 5h (ar-5878 trip 9).
+canary_step() { echo "canary $1 still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close $1; a canary opens no PR"; }
 
 # validate_failed_bucket <pr> <validate slug> <item> <dirty> <in_pr> -> the bucket of an open PR whose head a second
 # agent failed (validate_hold): agent-land sent its item back to the queue with the findings, so nothing here is
