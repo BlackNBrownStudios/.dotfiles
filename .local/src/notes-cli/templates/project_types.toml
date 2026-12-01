@@ -4,7 +4,7 @@
 # registry facts the type needs (only "repo" is checked). Compiled into notes as the
 # default; a `[project_type.<t>]` table in config.toml replaces that one type.
 [project_type.game]
-files = ["playtest.md", "docs/idea.md"]
+files = ["docs/idea.md"]
 requires = ["repo"]
 
 [project_type.app]

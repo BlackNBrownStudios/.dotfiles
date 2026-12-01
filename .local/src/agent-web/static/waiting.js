@@ -77,13 +77,18 @@ function traceHtml(t) {
   const call = t.call ? facts(t.call) + link + (t.raw ? `<pre class="araw">${esc(t.raw)}</pre>` : "") : '<div class="muted">No judge call line for this ask.</div>';
   return facts(t.timeline) + call;
 }
-// The toggle of an ask's Full log fold (data-k "trace:<id>"), called before askst.open records
-// it: opening it reads the trace again and redraws through `draw`; a read that fails shows why in
-// the fold. A redraw re-inserts an open fold, which fires toggle too: askst.open already says
-// open then, so it reads nothing, or every redraw would read again.
+// The toggle of an ask's Full log fold (data-k "trace:<id>"): opening it reads the trace again and
+// redraws through `draw`; a read that fails shows why in the fold. A redraw re-inserts an open fold,
+// which fires toggle too: `askst.seen` (this fold's last toggle, kept here because the page's own
+// fold map is written by ui.js's listener before this runs) already says open then, so it reads
+// nothing, or every redraw would read again.
+askst.seen = {};
 async function askTrace(e, draw) {
   const k = e.target.dataset && e.target.dataset.k;
-  if (!k || !k.startsWith("trace:") || !e.target.open || askst.open[k]) return;
+  if (!k || !k.startsWith("trace:")) return;
+  const was = askst.seen[k];
+  askst.seen[k] = e.target.open;
+  if (!e.target.open || was) return;
   const id = k.slice(6);
   try { askst.trace[id] = traceHtml(await api(`/api/asks/${encodeURIComponent(id)}/trace`)); }
   catch (err) { askst.trace[id] = errPanel(err.message); }

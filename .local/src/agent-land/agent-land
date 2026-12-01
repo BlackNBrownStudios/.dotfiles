@@ -41,7 +41,7 @@
 # taken from the session, not named by --item, takes only a PR in its project's repo, and only one it
 # records or whose body names it on an "Item: <slug>" line (own_item).
 # Exit 0 landed, 1 a step failed, 2 usage, 3 a catch-up merge of origin/<base> that conflicts
-# (before or after the checks): resolve it and re-run; or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: nothing to resolve, re-run, 4 an item stacked on an item that has not closed ok (stack_gate), 5 work waiting on its validate item, a second agent's review (validate_gate): that session lands it on a pass, so the author winds down; 6 a dispatched session waited on its PR's checks past HANDOFF_AFTER and handed the item off to review awaiting that PR (wait_handoff): end the session now with /wind-down, not auto, since dispatch starts a lander or a fix-ci session when the checks finish.; 7 a GitHub PR that changes .github/workflows, which the human merges: the item records it with pr_owner: human and waits in review (workflow_gate), so the author winds down. A head pushed after the checks waits on its own
+# (before or after the checks): resolve it and re-run; or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: nothing to resolve, re-run, 4 an item stacked on an item that has not closed ok (stack_gate), 5 work waiting on its validate item, a second agent's review (validate_gate): that session lands it on a pass, so the author winds down; 6 a dispatched session waited on its PR's checks past HANDOFF_AFTER and handed the item off to review awaiting that PR (wait_handoff): end the session now with /wind-down, not auto, since dispatch starts a lander or a fix-ci session when the checks finish.; 7 a GitHub PR whose .github/workflows change touches gate-guard.yml or names WORKFLOW_HUMAN's words (secrets, permissions, a write grant), which the human merges: the item records it with pr_owner: human and waits in review (workflow_gate), so the author winds down. A head pushed after the checks waits on its own
 # checks before it merges; the local gate script runs again on a merge of <base> only when the repo's CI
 # doc says it needs one.
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
@@ -196,9 +196,10 @@ strict='' required='' required_names='[]'
 # instead of landing behind. Near: a file only counts when a hunk of the base and a hunk of the head sit
 # within HUNK_NEAR lines of each other (hunks_near), since a hot file (fleet-dispatch, agent-queue) that
 # every PR edits somewhere put each head in the re-check loop for a move far from its own lines
-# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups).
-HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-40}
-case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=40 ;; esac
+# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups). Five lines, not 40: the
+# evidence is in ~/.local/src/docs/ci.md, Gate correctness (ar-7178).
+HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-5}
+case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 
 # catch_up: a base the head is behind is merged in and pushed, before the gate and again after it if
 # the base moved on during the checks. A merge of <base> does not keep the checks green: a pushed head
@@ -222,7 +223,7 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=40 ;; esac
 # the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
 # to its own files (dotfiles #2962 landed 25s after #2963, both on agent-land and agent_land.bats, and
 # main went red until #2965). A clean merge of the same file is no proof, which is why the test is by file; but a
-# hunk HUNK_NEAR lines or more from every hunk of the head's is code the head's run saw as it will be (ar-6682).
+# hunk more than HUNK_NEAR lines from every hunk of the head's is code the head's run saw as it will be (ar-6682).
 # That loop is bounded: past CATCHUP_OVERLAP_WAITS checks runs, a base that still changes the head's files
 # exits 3 instead of landing behind it, so a hot file cannot hold the session forever. A strict base has no bound, since it refuses a head
 # that is behind (2026-11-05: unity-core-playground #1837 was refused twice). A conflict is aborted
@@ -418,7 +419,7 @@ if [ "$dry" -eq 1 ]; then
   echo "review: fleet-dispatch item-tier $item  (tier 3: the body needs a \"Review: \" line and the checks must run)"
   [ "$partial" -eq 1 ] || [ -z "$(jq -r '.plan // ""' <<<"$it")" ] ||
     echo "loose: plan_loose_rows $(jq -r .plan <<<"$it") $item  (notes log, then notes board --json --id: an open agent row $item filed that no phase line takes stops the landing)"
-  [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows stops here, before the checks, exit $HUMAN_MERGE: agent-queue set $item pr=<it> pr_owner=human, agent-queue move $item review, unless the landing is --partial or the item is done or records another PR; the human merges it; files it cannot read refuse)"
+  [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read, and one that changes gate-guard.yml, has a changed line naming one of WORKFLOW_HUMAN's words (secrets, permissions, a write grant, the token, a privileged trigger), or a file with no patch stops here, before the checks, exit $HUMAN_MERGE: agent-queue set $item pr=<it> pr_owner=human, agent-queue move $item review, unless the landing is --partial or the item is done or records another PR; the human merges it; any other waits on a second agent at validate; files or patches it cannot read refuse)"
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Dup: <row id> <name>...\" line (a copy only) names an open or started row that names each one)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES)"
   echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them a GitHub base without strict checks lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head)"

@@ -284,7 +284,7 @@ local_share() {
   local cores load pend
   cores=$(pace_cores)
   read -r load _ < <(pace_load "$cores")
-  read -r _ pend < <(pending_load)
+  read -r _ pend < <(pending_load "$cores")
   room_share "${LOCAL_FREE:-$TARGET}" "$TARGET" "$load" "$cores" "$(mem_avail_pct)" "$pend"
 }
 

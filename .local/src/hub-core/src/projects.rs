@@ -662,9 +662,33 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
+    /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
+    /// marker), what holds a queue item no session has started (`board_queued`) and the open
+    /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
+    /// `board_epics`, every project's open feature epics, which the board does not count. None
+    /// when the feed failed.
+    pub board_running: Option<usize>,
+    pub board_queued: Option<usize>,
+    pub board_waiting: Option<usize>,
+    pub board_epics: Option<usize>,
     /// The whole agent board's points over the last 7 days, from the same day-log records as the
     /// cards' `board_7d`; None when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
+}
+
+impl Projects {
+    /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
+    /// the rows a session runs, the doing rows no session has started and the open rows still
+    /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
+    /// the board never counts. All `None` when the feed failed.
+    pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
+        self.board_open = totals.map(|t| t.agent);
+        self.board_running = totals.map(|t| t.agent_running);
+        self.board_queued = totals.map(|t| t.agent_queued);
+        self.board_waiting =
+            totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
+        self.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
+    }
 }
 
 /// What an ETA reads when the net rate is at or below zero: rows are filed as fast as they close.
@@ -1129,7 +1153,7 @@ pub fn build(
             .then_with(|| a.name.cmp(&b.name))
     });
     out.cards = cards;
-    out.board_open = feed.and_then(|f| f.totals).map(|t| t.agent);
+    out.set_board(feed.and_then(|f| f.totals));
     out
 }
 

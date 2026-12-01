@@ -554,10 +554,6 @@ $("d-nav").addEventListener("click", (e) => {
 });
 OUTBOX.changed = () => { if (st.tab === "daily") dayNav(); };
 
-$("d-note").addEventListener("toggle", (e) => {
-  if (e.target.dataset && e.target.dataset.k) fcs.open[e.target.dataset.k] = e.target.open;
-}, true);
-
 // Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the tab reads on every show,
 // which a note link or a day button is too, and on Refresh.
 // `#daily/outbox` swaps the note for the outbox editor (outbox.js OUTBOX), which keeps its own

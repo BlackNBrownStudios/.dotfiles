@@ -801,7 +801,6 @@
 .local/src/notes-cli/src/md/rows.rs FOCUS_DEFAULT_PRIORITY
 .local/src/notes-cli/src/outbox.rs EXIT_NO_PROJECT
 .local/src/notes-cli/src/phone.rs EXIT_NOT_FOUND
-.local/src/notes-cli/src/playtest.rs MAX_CHARS
 .local/src/notes-cli/src/project_space.rs CAP
 .local/src/notes-cli/src/project_space.rs CHANGELOG_LINES
 .local/src/notes-cli/src/project_tasks/filing.rs EXIT_INBOXED

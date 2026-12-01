@@ -4,16 +4,9 @@ use super::*;
 use config::Profile;
 use logging::Logger;
 
-/// `--game` and `--pr` belong to the playtest sheet's add; anywhere else they are refused.
-pub(super) fn refuse_playtest_flags(game: Option<&String>, pr: Option<&u64>) -> Result<()> {
-    if game.is_some() || pr.is_some() {
-        bail!("--game and --pr only apply with --playtest");
-    }
-    Ok(())
-}
-
-/// The four verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
-/// does not have, so it is refused rather than run against the sheet.
+/// The three verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
+/// does not have, or adds a row, which nothing does since the lane was retired (2026-12-01), so it
+/// is refused rather than run against the sheet.
 pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest::Op> {
     Ok(match sub {
         None
@@ -21,22 +14,6 @@ pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest
             version: None,
             all: false,
         }) => playtest::Op::List,
-        Some(PtaskCmd::Add {
-            to: None,
-            game,
-            pr,
-            detail,
-            want: None,
-            origin: None,
-            checked,
-            why: None,
-            key: None,
-            text,
-        }) if detail.is_empty() && checked.is_empty() => playtest::Op::Add {
-            game,
-            pr,
-            text: text.join(" "),
-        },
         Some(PtaskCmd::Done {
             children: Some(_), ..
         })
@@ -63,7 +40,7 @@ pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest
             pick: Pick::new(&query.join(" "), exact)?,
         },
         _ => bail!(
-            "--playtest takes list, add, done and drop only (no releases or details: no --to, --version, --all or --detail)"
+            "--playtest takes list, done and drop only (no add, releases or details: no --to, --version, --all or --detail)"
         ),
     })
 }
@@ -279,8 +256,6 @@ pub(super) fn ptask_add(
 ) -> Result<i32> {
     let PtaskCmd::Add {
         to,
-        game,
-        pr,
         detail,
         want,
         origin,
@@ -292,7 +267,6 @@ pub(super) fn ptask_add(
     else {
         unreachable!("ptask_add takes the add verb only");
     };
-    refuse_playtest_flags(game.as_ref(), pr.as_ref())?;
     project_tasks::add(
         prof,
         log,

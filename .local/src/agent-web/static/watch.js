@@ -182,14 +182,5 @@ $("scroll").addEventListener("change", (e) => {
   if (e.target.matches("[data-ended]")) wst.ended = e.target.checked;
   sst.render();
 });
-// A fold the reader opens stays open through the next push (paint reads it before a repaint;
-// this catches the ones toggled between repaints).
-for (const id of ["scroll", "facts"]) {
-  $(id).addEventListener("toggle", (e) => {
-    const k = e.target.dataset && e.target.dataset.k;
-    if (k) wst.open[k] = e.target.open;
-  }, true);
-}
-
 const logWatchFeed = pushed("log", ["watch"], refreshWatch, () => logShows("changes"));
 LOG_PARTS.push({ sec: "changes", show() { renderLogChanges(); logWatchFeed.show(!wst.data); }, onEvent: logWatchFeed.onEvent });
