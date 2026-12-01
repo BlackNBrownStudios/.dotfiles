@@ -508,15 +508,23 @@ cell() {
     ev filed t-retitled "$(ago '-3 days')"; ev edited t-retitled "$(ago '-3 days +1 hour')" by=inbox-triage
     ev filed t-planned "$(ago '-3 days')"; ev tagged t-planned "$(ago '-3 days +10 min')" 'why=+#size/m'
     ev planned t-planned "$(ago '-3 days +10 min +20 sec')"
+    # dispatch lifting a due #at/ or #nightly/ wait gates the row, and corrects nothing
+    ev filed t-due "$(ago '-3 days')"; ev tagged t-due "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=-#at/2026-11-28/1100 -#nightly/demo'
+    # a dispatch skip moving a session line's row to the sheet corrects the lane its writer tagged, not the filing (ar-5230);
+    # control: on a line the triager chose the lane for, the same move is a miss
+    local skip='why=dropped: on the demo sheet: dispatch skipped it (needs-person): a person must do it'
+    ev filed t-skip-session "$(ago '-3 days')" 'text=#agent #from/ar-1 fix(x): rotate it'; ev dropped t-skip-session "$(ago '-3 days +1 hour')" by=fleet-dispatch "$skip"
+    ev filed t-skip-person "$(ago '-3 days')" 'text=fix(x): rotate it'; ev dropped t-skip-person "$(ago '-3 days +1 hour')" by=fleet-dispatch "$skip"
   } > "$INGEST"
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success
   # tp: t-kept, t-late (dropped after the window), t-planned, t-sized, t-held (a pass's sizing or gating re-tag is no correction),
-  # t-whyed (the priority pass's label) and t-dup;
-  # fp: t-edited, t-moved, t-resized (a human's), t-mixed (a non-pass word), t-whyed-human, t-whyswap (a session swapping a why), t-retitled; pending: t-young, t-young-edited
+  # t-whyed (the priority pass's label), t-dup, t-due and t-skip-session;
+  # fp: t-edited, t-moved, t-resized (a human's), t-mixed (a non-pass word), t-whyed-human, t-whyswap (a session swapping a why), t-retitled,
+  # t-skip-person; pending: t-young, t-young-edited
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending, .scored, .precision], (.misses | map([.id, .answer]) | sort)' <<<"$output"
-  assert_line '[16,7,7,2,14,50]'
-  assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
+  assert_line '[19,9,8,2,17,52.9]'
+  assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
 }
 
 @test "inbox-priority: a priority the pass set is right when nobody else changes it for 48h; a later pass supersedes; triage ignores it" {
