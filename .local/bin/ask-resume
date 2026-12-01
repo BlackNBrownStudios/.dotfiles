@@ -52,7 +52,7 @@ command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PAT
 . "$(dirname "$(readlink -f "$0")")/../lib/settings.sh"
 if [ "$(settings_runner_enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" != yes ]; then
   echo "ask-resume: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
-  exit 0
+  exit 75   # EX_TEMPFAIL: not run, try again once it is on (agent-ask's start_resume does not call it while off)
 fi
 
 # Run one resume command, headless as the ask-resume agent (its conf: build role, its own

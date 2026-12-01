@@ -175,9 +175,6 @@ LINK_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), (.system | s), (.of | s), (.epic | s)] | join("\u001f")'
 
-# inbox_off: the projects whose page carries #inbox/off (Settings -> Projects), one per line. A
-# project switched off keeps its lines waiting: no sweep reads or files them (an outbox line tagged #p:<it> still moves there, and waits). A failed
-# read stops the pass, never an empty list, so a broken `notes` cannot switch every inbox back on.
 # stop_word <runner>: why a call that exited 75 was not made, for the summary: "off" when the runner's
 # switch (runner.<id>.ENABLED, agentctl-run's refusal) is not yes, else "budget".
 stop_word() {
@@ -185,6 +182,9 @@ stop_word() {
   else echo off; fi
 }
 
+# inbox_off: the projects whose page carries #inbox/off (Settings -> Projects), one per line. A
+# project switched off keeps its lines waiting: no sweep reads or files them (an outbox line tagged #p:<it> still moves there, and waits). A failed
+# read stops the pass, never an empty list, so a broken `notes` cannot switch every inbox back on.
 inbox_off() {
   local out
   out="$(notes projects --switches 2>&1)" || { say "notes projects --switches failed: $out"; proof_why "notes projects --switches failed: $out"; return 1; }

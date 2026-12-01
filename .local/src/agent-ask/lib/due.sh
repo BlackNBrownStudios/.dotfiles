@@ -172,6 +172,8 @@ rejudge() {
 # TimeoutStartSec, and the pass runs every minute.
 rejudge_timed_out() {
   local f why
+  # A switched-off judge keeps the error verdict, so the first such ask would be picked every pass.
+  ! ask_runner_off ask-judge || return 0
   while IFS= read -r f; do
     why="$(field "$f" judge_reason)"
     [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]] && ! is_parked "$f" || continue
