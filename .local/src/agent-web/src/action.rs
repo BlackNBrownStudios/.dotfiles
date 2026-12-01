@@ -2,11 +2,12 @@
 //! params, confirm and command, so this route only names the row, hands it the request's params
 //! and answers with what it printed; an unknown name or a refused param is a 400 and writes
 //! nothing. A `do` row is a POST (audited, `audit::ROUTES`); a `view` row, a read, is a GET with
-//! its params in the query, and each method refuses the other kind.
+//! its params in the query, and each method refuses the other kind. `GET /api/action` lists the
+//! rows, so a page asks the confirm a row words.
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::action_table::{self, Args, Ctx};
 use hub_core::session_actions::System;
@@ -23,9 +24,15 @@ pub struct Body {
     params: Args,
 }
 
-/// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
+/// The routes; `main.rs` merges them, and `audit::ROUTES` names the write.
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/action/{name}", post(run).get(view))
+    Router::new()
+        .route("/api/action", get(list))
+        .route("/api/action/{name}", post(run).get(view))
+}
+
+async fn list() -> Json<Vec<action_table::Def>> {
+    Json(action_table::table())
 }
 
 /// The row named `name` when it is of the kind the method serves, else a 400.
