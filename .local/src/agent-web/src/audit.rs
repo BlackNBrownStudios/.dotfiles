@@ -106,8 +106,8 @@ pub const ROUTES: &[Route] = &[
                 |d| action_table::audit_action(&d),
             )
         },
-        &["target"],
-        &["account"],
+        &["target", "session_id"],
+        &["account", "label", "fact", "reason"],
     ),
     route(
         "POST",

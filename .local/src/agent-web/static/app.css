@@ -501,6 +501,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 .pfold > summary { display: none; }
 @media (min-width: 761px) { .pfold.hfold > summary { display: block; list-style: none; pointer-events: none; } .pfold.hfold > summary::-webkit-details-marker { display: none; } }
 .actrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* An action table button with what it asks for typed beside it (act.js). */
+.tactgrp { display: inline-flex; gap: 4px; align-items: center; }
+.tactin { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
 @media (max-width: 760px) {
   /* Home's cards two across and compact: title, number, bar, its first two counts and its first look-first row
      (with its level word, so a state never rests on colour alone); the rest is the tab a tap opens. */

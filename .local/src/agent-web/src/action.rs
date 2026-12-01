@@ -1,13 +1,15 @@
 //! `POST /api/action/{name}`: the one route over `hub_core::action_table`. The table owns each
 //! action's params, confirm and command, so this route only names the row, hands it the
 //! request's params and answers with what it printed; an unknown name or a refused param is a 400
-//! and writes nothing.
+//! and writes nothing. `GET /api/action` is the table itself, which the page draws each record's
+//! buttons and confirms from (act.js), and `GET /api/sessions/snapshot` the read beside the
+//! fleet's spin-down and up rows.
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx};
+use hub_core::action_table::{self, Args, Ctx, Def, SnapshotStatus};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
@@ -24,7 +26,23 @@ pub struct Body {
 
 /// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/action/{name}", post(run))
+    Router::new()
+        .route("/api/action", get(rows))
+        .route("/api/action/{name}", post(run))
+        .route("/api/sessions/snapshot", get(snapshot))
+}
+
+async fn rows() -> Json<Vec<Def>> {
+    Json(action_table::table())
+}
+
+/// `session-snapshot status`: whether the fleet is down for a planned reboot, and its words.
+async fn snapshot() -> ApiResult<Json<SnapshotStatus>> {
+    tokio::task::spawn_blocking(|| action_table::snapshot_status(&System))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(Json)
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
 async fn run(

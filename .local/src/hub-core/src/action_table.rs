@@ -5,27 +5,38 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows today are the session actions (`session_actions::Action`, which words them); a later
-//! phase of the agent-web epic appends its rows to [`table`], each with the CLI it replaces in
-//! `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
+//! The rows are the session actions (`session_actions::Action`, which words them) and each later
+//! phase's of the agent-web epic, appended to [`table`] from their own file (P6: `sessions`), each
+//! with the CLI it replaces in `cli`. `GET /api/action` serves the table, so a page draws a row's
+//! button, params and confirm from it. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
 //! a CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+use serde_json::Value;
+
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+
+mod sessions;
+pub use sessions::{snapshot_status, SnapshotStatus};
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
 
 /// The record an action sits on, so a page draws its button on that record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
+    /// The fleet as a whole: the Sessions tab's head (a spin-down and back up).
+    Fleet,
 }
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
 /// confirm when the request carries none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Confirm {
     No,
     /// One prompt saying what the action does.
@@ -35,26 +46,33 @@ pub enum Confirm {
 }
 
 /// What a param may hold, checked before the row builds anything.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A record's name as a page links it: one line, no control characters.
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// Free text a command takes as one positional argument (a reason, a fact): one line, no
+    /// control characters, and not starting with `-`, so it is never read as an option.
+    Line,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Param {
     pub name: &'static str,
     pub kind: Kind,
     pub required: bool,
 }
 
-/// What a row's build reads: the runner, and the read of the sessions it plans against (a test,
-/// or the hub's own fake, swaps it).
+/// What a row's build reads: the runner, the read of the sessions it plans against, the fleet
+/// state document's sessions and a session's working directory (a test, or the hub's own fake,
+/// swaps each).
 pub struct Ctx<'a> {
     pub runner: &'a dyn Runner,
     pub gather: fn(&dyn Runner) -> Snapshot,
+    pub state: fn() -> Vec<Value>,
+    pub cwd_of: fn(&str) -> Option<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -62,11 +80,14 @@ impl<'a> Ctx<'a> {
         Ctx {
             runner,
             gather: sa::gather,
+            state: sessions::fleet_state,
+            cwd_of: sessions::cwd_of,
         }
     }
 }
 
-/// One action.
+/// One action, as `GET /api/action` serves it (less its build).
+#[derive(Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -79,6 +100,7 @@ pub struct Def {
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
     pub cli: &'static [&'static str],
+    #[serde(skip)]
     build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
 }
 
@@ -140,7 +162,11 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
-    Action::ALL.into_iter().map(session_def).collect()
+    Action::ALL
+        .into_iter()
+        .map(session_def)
+        .chain(sessions::rows())
+        .collect()
 }
 
 /// The row named `name`.
@@ -159,6 +185,11 @@ fn valid(kind: Kind, v: &str) -> bool {
     match kind {
         Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Line => {
+            v.chars().count() <= VALUE_MAX
+                && !v.starts_with('-')
+                && !v.chars().any(char::is_control)
+        }
     }
 }
 
@@ -229,7 +260,10 @@ mod tests {
 
     #[test]
     fn every_session_action_is_a_row_with_its_confirm() {
-        let t = table();
+        let t: Vec<Def> = table()
+            .into_iter()
+            .filter(|d| Action::parse(d.name).is_some())
+            .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
         assert_eq!(confirm("approve-plan"), Confirm::No);
@@ -258,6 +292,8 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            state: Vec::new,
+            cwd_of: |_| None,
         };
         let park = find("park").unwrap();
         let go = |a: &Args| run(&park, a, true, &ctx);
@@ -293,6 +329,8 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            state: Vec::new,
+            cwd_of: |_| None,
         };
         let stop = find("stop").unwrap();
         let a = args(&[("target", "lab/x:1")]);

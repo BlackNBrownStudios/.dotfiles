@@ -165,6 +165,9 @@ pub fn past(verb: &str) -> String {
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
         "approve-plan" => "plan-approved".into(),
+        "park-cancel-ci" => "parked-ci-canceled".into(),
+        "spin-down" => "spun-down".into(),
+        "spin-up" => "spun-up".into(),
         v if v.ends_with('e') => format!("{v}d"),
         v => format!("{v}ed"),
     }

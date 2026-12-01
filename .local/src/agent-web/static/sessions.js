@@ -7,7 +7,7 @@
 
 const sst = tblTab({
   tab: "sessions", id: "sessions", el: "ov-sessions", on: "scroll", api: "/api/sessions/table", hint: "search, or project:dotfiles pr:open item:none",
-  wait: "Loading the sessions.", state: { cap: null, capErr: null, confirm: null },
+  wait: "Loading the sessions.", state: { cap: null, capErr: null, confirm: null, snap: null, snapErr: null, page: null },
   // With a session open beside the list and no page asked for, the server sends the page holding it.
   params: (p) => { if (st.sel && SPLIT.matches && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
   shown: () => !st.sel && sessShows("sessions"), got: (t) => setBuckets(t.data.buckets), after: () => renderSide(), open: () => wst.open,
@@ -17,9 +17,21 @@ const sst = tblTab({
 const SESSION_COLS = { bucket: ["bucket"], activity: ["activity"], project: ["project"], task: ["task"], by: ["started by"], pr: ["PR/CI"], phases: ["phases", "n"], idle: ["idle", "n"], ctx: ["ctx", "n"], acct: ["acct"], harness: ["harness"], close: ["close"], machine: ["machine"] };
 
 const refreshCapacity = coalesce(async () => {
+  const snap = api("/api/sessions/snapshot").then((v) => { sst.snap = v; sst.snapErr = null; }, (e) => { sst.snapErr = e.message; });
   try { sst.cap = await api("/api/sessions/capacity"); sst.capErr = null; } catch (e) { sst.capErr = e.message; }
+  await snap;
   sst.render();
 });
+actBar("fleet", () => sst.render(), () => refreshCapacity());
+
+// Whether the fleet is spun down for a reboot (`session-snapshot status`), with the action that
+// flips it: Spin down asks twice and takes an optional reason, Spin up asks once.
+function snapLine() {
+  const v = sst.snap;
+  if (!v) return "";
+  const btn = v.down ? actBtn("fleet", "spin-up") : actBtn("fleet", "spin-down", {}, { ask: "reason" });
+  return `<div class="capline"><span class="${v.down ? "capwarn" : "muted"}" title="${esc(v.text)}">${esc(v.down ? "Spun down for a reboot" : "Fleet up")}</span> ${btn}</div>` + actSaid("fleet");
+}
 // The table's sources move only with what is on screen, so a session open reads only its page.
 function refreshSessions() {
   if (st.sel) { if (st.view === "page") loadPage(); if (SPLIT.matches) sst.refresh(); return; }
@@ -38,9 +50,9 @@ function capPart(p) {
 function sessionsHead() {
   const c = sst.cap;
   const line = c ? c.parts.map(capPart).join(" | ") : '<span class="muted">Reading capacity.</span>';
-  const bad = [sst.err, sst.capErr, ...(sst.data?.errors || []), ...(c?.errors || [])].filter(Boolean);
+  const bad = [sst.err, sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])].filter(Boolean);
   const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
-  return `<div class="capline">${line}</div>${unlinked}` + bad.map((e) => errPanel(e, { card: true })).join("");
+  return `<div class="capline">${line}</div>${unlinked}` + snapLine() + bad.map((e) => errPanel(e, { card: true })).join("");
 }
 
 // New output: a session that wrote since this browser last had it open carries an accent dot. Per
@@ -208,7 +220,22 @@ function pageHtml(p) {
   return `<div class="pghead"><span class="chip" style="--c:${bucketColor(p.bucket)}">${esc(pillWord(p.bucket))}</span> <span class="muted">${esc(p.idle)}</span> ${esc(p.task)}</div>` +
     p.errors.map((e) => errPanel(e, { card: true })).join("") +
     p.parts.map(pagePart).join("") +
-    outcome + (s ? ovFold("page-state", "Fleet state", card(s, Date.now())) : "");
+    outcome + (s ? ovFold("page-state", "Fleet state", card(s, Date.now())) : "") + pageActs(p);
+}
+
+// The Details page's Actions fold: the action table's session rows (act.js). A live session takes
+// labels, a mark or page on the fact this page read (the server refuses one the state has moved
+// past) and a park that cancels its CI; an ended one with a transcript reopens.
+function pageActs(p) {
+  if (!actT.rows.length) return "";
+  const t = { target: p.target };
+  const labels = (p.labels || []).map((l) => `<span class="chip">${esc(l)} ${actBtn("page", "label-clear", { ...t, label: l }, { text: "x" })}</span>`).join(" ");
+  const live = !p.live ? "" :
+    `<div class="actrow">${labels} ${actBtn("page", "label-add", t, { ask: "label" })}</div>` +
+    `<div class="actrow">${p.fact ? `<span class="muted">${esc(p.fact)}</span> ${actBtn("page", "mark", { ...t, fact: p.fact })} ${actBtn("page", "escalate", { ...t, fact: p.fact })}` : ""} ${actBtn("page", "park-cancel-ci", t)}</div>`;
+  const ended = !p.live && p.session_id ? `<div class="actrow">${actBtn("page", "resume", { session_id: p.session_id })}</div>` : "";
+  const body = live + ended;
+  return body ? ovFold("page-acts", "Actions", body + actSaid("page")) : "";
 }
 
 const loadPage = coalesce(async () => {
@@ -224,9 +251,15 @@ const loadPage = coalesce(async () => {
       renderHead();
     }
     html = pageHtml(p);
+    if (still()) sst.page = { id, p };
   } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; }
   if (still()) paint($("scroll"), html, wst.open);
 });
+// An action's arming and answer repaint the page as read; once it ran, the page is read again.
+actBar("page", () => {
+  const pg = sst.page;
+  if (pg && st.sel && sessionId(st.sel) === pg.id && st.view === "page") paint($("scroll"), pageHtml(pg.p), wst.open);
+}, () => loadPage());
 
 $("scroll").addEventListener("click", (e) => {
   const d = e.target.dataset || {};

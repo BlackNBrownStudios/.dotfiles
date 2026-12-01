@@ -78,6 +78,13 @@ pub struct SessionPage {
     pub outcome: String,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
+    /// Whether it is live (in the fleet state document), and so takes the session rows of the
+    /// action table; an ended one takes only a resume.
+    pub live: bool,
+    /// The fleet state's fact for it now, which a mark or an escalation is checked against.
+    pub fact: String,
+    /// Its labels (`fleet-sessions label`), in the order set.
+    pub labels: Vec<String>,
 }
 
 /// The row a page id names: a session id, a live row's target or an ended row's item.
@@ -202,6 +209,18 @@ pub fn read(
         parts,
         outcome,
         errors,
+        live: live.is_some(),
+        fact: live
+            .and_then(|s| known(&s["fact"]))
+            .unwrap_or("")
+            .to_string(),
+        labels: live
+            .and_then(|s| s["labels"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
     })
 }
 
@@ -786,7 +805,13 @@ mod tests {
             "joins",
             "fact: STALLED idle 40m\nat: 2026-11-06T12:49:03-08:00\n",
         );
-        let p = read(&tools(), &d, SID, &[live_row()], &[state()], &no_registry()).unwrap();
+        let mut st = state();
+        st["labels"] = json!(["manual", "chat"]);
+        let p = read(&tools(), &d, SID, &[live_row()], &[st], &no_registry()).unwrap();
+        // What the page's session actions read: live, the fact a mark is checked against, labels.
+        assert!(p.live);
+        assert_eq!(p.fact, "WORKING idle 3m");
+        assert_eq!(p.labels, ["manual", "chat"]);
         let labels: Vec<&str> = p.parts.iter().map(|x| x.label).collect();
         assert_eq!(
             labels,

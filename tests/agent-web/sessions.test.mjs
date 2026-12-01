@@ -29,7 +29,7 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "watch.js", "table.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "watch.js", "table.js", "actions.js", "shepherd.js", "act.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
@@ -487,4 +487,94 @@ test("a session opened here that wrote since carries the accent dot; the one in 
   store.set("agent-web:seen", JSON.stringify({ ...JSON.parse(store.get("agent-web:seen")), other: Date.now() }));
   run(`markSeen("hub/b:1-id")`);
   assert.ok(JSON.parse(store.get("agent-web:seen")).other, "the other tab's mark survives");
+});
+
+// The action table rows the page draws (hub_core::action_table, GET /api/action), as served.
+const ACT_ROWS = [
+  ["label-add", "Add label", "no", false, [["target", true], ["label", true]]],
+  ["label-clear", "Clear label", "no", false, [["target", true], ["label", true]]],
+  ["mark", "Mark nudged", "once", false, [["target", true], ["fact", true]]],
+  ["escalate", "Mark paged", "once", false, [["target", true], ["fact", true]]],
+  ["park-cancel-ci", "Park, cancel CI", "once", false, [["target", true]]],
+  ["resume", "Resume", "once", false, [["session_id", true]]],
+  ["spin-down", "Spin down", "twice", true, [["reason", false]]],
+  ["spin-up", "Spin up", "once", false, []],
+].map(([name, label, confirm, danger, params]) => ({ name, label, describe: `do ${name}`, confirm, danger, on: name.startsWith("spin") ? "fleet" : "session", params: params.map(([n, required]) => ({ name: n, kind: "word", required })) }));
+
+// A click on a drawn button, through act.js's one handler; `typed` is what its input holds.
+const button = (html, name, extra = "", typed = []) => {
+  const m = html.match(new RegExp(`data-tact-bar="([^"]+)" data-tact="${name}" data-tact-params="([^"]*)"${extra}`));
+  assert.ok(m, `no ${name} button${extra}`);
+  const unesc = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  const dataset = { tactBar: m[1], tact: name, tactParams: unesc(m[2]) };
+  if (extra === " data-tact-go") dataset.tactGo = "";
+  if (extra === " data-tact-no") dataset.tactNo = "";
+  const btn = { dataset, parentElement: { querySelectorAll: () => typed.map(([k, value]) => ({ value, dataset: { tactIn: k } })) } };
+  return { target: { closest: () => btn }, stopPropagation() {} };
+};
+
+test("a live session's Actions fold carries its labels, a mark and page on the fact read, and a park that cancels CI; an ended one resumes", async () => {
+  setup();
+  ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "WORKING idle 3m", labels: ["manual"] };
+  run(`actT.rows = __d; actT.said = {}; actT.arm = null; api = async () => PAGE_STUB; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] }; wst.open = {}`, ACT_ROWS);
+  await run(`loadPage()`);
+  let html = boxes.scroll.innerHTML;
+  assert.match(html, /data-k="page-acts"/);
+  assert.match(html, /<span class="chip">manual <span class="tactgrp"><button class="btn sm" data-tact-bar="page" data-tact="label-clear" data-tact-params="\{&quot;target&quot;:&quot;hub\/a:1&quot;,&quot;label&quot;:&quot;manual&quot;\}"/);
+  assert.match(html, /data-tact-in="label"/, "Add label takes the label typed beside it");
+  assert.match(html, /data-tact="mark" data-tact-params="\{&quot;target&quot;:&quot;hub\/a:1&quot;,&quot;fact&quot;:&quot;WORKING idle 3m&quot;\}"/);
+  assert.match(html, /data-tact="escalate"/);
+  assert.match(html, /data-tact="park-cancel-ci"/);
+  assert.doesNotMatch(html, /data-tact="resume"/, "a live session has nothing to resume");
+  ctx.PAGE_STUB = { ...PAGE, live: false };
+  run(`st.sel = { target: "s9", session: "s9", paneless: true, actions: [] }`);
+  await run(`loadPage()`);
+  html = boxes.scroll.innerHTML;
+  assert.match(html, /data-tact="resume" data-tact-params="\{&quot;session_id&quot;:&quot;s9&quot;\}"/);
+  assert.doesNotMatch(html, /data-tact="(mark|label-add|park-cancel-ci)"/);
+});
+
+test("Mark nudged asks once in place and posts the fact it was drawn on; a refusal shows under the bar", async () => {
+  setup();
+  ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "STALLED idle 40m", labels: [] };
+  run(`__posted = []; actT.rows = __d; actT.said = {}; actT.arm = null; wst.open = {}; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] };
+    api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); throw new Error("hub/a:1's fact is now \\"WORKING\\", not \\"STALLED idle 40m\\"; re-read the page"); } return PAGE_STUB; }`, ACT_ROWS);
+  await run(`loadPage()`);
+  ctx.CLICK = button(boxes.scroll.innerHTML, "mark");
+  run(`actClick(CLICK)`);
+  assert.equal(run("__posted.length"), 0, "one click only arms it");
+  assert.match(boxes.scroll.innerHTML, /Mark nudged\? This will do mark\./);
+  ctx.CLICK = button(boxes.scroll.innerHTML, "mark", " data-tact-go");
+  await run(`actClick(CLICK)`);
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(JSON.stringify(run("__posted"))), [["/api/action/mark", { target: "hub/a:1", fact: "STALLED idle 40m", confirm: true }]]);
+  assert.match(boxes.scroll.innerHTML, /msg err">Mark nudged failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
+});
+
+test("the header says whether the fleet is spun down; Spin down asks twice and posts the reason typed, Spin up once", async () => {
+  setup();
+  run(`__posted = []; actT.rows = __d; actT.said = {}; actT.arm = null; sst.snap = { down: false, text: "up" };
+    api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
+  ctx.__d2 = CAP;
+  run("sst.render()");
+  let html = boxes["ov-sessions"].innerHTML;
+  assert.match(html, /title="up">Fleet up<\/span>/);
+  assert.match(html, /data-tact-in="reason"/);
+  ctx.CLICK = button(html, "spin-down", "", [["reason", " kernel upgrade "]]);
+  run(`actClick(CLICK)`);
+  html = boxes["ov-sessions"].innerHTML;
+  assert.match(html, /Spin down \(reason "kernel upgrade"\)\? This will do spin-down\./);
+  ctx.CLICK = button(html, "spin-down", " data-tact-go");
+  run(`actClick(CLICK)`);
+  assert.equal(run("__posted.length"), 0, "a twice row asks again");
+  assert.match(boxes["ov-sessions"].innerHTML, /Sure\? Spin down do spin-down\./);
+  ctx.CLICK = button(boxes["ov-sessions"].innerHTML, "spin-down", " data-tact-go");
+  run(`actClick(CLICK)`);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(JSON.stringify(run("__posted"))), [["/api/action/spin-down", { reason: "kernel upgrade", confirm: true }]]);
+  html = boxes["ov-sessions"].innerHTML;
+  assert.match(html, /Spin down: done\ndispatch held/);
+  assert.match(html, /title="down since 10:00">Spun down for a reboot<\/span>/, "the header reads the status again");
+  assert.match(html, /data-tact="spin-up"/);
 });
