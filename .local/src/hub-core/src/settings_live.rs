@@ -277,31 +277,57 @@ fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
     })
 }
 
+fn unread_watches(error: String) -> Watches {
+    Watches {
+        error: Some(error),
+        hours: QUARANTINE_HOURS.to_vec(),
+        ..Watches::default()
+    }
+}
+
+/// The rows of the paused watches: their files are the only record, so the state is the one frozen at the pause.
+fn paused_rows(paths: &Paths, paused: Vec<String>) -> Vec<WatchRow> {
+    let frozen = |n: &str| {
+        std::fs::read_to_string(paths.state.join(format!("{n}.state")))
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "new".into())
+    };
+    paused
+        .into_iter()
+        .map(|name| {
+            let yaml = std::fs::read_to_string(paths.watches.join(format!("{name}.yaml.paused")))
+                .unwrap_or_default();
+            WatchRow {
+                state: frozen(&name),
+                level: Level::Neutral,
+                severity: crate::fleet::runner::field(&yaml, "severity"),
+                system: crate::fleet::runner::field(&yaml, "system"),
+                what: Shown::note(&crate::fleet::runner::field(&yaml, "what")),
+                name,
+                paused: true,
+                quarantine: None,
+                can_quarantine: false,
+            }
+        })
+        .collect()
+}
+
 fn watches_of(paths: &Paths, now: i64) -> Watches {
     let live = match crate::fleet::runner::watches(&paths.watches, &paths.state) {
         Ok(w) => w,
-        Err(error) => {
-            return Watches {
-                error: Some(error),
-                hours: QUARANTINE_HOURS.to_vec(),
-                ..Watches::default()
-            }
-        }
+        Err(error) => return unread_watches(error),
     };
     let paused = match names(&paths.watches, ".yaml.paused") {
         Ok(n) => n,
-        Err(error) => {
-            return Watches {
-                error: Some(error),
-                hours: QUARANTINE_HOURS.to_vec(),
-                ..Watches::default()
-            }
-        }
+        Err(error) => return unread_watches(error),
     };
     let tripped = live
         .iter()
         .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
         .count();
+    let n_paused = paused.len();
     let mut rows: Vec<WatchRow> = live
         .into_iter()
         .map(|w| WatchRow {
@@ -316,29 +342,7 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
             paused: false,
         })
         .collect();
-    let frozen = |n: &str| {
-        std::fs::read_to_string(paths.state.join(format!("{n}.state")))
-            .map(|s| s.trim().to_string())
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "new".into())
-    };
-    let n_paused = paused.len();
-    for name in paused {
-        let yaml = std::fs::read_to_string(paths.watches.join(format!("{name}.yaml.paused")))
-            .unwrap_or_default();
-        rows.push(WatchRow {
-            state: frozen(&name),
-            level: Level::Neutral,
-            severity: crate::fleet::runner::field(&yaml, "severity"),
-            system: crate::fleet::runner::field(&yaml, "system"),
-            what: Shown::note(&crate::fleet::runner::field(&yaml, "what")),
-            name,
-            paused: true,
-            quarantine: None,
-            can_quarantine: false,
-        });
-    }
+    rows.extend(paused_rows(paths, paused));
     Watches {
         error: None,
         quarantined: rows.iter().filter(|r| r.quarantine.is_some()).count(),
