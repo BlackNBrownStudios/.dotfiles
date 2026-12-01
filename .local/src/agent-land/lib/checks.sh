@@ -50,10 +50,10 @@ rerun_pending() {
 # "GitGuardian Security Checks" after the app stopped reporting on every PR from 2026-10-09, and each
 # release merge stopped here. Read once per run; a failed read is retried next poll, never cached. Only
 # --admin merges past one, as GitHub's --admin does; a check that reports and fails is listed, so it
-# never reaches this.
+# never reaches this. Rulesets are GitHub only, so gh is the forge here, and this reads check names, not a PR state.
 dead_required() {
   if [ -z "$dead_seen" ]; then
-    dead_seen=$(gh pr list "${R[@]}" --base "$base" --state merged --limit "$CHECKS_DEAD_PRS" --json statusCheckRollup 2>&1) || {
+    dead_seen=$(gh pr list "${R[@]}" --base "$base" --search is:merged --limit "$CHECKS_DEAD_PRS" --json statusCheckRollup 2>&1) || {
       echo "checks: reading $remote/$base's last merged PRs for a dead check failed: $(lastline "$dead_seen")"
       dead_seen=''
       return 1
