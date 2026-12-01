@@ -54,7 +54,7 @@ WATCH_DIR="${WATCH_DIR:-$HOME/.agent/watches}"
 WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 KUBECTL="${KUBECTL:-kubectl}"
 # Timeout guard on every external call (git fetch, kubectl, curl), in seconds.
-PROBE_TIMEOUT="${RELEASE_PROBE_TIMEOUT:-20}"
+PROBE_TIMEOUT="${RELEASE_PROBE_TIMEOUT:-20}" # mechanism: a guard on each external call
 # Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section.
 CHANGELOG_LINES=100
 # How many deployments a row keeps: what the opened row lists, and how far back PREV can look.
