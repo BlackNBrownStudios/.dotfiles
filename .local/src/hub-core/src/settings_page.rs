@@ -228,19 +228,10 @@ fn holder<'a>(s: &'a Settings, k: &Setting) -> Option<&'a Row> {
     }
 }
 
-fn item(s: &Settings, k: &Setting) -> Item {
-    let held = holder(s, k);
-    let locked = k.locked();
-    let unreadable =
-        !locked && (matches!(k.source.as_str(), "" | "malformed") || k.value.is_null());
-    let stale = s.stale_days.is_some_and(|d| {
-        s.schedule.iter().any(|r| {
-            r.key == k.key
-                && r.until.is_none()
-                && r.from.is_some_and(|f| f < s.now - i64::from(d) * 86_400)
-        })
-    });
-    let (level, note) = if unreadable {
+/// The row's level and its note: a bad row stops its readers, a standing override long in force is a
+/// second default.
+fn health(s: &Settings, k: &Setting, unreadable: bool, stale: bool) -> (&'static str, String) {
+    if unreadable {
         (
             "bad",
             format!(
@@ -264,7 +255,37 @@ fn item(s: &Settings, k: &Setting) -> Item {
         )
     } else {
         ("ok", String::new())
-    };
+    }
+}
+
+/// The source the page shows: a locked row's is "locked", an unreadable row's "unreadable".
+fn source_of(k: &Setting, unreadable: bool) -> &'static str {
+    if k.locked() {
+        "locked"
+    } else if unreadable {
+        "unreadable"
+    } else {
+        match k.source.as_str() {
+            "window" => "window",
+            "override" => "override",
+            _ => "default",
+        }
+    }
+}
+
+fn item(s: &Settings, k: &Setting) -> Item {
+    let held = holder(s, k);
+    let locked = k.locked();
+    let unreadable =
+        !locked && (matches!(k.source.as_str(), "" | "malformed") || k.value.is_null());
+    let stale = s.stale_days.is_some_and(|d| {
+        s.schedule.iter().any(|r| {
+            r.key == k.key
+                && r.until.is_none()
+                && r.from.is_some_and(|f| f < s.now - i64::from(d) * 86_400)
+        })
+    });
+    let (level, note) = health(s, k, unreadable, stale);
     Item {
         key: k.key.clone(),
         label: k.label.clone().unwrap_or_else(|| {
@@ -277,17 +298,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         value_text: text(&k.value),
         default: k.default.clone(),
         default_text: text(&k.default),
-        source: if locked {
-            "locked"
-        } else if unreadable {
-            "unreadable"
-        } else {
-            match k.source.as_str() {
-                "window" => "window",
-                "override" => "override",
-                _ => "default",
-            }
-        },
+        source: source_of(k, unreadable),
         source_text: if locked {
             "locked".into()
         } else {

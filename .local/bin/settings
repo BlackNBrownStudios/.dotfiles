@@ -87,8 +87,18 @@ known() {
     settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
 }
 
+# row_line KEY -> KEY, value, source and default, US-separated, as cmd_list reads them; exit 1 when
+# the value is unreadable. A locked row has no value: it is shown, with its reason and file, never read.
+row_line() {
+    local US=$'\x1f' v src d
+    if settings_locked "$1"; then echo "$1${US}${US}locked$US"; return 0; fi
+    v=$(settings_get "$1") src=$(settings_source "$1") d=$(settings_default "$1")
+    echo "$1$US$v$US${src:-malformed}$US$d"
+    [[ -n "$v" ]]
+}
+
 cmd_list() {
-    local json=0 group="" k v src d rc=0 lines="" US=$'\x1f'
+    local json=0 group="" k line v src d rc=0 lines="" US=$'\x1f'
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json=1; shift ;;
@@ -98,11 +108,8 @@ cmd_list() {
     done
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     while IFS= read -r k; do
-        # a locked row has no value: it is shown, with its reason and file, and never read
-        if settings_locked "$k"; then lines+="$k${US}${US}locked$US"$'\n'; continue; fi
-        v=$(settings_get "$k") src=$(settings_source "$k") d=$(settings_default "$k")
-        [[ -n "$v" ]] || rc=1
-        lines+="$k$US$v$US${src:-malformed}$US$d"$'\n'
+        line=$(row_line "$k") || rc=1
+        lines+="$line"$'\n'
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
