@@ -32,7 +32,8 @@ pub struct Setting {
     pub key: String,
     pub group: String,
     pub label: Option<String>,
-    /// `int`, `float`, `bool`, `enum` or `list`.
+    /// `int`, `float`, `bool`, `enum`, `list`, or `locked`: a safety switch shown with its `reason`
+    /// and `file` and changed only by a PR, never set here.
     #[serde(rename = "type")]
     pub kind: String,
     /// The value in force, typed; null when it could not be read.
@@ -47,6 +48,20 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
+    pub who: Option<String>,
+    /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.
+    pub rule: Option<String>,
+    /// A locked row's code, the file a PR changes to change it.
+    pub file: Option<String>,
+    /// Why a locked row is locked.
+    pub reason: Option<String>,
+}
+
+impl Setting {
+    pub fn locked(&self) -> bool {
+        self.kind == "locked"
+    }
 }
 
 /// One override or window not yet ended.
@@ -158,11 +173,23 @@ fn is_time(s: &str) -> bool {
     }
 }
 
+/// The registry row of a key that may be set or ended: a locked key is refused here, in the CLI's
+/// words (`settings_locked_words`), before an argv is built.
 fn known<'a>(s: &'a Settings, key: &str) -> Result<&'a Setting, String> {
-    s.settings
+    let k = s
+        .settings
         .iter()
         .find(|k| k.key == key)
-        .ok_or_else(|| format!("{key} is not a setting in the registry"))
+        .ok_or_else(|| format!("{key} is not a setting in the registry"))?;
+    if k.locked() {
+        return Err(format!(
+            "{key} is locked: {} It changes only by a PR to {} (rule {})",
+            k.reason.as_deref().unwrap_or("its row gives no reason"),
+            k.file.as_deref().unwrap_or("its file"),
+            k.rule.as_deref().unwrap_or("none")
+        ));
+    }
+    Ok(k)
 }
 
 /// A decimal as `settings` takes it: digits, at most one inner point, an optional leading minus.
@@ -400,7 +427,8 @@ mod tests {
           {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
           {"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":1795586400,"min":0,"max":1000},
           {"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"},
-          {"key":"dispatch.MODE","group":"dispatch","type":"enum","value":"run","default":"run","source":"default","values":["run","hold"]}],
+          {"key":"dispatch.MODE","group":"dispatch","type":"enum","value":"run","default":"run","source":"default","values":["run","hold"]},
+          {"key":"hook.release-guard.MODE","group":"hook","type":"locked","value":null,"default":null,"source":"locked","rule":"hook-release-guard","file":".claude/hooks/release-guard.py","reason":"A pushed tag cannot be taken back."}],
         "schedule":[
           {"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
           {"key":"pace.BURN_OVER_PCT","value":200,"from":1795700000,"until":1795800000,"by":"hand","state":"upcoming"}]}"#;
@@ -441,6 +469,24 @@ mod tests {
         assert_eq!(w.len(), 8);
         let s = set_argv(&c, &set_of(B, "200", "", "")).unwrap();
         assert_eq!(s, ["settings", "set", B, "200"]);
+    }
+
+    #[test]
+    fn a_locked_key_is_refused_before_argv_in_the_clis_words_and_ending_it_too() {
+        let c = conf();
+        let k = "hook.release-guard.MODE";
+        let why = set_argv(&c, &set_of(k, "off", "", "")).unwrap_err();
+        assert_eq!(
+            why,
+            "hook.release-guard.MODE is locked: A pushed tag cannot be taken back. It changes only by a PR to .claude/hooks/release-guard.py (rule hook-release-guard)"
+        );
+        let end = End {
+            key: k.into(),
+            from: None,
+        };
+        assert_eq!(end_argv(&c, &end).unwrap_err(), why);
+        // negative control: a settable key in the same registry still builds its argv
+        assert!(set_argv(&c, &set_of("dispatch.MODE", "hold", "", "")).is_ok());
     }
 
     #[test]

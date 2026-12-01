@@ -24,6 +24,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("intake", "Intake"),
     ("queue", "Queue"),
     ("propose", "Proposals"),
+    ("locked", "Locked"),
 ];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
@@ -50,14 +51,14 @@ pub struct Item {
     pub key: String,
     /// The registry label, else the key's own name.
     pub label: String,
-    /// `int`, `float`, `bool`, `enum` or `list`: which editor the page draws.
+    /// `int`, `float`, `bool`, `enum` or `list`: which editor the page draws; `locked` draws none.
     pub kind: String,
     /// The value in force, typed (null when unreadable), for an editor's start value.
     pub value: Value,
     pub value_text: String,
     pub default: Value,
     pub default_text: String,
-    /// `default`, `override`, `window` or `unreadable`.
+    /// `default`, `override`, `window`, `unreadable` or `locked`.
     pub source: &'static str,
     /// `default`, `override` or `window to Tue 22:00`.
     pub source_text: String,
@@ -75,6 +76,14 @@ pub struct Item {
     pub description: String,
     pub reader: String,
     pub scope: String,
+    /// Who may set it: `human` or `any`; empty on a locked row.
+    pub who: String,
+    /// The `rules.jsonl` id behind its `who`, or behind the lock.
+    pub rule: String,
+    /// A safety switch: shown with `reason` and `file`, set by no one, changed only by a PR to `file`.
+    pub locked: bool,
+    pub file: String,
+    pub reason: String,
     /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
     pub level: &'static str,
     /// Why the level is not `ok`, with the command that clears it.
@@ -221,7 +230,9 @@ fn holder<'a>(s: &'a Settings, k: &Setting) -> Option<&'a Row> {
 
 fn item(s: &Settings, k: &Setting) -> Item {
     let held = holder(s, k);
-    let unreadable = matches!(k.source.as_str(), "" | "malformed") || k.value.is_null();
+    let locked = k.locked();
+    let unreadable =
+        !locked && (matches!(k.source.as_str(), "" | "malformed") || k.value.is_null());
     let stale = s.stale_days.is_some_and(|d| {
         s.schedule.iter().any(|r| {
             r.key == k.key
@@ -266,7 +277,9 @@ fn item(s: &Settings, k: &Setting) -> Item {
         value_text: text(&k.value),
         default: k.default.clone(),
         default_text: text(&k.default),
-        source: if unreadable {
+        source: if locked {
+            "locked"
+        } else if unreadable {
             "unreadable"
         } else {
             match k.source.as_str() {
@@ -275,22 +288,36 @@ fn item(s: &Settings, k: &Setting) -> Item {
                 _ => "default",
             }
         },
-        source_text: source_text(k),
+        source_text: if locked {
+            "locked".into()
+        } else {
+            source_text(k)
+        },
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
         since: held.and_then(|r| r.from).map_or("-".into(), at),
         min: k.min,
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
-        range: range(k),
+        range: if locked {
+            format!("PR to {}", k.file.as_deref().unwrap_or("its file"))
+        } else {
+            range(k)
+        },
         description: k.description.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
+        who: k.who.clone().unwrap_or_default(),
+        rule: k.rule.clone().unwrap_or_default(),
+        locked,
+        file: k.file.clone().unwrap_or_default(),
+        reason: k.reason.clone().unwrap_or_default(),
         level,
         note: Shown::note(&note),
         overridden: matches!(k.source.as_str(), "override" | "window"),
         stale,
-        schedule: schedule(s, k),
+        // a locked row has no value, default or override to list
+        schedule: if locked { vec![] } else { schedule(s, k) },
     }
 }
 
@@ -309,11 +336,17 @@ pub fn page(s: Result<Settings, String>) -> Page {
     let mut groups: Vec<Group> = vec![];
     for k in &s.settings {
         let it = item(&s, k);
-        match groups.iter_mut().find(|g| g.id == k.group) {
+        // the locked rows are one group whatever their key's: the switches no one sets
+        let id = if k.locked() {
+            "locked"
+        } else {
+            k.group.as_str()
+        };
+        match groups.iter_mut().find(|g| g.id == id) {
             Some(g) => g.items.push(it),
             None => groups.push(Group {
-                id: k.group.clone(),
-                title: Shown::name(&heading(&k.group)),
+                id: id.to_string(),
+                title: Shown::name(&heading(id)),
                 items: vec![it],
             }),
         }
@@ -520,6 +553,49 @@ mod tests {
         assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
         assert_eq!(it[4].range, "true, false");
         assert_eq!(slack.default_text, "5");
+    }
+
+    #[test]
+    fn a_locked_row_is_its_own_group_with_its_reason_file_and_rule_and_nothing_to_edit() {
+        let s: Settings = serde_json::from_str(
+            r#"{"now":1795516600,"settings":[
+              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default","who":"human","rule":"settings-who-human"},
+              {"key":"hook.release-guard.MODE","group":"hook","type":"locked","value":null,"default":null,"source":"locked","rule":"hook-release-guard","file":".claude/hooks/release-guard.py","reason":"A pushed tag cannot be taken back."}],
+              "schedule":[]}"#,
+        )
+        .unwrap();
+        let p = page(Ok(s));
+        let ids: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.title.text()))
+            .collect();
+        assert_eq!(ids, [("pace", "Pace"), ("locked", "Locked")]);
+        let it = items(&p);
+        let lock = it[1];
+        assert!(lock.locked);
+        assert_eq!(
+            (lock.source, lock.level, lock.range.as_str()),
+            ("locked", "ok", "PR to .claude/hooks/release-guard.py"),
+            "no value is not unreadable on a locked row"
+        );
+        assert_eq!(
+            (lock.rule.as_str(), lock.reason.as_str(), lock.who.as_str()),
+            (
+                "hook-release-guard",
+                "A pushed tag cannot be taken back.",
+                ""
+            )
+        );
+        assert!(lock.schedule.is_empty());
+        assert_eq!(p.tally.unreadable, 0);
+        // negative control: the settable row keeps its who and its default schedule row
+        assert!(!it[0].locked);
+        assert_eq!(
+            (it[0].who.as_str(), it[0].rule.as_str()),
+            ("human", "settings-who-human")
+        );
+        assert_eq!(it[0].schedule.len(), 1);
     }
 
     #[test]

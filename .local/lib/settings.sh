@@ -109,7 +109,7 @@ settings_agent_session() {
 # KEY; else print why. A locked key is refused to everyone. A who: human key is refused to an agent
 # session: it loosens a check on the agent, raises spend, or changes what reaches the human, so the
 # human sets it on agent-web's Settings page (the audited route, ACTOR agent-web). The env test is a
-# floor, not a wall: a session that strips its env is not stopped by it (settings.md, The who rule).
+# floor, not a wall: a session that strips its env is not stopped by it (settings.md, "Who may set a key").
 settings_refusal() {
     local session
     settings_has "$1" || return 0
