@@ -323,7 +323,7 @@
         "exec": "$HOME/.config/waybar/modules.sh gate custom/machine-mode $HOME/.config/waybar/machine_mode.sh",
         "signal": 10,
         "hide-empty-text": true,
-        "on-click": "$HOME/.local/bin/machine-mode next",
+        "on-click": "$HOME/.config/waybar/machine_mode_click.sh",
         "tooltip": true
     },
     // Queue: Q ready to start and D done today; the hover leads with whether work flows and

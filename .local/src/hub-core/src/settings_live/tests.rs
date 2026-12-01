@@ -408,7 +408,10 @@ fn a_pause_reason_goes_after_the_dashes_so_a_dash_is_not_a_flag() {
 
 #[test]
 fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
-    let req = |m: &str| ModeReq { mode: m.into() };
+    let req = |m: &str| ModeReq {
+        mode: m.into(),
+        ..ModeReq::default()
+    };
     let m = mode();
     assert_eq!(
         mode_argv(&m, &req("full")).unwrap(),
@@ -417,6 +420,19 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
     assert_eq!(
         mode_argv(&m, &req("auto")).unwrap(),
         ["machine-mode", "auto"]
+    );
+    let undo = |at: &str| ModeReq {
+        mode: "undo".into(),
+        at: at.into(),
+    };
+    assert_eq!(
+        mode_argv(&m, &undo("1764")).unwrap(),
+        ["machine-mode", "undo", "1764"]
+    );
+    assert!(mode_argv(&m, &undo("1; rm")).is_err());
+    assert!(
+        mode_argv(&m, &undo("")).is_err(),
+        "an Undo names the switch it was shown for"
     );
     let err = mode_argv(&m, &req("turbo")).unwrap_err();
     assert!(err.contains("full, quiet"), "{err}");

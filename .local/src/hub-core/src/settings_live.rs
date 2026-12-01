@@ -118,6 +118,9 @@ pub struct Mode {
     pub clock_mode: String,
     /// Who holds `dispatch`, empty when nobody does.
     pub dispatch_held_by: String,
+    /// The id of the hand switch `machine-mode undo` can still take back, empty when none can.
+    #[serde(default)]
+    pub undo_at: String,
     pub modes: Vec<ModeRow>,
     /// The mode in force is not the one the clock wants: a hand switch, which `auto` gives back.
     #[serde(skip_deserializing)]
@@ -462,20 +465,30 @@ pub fn resume_argv() -> Vec<String> {
     argv_of(&["agentctl", "resume"])
 }
 
-/// A request to switch the machine mode; `auto` gives it back to the clock.
+/// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
+/// state before the last hand switch (`machine-mode` refuses it once the mode has moved since).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModeReq {
     pub mode: String,
+    /// With `undo`: the switch the Undo was shown for (`Mode::undo_at`), so a newer one is not taken back.
+    #[serde(default)]
+    pub at: String,
 }
 
 /// The verbs `machine-mode` reads before a mode name, which a mode may not be called.
-const MODE_VERBS: [&str; 5] = ["auto", "next", "hours", "clock", "--json"];
+const MODE_VERBS: [&str; 6] = ["auto", "next", "hours", "clock", "undo", "--json"];
 
-/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto`.
+/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto` or `undo`.
 pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
     if req.mode == "auto" {
         return Ok(argv_of(&["machine-mode", "auto"]));
+    }
+    if req.mode == "undo" {
+        if req.at.is_empty() || !req.at.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("no switch '{}' to undo", req.at));
+        }
+        return Ok(argv_of(&["machine-mode", "undo", &req.at]));
     }
     if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.name == req.mode) {
         return Err(format!(
