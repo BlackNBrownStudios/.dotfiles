@@ -24,3 +24,20 @@ names() { grep -ohE '^[a-z_0-9]+\(\)' "$@" | sort -u; }
   run comm -12 <(names "$PUB/.config/shared-hooks/project-name.sh") <(names "$d"/*.sh)
   assert_output 'project_board()'
 }
+
+# slugify's function body, so the test runs the real one without core.sh's setup
+slugify_fn() { sed -n '/^slugify() {/,/^}/p' "$PUB/.local/src/agent-queue/lib/core.sh"; }
+
+@test "an explicit --slug keeps its whole name: the validate slug agent-land stores on the author item" {
+  eval "$(slugify_fn)"
+  v=validate-fix-hub-core-an-ask-read-back-from-the-h-cdd2fc80
+  run slugify "$v" 200
+  assert_output "$v"
+  grep -qF 'slugify "$slug" 200' "$PUB/.local/src/agent-queue/lib/add.sh"
+}
+
+@test "a slug derived from a title is still cut to 40 characters (negative control: no max given)" {
+  eval "$(slugify_fn)"
+  run slugify "validate-fix-hub-core-an-ask-read-back-from-the-h-cdd2fc80"
+  assert_output "validate-fix-hub-core-an-ask-read-back-f"
+}

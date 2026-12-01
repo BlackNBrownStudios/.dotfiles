@@ -629,7 +629,7 @@ add_resolve() {
   [ -n "$weight" ] || { weight_of "$project" "$mode" "${AQ_ITEM_PHASES:-}"; weight="$WEIGHT"; }
   slug_from_text=''
   [ -n "$slug" ] || slug_from_text=1
-  slug="$(slugify "${slug:-$text}")"
+  slug="$(if [ -n "$slug" ]; then slugify "$slug" 200; else slugify "$text"; fi)"
   [ -n "$slug" ] || die "could not derive a slug; pass --slug"
 }
 
