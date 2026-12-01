@@ -8,16 +8,13 @@
 # prints $HOME/.claude-<name>. `room --source <name> --json` prints $NOTES_FIXTURE/room-<name>.json
 # with the exit its verdict gives (0 room, 1 refused, 2 unread), 3 when it holds "missing", and
 # room with no such file. `token <name|dir>` prints $STUB_ACCT_TOKEN (exit 1 when unset), the account's
-# long-lived token. `name [dir]` is the account a config dir is (main for none, `.claude-<name>` gives
-# <name>), and `dir <name>` the reverse, $HOME/.claude-<name> (empty for main), as pick gives it. A test that needs more writes its own over this one.
+# long-lived token. A test that needs more writes its own over this one.
 set -uo pipefail
 
 FIX="${NOTES_FIXTURE:?NOTES_FIXTURE unset - stub used outside the sandbox}"
 printf 'claude-acct %s\n' "$*" >> "$FIX/calls.log"
 case "${1:-}" in
   pick) if [ -n "${2:-}" ]; then printf '%s\n' "$HOME/.claude-$2"; else printf '%s\n' "${STUB_ACCT_PICK:-}"; fi ;;
-  name) d=${2-${CLAUDE_CONFIG_DIR:-}}; d=${d%/}; [ -n "$d" ] && printf '%s\n' "${d##*/.claude-}" || echo main ;;
-  dir) [ "${2:-}" = main ] && echo || printf '%s\n' "$HOME/.claude-$2" ;;
   token) [ -n "${STUB_ACCT_TOKEN:-}" ] && { printf '%s' "$STUB_ACCT_TOKEN"; exit 0; }; exit 1 ;;
   room)
     if [ "${2:-}" = --source ] && [ -r "$FIX/room-${3:-}.json" ]; then

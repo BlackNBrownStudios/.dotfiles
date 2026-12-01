@@ -160,7 +160,7 @@ acct_token() {
 # token [name|dir]
 cmd_token() {
     local name
-    name=$(acct_name "${1:-}") || { echo "claude-acct token: no account '${1:-}' in $CONF" >&2; return 1; }
+    name=$(acct_name "${1:-}") || { echo "claude-acct token: no account '${1:-}' in $ACCOUNTS_FILE" >&2; return 1; }
     acct_token "$name"
 }
 
@@ -321,7 +321,7 @@ cmd_setup_token() {
     rbw unlocked >/dev/null 2>&1 || { echo "claude-acct setup-token: rbw is locked; run rbw unlock first" >&2; return 1; }
     command -v claude >/dev/null 2>&1 || { echo "claude-acct setup-token: claude is not on PATH" >&2; return 1; }
     if [[ -n "$want" ]]; then
-        name=$(acct_name "$want") || { echo "claude-acct setup-token: no account '$want' in $CONF" >&2; return 1; }
+        name=$(acct_name "$want") || { echo "claude-acct setup-token: no account '$want' in $ACCOUNTS_FILE" >&2; return 1; }
     fi
     # Rows are read first: a loop fed from accounts would hand setup_one's paste prompt that file as stdin.
     local -a rows

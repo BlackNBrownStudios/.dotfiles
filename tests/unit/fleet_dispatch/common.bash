@@ -10,8 +10,8 @@
 # sentence when there is none. reasons is ok, or every refusal joined by commas (pace, reserve,
 # five_hour, committed, capped, unread); why is the first refusal's words, a stock sentence when not
 # given. Each ask is counted in room.n, and acct.<n>.json, when present, answers ask n (from 0).
-# Its `sources` are the rows srcs wrote, none by default. `name <dir>` answers the name these give
-# that dir (main for none, the dir itself for one they lack), as claude-acct name_of does. Every other verb exits 0.
+# Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0. The same accounts,
+# `<name> <dir>` a line, are the accounts file (CLAUDE_ACCT_CONFIG) the account= a start records is read from.
 acct() {
   local spec name reasons dir why rank=0 rows='[]'
   for spec in "$@"; do
@@ -32,6 +32,7 @@ acct() {
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
              elif $c == null then "no account has room under its weekly pace and after its live sessions"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
+  jq -r '.[] | "\(.name) \(if .dir == "" then "-" else .dir end)"' <<<"$rows" > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
   stub claude-acct 'if [ "$1 ${2:-}" = "room --source" ]; then
   echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"
@@ -47,9 +48,6 @@ acct() {
   if [ "${4:-}" = --model ]; then r=$(printf %s "${5:-}" | tr -c "A-Za-z0-9._-" _)
     [ -e "$NOTES_FIXTURE/route.$r" ] && { cat "$NOTES_FIXTURE/route.$r"; exit 1; }; fi
   echo "$3: room"; exit 0
-fi
-if [ "$1" = name ]; then
-  jq -r --arg d "${2-}" "first(.accounts[] | select(.dir == \$d) | .name) // (if \$d == \"\" then \"main\" else \$d end)" "$NOTES_FIXTURE/acct.json"; exit
 fi
 [ "$1 ${2:-}" = "room --json" ] || exit 0
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"
@@ -138,6 +136,7 @@ setup() {
   stub fleet-bench 'exit 0'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
+  export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'

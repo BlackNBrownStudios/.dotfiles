@@ -434,7 +434,7 @@ gateway_launch() {
       [ "$(item_tier "$it")" != 3 ] || { say "start: $slug is tier 3, which merges behind a local gate a cloud session lacks"; return 2; }
       repo=$(cloud_repo "$cwd") || { say "start: $slug has no GitHub repo for a cloud session to clone: $cwd"; return 2; }
       # acct is cmd_start's (dynamic scope): the claude account this session bills, recorded as account=.
-      dir=$(account_dir); acct=$(claude-acct name "$dir")
+      dir=$(account_dir); acct=$(name_of "$dir")
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$slug") $(account_env "$dir")CLOUD_TIMEOUT_MIN=$(jq -r --arg h "$harness" '.harnesses[$h].timeout_min' "$HARNESSES")"
       cmd="$cmd claude-cloud-run $(printf '%q' "$slug") $(printf '%q' "$repo") $(printf '%q' "$brief")"
       ;;

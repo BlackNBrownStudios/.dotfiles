@@ -324,7 +324,7 @@ stuck_on() {
   while IFS=$'\037' read -r started acct sids; do
     past_reap_grace "$started" || continue
     items+=("$sids")
-    d=$(claude-acct dir "$acct" 2>/dev/null) && [ -n "$d" ] && dirs+=("${d#"$HOME"/}/projects")
+    d=$(dir_of "$acct" 2>/dev/null) && [ -n "$d" ] && dirs+=("${d#"$HOME"/}/projects")
     for s in $sids; do names+=(-o -name "$s.jsonl"); done
   done < <(jq -r --arg h "$1" '
     select(.host == $h and .state != "queued" and (.agent // "claude") == "claude" and (.sessions // "") != "")

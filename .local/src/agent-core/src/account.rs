@@ -1,5 +1,5 @@
 //! Which Claude account a session runs on: a port of `config_dir_of`, `norm_dir` and
-//! `name_of` in `.local/bin/claude-acct`, which owns the accounts file. Read-only here.
+//! `name_of` in `.local/lib/accounts.sh`, which owns the accounts file. Read-only here.
 //!
 //! An account is a `CLAUDE_CONFIG_DIR`. The accounts file has one `name dir` per line, `-`
 //! for the default (`~/.claude`) account and `#` for a comment; a process with no

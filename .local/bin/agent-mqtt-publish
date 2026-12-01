@@ -106,7 +106,7 @@ SAY_PREFIX='agent-mqtt-publish' SAY_QUIET=$quiet
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(realpath "$0")")/../lib/say.sh"
 # shellcheck source=../lib/agent-proof.sh
-. "$(dirname "$(realpath "$0")")/../lib/agent-proof.sh"   # AGENT_VERDICT_JQ: a runner's failed, blocked and outcome_code
+. "$(dirname "$(realpath "$0")")/../lib/agent-proof.sh"   # AGENT_VERDICT_JQ: a runner's failed, blocked and outcome_code (PENDING, the engine seed with no verdict yet, waits: 1)
 
 # Topic-safe id: lowercase, [a-z0-9_] only.
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_'; }
@@ -344,7 +344,6 @@ snapshot() {
               blocked: ($state == "blocked" or $class == "wait"),
               running: ($active == "active" or $active == "activating"),
               updated_epoch: $updated_epoch, duration_s: $duration,
-              # PENDING is the engine seed, no verdict yet: it waits, as a blocked run does.
               outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
     done
 

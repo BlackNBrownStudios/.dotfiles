@@ -5,9 +5,6 @@
 # Usage:
 #   claude-acct pick [name]   # print the CLAUDE_CONFIG_DIR to use (empty = main account);
 #                             # with a name, that account's dir (`cl --acct <name>`)
-#   claude-acct name [dir]    # the accounts-file name of a config dir (default CLAUDE_CONFIG_DIR; empty
-#                             # is the main account), the dir itself when no line names it: the account= an item records
-#   claude-acct dir <name>    # that name's config dir (empty = main), with none of pick's linking; exit 1 for an unknown name
 #   claude-acct run [--acct <name>] [claude args]
 #                             # exec claude on the account pick returns: the one launcher for a
 #                             # human start (`cl`, `sessions` resume, the fzf picker, the hub)
@@ -143,8 +140,9 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../src/claude-acct/park-ci.sh
 . "$ACCT_BIN/../src/claude-acct/park-ci.sh"   # pr_park_ok, park_cancel_ci, cmd_cancel_ci
 
-CONF="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
-SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$CONF")/sources}"
+# shellcheck source=../lib/accounts.sh
+. "$ACCT_BIN/../lib/accounts.sh"   # ACCOUNTS_FILE, accounts, name_of, dir_of
+SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 # The gateway's url and the harness -> source map (harnesses.json `source`).
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
@@ -321,8 +319,6 @@ PARKED="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
 
 case "${1:-}" in
     pick)   shift; cmd_pick "$@" ;;
-    name)   shift; name_of "${1-${CLAUDE_CONFIG_DIR:-}}"; echo ;;
-    dir)    shift; dir_of "${1:?usage: claude-acct dir <name>}" ;;
     run)    shift; cmd_run "$@" ;;
     scope)  shift; cmd_scope "$@" ;;
     status) shift; cmd_status "$@" ;;
