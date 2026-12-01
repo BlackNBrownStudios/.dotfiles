@@ -25,6 +25,11 @@
 #   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
 #                                                 key with an override or window in force: how a runner
 #                                                 started by its unit takes a live budget or tunable
+#   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
+#                                                 GROUP.* key with an override or window in force: how a reader
+#                                                 that holds the defaults itself (model-lane, over lanes.yaml)
+#                                                 takes the live layer in one read; the conf name is the key's dot
+#                                                 path in a json or yaml conf
 #
 # KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
@@ -356,7 +361,7 @@ cmd_promote() {
     [[ -n "$conf" ]] || die "$key's default is its row in $SETTINGS_REGISTRY, which lives in the private repo: change the row's default by a PR there, then settings end $key"
     rel=${_SC_PATH[$conf]}
     [[ -n "$rel" && "$rel" != \~/* ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
-    [[ -z "${_SC_JSON[$conf]:-}" ]] || die "$key's default is a value in $rel, a json conf, which promote does not write yet: change it there by PR, then settings end $key"
+    [[ -z "${_SC_FORM[$conf]:-}" ]] || die "$key's default is a value in $rel, a ${_SC_FORM[$conf]} conf, which promote does not write yet: change it there by PR, then settings end $key"
     name=$(settings_conf_name "$key")
     cur=$(settings_default "$key")
     [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
@@ -404,6 +409,18 @@ cmd_env() {
     return "$rc"
 }
 
+# cmd_overrides GROUP -> the live layer of GROUP, for a reader that holds its defaults; exit 1, naming the row,
+# on a malformed override of one, which stops the reader as a bad conf line would
+cmd_overrides() {
+    [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*$ ]] || usage
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    local rows k v
+    rows=$(settings_overrides "$1") || exit 1
+    while IFS=$'\t' read -r k v; do
+        [[ -z "$k" ]] || printf '%s\t%s\t%s\t%s\n' "$k" "$v" "$(settings_conf_name "$k")" "${_ST_TYPE[$k]}"
+    done <<< "$rows"
+}
+
 case "${1:-}" in
     ''|--json|--group) cmd_list "$@" ;;
     get) shift; cmd_get "$@" ;;
@@ -413,5 +430,6 @@ case "${1:-}" in
     stale) shift; cmd_stale "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     env) shift; cmd_env "$@" ;;
+    overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac

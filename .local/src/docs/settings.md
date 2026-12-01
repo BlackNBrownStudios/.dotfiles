@@ -25,6 +25,7 @@ settings history pace.BURN_OVER_PCT                       # every set and end, o
 settings stale                                            # standing overrides older than stale_days; exit 1 when there is one
 settings promote pace.BURN_OVER_PCT --dry-run             # the conf change and PR a promote would make
 settings promote pace.BURN_OVER_PCT                       # make the standing override the default, by PR
+settings overrides model                                  # a group's live overrides: key, value, conf name, type, tab separated
 ```
 
 Times are anything `date -d` reads. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
@@ -38,13 +39,13 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
 | `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
-| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test; a `path` starting `~/` is a file outside this repo, such as a stowed conf; `prefix` goes before the name on the conf line, so `dispatch.TARGET_PRESENT` reads `DISPATCH_TARGET_PRESENT=`; `json: true` makes the file JSON and the rest of the key a dot path into it, so `kinds.feat.enabled` reads `.feat.enabled`); `default` is the value itself |
+| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test; a `path` starting `~/` is a file outside this repo, such as a stowed conf; `prefix` goes before the name on the conf line, so `dispatch.TARGET_PRESENT` reads `DISPATCH_TARGET_PRESENT=`; `json: true` makes the file JSON and the rest of the key a dot path into it, so `kinds.feat.enabled` reads `.feat.enabled`; `yaml: true` is the same for a YAML file, read with python3 and PyYAML); `default` is the value itself |
 | `label`, `description` | the hub's name and help text for the key |
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
 | `who` | who may set or end it: `human` (an agent session is refused) or `any`; see "Who may set a key" |
 | `rule` | the id of the `rules.jsonl` row that says why the key has its `who`, or for a locked row why it is locked |
-| `type: "locked"` | a safety switch shown on the page and changed only by a PR: it has `reason`, `file` (the code that holds it) and `rule`, and no `conf`, `default`, `who` or bounds |
+| `type: "locked"` | a safety switch under an invariant rule, or a tuned bar under a provisional one (model-lane's promote and trainee bars), shown on the page and changed only by a PR: it has `reason`, `file` (the code that holds it) and `rule`, and no `conf`, `default`, `who` or bounds |
 
 A new setting is a registry row by PR to the private repo; the pace.conf keys also need their conf line, and `tests/unit/settings_registry.bats` checks the two agree. The public CI cannot see the private repo, so it reads a byte-identical copy at `tests/fixtures/settings/settings.json` (the sandbox points `SETTINGS_REGISTRY` at it). A registry change updates both in one pair of PRs. The case that compares the two needs the private checkout (`SETTINGS_PRIVATE_REPO`) and skips without it, so the private repo's CI (the `queue-doc` workflow) runs it and fails when they differ. `settings_registry.bats` also checks each row is well formed and that each default passes its own type and bounds.
 
@@ -54,7 +55,7 @@ An agent session may not set or end a `who: human` key: the human sets it on age
 
 `settings set`, `settings end` and `settings promote` (`settings_refusal`, `.local/lib/settings.sh`) take an agent session to be any caller with one of `SETTINGS_AGENT_ENV` set (`CLAUDE_CODE_SESSION_ID`, `CLAUDECODE`, `CODEX_THREAD_ID`, `GEMINI_CLI`, `OPENCODE`, `AGENT_QUEUE_ITEM`). agent-web's audited path is the human's, so it may set a `who: human` key even when agent-web itself runs under one of them. Each refusal goes to history as op `refused` with `by` naming the variable (`CLAUDECODE=1`), so `settings history KEY` shows what an agent tried. Two limits: a shell that inherited one of them (a tmux server an agent started) is refused as an agent session, so the human there unsets it or uses the page; and `AGENT_AUDITED` is the same kind of claim, so a session that sets it to its own pid passes as agent-web. A malformed row of a `who: human` key is not a value anyone chose, so any caller may `settings end` it.
 
-A locked key is refused to everyone, agent-web included: `settings get` prints nothing for it, a hand-written override row of it is ignored, and the page shows its reason, file and rule with no editor. Changing one is a PR to its `file`, under its invariant `rules.jsonl` row.
+A locked key is refused to everyone, agent-web included: `settings get` prints nothing for it, a hand-written override row of it is ignored, and the page shows its reason, file and rule with no editor. Changing one is a PR to its `file`, under its `rules.jsonl` row.
 
 ## Coverage
 
@@ -88,6 +89,18 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | `intake.open` | its row (`open`) | `notes` gate (`intake_open` runs `settings get intake.open`), before the per-project tag and the cap: `paused` refuses every new agent row on every board; `--want human`, an `agent-queue` story row of an item already started and a plan phase pass (`admission.json` `notes-cap-story`, `notes-cap-plan`) |
 
 Four dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PROFILES`, `DISPATCH_ROLLUP_BOARD` and `DISPATCH_ROLLUP_TAGS` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row and every kinds.json kind has its `enabled` row. `settings promote` refuses these groups: the dispatch conf is not in this repo and the JSON confs have no line to write, so a value worth keeping is a PR to the file itself, then `settings end KEY`.
+
+## Models
+
+The `model.*` rows are three lines of model-lane's `lanes.yaml` (private, `~/.claude/skills/model-lane/lanes.yaml`; `MODEL_LANE_YAML` moves it, for a test), each row's `path` naming its line. model-lane holds those lines as its defaults and runs `settings overrides model` once per call, laying each override at its path before its own checks; a failed read stops it with the reason, so a rollback the human set is never run past on the defaults.
+
+| Key | Line | Who |
+| --- | --- | --- |
+| `model.LANE_MODE` | `mode`: `auto`, or `shadow`, the rollback that routes everything on opus | human |
+| `model.TRIAL_SHARE.<lane>` | `lanes.<lane>.trial_share`: one in N of the lane's classed LLM picks runs on a trial, 0 none | any |
+| `model.CODEX_FILL_TARGET` | `fill.codex:sol.target`: the percent of the week gone that codex:sol's used share keeps up with | any |
+
+`model.PROMOTE_BARS` and `model.TRAINEE_BARS` are locked: tuned numbers under provisional rules with revisit triggers, changed by a PR to `lanes.yaml`. `settings_registry.bats` checks every lane with a `trial_share` has its row. `settings promote` refuses the group, since it writes `NAME=value` lines only.
 
 ## CI per machine
 
@@ -160,9 +173,10 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | --- | --- | --- |
 | claude-acct exits 1 with "a pace.BURN_OVER_PCT row in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row; it stops readers the way a bad conf line does | `settings end pace.BURN_OVER_PCT` drops it |
 | `settings set` says "KEY is who: human, and this is an agent session" | an agent session (one of `SETTINGS_AGENT_ENV` set) tried to move a human key | ask the human with `agent-ask post`; they set it on the Settings page. A key agents keep needing may become `who: any` by a PR to its row and its rule |
-| `settings set` or `settings get` says "KEY is locked" | the key is a safety switch | change it by a PR to the `file` its row names; no override reads |
+| `settings set` or `settings get` says "KEY is locked" | the key is a safety switch or a PR-tuned bar | change it by a PR to the `file` its row names; no override reads |
 | `settings_coverage.bats` or `settings_registry.bats` names a surface with "no registry row and no pending entry" | a new hook, stop script, conf line or KPI bar | add its registry row (and the fixture copy); a pending entry only while its plan phase is open |
 | The same tests say "pending X ... delete it" | a row now covers the surface, or the surface is gone | delete the entry from `pending` in both copies |
+| model-lane exits 1 with "cannot read the model.* settings" | `settings overrides model` failed: a malformed `model.*` override row (its message names it), an unreadable registry, or no `settings` on PATH | `settings end <KEY>` drops a bad row; on a host with no dotfiles, `MODEL_LANE_SETTINGS` names the binary |
 | `settings set` says "it overlaps the ... window" | windows of one key never overlap | `settings end <KEY> @<from>` for the old one, then set the new one |
 | `settings set` says "'KEY' is not a setting in ..." | a typo, or a key with no row (the names carry their group: `pace.WAKE_BUDGET`) | `settings` lists every key; a new one is a registry row by PR |
 | A reader exits 1 with "cannot read the settings registry ..." | the registry is missing or unreadable (the private repo is not stowed on this host) | stow `~/.dotfiles-private`, or point `SETTINGS_REGISTRY` at a copy |
