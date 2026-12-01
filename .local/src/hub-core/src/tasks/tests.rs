@@ -19,8 +19,19 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
     assert_eq!(row("playtest", "open").actions(), ["done", "drop"]);
     assert!(
         row("agent", "done").actions().is_empty(),
-        "a closed row is the record"
+        "a closed row with no id cannot be named to reopen"
     );
+    let closed = |lane: &str| Row {
+        id: Some("ar-142".into()),
+        ..row(lane, "done")
+    };
+    assert_eq!(
+        closed("agent").actions(),
+        ["reopen"],
+        "a closed row only reopens"
+    );
+    assert_eq!(closed("human").actions(), ["reopen"]);
+    assert!(closed("playtest").actions().is_empty());
 }
 
 #[test]
@@ -929,6 +940,7 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
         raw: RAW.into(),
         project: project.map(String::from),
         to: to.map(String::from),
+        children: None,
     };
     assert_eq!(
         argv(&w("human", mv(Some("other"), None))).unwrap()[5..],
@@ -963,12 +975,90 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
     );
     let edit = Verb::Edit {
         raw: RAW.into(),
-        text: " -ship it today ".into(),
+        text: Some(" -ship it today ".into()),
+        append: None,
+        detail: vec![],
     };
     assert_eq!(
         argv(&w("human", edit)).unwrap()[5..],
         ["--exact", "edit", "--text", "-ship it today", "--", RAW]
     );
+}
+
+#[test]
+fn move_children_append_detail_and_reopen_build_the_notes_flags() {
+    let mv = Verb::Move {
+        raw: RAW.into(),
+        project: Some("other".into()),
+        to: None,
+        children: Some(" ar-142 ".into()),
+    };
+    assert_eq!(
+        argv(&w("agent", mv)).unwrap()[5..],
+        [
+            "--agent",
+            "--exact",
+            "move",
+            "--project",
+            "other",
+            "--children",
+            "ar-142",
+            "--",
+            RAW
+        ]
+    );
+    let edit = |text: Option<&str>, append: Option<&str>, detail: &[&str]| Verb::Edit {
+        raw: RAW.into(),
+        text: text.map(String::from),
+        append: append.map(String::from),
+        detail: detail.iter().map(|d| d.to_string()).collect(),
+    };
+    assert_eq!(
+        argv(&w(
+            "human",
+            edit(None, Some(" -today "), &["see pr:4", " "])
+        ))
+        .unwrap()[5..],
+        [
+            "--exact",
+            "edit",
+            "--append=-today",
+            "--detail=see pr:4",
+            "--",
+            RAW
+        ],
+        "a blank detail line is none"
+    );
+    assert_eq!(
+        argv(&w("agent", edit(Some(""), None, &["-why: x"]))).unwrap()[5..],
+        ["--agent", "--exact", "edit", "--detail=-why: x", "--", RAW],
+        "a detail line alone is an edit, and a blank text is none"
+    );
+    let reopen = |id: &str, why: &str| Verb::Reopen {
+        id: id.into(),
+        why: why.into(),
+    };
+    assert_eq!(
+        argv(&w("agent", reopen(" ar-142 ", " -PR was reverted "))).unwrap()[5..],
+        [
+            "--agent",
+            "reopen",
+            "--why=-PR was reverted",
+            "--",
+            "ar-142"
+        ]
+    );
+    for bad in [
+        reopen("", "x"),
+        reopen("--all", "x"),
+        reopen("ar-142", " "),
+        reopen("ar-142", "two\nlines"),
+    ] {
+        assert!(argv(&w("human", bad)).is_err());
+    }
+    assert!(argv(&w("playtest", reopen("ar-142", "x"))).is_err());
+    let audit = w("agent", reopen("ar-142", "reverted")).audit_entry("me", "web");
+    assert_eq!(audit.action, "board.reopened");
 }
 
 #[test]
@@ -1050,6 +1140,7 @@ fn writes_refuse_what_notes_would_misread() {
                 raw: RAW.into(),
                 project: None,
                 to: Some(" ".into()),
+                children: None,
             },
         ),
         w(
@@ -1058,6 +1149,7 @@ fn writes_refuse_what_notes_would_misread() {
                 raw: RAW.into(),
                 project: Some("a b".into()),
                 to: None,
+                children: None,
             },
         ),
         w(
@@ -1066,6 +1158,25 @@ fn writes_refuse_what_notes_would_misread() {
                 raw: RAW.into(),
                 project: None,
                 to: Some("next".into()),
+                children: None,
+            },
+        ),
+        w(
+            "human",
+            Verb::Move {
+                raw: RAW.into(),
+                project: None,
+                to: Some("v1.0.0".into()),
+                children: Some("drop".into()),
+            },
+        ),
+        w(
+            "human",
+            Verb::Move {
+                raw: RAW.into(),
+                project: Some("other".into()),
+                to: None,
+                children: Some("--all".into()),
             },
         ),
         w(
@@ -1074,6 +1185,7 @@ fn writes_refuse_what_notes_would_misread() {
                 raw: RAW.into(),
                 project: Some("other".into()),
                 to: None,
+                children: None,
             },
         ),
         w("playtest", Verb::Promote { raw: RAW.into() }),
@@ -1081,14 +1193,45 @@ fn writes_refuse_what_notes_would_misread() {
             "human",
             Verb::Edit {
                 raw: RAW.into(),
-                text: "two\nlines".into(),
+                text: Some("two\nlines".into()),
+                append: None,
+                detail: vec![],
+            },
+        ),
+        w(
+            "human",
+            Verb::Edit {
+                raw: RAW.into(),
+                text: Some("x".into()),
+                append: Some("y".into()),
+                detail: vec![],
+            },
+        ),
+        w(
+            "human",
+            Verb::Edit {
+                raw: RAW.into(),
+                text: None,
+                append: None,
+                detail: vec![" ".into()],
+            },
+        ),
+        w(
+            "human",
+            Verb::Edit {
+                raw: RAW.into(),
+                text: None,
+                append: None,
+                detail: vec!["two\nlines".into()],
             },
         ),
         w(
             "human",
             Verb::Edit {
                 raw: "not a row".into(),
-                text: "x".into(),
+                text: Some("x".into()),
+                append: None,
+                detail: vec![],
             },
         ),
         w(

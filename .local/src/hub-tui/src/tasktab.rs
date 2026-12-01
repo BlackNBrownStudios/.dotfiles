@@ -191,6 +191,7 @@ impl TaskView {
                         raw: r.raw.clone(),
                         project,
                         to,
+                        children: None,
                     },
                 )
             }
@@ -198,7 +199,9 @@ impl TaskView {
                 format!("edit in {at}"),
                 Verb::Edit {
                     raw: r.raw.clone(),
-                    text: p.text,
+                    text: Some(p.text),
+                    append: None,
+                    detail: vec![],
                 },
             ),
             Kind::Priority => match tasks::set_priority(&r.raw, &p.text) {
@@ -1041,7 +1044,9 @@ pub(crate) mod tests {
             w.verb,
             Verb::Edit {
                 raw: "- [ ] fix the menu".into(),
-                text: "fix the menu bar".into()
+                text: Some("fix the menu bar".into()),
+                append: None,
+                detail: vec![],
             }
         );
 

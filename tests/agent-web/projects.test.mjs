@@ -336,6 +336,56 @@ test("a row opens under itself with its actions, and a second click shuts it", a
   assert.doesNotMatch(read().rows, /bopen/);
 });
 
+// The values the opened row's form holds, by data attribute: board.js reads each with querySelector.
+function formHolds(vals) {
+  box("b-root").querySelector = (sel) => {
+    const k = Object.keys(vals).find((name) => sel.includes(`data-${name}=`));
+    return k ? { value: vals[k], focus() {} } : null;
+  };
+}
+const lastWrite = () => JSON.parse(ctx.sent.filter((s) => s.body).pop().body);
+
+test("a closed row with an id reopens by its id and why, and nothing else", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { closed: { ...rows[0], state: "done", id: "dm-7", actions: ["reopen"], raw: "- [x] fix(ui): fix the menu" } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.match(read().rows, /data-reopen="0">Reopen\.\.\./);
+  assert.doesNotMatch(read().rows, /data-(edit|done|drop)=/, "a closed row only reopens");
+  click("b-root", { reopen: "0" });
+  assert.match(read().rows, /placeholder="what made the close false/);
+  formHolds({ forminput: "the PR was reverted" });
+  ctx.sent = [];
+  click("b-root", { formgo: "0" });
+  await settle(); await settle();
+  assert.deepEqual(lastWrite(), { verb: "reopen", profile: "bnb", project: "demo", lane: "agent", id: "dm-7", why: "the PR was reverted" });
+  ctx.input = { closed: { ...ctx.input.closed, actions: [] } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.doesNotMatch(read().rows, /data-reopen=/, "negative control: no reopen when hub-core gives none");
+});
+
+test("an edit sends new text or words to add, and a detail line alone when the text is unchanged", async () => {
+  await drawn(list(), "bnb/demo");
+  vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  click("b-root", { edit: "0" });
+  assert.match(read().rows, /data-edithow="0">.*Add to the end.*data-formdetail="0"/s);
+  formHolds({ edithow: "append", forminput: "today", formdetail: "see pr:4" });
+  ctx.sent = [];
+  click("b-root", { formgo: "0" });
+  await settle(); await settle();
+  const target = { profile: "bnb", project: "demo", lane: "agent", raw: rows[0].raw };
+  assert.deepEqual(lastWrite(), { verb: "edit", append: "today", detail: "see pr:4", ...target });
+  vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  click("b-root", { edit: "0" });
+  formHolds({ edithow: "text", forminput: rows[0].text, formdetail: "why: x" });
+  click("b-root", { formgo: "0" });
+  await settle(); await settle();
+  assert.deepEqual(lastWrite(), { verb: "edit", text: "", detail: "why: x", ...target });
+});
+
 test("a row action after the server filtered names the row on screen, not its place in the sheet", async () => {
   await onBoard("q=water");
   assert.match(read().rows, /1 row on mine \| Sprint 2\/5 \| Today 3 \| Release epics 2 \| Epic backlog 5/);

@@ -4,11 +4,13 @@
 // sorts by the view in the showing tab's URL query): the human sheet, the agent board, playtest,
 // open ones under their sheet sections (each row's `label`) then the closed ones, each row's
 // `when` its queue state and forecast or its close day and PRs, the hub's words for both; each
-// profile's Focus is a count linking to the Daily tab. A closed row has no actions. A row opens under itself
-// with its actions: add, start, done, drop, move (to a project or a version), a release sooner
-// or later, edit, priority and tags go through `notes ptask --exact` with the row's raw line (POST
-// /api/board), so a row changed elsewhere since this page read it fails the write, and the page
-// says so and re-reads. Nothing watches the notes vault, so the tab reads when shown, after each
+// profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions:
+// add, start, done, drop, move (to a project or a version, an epic saying where its open children
+// go), a release sooner or later, edit (new text or words added to the end, and a detail line),
+// priority and tags go through `notes ptask --exact` with the row's raw line (POST /api/board), so
+// a row changed elsewhere since this page read it fails the write, and the page says so and
+// re-reads. A closed row's one action is Reopen, by its id with why the close was false; notes
+// refuses a row that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after each
 // write, on resync, and on Refresh.
 
 const B_LANES = ["human", "agent", "playtest"];
@@ -132,12 +134,15 @@ function bRow(r, i) {
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
   let acts = "";
-  if (r.state === "done") {
-    // Closed rows are the record: reopening one is the sheet's.
-  } else if (bst.form && bst.form.k === k) {
+  const kids = r.children ? r.children.open : 0;
+  if (bst.form && bst.form.k === k) {
     const cancel = `<button class="btn sm" data-formcancel="${i}">Cancel</button></div>`;
     const kind = bst.form.kind;
-    if (kind === "done" || kind === "drop") {
+    if (kind === "reopen") {
+      acts = `<div class="opts">` +
+        `<input data-forminput="${i}" placeholder="what made the close false: the PR was reverted">` +
+        `<button class="btn sm primary" data-formgo="${i}">Reopen</button>` + cancel;
+    } else if (kind === "done" || kind === "drop") {
       // Every close says how: done with a proof or why it has none, or dropped with why or the
       // id of the row it duplicates. A dropped row stays on the sheet, ticked, with its reason.
       const done = kind === "done";
@@ -151,6 +156,8 @@ function bRow(r, i) {
       acts = `<div class="opts">` +
         `<select data-movedest="${i}"><option value="">this project</option>${bOpt(names, "")}</select>` +
         `<input data-forminput="${i}" placeholder="version vX.Y.Z (optional with a project)">` +
+        // An epic's open children stay behind on a move to another project: closed, or under another row.
+        (kids ? `<input data-movekids="${i}" placeholder="its ${kids} open children: drop, or the row id they go under">` : "") +
         `<button class="btn sm primary" data-formgo="${i}">Move</button>` + cancel;
     } else if (kind === "priority") {
       // A row has one priority; picking another replaces its tag.
@@ -164,10 +171,17 @@ function bRow(r, i) {
         `<input data-formremove="${i}" placeholder="remove: ai">` +
         `<button class="btn sm primary" data-formgo="${i}">Save tags</button>` + cancel;
     } else {
+      // New text, or words added to the end (notes leaves the rest of the line as it is), and a
+      // detail line under the row.
       acts = `<div class="opts">` +
+        `<select data-edithow="${i}">${bOpt([["text", "New text"], ["append", "Add to the end"]], "text")}</select>` +
         `<input data-forminput="${i}" value="${esc(r.text)}">` +
+        `<input data-formdetail="${i}" placeholder="a detail line under it (optional)">` +
         `<button class="btn sm primary" data-formgo="${i}">Save</button>` + cancel;
     }
+  } else if (r.state === "done") {
+    // A closed row is the record: its one action is a reopen, when hub-core gives it one.
+    acts = (r.actions || []).includes("reopen") ? `<div class="opts"><button class="btn sm" data-reopen="${i}">Reopen...</button></div>` : "";
   } else {
     // The buttons hub-core's `Row::actions` gives this row: a playtest check has no version and no edit.
     const can = (a) => (r.actions || []).includes(a);
@@ -318,7 +332,7 @@ $("b-root").addEventListener("click", (e) => {
   const t = e.target, rows = bst.feed ? bst.feed.rows : [];
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
-  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.formgo || d.formcancel];
+  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen || d.formgo || d.formcancel];
   if (!r) {
     if (t.closest("a")) return;
     const line = t.closest("tr[data-row]");
@@ -336,9 +350,9 @@ $("b-root").addEventListener("click", (e) => {
     bWrite(Object.assign({ verb }, rowTarget(r)), d.promote ? "One release sooner." : "One release later.");
     return;
   }
-  const opened = d.done || d.drop || d.move || d.edit || d.prio || d.tag;
+  const opened = d.done || d.drop || d.move || d.edit || d.prio || d.tag || d.reopen;
   if (opened) {
-    bst.form = { k, kind: d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : "edit" };
+    bst.form = { k, kind: d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : "edit" };
     bst.render();
     const i = $("b-root").querySelector(`[data-forminput="${opened}"], [data-formprio="${opened}"]`);
     if (i) i.focus();
@@ -356,6 +370,12 @@ $("b-root").addEventListener("click", (e) => {
     }
     const v = q("forminput").value.trim();
     let body, ok;
+    if (kind === "reopen") {
+      if (!v) { bSay("Say what made the close false.", true); return; }
+      bst.form = null;
+      bWrite({ verb: "reopen", profile: r.profile, project: r.project, lane: r.lane, id: r.id, why: v }, `Reopened ${r.id}.`);
+      return;
+    }
     if (kind === "done" || kind === "drop") {
       const how = q("formkind").value;
       if (!v) { bSay(CLOSE_NEED[how], true); return; }
@@ -363,21 +383,33 @@ $("b-root").addEventListener("click", (e) => {
     } else if (kind === "move") {
       const dest = q("movedest").value;
       if (!dest && !v) { bSay("Pick a project, a version, or both.", true); return; }
-      body = { verb: "move", dest, to: v }; ok = dest ? `Moved to ${dest}.` : `Moved to ${v}.`;
+      const kidsIn = q("movekids"), children = kidsIn && dest ? kidsIn.value.trim() : "";
+      if (kidsIn && dest && !children) { bSay("Say where its open children go: drop, or a row id.", true); return; }
+      body = { verb: "move", dest, to: v, children }; ok = dest ? `Moved to ${dest}.` : `Moved to ${v}.`;
     } else if (kind === "tag") {
       const rm = q("formremove").value.trim();
       if (!v && !rm) { bSay("Type a tag to add or remove.", true); return; }
       body = { verb: "tag", add: v, remove: rm }; ok = "Tags saved.";
     } else {
-      if (!v) { bSay("Type the new text.", true); return; }
-      body = { verb: "edit", text: v }; ok = "Edited.";
+      const how = q("edithow").value, detail = q("formdetail").value.trim();
+      // The text as it was is no change: send only the detail line.
+      const words = how === "text" && v === r.text ? "" : v;
+      if (!words && !detail) { bSay(how === "text" ? "Type the new text or a detail line." : "Type words to add or a detail line.", true); return; }
+      body = { verb: "edit", [how]: words, detail }; ok = "Edited.";
     }
     bst.form = null;
     bWrite(Object.assign(body, rowTarget(r)), ok);
   }
 });
+// Switching the edit between new text and words to add starts the box from the text or empty.
+$("b-root").addEventListener("change", (e) => {
+  const i = e.target.dataset.edithow, r = i != null && bst.feed ? bst.feed.rows[i] : null;
+  if (!r) return;
+  const box = $("b-root").querySelector(`[data-forminput="${i}"]`);
+  if (box) { box.value = e.target.value === "text" ? r.text : ""; box.focus(); }
+});
 $("b-root").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
-  const i = e.target.dataset.forminput || e.target.dataset.formremove;
+  const i = e.target.dataset.forminput || e.target.dataset.formremove || e.target.dataset.formdetail || e.target.dataset.movekids;
   if (i != null) { e.preventDefault(); const b = $("b-root").querySelector(`[data-formgo="${i}"]`); if (b) b.click(); }
 });
