@@ -355,8 +355,12 @@ sandbox_deployed() {
   export WATCH_DIR="$HOME/.agent/watches"
   export WATCH_STATE_DIR="$HOME/.local/state/watch-companion"
   mkdir -p "$AGENTCTL_CONF_DIR" "$AGENTCTL_STATE_DIR" "$WATCH_DIR" "$WATCH_STATE_DIR"
-  # The runner switches that live in a conf line (settings.md): what the real confs ship, so a script
-  # that reads them through settings_get finds a line. A case moves one with agent_conf_set.
+}
+
+# agent_conf_seed -> the conf lines the real runner confs ship for the switches a script reads through
+# settings_get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# conf dir is a runner to agentctl, so sandbox_init writes none.
+agent_conf_seed() {
   printf 'INBOX_PLAN_MAX=3\nINBOX_PLAN_REVIEW_MAX=3\n' > "$AGENTCTL_CONF_DIR/inbox-plan.conf"
   printf 'INBOX_SWEEP_QUIET=30\n' > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
   printf 'FLEET_SHEPHERD_GHOST_CANCEL=0\n' > "$AGENTCTL_CONF_DIR/shepherd.conf"

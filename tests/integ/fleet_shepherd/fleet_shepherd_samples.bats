@@ -525,6 +525,7 @@ STUB
 # fault), STUB_AFTER_FORCE=job gives run 1 a job and =down fails its read once force-cancel was
 # called on it, and STUB_GH_DOWN fails every run read.
 ghost_setup() {
+  agent_conf_seed
   cat > "$PROM_LIB" <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
