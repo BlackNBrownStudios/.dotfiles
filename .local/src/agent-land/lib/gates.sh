@@ -252,8 +252,8 @@ covers() {
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
-# "Split: <row id> <function or file name>..." or "Dup: <row id> <name>..." as covering what it lists, and only
-# this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
+# "Dup: <row id> <name>..." as covering the copies it lists (a grown function, file or call has no escape since
+# ar-6688 P11), and only this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
 # item.sh and fleet-dispatch take only `[ ]` as open) and name every name on its
 # line, so a made-up or closed id, or a row about something else, is no escape.
 # gate: al-shape-gate
@@ -265,7 +265,7 @@ shape_gate() {
     [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
-  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Split|Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
+  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
   if git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0

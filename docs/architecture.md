@@ -4,7 +4,7 @@ Two projects share this repo: notes-cockpit (below) and [agent-runtime](#agent-r
 
 ## Layout
 
-This is a stow repo: its tree mirrors `$HOME`, so the table documents the home tree it deploys. `.local/bin` holds what is on PATH: a one-file command, or a link to a tool's entry point in its subsystem folder `.local/src/<tool>/`, as `.local/src/agent-run/` is (the stow-repo form of layout rule 2); `shape-grow` holds each code file there to `.config/shape-grow/size.conf`, and the fleet tools still flat in `.local/bin` move into folders under epic ar-6688. Tests are not colocated: they live in `tests/`. The rules are `~/.local/src/docs/layout.md`.
+This is a stow repo: its tree mirrors `$HOME`, so the table documents the home tree it deploys. `.local/bin` holds what is on PATH: a one-file command, or a link to a tool's entry point in its subsystem folder `.local/src/<tool>/`, as `.local/src/agent-run/` is (the stow-repo form of layout rule 2); `shape-grow` holds each code file there to `.config/shape-grow/size.conf`, and every fleet tool (`agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-dispatch`, `fleet-shepherd`, `fleet-bench`, `fleet-triage`, `fleet-sessions`) is a folder there since epic ar-6688. Tests are not colocated: they live in `tests/`. The rules are `~/.local/src/docs/layout.md`.
 
 | Path | Holds |
 | --- | --- |
@@ -92,7 +92,7 @@ Every headless call goes through `agentctl-run`: conf, agent, scrub, role, route
 
 ## Fleet code
 
-The fleet tools are `agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-dispatch`, `fleet-shepherd`, `fleet-bench`, `fleet-triage` and `fleet-sessions`. A tool's code is its entry `.local/src/<tool>/<tool>` (linked from `.local/bin/<tool>`) plus one `lib/<concern>.sh` per concern; the second line of each lib says what it holds (`tests/unit/fleet_split.bats` fails a mapped lib without it). `docs/fleet-code.tsv` maps every function to its lib. The concern map these were split by, with its counts at the base, is plan ar-6688 (`pasted-content-id-e0d8-92-plan-cheerful-stardust`, "Concern map at 24381e1e9").
+The fleet tools are `agent-queue`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-dispatch`, `fleet-shepherd`, `fleet-bench`, `fleet-triage` and `fleet-sessions`. A tool's code is its entry `.local/src/<tool>/<tool>` (linked from `.local/bin/<tool>`) plus one `lib/<concern>.sh` per concern; the second line of each lib says what it holds (`tests/unit/fleet_split.bats` fails a mapped lib without it). The lib a function lives in is the tree's own answer (`rg -n '^<name>()' .local/src/<tool>/lib`); `docs/fleet-code.tsv` is the input the split ran on, measured at 24381e1e9 and not kept current (124 later functions have no row, 65 rows name a function since moved or removed). The concern map these were split by, with its counts at the base, is plan ar-6688 (`pasted-content-id-e0d8-92-plan-cheerful-stardust`, "Concern map at 24381e1e9").
 
 ### Call edges
 
@@ -104,7 +104,7 @@ The layers are stores < actors < read-only observers: `agent-queue` is the store
 - New code for a tool that has a `.local/src/<tool>/` folder goes there; a new `.local/bin/<tool>-*` or `.local/lib/<tool>-*` file for it fails.
 - A change may not add an UPPER_CASE write that is not `local` to a tool, outside its conf-load functions (`conf-load` lines in the conf). `shape-grow --coupling` prints the count per tool.
 
-The confs are read at the base commit, so a PR cannot loosen its own check. An escape is a `Split: <row> <key>` line in the PR body, the key being the pair (`fleet-bench->fleet-dispatch`), `upper:<tool>`, or a new file's base name. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.local/src/docs/fleet-states.md` Owners.
+The confs are read at the base commit, so a PR cannot loosen its own check. Only a copy has an escape (`Dup: <row> <name>` in the PR body); a grown function, file or call site has none, so the fix is the split. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.local/src/docs/fleet-states.md` Owners.
 
 ### Splitting a tool
 
@@ -117,7 +117,7 @@ git show <pr head>:.local/bin/<tool> >"$TMPDIR/<tool>.old"
 fleet-split <tool> --source "$TMPDIR/<tool>.old" --unmapped lib/<concern>.sh
 ```
 
-`--unmapped` names the lib that takes the functions the PR added; their rows go into `docs/fleet-code.tsv` in the same PR.
+`--unmapped` names the lib that takes the functions the PR added; the map file is not updated by it.
 
 The entry finds the tool's siblings (`.local/bin`) and `.local/lib` through `SPLIT_BIN`, which the generated block sets to `<tool folder>/../../bin`; the monolith's own line is `X=${SPLIT_BIN:-<its own dir>}`, so both layouts resolve the same directory. The tool's tests move with it to `tests/<tier>/<tool>/` beside a `common.bash` and a `setup_suite.bash` (`tests/unit/suite_home.bats` fails a folder without one); `tests/pick.sh` and `tests/shard.sh` read `<tier>/*.bats` and `<tier>/*/*.bats`, and the shard weights stay keyed `<tier>/<basename>`, so a basename is unique within a tier. `fleet-triage` is not the monolith's split but its second half: `fleet-split fleet-bench` writes the libs the map sends to `.local/src/fleet-triage/lib/` without sourcing them, and `.local/src/fleet-triage/fleet-triage` is written by hand, sourcing the `fleet-bench` entry (its config and measurement helpers) and then its own libs. That is a call up a layer (an actor reading an observer), which stays in the coupling debt until the shared helpers move down.
 
