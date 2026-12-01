@@ -1,0 +1,87 @@
+#!/usr/bin/env bats
+# reap on a parked partial item whose last PR is still open (settle_partial's own_parked_pr branch).
+# ar-6986: ar-5454 landed nine repos as partials, its last PR (tilecast#24) went red, and the parked item
+# got no owner for 10h, so pr-blocked tripped. The other partial cases are in fleet_dispatch_reap_ended.bats.
+# The setup and fixtures are in common.bash beside it.
+
+load 'common'
+
+H1=1111111111111111111111111111111111111111
+H2=2222222222222222222222222222222222222222
+
+# parked_partial <ci> -- fix-crash merged one PR as a partial, its requeued run ended without the final
+# landing, and its last PR o/game#12 is open at H1 with checks <ci>: the second reap parks it.
+parked_partial() {
+  pr_item OPEN
+  agent-queue set fix-crash partial=yes >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash'
+  printf 'OPEN - %s %s\n' "$H1" "$1" > "$NOTES_FIXTURE/pr.state"
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+}
+
+@test "reap: a parked partial whose last PR is open gets own_parked_pr's owner, not a stuck row" {
+  # NEGATIVE CONTROL: with no OPEN branch the second end filed the chore(land) row and nobody owned the red PR.
+  parked_partial PENDING
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.state + "|" + (.partial_parked != null | tostring)')" "review|true"
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  printf 'OPEN - %s FAIL\n' "$H1" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${H1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries, .partial] | join("|")')" "queued|1 $H1|yes"
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+}
+
+@test "reap: a parked partial's fix-ci run that ends red gets its next fix-ci try, not another final landing" {
+  # NEGATIVE CONTROL: own_parked_pr's note dropped the "ended: its final landing" marker, so with no
+  # partial_parked stamp this pass requeued a third final-landing run instead of try 2.
+  parked_partial FAIL
+  run cmd_reap
+  assert_output --partial 'try 1 of 2'
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  agent-queue move fix-crash review >/dev/null
+  printf 'OPEN - %s FAIL\n' "$H2" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${H2:0:12}, try 2 of 2)"
+  refute_output --partial 'requeued queue item fix-crash'
+}
+
+@test "reap: a parked partial whose last PR is pending waits in review for its checks" {
+  parked_partial PENDING
+  run cmd_reap
+  printf 'OPEN - %s PENDING\n' "$H1" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+}
+
+@test "reap: a parked partial whose last PR is green gets a lander" {
+  parked_partial PASS
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${H1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .partial_parked] | join("|")')" "queued|land|o/game#12"
+}
+
+# Review of ar-6986: own_parked_pr's pr_owner and tries outrank the partial brief in item_brief, so a final-landing
+# requeue that kept them briefed the run to fix a PR that had merged.
+@test "reap: a parked partial whose PR merged after a fix-ci try goes back for its final landing without that try's owner" {
+  parked_partial FAIL
+  run cmd_reap
+  assert_output --partial 'try 1 of 2'
+  agent-queue move fix-crash review >/dev/null
+  agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
+  echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_output --partial 'ended: its final landing, after o/game#12 merged as a partial, now that o/game#12 merged)'
+  # NEGATIVE CONTROL: without partial_unpark this read "queued|fix|1 <head>|o/game#12".
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.fix_tries // ""), (.partial_parked // "")] | join("|")')" "queued|||"
+}
