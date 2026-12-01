@@ -10,8 +10,9 @@
 #   row_size_default <var>     adds ` #size/s` to the row text in the caller's <var> when it has no `#size/` tag (a filed row's default)
 
 # Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not routing.
+# A value never ends in a period, so a tag that closes a sentence (`#size/s.`) reads as `s`.
 tag_of() {
-  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]+)"
+  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]*[A-Za-z0-9_-])"
   TAG=''
   [[ "$body" =~ $re ]] && TAG=${BASH_REMATCH[1]}
   return 0
