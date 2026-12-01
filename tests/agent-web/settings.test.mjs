@@ -56,7 +56,7 @@ const item = (o) => ({
 const page = (items, o = {}) => ({
   error: null,
   tally: { total: items.length, overridden: 1, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
-  groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], ...o,
+  groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
 const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} }); run("settingsRender()"); return box.innerHTML; };
@@ -216,6 +216,21 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   await tick(); await tick();
   assert.deepEqual(asked, []);
   run("st.tab = 'settings'");
+});
+
+test("the Projects group draws each project's switches and a pick posts the one field", async () => {
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33 };
+  const h = show(page([item()], { projects: { error: null, rows: [row] } }));
+  assert.match(h, /id="sec-settings-projects">Projects <span class="n">1<\/span>/);
+  assert.match(h, /<td class="n">personal\/demo<\/td>/);
+  assert.match(h, /data-pp="personal\/demo" data-pf="intake">.*<option value="paused" selected>/);
+  assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
+  asked = [];
+  fire("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "dispatch" }, value: "off" } });
+  await tick(); await tick();
+  assert.deepEqual(asked.find(([u]) => u === "/api/settings/project"), ["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]);
+  const failed = show(page([item()], { projects: { error: "projects: stats failed", rows: [] } }));
+  assert.match(failed, /projects: stats failed/);
 });
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });

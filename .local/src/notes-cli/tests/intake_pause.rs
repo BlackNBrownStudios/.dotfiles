@@ -16,7 +16,10 @@ impl Drop for Home {
 impl Home {
     /// A HOME holding one profile with one project, `demo`.
     fn new() -> Home {
-        let root = std::env::temp_dir().join(format!("intake-pause-{}", std::process::id()));
+        // One dir per Home: the tests of this file share a process and run in parallel threads.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("intake-pause-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(proj.join("agent")).unwrap();
@@ -153,4 +156,94 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     assert!(h.board().contains("json flag"), "{}", h.board());
     let bad = h.run(&["projects", "--intake", "demo", "--set", "stopped"], &[]);
     assert!(!bad.status.success());
+}
+
+#[test]
+fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
+    let h = Home::new();
+    let read = |flag: &str| {
+        let o = h.run(&["projects", flag, "demo"], &[]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    assert_eq!(
+        (read("--inbox"), read("--dispatch"), read("--share")),
+        ("on".into(), "on".into(), String::new())
+    );
+    let switches = |h: &Home| {
+        let o = h.run(&["projects", "--switches"], &[]);
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    assert_eq!(switches(&h), "", "a project at its defaults is not listed");
+
+    ok(&h.run(&["projects", "--inbox", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--share", "demo", "--set", "30"], &[]));
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
+    let sheet = h.sheet();
+    for tag in [
+        "#inbox/off",
+        "#dispatch/off",
+        "#dispatch/share/30",
+        "#intake/paused",
+    ] {
+        assert!(sheet.contains(tag), "{tag} in {sheet}");
+    }
+    assert_eq!(
+        (read("--inbox"), read("--dispatch"), read("--share")),
+        ("off".into(), "off".into(), "30".into())
+    );
+    assert_eq!(
+        switches(&h),
+        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\ndemo\tshare\t30\n"
+    );
+
+    // A new share replaces the old tag, never stacks beside it; none lifts the cap.
+    ok(&h.run(&["projects", "--share", "demo", "--set", "45"], &[]));
+    let sheet = h.sheet();
+    assert!(
+        sheet.contains("#dispatch/share/45") && !sheet.contains("#dispatch/share/30"),
+        "{sheet}"
+    );
+    // A hand-written tag outside 1 to 100 goes with the cap, so no stray share stays on the page.
+    let page = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &page,
+        h.sheet().replacen(
+            "#dispatch/share/45",
+            "#dispatch/share/45 #dispatch/share/150",
+            1,
+        ),
+    )
+    .unwrap();
+    ok(&h.run(&["projects", "--share", "demo", "--set", "none"], &[]));
+    assert!(!h.sheet().contains("dispatch/share"), "{}", h.sheet());
+    for (flag, v) in [("--inbox", "on"), ("--dispatch", "on")] {
+        ok(&h.run(&["projects", flag, "demo", "--set", v], &[]));
+    }
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "open"], &[]));
+    assert_eq!(switches(&h), "");
+    assert!(
+        !h.sheet().contains("#dispatch") && !h.sheet().contains("#inbox"),
+        "{}",
+        h.sheet()
+    );
+}
+
+#[test]
+fn a_switch_refuses_a_word_it_does_not_know() {
+    let h = Home::new();
+    for args in [
+        ["projects", "--inbox", "demo", "--set", "paused"],
+        ["projects", "--dispatch", "demo", "--set", "open"],
+        ["projects", "--share", "demo", "--set", "0"],
+        ["projects", "--share", "demo", "--set", "101"],
+        ["projects", "--share", "demo", "--set", "a-third"],
+    ] {
+        let o = h.run(&args, &[]);
+        assert!(!o.status.success(), "{args:?} was taken");
+    }
+    assert_eq!(
+        h.sheet(),
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n"
+    );
 }

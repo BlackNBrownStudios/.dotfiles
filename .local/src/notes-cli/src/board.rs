@@ -45,6 +45,9 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
+// The open rows aimed past the open version: the feed's `later`, with --later.
+mod later;
+use later::later_rows;
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
 
@@ -770,6 +773,11 @@ struct Feed {
     /// release still reads as one: `fleet-dispatch` skips each id here, since its row closes
     /// with its children.
     open_of: std::collections::BTreeMap<String, usize>,
+    /// With `--later` only: every open task row aimed at a release past its project's open
+    /// version ([`later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
+    /// flag sees the feed it always had.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    later: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,
@@ -1266,6 +1274,14 @@ enum Closed {
     Rolled,
 }
 
+/// One lane's task sheet as read: its path, its text and its open version; `None` when the lane
+/// has no sheet or it cannot be read.
+fn read_sheet(ldir: &std::path::Path) -> Option<(PathBuf, String, Option<V>)> {
+    let path = project_tasks::task_sheet(ldir)?;
+    let content = fs::read_to_string(&path).ok()?;
+    Some((path, content, project_tasks::open_version_for(ldir)))
+}
+
 /// The closed rows of one project dir, both lanes, newest first: each sheet's `### Done` rows
 /// (one aimed at a later version filed under that version), and with `days`, also the rows
 /// rolled into `agent/versions/*.md`, all closed in the last `days` days. Dropped rows never:
@@ -1303,14 +1319,9 @@ fn done_for_dir(
         _ => &[(Lane::Human, "human"), (Lane::Agent, "agent")],
     };
     for &(lane, name) in sheets {
-        let ldir = lane.dir(dir);
-        let Some(path) = project_tasks::task_sheet(&ldir) else {
+        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let cur = project_tasks::open_version_for(&ldir);
         let version = crate::projects::version_or_default(cur);
         let o = Origin {
             profile,
