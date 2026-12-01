@@ -65,6 +65,7 @@
       ],
       "readers": [
         ".local/src/hub-core/src/briefing.rs",
+        ".local/src/hub-core/src/cards.rs",
         ".local/src/hub-tui/src/fleet.rs"
       ]
     },

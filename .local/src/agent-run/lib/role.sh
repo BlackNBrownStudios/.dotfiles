@@ -9,7 +9,8 @@
 ROLES_DIR="${AGENTCTL_ROLES:-$HOME/.config/agentctl/roles}"
 MCP_DIR="${AGENTCTL_MCP:-$HOME/.config/agentctl/mcp}"
 
-EX_CONFIG=78
+# shellcheck source=../../../lib/exit-codes.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/exit-codes.sh"   # EX_CONFIG, EX_TEMPFAIL
 
 role_die() { echo "agentctl-run: $*" >&2; exit $EX_CONFIG; }
 

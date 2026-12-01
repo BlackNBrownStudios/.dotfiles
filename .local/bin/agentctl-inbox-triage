@@ -77,6 +77,8 @@ LIB="$HERE/../lib"
 . "$LIB/prompt-render.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$LIB/chain-event.sh"
+# shellcheck source=../lib/priority.sh
+. "$LIB/priority.sh"   # prio_sort_rank, prio_text_word: rank 0 is the most urgent
 # shellcheck source=../src/inbox-triage/lib/held.sh
 . "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, record_seen: a daily quota holds a line
 # shellcheck source=../lib/board-keys.sh
@@ -428,7 +430,7 @@ main() {
       --backlog) BACKLOG=1; shift ;;
       --priority) PRIORITY=1; shift ;;
       --reasons) REASONS=1; shift ;;
-      --retag) case "${2:-}" in urgent|high|normal|low) RETAG="$2"; shift 2 ;; *) say "--retag takes urgent, high, normal or low"; return 2 ;; esac ;;
+      --retag) if prio_valid "${2:-}"; then RETAG="$2"; shift 2; else say "--retag takes $PRIO_LIST"; return 2; fi ;;
       --link) LINK=1; shift ;;
       --size) SIZE=1; shift ;;
       --report) REPORT=1; shift ;;

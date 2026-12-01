@@ -101,6 +101,27 @@ load 'common'
   assert_line --regexp '^check\(watch\): preview tripped since '
 }
 
+@test "triage: a watch whose project the human turned off files no row and retires its own; on again, it files (ar-7109)" {
+  triage_setup
+  watch nightly TRIP -25200 high
+  echo 'project: game' >> "$TRIAGE_WATCHES/nightly.yaml"
+  DISPATCH_OFF_PROJECTS='game other' run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'check(watch): nightly'
+  # the row it filed before the project went off retires, as a paused watch's does
+  board_row ' ' 'check(watch): nightly tripped since 2026-11-01, expected: nightly is healthy.'
+  DISPATCH_OFF_PROJECTS=game run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'retire: check(watch): nightly tripped since'
+  sed -i '/nightly tripped since/d' "$BOARD"
+  # NEGATIVE CONTROL: another project off, or none, files it
+  DISPATCH_OFF_PROJECTS=gamer run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): nightly tripped since '
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_line --regexp '^check\(watch\): nightly tripped since '
+}
+
 @test "triage: a TRIP this host no longer polls files no row and, unknown like ERROR, retires none; a fresh one files (hc-1376)" {
   triage_setup
   watch kcert TRIP -25200 high

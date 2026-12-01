@@ -167,7 +167,7 @@ impl TaskView {
                 format!("add to {at} ({})", r.lane),
                 Verb::Add {
                     text: p.text,
-                    priority: tasks::DEFAULT_PRIORITY.into(),
+                    priority: hub_core::priority::row_default().into(),
                     to: None,
                     game: r.game.clone().filter(|_| r.lane == "playtest"),
                 },

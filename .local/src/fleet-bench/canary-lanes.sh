@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# canary-lanes.sh - what canary_top_up asks of a lane and its queue: canary_source_why (does the lane's source
+# canary-lanes.sh - what canary_queue_top_up asks of a lane and its queue: canary_source_why (does the lane's source
 # take a canary now), and the two ways a queued canary leaves the queue unrun, canary_retire (an earlier week's)
 # and canary_release (back to its lane). Sourced by fleet-bench, whose say, canary_week, BENCH_CANARY_QUEUE_CMD,
 # BENCH_HARNESSES, BENCH_HOLDS_CMD, BENCH_ROOM_CMD and CANARY_RELEASE_CANCEL it uses; split out because
@@ -7,7 +7,7 @@
 
 # canary_source_why <harness> <model> -> why the harness's source takes no canary of <model> now, rc 0, or rc 1
 # when it does: no source in BENCH_HARNESSES, a provider hold (CANARY_HOLDS, BENCH_HOLDS_CMD's object that
-# canary_top_up reads once; none when unread), or no room for the source or the model's gateway route (BENCH_ROOM_CMD; a source with room
+# canary_queue_top_up reads once; none when unread), or no room for the source or the model's gateway route (BENCH_ROOM_CMD; a source with room
 # still refuses a route whose daily quota is spent, ar-4601). The same three fleet-dispatch's source_held_why
 # asks, so a canary its canary_return sent back is not queued again while the hold that held it stands (ar-4554).
 canary_source_why() {
@@ -22,7 +22,7 @@ canary_source_why() {
 
 # canary_retire -- cancel the queued canary items of an earlier week than canary_week: a week's set
 # replays the same tasks, so a leftover only spends a slot on last week's lane beside this week's
-# (22 week-46 codex items still queued on 2026-11-17). A running one is left to finish. canary_top_up runs it
+# (22 week-46 codex items still queued on 2026-11-17). A running one is left to finish. canary_queue_top_up runs it
 # first. Returns 1 when one could not be cancelled.
 canary_retire() {
   local week items slug out rc=0 n=0
@@ -41,7 +41,7 @@ canary_retire() {
 
 # canary_release <slug> --why <text> -- cancel one queued canary item with CANARY_RELEASE_CANCEL, so canary_known
 # leaves it out and its lane queues it again in its week, at the next top-up whose room check its source passes
-# (canary_top_up asks the same room). fleet-dispatch's held_return runs it on a canary its pinned source has held
+# (canary_queue_top_up asks the same room). fleet-dispatch's held_return runs it on a canary its pinned source has held
 # DISPATCH_STARVED_MIN: a canary has no board row to go back to, and held it sat queued (2026-11-29: three
 # agy-claude canaries 14-19.5h while agy-3p ran over its weekly pace, watch queue-age, ar-4554). Rc 2 on a bad
 # call, 1 when the slug is no queued canary or the cancel fails.

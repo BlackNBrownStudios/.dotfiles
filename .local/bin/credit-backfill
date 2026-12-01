@@ -275,6 +275,7 @@ add_row() {
   out="$(ptask "$p" $lane add --origin credit-backfill "${detail[@]}" -- "$text${4:+ $4}" 2>&1)" || rc=$?
   # The id token of the row's trailing marker, read whole as notes' marker_token does.
   id="$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")"
+  [ "$rc" != 4 ] || { echo "credit-backfill: in the outbox, so the line stays pending until inbox-triage files it: $text" >&2; return 1; }
   { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ -n "$id" ] || { echo "credit-backfill: ${out##*$'\n'}" >&2; return 1; }
   echo "$id"
 }

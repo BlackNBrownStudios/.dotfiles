@@ -302,7 +302,7 @@ close_sample() {
     case "$rc" in
       0) acted=1; cmd_log "close: $target $close: typed $cmd ($fact)" >/dev/null ;;
       3) acted=1; cmd_log "close: $target $close: typed $cmd, but its Enter was not taken; the window close, ${FLEET_IDLE_CLOSE_MIN:-60}m on if it is still due, carries it" >/dev/null ;;
-      75) fleet-sessions mark --release "$sid" && acted=1
+      "$EX_TEMPFAIL") fleet-sessions mark --release "$sid" && acted=1
           cmd_log "close: $target $close: another send held its pane; the next check types it" >/dev/null ;;
       # ssh failed (255). A link dropped after the keys landed would see them typed twice, but by
       # then the pane is busy or gone, and the next check types only into an idle, empty prompt.
@@ -376,7 +376,7 @@ pane_takes_keys() {
     [ "$h" = - ] || return 1
     [ "${att:-1}" = 0 ] || [ "${wa:-1}" != 1 ] || return 1
     leave_mode "$s" "$p" || return 1
-    # Not the verb "takeover": cmd_stats counts that verb, and this line is no takeover (ar-4619).
+    # Not the verb "takeover": shepherd_stats counts that verb, and this line is no takeover (ar-4619).
     cmd_log "mode-left: $s/$p: left its tmux mode on an unwatched pane" >/dev/null
   fi
   idle_prompt "$(pane_tmux "$h" "$s" capture-pane -p -t "$p" 2>/dev/null)"
@@ -424,18 +424,18 @@ say_send() {
   fi
   # ssh's own 255 is told apart from a pane that cannot take keys: only the first is `unreachable`.
   pane_tmux "$host" "$server" display-message -p -t "$pane" '#{pane_id}' >/dev/null 2>&1 || rc=$?
-  if [ "$host" != - ] && [ "$rc" = 255 ]; then echo "unreachable: $host"; return 75; fi
+  if [ "$host" != - ] && [ "$rc" = 255 ]; then echo "unreachable: $host"; return "$EX_TEMPFAIL"; fi
   [ "$rc" = 0 ] || { echo "fleet-shepherd: say: $target: its pane $pane is gone" >&2; return 2; }
   if ! pane_takes_keys "$host" "$server" "$pane"; then
-    echo "busy: $target: its prompt takes no keys (a draft, a dialog, a mode or a turn running); nothing sent"; return 75
+    echo "busy: $target: its prompt takes no keys (a draft, a dialog, a mode or a turn running); nothing sent"; return "$EX_TEMPFAIL"
   fi
   rc=0; pane_run "$host" agent-panel send --wait 0 --pane "$server/$pane" "$text" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) fleet-sessions mark "$sid" "$fact" >/dev/null || { echo "fleet-shepherd: $target: sent, but its mark was not recorded" >&2; return 4; }
        echo "said: $target" ;;
     3) echo "fleet-shepherd: $target: typed, but its Enter was not taken; the text waits in its input box, unmarked" >&2; return 3 ;;
-    75) echo "busy: $target: another send holds its pane; nothing typed"; return 75 ;;
-    255) [ "$host" = - ] || { echo "unreachable: $host"; return 75; }
+    "$EX_TEMPFAIL") echo "busy: $target: another send holds its pane; nothing typed"; return "$EX_TEMPFAIL" ;;
+    255) [ "$host" = - ] || { echo "unreachable: $host"; return "$EX_TEMPFAIL"; }
          echo "fleet-shepherd: $target: typing failed (exit 255)" >&2; return 1 ;;
     *) echo "fleet-shepherd: $target: typing failed (exit $rc)" >&2; return 1 ;;
   esac
@@ -656,7 +656,7 @@ shared_sample() {
 
 # Nothing to move and nothing working is the settled fleet: page that once, as the skill's
 # settled rule does, so a quiet fleet still says it is quiet.
-settle() {
+shepherd_settle() {
   local working
   # The Sessions card's Working part (hub_core::cards::sessions), every host and less the fleet's own
   # sessions such as this one: counted in hub-core, not over the state document here. A figure that
