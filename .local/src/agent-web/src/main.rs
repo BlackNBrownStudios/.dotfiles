@@ -72,6 +72,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use hub_core::action_table::{self, Args, Ctx};
 use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Action};
 use hub_core::session_table::{self, Live};
@@ -86,6 +87,7 @@ use tokio_stream::{Stream, StreamExt};
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 
+mod action;
 mod warm;
 mod watcher;
 use watcher::*;
@@ -260,6 +262,7 @@ fn router(state: Shared) -> Router {
         .route("/api/screen", get(screen))
         .route("/api/send", post(send))
         .route("/api/session/{target}/{action}", post(session_action))
+        .route("/api/action/{name}", post(action::run))
         .route("/api/session-options", get(session_options))
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
@@ -646,10 +649,13 @@ async fn session_action(
     let act = Action::parse(&action)
         .ok_or_else(|| bad(StatusCode::BAD_REQUEST, format!("no action {action}")))?;
     let out = tokio::task::spawn_blocking(move || {
-        let snap = actions::gather(&actions::System);
-        let account = Some(b.account.as_str()).filter(|a| !a.is_empty());
-        let steps = actions::plan(act, &target, account, &snap.sessions(), &snap.accounts)?;
-        actions::execute(&steps, &actions::System)
+        let def = action_table::find(act.name()).ok_or("no such action")?;
+        let params = Args::from([
+            ("target".to_string(), target),
+            ("account".to_string(), b.account),
+        ]);
+        // The page confirmed with the prompt the table words.
+        action_table::run(&def, &params, true, &Ctx::new(&actions::System))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
