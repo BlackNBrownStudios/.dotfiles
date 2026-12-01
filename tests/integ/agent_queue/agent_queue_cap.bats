@@ -289,9 +289,10 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   run "$AQ" add --project game --priority urgent --slug urgent "urgent"
   assert_failure 5
   "$AQ" add --project game --running --session s1 --slug mine "mine" >/dev/null
-  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' "$AQ" add --project game --from board:game:gm-3 --slug gm-3 "feat(game): started by hand" >/dev/null
-  # A one-shot the human started (origin hand, kind human) promoting from its own item is held (ar-5767).
-  run env AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch","item":"sweep","claude":true,"origin":"hand"}' "$AQ" add --project game --priority low --from board:game:gm-5 --slug gm-5 "feat(game): a sweep's promote"
+  # The human's own start, from an interactive session with no queue item, goes past the cap.
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch","claude":true,"headless":false}' "$AQ" add --project game --priority low --from board:game:gm-3 --slug gm-3 "feat(game): started by hand" >/dev/null
+  # The same caller with a queue item between (a one-shot the human started) is a capped pull (ar-5767).
+  run env AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch","item":"sweep","claude":true,"headless":false}' "$AQ" add --project game --priority low --from board:game:gm-5 --slug gm-5 "feat(game): a sweep's promote"
   assert_failure 5
   "$AQ" add --project game --from auto:epics --tags verify --slug verify-e-1 "verify e" >/dev/null
   run "$AQ" add --project game --from board:game:gm-4 --slug gm-4 "feat(game): dispatch's fill"
