@@ -914,16 +914,17 @@ listing_report() {
   d=$(mkskill ops queuer)
   printf '%s\n' 'File it: `agent-queue add --from board:p:<row> --slug x "t"`.' \
     'Take it: `agent-queue add --running --from board:p:1 "t"`.' \
-    'Gate it: `agent-queue add --running --tags "at:2026-01-01T09:00" "t"`.' \
-    'Gate and say so: `agent-queue add --tags "at:2026-01-01T09:00" "t"` files a board row and exits 5.' \
-    'A gated add files a board row and exits 5:' \
-    '   `agent-queue add --tags "at:2026-01-01T09:00" "t"`' \
+    'Gate it: `agent-queue add --tags "at:2026-01-01T09:00" "t"`.' \
+    'Gate and say so: `agent-queue add --from x --tags "at:2026-01-01T09:00" "t"` is board-only and exits 5.' \
+    'A board-only add exits 5:' \
+    '   `agent-queue add --from x --tags "at:2026-01-01T09:00" "t"`' \
     'Note it: `agent-queue add --running "look at: the log"`.' >> "$d/SKILL.md"
   lint
   assert_failure
   assert_output --partial "ADMIT"
   assert_output --partial "SKILL.md:14"
-  assert_output --partial 'an `at:` gate files a board row'
+  # an at: gate holds the item in the queue: it is no admission fault
+  refute_output --partial "SKILL.md:16"
   refute_output --partial "SKILL.md:17"
   refute_output --partial "SKILL.md:19"
   refute_output --partial "SKILL.md:15"

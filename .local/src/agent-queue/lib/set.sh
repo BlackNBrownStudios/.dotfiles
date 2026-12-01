@@ -70,17 +70,6 @@ cmd_set() {
   lock
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
-  # A gate on a queued item sends it back to its board row (below), so one with no row is refused
-  # before anything is written: it would stay queued with a pending hold.
-  local new_after new_tags HOLD HOLD_DEAD
-  if [ "$(state_of "$f")" = queued ] && [[ " $* " == *" tags="* || " $* " == *" after="* ]] && [ -z "$(item_row "$f")" ] && [[ " $* " != *" row="* ]]; then
-    new_after="$(fm_get "$f" after)" new_tags="$(fm_get "$f" tags)"
-    for kv in "$@"; do
-      case "$kv" in after=*) new_after="$(word_list "${kv#*=}")" ;; tags=*) new_tags="${kv#*=}" ;; esac
-    done
-    hold_for "$new_after" "$new_tags" "" "$f"
-    [ -z "$HOLD" ] || die "$slug has no board row to wait on its gate ($HOLD): give it one (agent-queue set $slug row=<board>:<id>) first; the queue holds only work that can start"
-  fi
   # The row it works before the set, with the profile and lane that row is on (item_row).
   local left_row="" left_prof="" left_lane="" set_kv=()
   case " $* " in *" row="* | *" from="*)
@@ -122,12 +111,6 @@ cmd_set() {
   done
   [ "$(state_of "$f")" != done ] || stamp_outcome "$f"
   item_event item-set "$f" --why "${set_kv[*]}"
-  # A queued item the set gave a gate waits on its board row, not in the queue (cmd_add): judged under the
-  # lock, so no start comes between the set and that check; it goes back there below (return_gates).
-  local gate=''
-  case " $* " in *" tags="* | *" after="*)
-    if [ "$(state_of "$f")" = queued ]; then hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"; gate=$HOLD; fi ;;
-  esac
   # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
@@ -140,9 +123,6 @@ cmd_set() {
   [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
-  [ -n "$gate" ] || return 0
-  ( cmd_return "$slug" --why "the set gave it a gate ($gate): it waits on its board row" ) ||
-    die "$slug is queued with a gate ($gate) it could not take back to its board row: agent-queue return $slug --why <why>, or set it back"
 }
 
 # takes_owner <ids> <self slug> -- refused when another live item already works or takes one of the rows

@@ -471,8 +471,8 @@ MD
 }
 
 @test "end to end: a session whose next phase add --plan filed on its board row behind a gate reads DONE; an ungated row is no phase (ar-3121)" {
-  # The queue holds no gated work: add --plan files a phase that waits on another as its board row,
-  # gated #after/<row>, its brief naming the plan. A plan read through the queue alone read LANDED,
+  # A phase gated on a board row stays a row: add --plan files one that waits on another row's id as its
+  # board row, gated #after/<row>, its brief naming the plan. A plan read through the queue alone read LANDED,
   # next phase, and the shepherd would have asked the session to queue it again.
   landed_fixture
   phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
