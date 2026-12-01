@@ -431,7 +431,7 @@ red_titles() {
 }
 
 # alert_titles <items> -> the titles of the red items whose row TRIAGE_ROUTES sends to alert, as a
-# JSON array: their watch pages the human on a KPI past its bound, so no merge can clear it.
+# JSON array: their owner item files the human's part as one ask and fixes what is not theirs, so no merge alone clears it.
 alert_titles() {
   jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
     while IFS= read -r title; do
@@ -444,7 +444,7 @@ alert_titles() {
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
 # fix is "fixed" only while nothing it was queued for is red now; red again with the watch's trip
 # after the merge is "came back", red the whole time is "still red", and red now with its row routed
-# to alert is "alert route" (its watch pages, and the KPI it trips on is not a merge's to clear).
+# to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it).
 # Each red row also names its item's board row id (row, the ticket) and session, and a fix in hand (queued or fixing) its due epoch,
 # which the overviews read as past its ETA (hub_core::alerts). Counted, never judged.
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
