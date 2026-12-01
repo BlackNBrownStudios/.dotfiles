@@ -27,7 +27,7 @@ canary_brief() {
     "1. Run `fleet-bench canary start \(.id)` here: it puts this worktree at \($k.at).",
     "2. Do this task there, as you would on main: \(.task)",
     (if (.accept // []) | length > 0 then "   \($done)" else empty end),
-    "3. Run `fleet-bench canary score \(.id)`: it \($k.lays), records the score and puts this worktree back at that commit, keeping your diff beside the score'"'"'s log. The first score it records is final (it refuses a second); a run that ends without recording one did not score, so run it again.",
+    "3. Run `fleet-bench canary score \(.id)`: it \($k.lays), records the score and puts this worktree back at that commit, keeping your diff beside the score'"'"'s log. The first score it records is final; a run that ends without recording one did not score, so run it again.",
     "4. fleet-dispatch canary-close \($slug) (it closes the item by the score: ok when the oracle passed, failed when it did not), then wind down (in Claude Code, the wind-down skill; in any other harness, end the session)."' <<<"$1"
 }
 
