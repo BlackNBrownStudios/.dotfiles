@@ -29,7 +29,10 @@ watch_row() {
 # names). A watch whose one sensor many faults trip (fleet-liveness, one per runner) then gives each
 # fault its own cause, fix ladder and spent ask, so a new fault does not inherit the last one's spent
 # tries (ar-7122). Nothing when it declares none, the line does not match or the group is empty: its
-# cause is the watch's alone. The value is bare or single-quoted, never double-quoted.
+# cause is the watch's alone. The value is bare or single-quoted with no comment (`validate --strict`
+# refuses one this awk reads unlike YAML). The capture is cut to 60 characters, each outside
+# [A-Za-z0-9._/~-] an underscore, so it is one word in the ask's --blocker and the TSV rows. With
+# several faults red, the first red line's names the cause, so the probe prints them in a stable order.
 watch_fault() {
   local re line
   re=$(awk '/^fault:/ { sub(/^fault:[[:space:]]*/, ""); sub(/[[:space:]]+$/, "")
@@ -37,8 +40,10 @@ watch_fault() {
          print; exit }' "$TRIAGE_WATCHES/$1.yaml" 2>/dev/null)
   [ -n "$re" ] || return 0
   line=$(watch_red_lines "$TRIAGE_WATCH_STATE/$1.out" | awk 'NR == 1')
-  [[ "$line" =~ $re ]] && printf '%s' "${BASH_REMATCH[1]:-}"
-  return 0
+  [[ "$line" =~ $re ]] || return 0
+  line=${BASH_REMATCH[1]:-}
+  line=${line//[^A-Za-z0-9._\/~-]/_}
+  printf '%s' "${line:0:60}"
 }
 
 # watch_title <watch> <since epoch> -> its red row's title up to the expected state: with a `row:`,

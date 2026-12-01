@@ -177,7 +177,7 @@ without() { sed -i "/^$1:/d" "$M"; }
   assert_output --partial "row 'fix(tests)' could not be checked"
 }
 
-@test "--strict checks fault: compiles, has a group and is not double-quoted; plain validate leaves it" {
+@test "--strict checks fault: compiles, has a group and reads the same to fleet-triage; plain validate leaves it" {
   # ar-7122: a fault: that never matches keys the red by its watch alone, so only this lint names it.
   legible; echo "fault: '^([^:]+):'" >> "$M"
   run "$SM" validate --strict "$M"
@@ -187,7 +187,15 @@ without() { sed -i "/^$1:/d" "$M"; }
   assert_success
   run "$SM" validate --strict "$M"
   assert_failure
-  assert_output --partial 'fault is double-quoted'
+  assert_output --partial "but '\"^([^:]+):\"' to fleet-triage"
+  sed -i "s/^fault: .*/fault: '^([^:]+):'  # one a runner/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'with no comment'
+  sed -i "s/^fault: .*/fault: '^[(]x'/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'has no capture group'
   sed -i "s/^fault: .*/fault: '^[^:]+:'/" "$M"
   run "$SM" validate --strict "$M"
   assert_failure
