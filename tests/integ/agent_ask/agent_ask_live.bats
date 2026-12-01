@@ -425,9 +425,11 @@ live_answer_file() {
   agent_conf_set ask-judge PRECEDENTS 30
   # in the judge's input, by the ask's own created time
   fake_judge "$(score knowledge)"
+  sandbox_runner_off ask-judge   # post must not judge at once; judge_now switches it on for one call
+  judge_now() { sandbox_runner_on ask-judge; "$AGENT_ASK" judge "$@"; local rc=$?; sandbox_runner_off ask-judge; return $rc; }
   local id; id="$(post demo 'quarantine this flake?')"
   sed -i 's/^created: .*/created: 2026-11-02T10:00:00-0800/' "$d/$id.md"
-  "$AGENT_ASK" judge "$id"
+  judge_now "$id"
   run cat "$BATS_TEST_TMPDIR/judge.calls"
   assert_output --partial '## Past disagreements'
   assert_output --partial 'P1 (demo): quarantine the flake?'
@@ -436,14 +438,14 @@ live_answer_file() {
   rm "$BATS_TEST_TMPDIR/judge.calls"
   id="$(post demo 'first of its kind?')"
   sed -i 's/^created: .*/created: 2026-10-01T10:00:00-0800/' "$d/$id.md"
-  "$AGENT_ASK" judge "$id"
+  judge_now "$id"
   run cat "$BATS_TEST_TMPDIR/judge.calls"
   refute_output --partial '## Past disagreements'
   # an unreadable cap is an error verdict and no call, never a judge run without the precedents
   rm "$BATS_TEST_TMPDIR/judge.calls"
   agent_conf_set ask-judge PRECEDENTS lots
   id="$(post demo 'judged blind?')"
-  run --separate-stderr "$AGENT_ASK" judge "$id"
+  run --separate-stderr judge_now "$id"
   assert_failure
   [[ "$stderr" == *'runner.ask-judge.PRECEDENTS'* ]]
   [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
