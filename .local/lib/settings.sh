@@ -202,15 +202,25 @@ settings_default() {
     local get=' . as $d | path_of($d; $p) as $q | if $q == null then empty else $d | getpath($q) | if . == null then empty else tostring end end'
     case "${_SC_FORM[${_ST_CONF[$1]}]:-}" in
         json) jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" "$file" 2>/dev/null ;;
-        yaml) _settings_yaml_json "$file" 2>/dev/null | jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" 2>/dev/null ;;
+        yaml) _settings_yaml_json "$file" | jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" 2>/dev/null ;;
         *) sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'" ;;
     esac
     return 0
 }
 
 # _settings_yaml_json FILE -> FILE, a yaml conf (model-lane's lanes.yaml), as JSON for the dot path reader; python3
-# and its yaml module, which model-lane needs too, since no yaml reader is installed for the shell
-_settings_yaml_json() { python3 -I -c 'import json, sys, yaml; json.dump(yaml.safe_load(open(sys.argv[1])), sys.stdout)' "$1"; }
+# and its yaml module, which model-lane needs too, since no yaml reader is installed for the shell. A file it cannot
+# read, or no yaml module, is one stderr line naming the file and why, so an empty default is never a silent one.
+_settings_yaml_json() {
+    python3 -I -c '
+import json, sys
+try:
+    import yaml
+    with open(sys.argv[1]) as f:
+        json.dump(yaml.safe_load(f), sys.stdout)
+except Exception as e:
+    sys.exit(f"settings: cannot read the yaml conf {sys.argv[1]}: {e}")' "$1"
+}
 
 # settings_type_ok KEY VALUE -> exit 0 when VALUE reads as KEY's type: int, float, bool (true or
 # false), enum (one of its values) or list (comma-separated, each of its values when it has them)

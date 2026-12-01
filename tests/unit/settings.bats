@@ -574,6 +574,11 @@ runner_registry() {
   [[ "$stderr" == *"a model.CODEX_FILL_TARGET row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
   run "$ST" overrides 'model; true'
   assert_failure
+  # a yaml conf it cannot read is an empty default with one line naming the file, never a silent one
+  rm "$HOME/.claude/skills/model-lane/lanes.yaml"
+  run --separate-stderr settings_default model.LANE_MODE
+  assert_output ''
+  [[ "$stderr" == *"cannot read the yaml conf $HOME/.claude/skills/model-lane/lanes.yaml"* ]] || fail "$stderr"
 }
 
 @test "a prefixed conf outside the repo names its line by prefix, and promote refuses it and a json conf" {
