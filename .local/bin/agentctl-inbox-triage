@@ -215,9 +215,9 @@ unattended_projects() {
   fleet-dispatch covered 2>/dev/null | paste -sd, - | sed 's/,/, /g'
 }
 
-# inbox_lines <project>: its `## Inbox` lines as a sweep reads them, {from, raw, text, details,
+# project_inbox <project>: its `## Inbox` lines as a sweep reads them, {from, raw, text, details,
 # typed}; fails, saying so, when notes cannot read it.
-inbox_lines() {
+project_inbox() {
   local got
   got="$(notes ptask "$1" inbox --json 2>/dev/null)" || { say "$1: cannot read the inbox"; proof_why "$1: cannot read the inbox"; return 1; }
   jq -c --arg p "$1" '[.[] | {from: $p, raw, text, details, typed}]' <<<"$got"
@@ -277,7 +277,7 @@ pass() {
   while IFS= read -r p; do
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
-    lines="$(inbox_lines "$p")" || { rc=1; continue; }
+    lines="$(project_inbox "$p")" || { rc=1; continue; }
     all="$(jq -c --argjson all "$all" '$all + .' <<<"$lines")"
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re))]" <<<"$all")"

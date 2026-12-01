@@ -135,14 +135,14 @@ intake_replayed() {
 }
 
 # intake_live: the lines waiting in each source an intake cache is kept for, as pass reads them
-# (inbox_lines). A failed read fails, so a broken notes never prunes an answer.
+# (project_inbox). A failed read fails, so a broken notes never prunes an answer.
 intake_live() {
   local s got all=''
   while IFS= read -r s; do
     if [ "$s" = outbox ]; then
       got="$(notes outbox list --json 2>/dev/null | jq -c '[.[] | {from: "outbox", raw, text}]')" || { say "notes outbox list failed"; return 1; }
     else
-      got="$(inbox_lines "$s")" || return 1
+      got="$(project_inbox "$s")" || return 1
     fi
     all+="$got"$'\n'
   done < <(intake_sources)
