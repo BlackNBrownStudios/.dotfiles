@@ -85,11 +85,16 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
 }
 
 impl Home {
-    /// Set `intake_daily_cap` (a top-level key, so it goes before the profile table).
+    /// Set the daily cap: a standing override of `intake.daily_cap` in this HOME's settings store
+    /// (`key|value|from|until|by`, an empty until is standing), as `settings set` writes one.
     fn daily_cap(&self, n: u32) {
-        let path = self.0.join("config.toml");
-        let cfg = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("intake_daily_cap = {n}\n{cfg}")).unwrap();
+        let dir = self.0.join(".agent/settings");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("overrides"),
+            format!("intake.daily_cap|{n}|0||test\n"),
+        )
+        .unwrap();
     }
 
     /// `notes ingest cap --json` for today's `demo` line: (admitted, refused).
@@ -174,7 +179,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{err}");
         assert!(
-            err.contains("10 new agent rows") && err.contains("intake_daily_cap"),
+            err.contains("10 new agent rows") && err.contains("intake.daily_cap"),
             "{err}"
         );
     }
@@ -240,7 +245,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
 }
 
 #[test]
-fn the_daily_cap_is_the_configs_number_and_zero_takes_no_row() {
+fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
     let h = Home::new("gate-cap-conf");
     h.gate();
     h.daily_cap(2);
