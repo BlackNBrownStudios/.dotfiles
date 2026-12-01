@@ -1,0 +1,30 @@
+[Unit]
+Description=llama.cpp llama-server: Liquid d1-2B decision model on CPU, served to the LiteLLM gateway as "decide (d1-2b)"
+Documentation=https://huggingface.co/LiquidAI/d1-2B-GGUF
+# Stow deploys this unit to every machine; only the workstation has the model
+# (setup_local_llm in install_arch.sh fetches it), so elsewhere it skips cleanly.
+ConditionPathExists=%h/.local/share/llm-models/d1-2B-Q8_0.gguf
+ConditionPathExists=/usr/bin/llama-server
+
+[Service]
+Type=simple
+# CPU only (`--device none`): the 4060 Ti's 8 GB already holds Qwen in
+# llama-server.service. d1 answers /v1/systemone (choice, noul and score
+# questions) with a probability per label, never free text. It reads a
+# question in one batch, so -b and -ub hold a whole state (model card: 8192).
+# -t 8 of 20 threads and Nice keep it from crowding the agent sessions.
+Environment=LLAMA_MODEL=%h/.local/share/llm-models/d1-2B-Q8_0.gguf
+Nice=10
+ExecStart=/usr/bin/llama-server \
+    -m ${LLAMA_MODEL} --alias d1-2b \
+    --device none -ngl 0 -t 8 \
+    -c 16384 --parallel 2 --kv-unified \
+    -b 8192 -ub 8192 \
+    --sleep-idle-seconds 600 \
+    --metrics \
+    --host 0.0.0.0 --port 8781
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
