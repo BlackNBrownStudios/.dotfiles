@@ -20,8 +20,15 @@ setup() {
   MODULE="$REPO_ROOT/.config/waybar/ai_agents.sh"
   ICON=$'\U000f06a9' CK=$'✓' # as escapes so no editor can strip them
   G="#a6e34a" Y="#ffcc2f" R="#ef5734"
-  # bar <health colour> <total> <working> <ready>: the chip text.
-  bar() { printf "<span color='%s'>%s</span> %s  <span color='$Y'>~:%s</span>  <span color='$G'>%s:%s</span>" "$1" "$ICON" "$2" "$3" "$CK" "$4"; }
+  D="#7f7f7f"
+  # bar <health colour> <total> [<colour>:<glyph><n> ...]: the chip text, each part as the bar paints it.
+  bar() {
+    local out p
+    out="$(printf "<span color='%s'>%s</span> %s" "$1" "$ICON" "$2")"
+    shift 2
+    for p in "$@"; do out+="  <span color='${p%%:*}'>${p#*:}</span>"; done
+    printf '%s' "$out"
+  }
   export CC_PROM_URL=http://prom.test FX="$BATS_TEST_TMPDIR" AGENTS_NOW=100000 TZ=UTC
   export AGENT_MQTT_HOST=mqtt.test MQTT_SUB_FIXTURE="$BATS_TEST_TMPDIR/bar.json"
   export COMMS_CHANNELS="$REPO_ROOT/.config/comms-lint/channels.toml"
@@ -36,7 +43,7 @@ STUB
 
 # feed [target=BUCKET:age[:idle] ...] [mtime=<age s>|mtime=-] [stale=<age s>] [nofigs] [conflict]
 # -> Prometheus's answer: hub-core's Sessions card figures as summary/cards carries them (the fixture's
-# card: one session per target, so headline, working, need_you, stalled and ready_to_close are the
+# card: one session per target, so headline, working, need_you, stalled, ready_to_close, chat and other are the
 # targets' buckets counted here, the card's own arithmetic, which hub-core's tests pin), and
 # fleet_sessions.prom written 60s ago unless mtime says otherwise. nofigs publishes no figure, conflict a
 # second live topic that disagrees. stale= adds a second, host-less fleet_sessions.prom of that age on
@@ -44,7 +51,7 @@ STUB
 feed() {
   python3 - "$FX/prom.json" "$@" <<'PY'
 import json, sys
-res, mtime, figs, conflict = [], 60, {"headline": 0, "working": 0, "need_you": 0, "stalled": 0, "ready_to_close": 0}, False
+res, mtime, figs, conflict = [], 60, {"headline": 0, "working": 0, "need_you": 0, "stalled": 0, "ready_to_close": 0, "chat": 0, "other": 0}, False
 for a in sys.argv[2:]:
     if a == "nofigs":
         figs = None
@@ -64,9 +71,8 @@ for a in sys.argv[2:]:
     b = v.split(":")[0]
     if figs is not None:
         figs["headline"] += 1
-        key = {"WORKING": "working", "NEEDS": "need_you", "STALLED": "stalled", "DONE": "ready_to_close", "LANDED": "ready_to_close"}.get(b)
-        if key:
-            figs[key] += 1
+        figs[{"WORKING": "working", "NEEDS": "need_you", "STALLED": "stalled", "DONE": "ready_to_close",
+              "LANDED": "ready_to_close", "CHAT": "chat"}.get(b, "other")] += 1
 for n, v in (figs or {}).items():
     for topic in ("agents_h_summary_cards",) + (("agents_i_summary_cards",) if conflict else ()):
         res.append({"metric": {"__name__": "mqtt_figures_sessions_" + n, "topic": topic},
@@ -117,20 +123,19 @@ tip() { jq -r .tooltip <<< "$output"; }
 # plain: the hover as the human reads it, markup dropped and entities undone (pango_ansi, NO_COLOR).
 plain() { jq -r .tooltip <<< "$output" | (. "$REPO_ROOT/.config/waybar/pango.sh"; NO_COLOR=1 pango_ansi); }
 
-@test "the bar is a green robot and amber working and green ready totals, however many, and no need-you count" {
+@test "the bar is the total, then every non-zero part, so the parts add up to it" {
   feed hub/dotfiles:1=WORKING:30 hub/dotfiles:2=NEEDS:90:20 lab/uc-agent-1:1=WORKING:10 \
-    lab/uc-agent-2:1=LANDED:300 lab/uc-agent-3:1=DONE:400 lab/uc-agent-4:1=PARKED:50
+    lab/uc-agent-2:1=LANDED:300 lab/uc-agent-3:1=DONE:400 lab/uc-agent-4:1=PARKED:50 hub/dotfiles:5=CHAT:70
   run "$MODULE"
   assert_success
-  assert_equal "$(text)" "$(bar "$G" 6 2 2)"
-  # Negative control: a NEEDS session is on the bar only through custom/needs, Home's one count.
-  [[ "$(text)" != *'!:'* ]]
+  assert_equal "$(text)" "$(bar "$G" 7 "$Y:~2" "$Y:!1" "$G:${CK}2" "$D:c1" "$D:?1")"
   assert_equal "$(class)" ok
   local args=() i
   for i in $(seq 1 40); do args+=("lab/uc-agent-1$i:1=WORKING:5"); done
   feed "${args[@]}"
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$G" 40 40 0)"
+  # Negative control: a part at 0 is not on the bar.
+  assert_equal "$(text)" "$(bar "$G" 40 "$Y:~40")"
 }
 
 @test "the hover opens with waiting, stuck and working from Prometheus, the Machines block, then a section per stage named by task" {
@@ -147,7 +152,7 @@ plain() { jq -r .tooltip <<< "$output" | (. "$REPO_ROOT/.config/waybar/pango.sh"
   run "$MODULE"
   assert_success
   run tip
-  assert_output "<b>Sessions:</b> <span color='$Y'>1 waiting</span>, <span color='$Y'>1 stuck</span>, 2 working. As of 03:45, 6 sessions.
+  assert_output "<b>Sessions:</b> 6 = <span color='$Y'>2 working</span>, <span color='$Y'>1 waiting on you</span>, <span color='$Y'>1 stuck</span>, <span color='$G'>1 ready to close</span>, <span color='$D'>1 chat</span>. Rows as of 03:45.
 
 <b>Machines</b>
 <tt>  cachyos-x8664-main    4  lab 2, hub 2       opus 2  codex 1  trainee:qwen 1
@@ -261,9 +266,9 @@ Ready to close 1 (1 done); also 1 chat"
   feed hub/dotfiles:2=NEEDS:90:20 lab/uc-agent-1:1=WORKING:10
   barfeed -
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$G" 2 1 0)"
+  assert_equal "$(text)" "$(bar "$G" 2 "$Y:~1" "$Y:!1")"
   run tip
-  assert_output "<b>Sessions:</b> <span color='$Y'>1 waiting</span>, 0 stuck, 1 working. 2 sessions in all.
+  assert_output "<b>Sessions:</b> 2 = <span color='$Y'>1 working</span>, <span color='$Y'>1 waiting on you</span>.
 <span color='$Y'>No session detail: no summary/bar on mqtt.test</span>"
 }
 
@@ -358,7 +363,7 @@ Ready to close 1 (1 done); also 1 chat"
   feed lab/uc-agent-1:1=WORKING:10 lab/uc-agent-9:1=STALLED:200:80
   barfeed 'STALLED|playground|chip art|PR #9 conflicts|80|lab/uc-agent-9:1'
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$Y" 2 1 0)"
+  assert_equal "$(text)" "$(bar "$Y" 2 "$Y:~1" "$Y:x1")"
   assert_equal "$(class)" warn
   run tip
   refute_output --partial "STALLED:"
@@ -369,7 +374,7 @@ Ready to close 1 (1 done); also 1 chat"
 @test "no published session counts read ? in amber and say so" {
   feed lab/uc-agent-1:1=WORKING:10 nofigs
   run "$MODULE"
-  assert_equal "$(text)" "<span color='$Y'>$ICON</span> ?  <span color='$Y'>~:?</span>  <span color='$G'>$CK:?</span>"
+  assert_equal "$(text)" "<span color='$Y'>$ICON</span> ?  <span color='$Y'>?</span>"
   assert_equal "$(class)" warn
   run tip
   assert_output --partial "no published session counts (summary/cards)"
@@ -386,7 +391,7 @@ Ready to close 1 (1 done); also 1 chat"
   feed hub/dotfiles:1=CHAT:10
   barfeed 'CHAT|dotfiles|chat||10|hub/dotfiles:1'
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$G" 1 0 0)"
+  assert_equal "$(text)" "$(bar "$G" 1 "$D:c1")"
   assert_equal "$(class)" inactive
   run tip
   assert_line "also 1 chat"
@@ -404,7 +409,7 @@ Ready to close 1 (1 done); also 1 chat"
 @test "every textfile stale is red, and the published counts are not blamed" {
   feed mtime=900
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$R" 0 0 0)"
+  assert_equal "$(text)" "$(bar "$R" 0)"
   assert_equal "$(class)" critical
   run tip
   assert_output --partial "fleet_sessions.prom on h1 is 15m old"
@@ -415,7 +420,7 @@ Ready to close 1 (1 done); also 1 chat"
 @test "a stale textfile beside a fresh one is named once by its instance in amber, and the robot is not red" {
   feed hub/dotfiles:1=WORKING:10 stale=183000
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$Y" 1 1 0)"
+  assert_equal "$(text)" "$(bar "$Y" 1 "$Y:~1")"
   assert_equal "$(class)" warn
   run tip
   assert_equal "$(grep -c 'fleet_sessions.prom on' <<< "$output")" 1
@@ -427,7 +432,7 @@ Ready to close 1 (1 done); also 1 chat"
 @test "a fresh textfile alone has no stale line and a green robot" {
   feed hub/dotfiles:1=WORKING:10
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$G" 1 1 0)"
+  assert_equal "$(text)" "$(bar "$G" 1 "$Y:~1")"
   run tip
   refute_output --partial "fleet_sessions.prom on"
 }
@@ -438,7 +443,7 @@ Ready to close 1 (1 done); also 1 chat"
   run "$MODULE"
   local q
   q="$(sed -n 's/.* --data-urlencode query=//p' "$FX/curl.args")"
-  [[ "$q" == 'node_textfile_mtime_seconds{file=~".*/fleet_sessions.prom"} or ({__name__=~"mqtt_figures_sessions_(headline|working|need_you|stalled|ready_to_close)", topic=~"agents_.+_summary_cards"} and on (topic) cc:agents_topic_live)' ]]
+  [[ "$q" == 'node_textfile_mtime_seconds{file=~".*/fleet_sessions.prom"} or ({__name__=~"mqtt_figures_sessions_(headline|working|need_you|stalled|ready_to_close|chat|other)", topic=~"agents_.+_summary_cards"} and on (topic) cc:agents_topic_live)' ]]
   [[ "$q" != *agent_session_* ]]
 }
 
@@ -448,15 +453,15 @@ Ready to close 1 (1 done); also 1 chat"
     razer@lab/dotfiles-agent-5:1=CHAT:300 lab/uc-agent-6:1=PARKED:50
   barfeed -
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$Y" 7 1 1)"
+  assert_equal "$(text)" "$(bar "$Y" 7 "$Y:~1" "$Y:!1" "$Y:x1" "$G:${CK}1" "$D:c2" "$D:?1")"
   run tip
-  assert_line --index 0 --partial "1 working. 7 sessions in all."
+  assert_line --index 0 --partial "7 = "
 }
 
 @test "no sessions with a fresh textfile is inactive zeros" {
   feed
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$G" 0 0 0)"
+  assert_equal "$(text)" "$(bar "$G" 0)"
   assert_equal "$(class)" inactive
 }
 
