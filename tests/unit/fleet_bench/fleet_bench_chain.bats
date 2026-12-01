@@ -305,6 +305,12 @@ LIB
   run "$SUBJECT" prio-defaults --json
   run jq -c '[.total, .origins[0].origin]' <<<"$output"
   assert_output '[4,"agent-queue"]'
+  # a record whose origins map is past the 128 KB one-argument limit still counts: passed by --argjson, jq
+  # never started (E2BIG) and prio_default read ? (ar-6521, 3003 ids on 2026-12-01)
+  { cat "$BENCH_INGEST"; jq -cn 'range(4000) | {action: "added", id: "x-\(.)", by: "s9", origin: "agent-queue"}'; } > "$SANDBOX/ingest.big"
+  BENCH_INGEST="$SANDBOX/ingest.big" run "$SUBJECT" prio-defaults
+  assert_success
+  assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
   source "$SUBJECT"
   run bench_prom "$T0" '{"steps": []}'
@@ -540,7 +546,17 @@ LIB
   open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
-  restore
+  # a row another active item still works is that item's to close: agent-land leaves it open for that
+  # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
+  restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
+  run "$SUBJECT" chain --check
+  assert_success
+  # so is one another item takes (row_worker reads takes: too), matched without case
+  restore; open_g2; item g9 waiting high human '{"row":"game:g-9","takes":"Game:G-2","session":"lab:s9"}' >> "$SANDBOX/items.jsonl"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore; open_g2
+  check 'merged_open_rows 1 (max 0)'
   # a row an open child names as its #of/ parent waits on that child: ptask done refuses its close (ar-6771).
   # The feed's open_of counts the child in any release, while .rows holds only the open one (ar-6521: ar-5600 in
   # #v0.3.1 held ar-1836 open); a child of another row frees nothing
