@@ -897,7 +897,7 @@ final_item() {
   refute_output --partial FAILED
 }
 
-# Exit 4: notes sent the row to the outbox, where inbox-triage files it (QUEUE.md "Intake channels"); that is no row
+# Exit 4: notes sent the row to the outbox, where inbox-triage files it (QUEUE.md "Doors"); that is no row
 # yet, and no failed write. The stub fakes the exit (notes' own routing is cargo's ptask_writer tests), so this holds
 # only fleet-bench's handling of it.
 @test "triage: a row notes sends to the outbox for triage to judge is said, not a failed write" {

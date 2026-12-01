@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # QUEUE.md (private overlay, ~/.config/agentctl/) defines eight rows of ARCHITECTURE.md's Flows
-# table: Work intake, Queue states, Admission, the Fleet lease, Intake channels, Outbox to
+# table: Work flow, Queue states, Admission, the Fleet lease, Doors, Outbox to
 # board, Red triage and Alert ownership. Its Proposals section is no Flows row: no watch could
 # probe it (QUEUE.md "Proposals"). Each test here reads
 # one section's enumerable facts (a state, a source, a verb, a default, a lane) and the code that
@@ -45,7 +45,7 @@ doc_states() {
   assert_success
 }
 
-@test "Work intake: the flow diagram walks the same queue states as the States table" {
+@test "Work flow: the flow diagram walks the same queue states as the States table" {
   local line
   line=$(section 'The flow: inbox to ledger' | grep -m1 'queue item:')
   [ -n "$line" ]
@@ -134,47 +134,47 @@ doc_states() {
   assert_success
 }
 
-# Intake channels: the table is the one list of doors into the fleet (ar-4152). The scanner is
+# Doors: the table is the one list of doors into the fleet (ar-4152). The scanner is
 # tests/helpers/intake_callers.pl; both repos' checkouts are read, the private one being $PRIV.
 
 # intake_files: the files the table's first column names, one path a line. A path starts with a dot
 # and has a slash, so a command in a backtick (`agent-queue add`) and a route (`/api/send`) are not one.
 intake_files() {
-  section 'Intake channels' | grep -E '^\| ' | awk -F' [|] ' '{print $1}' | grep -oE '`\.[A-Za-z0-9_./-]+/[A-Za-z0-9_./-]+`' | tr -d '`' | sort -u
+  section 'Doors' | grep -E '^\| ' | awk -F' [|] ' '{print $1}' | grep -oE '`\.[A-Za-z0-9_./-]+/[A-Za-z0-9_./-]+`' | tr -d '`' | sort -u
 }
 
-@test "Intake channels: every file that runs agent-queue add or notes ptask add is a row of the table" {
+@test "Doors: every file that runs agent-queue add or notes ptask add is a row of the table" {
   local found f
   found=$({ perl "$PUB/tests/helpers/intake_callers.pl" "$PUB"; perl "$PUB/tests/helpers/intake_callers.pl" "$PRIV"; } | sort -u)
   [ -n "$found" ]
   for f in $found; do
-    intake_files | grep -qxF "$f" || { echo "not in QUEUE.md Intake channels: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
+    intake_files | grep -qxF "$f" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
   done
 }
 
-@test "Intake channels: every file the table names exists in one of the repos" {
+@test "Doors: every file the table names exists in one of the repos" {
   local f
   [ -n "$(intake_files)" ]
   for f in $(intake_files); do
-    [ -e "$PUB/$f" ] || [ -e "$PRIV/$f" ] || { echo "QUEUE.md Intake channels names a file that is gone: $f"; return 1; }
+    [ -e "$PUB/$f" ] || [ -e "$PRIV/$f" ] || { echo "QUEUE.md Doors names a file that is gone: $f"; return 1; }
   done
 }
 
 # A caller reads the writer's exit 4 ("sent to the outbox") as filed (ar-4368; the plan's P4).
-@test "Intake channels: no ptask add dies on a nonzero exit, which would fail the run on exit 4" {
+@test "Doors: no ptask add dies on a nonzero exit, which would fail the run on exit 4" {
   run bash -c 'perl "$1/tests/helpers/intake_callers.pl" --exit4 "$1"; perl "$1/tests/helpers/intake_callers.pl" --exit4 "$2"' _ "$PUB" "$PRIV"
   assert_success
   assert_output ""
 }
 
-@test "Intake channels: the writer classes name the caller notes-cli derives and the runner name it reads, and the section is the one that says it" {
+@test "Doors: the writer classes name the caller notes-cli derives and the runner name it reads, and the section is the one that says it" {
   local body
-  body=$(section 'Intake channels')
-  grep -qF 'agent-core `caller`' <<<"$body" || { echo "Intake channels does not name agent-core's caller"; return 1; }
+  body=$(section 'Doors')
+  grep -qF 'agent-core `caller`' <<<"$body" || { echo "Doors does not name agent-core's caller"; return 1; }
   grep -rqF 'agent_core::caller::current' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer derives the caller"; return 1; }
-  grep -qF '`AGENTCTL_NAME`' <<<"$body" || { echo "Intake channels does not name AGENTCTL_NAME"; return 1; }
+  grep -qF '`AGENTCTL_NAME`' <<<"$body" || { echo "Doors does not name AGENTCTL_NAME"; return 1; }
   grep -rqF '"AGENTCTL_NAME"' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer reads AGENTCTL_NAME"; return 1; }
-  grep -qF 'ingest_bypass' <<<"$body" || { echo "Intake channels does not name ingest_bypass"; return 1; }
+  grep -qF 'ingest_bypass' <<<"$body" || { echo "Doors does not name ingest_bypass"; return 1; }
   grep -qF 'fn ingest_bypass' "$PUB/.local/src/notes-cli/src/config.rs" || { echo "notes-cli no longer reads ingest_bypass"; return 1; }
 }
 
@@ -194,7 +194,7 @@ intake_files() {
 
 @test "Flows: the intake rows are in ARCHITECTURE.md, each at the heading that defines it" {
   local arch="$PRIV/.config/agentctl/ARCHITECTURE.md" a
-  for a in intake-channels outbox-to-board red-triage alert-ownership; do
+  for a in doors outbox-to-board red-triage alert-ownership; do
     grep -qF "QUEUE.md#$a" "$arch" || { echo "ARCHITECTURE.md has no Flows row for QUEUE.md#$a"; return 1; }
   done
 }
