@@ -662,6 +662,15 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
+    /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
+    /// marker), what holds a queue item no session has started (`board_queued`) and the open
+    /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
+    /// `board_epics`, every project's open feature epics, which the board does not count. None
+    /// when the feed failed.
+    pub board_running: Option<usize>,
+    pub board_queued: Option<usize>,
+    pub board_waiting: Option<usize>,
+    pub board_epics: Option<usize>,
     /// The whole agent board's points over the last 7 days, from the same day-log records as the
     /// cards' `board_7d`; None when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
@@ -1129,7 +1138,12 @@ pub fn build(
             .then_with(|| a.name.cmp(&b.name))
     });
     out.cards = cards;
-    out.board_open = feed.and_then(|f| f.totals).map(|t| t.agent);
+    let totals = feed.and_then(|f| f.totals);
+    out.board_open = totals.map(|t| t.agent);
+    out.board_running = totals.map(|t| t.agent_running);
+    out.board_queued = totals.map(|t| t.agent_queued);
+    out.board_waiting = totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
+    out.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
     out
 }
 

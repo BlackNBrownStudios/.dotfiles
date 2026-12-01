@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress at a glance.
 # The bar is the icon, how many projects have work in flight (a session running or an ask
-# waiting), B: with the agent board's open rows (amber when the board grew over 7 days), then one
+# waiting), B: with <waiting>/<total> of the agent board's rows (amber when the board grew over 7
+# days), then one
 # <label>:<rows> per pinned project the config passes as `<project>=<label>`, and S: with
 # the running sprint, its version and delivered/committed (absent with none, +N past one); the
 # hover leads with one line per running sprint, then the projects in flight, each with its running
 # work by category, then one line naming the projects not running, then the Board: its total and
-# 7-day flow, and each project's rows on it with its 7-day net.
+# 7-day flow, its split into running, queued, waiting and epics, and each project's rows on it
+# with its 7-day net.
 #
 # It computes nothing: `hub projects --json` is hub-core's join (projects::gather), the same cards
 # the hub Projects tab, agent-web and the phone read, with the open window already scored, and
 # its `figures` are the Projects card's (in flight, the project count, sprints), which hub drops
 # on a partial read, so those then read ? and -. The board total is hub's `board_open` (the feed's
-# `totals.agent`, the Projects tab's Board count) and a project's rows its `agent_tiers.board`; an
-# unread feed reads B:? in amber. hub unreadable reads ? in amber.
+# `totals.agent`, the Projects tab's Board count) and a project's rows its `agent_tiers.board`.
+# The split is hub's `board_running` (a row a session works now, `run:` in its marker),
+# `board_queued` (a doing row no session has started), `board_waiting` (open rows, the B: left
+# of the slash) and `board_epics` (counted apart). An unread feed reads B:? in amber. hub
+# unreadable reads ? in amber.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -87,8 +92,8 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total running errors board grew < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
-  (.figures.projects_sprints // "-"), (.errors | length), (.board_open // "-"), ((.board_7d.net // 0) > 0)] | @tsv' <<< "$raw")
+read -r flying total running errors board waiting grew < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
+  (.figures.projects_sprints // "-"), (.errors | length), (.board_open // "-"), (.board_waiting // "-"), ((.board_7d.net // 0) > 0)] | @tsv' <<< "$raw")
 
 # The Board block: the total and the fleet's 7-day flow in points (hub's `board_7d`, left out when
 # no day-log record carries points), then one row per project with rows on the board, the most
@@ -97,6 +102,7 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   "<b>Board</b>  \(.board_open // "?") rows"
     + (.board_7d | if . == null then ""
        else ", net \(.net | if . > 0 then "+\(.)" else tostring end) pts in 7d (\(.in) in, \(.done) done, \(.dropped) dropped)" end),
+  "  running \(.board_running // "?"), queued \(.board_queued // "?"), waiting \(.board_waiting // "?"), epics \(.board_epics // "?")",
   ([.cards[] | select((.agent_tiers.board // 0) > 0)] | sort_by(-.agent_tiers.board, .name)) as $b
   | ([$b[].name | length] + [7] | max) as $w
   | ([$b[].agent_tiers.board | tostring | length] + [4] | max) as $nw
@@ -114,10 +120,13 @@ if [ "$flying" = - ]; then
 elif ((flying > 0)); then
   text+=" $flying"
 fi
-# The board's open rows, amber when the board grew; an unread feed is B:? in amber.
-b="$board"
-[ "$board" != - ] || b=?
-[ "$board" != - ] && [ "$grew" != true ] || b="$(paint "$C_YEL" "$b")"
+# The board's waiting rows over its total, amber when the board grew; an unread feed is B:? in amber.
+if [ "$board" = - ] || [ "$waiting" = - ]; then
+  b="$(paint "$C_YEL" '?')"
+else
+  b="$waiting/$board"
+  [ "$grew" != true ] || b="$(paint "$C_YEL" "$b")"
+fi
 text+="  $(paint "$(label_colour)" B:)$b"
 # Pinned projects, the config's `<project>=<label>` arguments: each one's rows on the board after
 # B:, its card's `agent_tiers.board`, amber when hub says it grew (`growing`, the Board row's rule).

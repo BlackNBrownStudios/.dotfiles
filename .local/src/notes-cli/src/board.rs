@@ -599,6 +599,10 @@ struct FeedRow {
     /// ([`crate::dispatch_hold`]), or the human's `#hold/row-<id>` is on it. Never a started row.
     /// Neither the AGENTS chip nor its count lists it, since it cannot move.
     parked: bool,
+    /// A `doing` row whose marker carries `run:MMDD`: a session is working it now. A `doing`
+    /// row without it holds a queue item no session has started (or a stale one), so it waits.
+    /// Never set on an open or closed row.
+    running: bool,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -713,6 +717,13 @@ struct FeedProject {
 struct Totals {
     open: usize,
     doing: usize,
+    /// `doing` split by [`FeedRow::running`]: `running` rows carry `run:`, `queued` rows do not,
+    /// so `running + queued == doing`.
+    running: usize,
+    queued: usize,
+    /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
+    agent_running: usize,
+    agent_queued: usize,
     human: usize,
     agent: usize,
     playtest: usize,
@@ -754,6 +765,12 @@ impl Totals {
             }
             t.open += 1;
             t.doing += usize::from(r.state == "doing");
+            t.running += usize::from(r.running);
+        }
+        t.queued = t.doing - t.running;
+        for r in rows.iter().filter(|r| r.on_agent_board()) {
+            t.agent_running += usize::from(r.running);
+            t.agent_queued += usize::from(r.state == "doing" && !r.running);
         }
         t
     }
@@ -1079,6 +1096,7 @@ fn feed_row(
         ask,
         held_until: crate::at_gate::feed_label(line, today),
         parked: crate::dispatch_hold::parks(row_state(line), &tags),
+        running: row_state(line) == "doing" && md::marker_token(line, "run:").is_some(),
         id: md::row_id(line),
         r#type: ty,
         area,

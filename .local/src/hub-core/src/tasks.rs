@@ -510,6 +510,13 @@ pub struct FocusOpen {
 pub struct Totals {
     pub open: usize,
     pub doing: usize,
+    /// `doing` split by whether its marker carries `run:` (notes-cli `FeedRow::running`):
+    /// `running + queued == doing`. Absent from a notes that predates the split, so 0.
+    pub running: usize,
+    pub queued: usize,
+    /// The same split over the agent board (`agent`); its rest is open rows waiting.
+    pub agent_running: usize,
+    pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
     pub playtest: usize,

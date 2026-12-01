@@ -854,6 +854,10 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         totals: Some(crate::tasks::Totals {
             open: 80,
             agent: 75,
+            agent_running: 10,
+            agent_queued: 20,
+            epic_open: 3,
+            epic_backlog: 9,
             ..Default::default()
         }),
         ..Feed::default()
@@ -879,6 +883,16 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     assert!(counts(trader).ends_with("; Today 75 | Release epics 3 | Epic backlog 9"));
     assert_eq!(trader.agent_tiers.as_ref().map(|t| t.board), Some(75));
     assert_eq!(p.board_open, Some(75));
+    // The board splits into running, queued and waiting, which add up to it; epics count apart.
+    assert_eq!(
+        (
+            p.board_running,
+            p.board_queued,
+            p.board_waiting,
+            p.board_epics
+        ),
+        (Some(10), Some(20), Some(45), Some(12))
+    );
     assert!(
         !counts(&p.cards[2]).contains("Today"),
         "no feed project, no tiers"
