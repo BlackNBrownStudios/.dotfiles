@@ -38,7 +38,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}) }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const call = (id, o = {}) => ({ id, at: 1793942659, ms: 3222, ok: true, model: "claude-sonnet-5-5", cost: 0.0871, tokens: 30457, link: `https://lf/project/P/sessions/${id}`, ...o });
 const worker = (name, registry) => ({
@@ -377,6 +377,18 @@ test("the Runners table is read only on its inner tab, and a runner page only wh
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/fleet")), ["/api/fleet"]);
   assert.match(box.innerHTML, /<a class="tl" href="#sessions\/runners\/ask-judge">ask-judge<\/a>/);
   assert.deepEqual(asked.filter((u) => u.includes("/runner")), [], "the table never reads a runner page");
+});
+
+test("a runner page carries its action bar: a runner's Run now, Stop and Restart, and Reload; a called one only Reload", async () => {
+  const p = (name, label, danger = false) => ({ name, label, describe: name, danger, confirm: danger ? "twice" : "once", on: "runner", params: [] });
+  vm.runInContext(`AB.rows = ${JSON.stringify([p("runner-run", "Run now"), p("runner-stop", "Stop", true), p("runner-restart", "Restart"), p("runners-reload", "Reload")])}`, ctx);
+  try {
+    let h = await openPage("inbox-triage", { "inbox-triage": runnerPage("inbox-triage") });
+    assert.match(h, /<span class="abar" data-abar="runner:inbox-triage"><button class="btn sm" data-abn="runner-run"[^>]*>Run now<\/button> <button class="btn sm danger" data-abn="runner-stop"[^>]*>Stop<\/button> <button class="btn sm" data-abn="runner-restart"[^>]*>Restart<\/button> <button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button><\/span>/);
+    const called = runnerPage("ask-judge", { registry: { ...runnerPage("ask-judge").registry, kind: "call" } });
+    h = await openPage("ask-judge", { "ask-judge": called });
+    assert.match(h, /data-abar="runner:ask-judge"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button><\/span>/, "a KIND=call runner has no pass to start");
+  } finally { vm.runInContext("AB.rows = null", ctx); }
 });
 
 test("the Runners timer ticks only while Runners shows: another inner tab clears it unread", async () => {

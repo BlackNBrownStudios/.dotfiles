@@ -34,7 +34,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -812,7 +812,7 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   ];
   const lines = [
     { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", level: "warn", to: "#queue/next" },
-    { line: "Dispatch hold 3h00m: urgent work waits on it. Run fleet-dispatch run --dry-run.", level: "red" },
+    { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", level: "red" },
   ];
   load({ items: rows }, { flow: lines });
   const h = draw();
@@ -823,6 +823,12 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#queue\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
   load({ items: rows }, { flow: [{ line: "Flowing.", level: "ok" }] });
   assert.match(draw(), /<div class="cline qverdict ">Flowing\.<\/div>/, "a flowing line wears no warn hue");
+  // A line whose Do is a runner's pass carries that runner's Run now.
+  run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
+  try {
+    load({ items: rows }, { flow: [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", level: "red", run: "fleet-dispatch" }] });
+    assert.match(draw(), /qverdict bad">Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
+  } finally { run("AB.rows = null"); }
 });
 
 // ui.md rule 7: the page opens on one head, its title and count with Add to queue, which opens the
