@@ -73,6 +73,12 @@ skills of that system in a tripped watch's red item.
 `<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
 `validate --strict` checks its shape; fleet-triage files a value of another shape as the plain row.
 
+`fault: '<ERE>'` is optional: for a watch that many unrelated faults trip, `fleet-triage triage` adds the
+first capture group of the ERE, matched on the first red line of its evidence, to the red's cause, so
+each fault gets its own fix ladder and spent ask (fleet-liveness: `'^([^:]+):'`, the runner). A watch
+without one, or evidence the ERE does not match, keeps the one cause it had. `validate --strict` checks
+it compiles, has a group and reads the same to fleet-triage as to YAML.
+
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
@@ -585,6 +591,37 @@ def row_errors(doc):
     return [f"row {row!r} could not be checked: lib/board-keys.sh watch_row_ok exited {rc} (is notes on PATH?)"]
 
 
+def fault_errors(path, doc):
+    """--strict only: `fault:`, when present, is an ERE bash compiles, with a capture group, that
+    fleet-triage reads as YAML does.
+
+    fleet-triage reads the line with awk (routes.sh watch_fault: the rest of the line, a single-quoted
+    value unquoted), so a double-quoted value or a trailing comment would give it another ERE; and one
+    that does not compile or has no group keys the red by its watch alone, the bug the field exists to
+    fix (ar-7122). Only this lint would name either.
+    """
+    if "fault" not in doc:
+        return []
+    ere = scalar(doc.get("fault")).strip()
+    with open(path, "r", encoding="utf-8") as fh:
+        m = re.search(r"^fault:[ \t]*(.*?)[ \t]*$", fh.read(), re.M)
+    raw = m.group(1) if m else ""
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        raw = raw[1:-1].replace("''", "'")
+    if raw != ere:
+        return [f"fault reads {ere!r} as YAML but {raw!r} to fleet-triage; write it bare or single-quoted, with no comment"]
+    try:
+        groups = re.compile(ere).groups
+    except re.error:
+        groups = None
+    rc = subprocess.run(["bash", "-c", '[[ "" =~ $1 ]]; [ $? -ne 2 ]', "fault", ere], stderr=subprocess.DEVNULL).returncode
+    if rc != 0:
+        return [f"fault {ere!r} is not an ERE bash compiles"]
+    if not groups:
+        return [f"fault {ere!r} has no capture group: its first group is the fault that joins the cause"]
+    return []
+
+
 def expiry_errors(path, doc):
     """--strict only: expiry is the literal `null` (standing) or a value.
 
@@ -679,7 +716,7 @@ def cmd_validate(path, strict=False):
     errors = []
     if strict:
         errors.extend(legibility_errors(doc))
-        errors.extend(expiry_errors(path, doc) + route_errors(path))
+        errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
         for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):

@@ -49,7 +49,9 @@ load 'common'
   # A read already in holds .lock shared; a writer arrives and waits on it.
   exec 7> "$AGENT_QUEUE_DIR/.lock"
   flock -s 7
-  "$AQ" add --project game "two item" >/dev/null 2>&1 &
+  # Admission off: a capped add first reads the held items, taking .gate for a moment, and the sample below
+  # could catch that read in place of the writer's wait.
+  AGENT_QUEUE_CAP=0 "$AQ" add --project game "two item" >/dev/null 2>&1 &
   WRITER=$!   # teardown frees it if an assert fails first
   # No event says another process took a flock, so sample it: one bounded loop, 50ms cadence.
   local i

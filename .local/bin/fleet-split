@@ -28,8 +28,7 @@ proof compares non-blank top-level lines.
 An open PR that edited the monolith reruns the split on its own copy instead of a hand rebase:
   git show <pr head>:.local/bin/<tool> >"$TMPDIR/<tool>.old"
   fleet-split <tool> --source "$TMPDIR/<tool>.old" --unmapped lib/<concern>.sh
-where --unmapped names the lib that takes the functions the PR added (add their rows to the map
-in the same PR). The source must be the monolith: a tool already split has no copy to read.
+where --unmapped names the lib that takes the functions the PR added (the map file is not updated). The source must be the monolith: a tool already split has no copy to read.
 
 Entry points find .local/bin and .local/lib through SPLIT_BIN, which the generated block sets to
 <tool folder>/../../bin; the monolith's own line is `X=${SPLIT_BIN:-<its own dir>}`, so both
