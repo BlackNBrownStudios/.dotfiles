@@ -133,12 +133,13 @@ pr_open_naming() {
       { printf '%s' "$gh_hits"; return 1; }
   fi
   fj_hits=$(fj_open_prs "${pr_ref%%/*}") || { printf '%s' "$fj_hits"; return 1; }
-  jq -s 'add' <<<"$gh_hits$fj_hits"
+  jq -s 'add' <<<"$gh_hits$fj_hits" 2>&1
 }
 
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
-# body search a script can trust (its keyword index may be off), so this lists them all, a page of 50
-# at a time, and split_gate reads each body. One host: the listed hosts are one instance under its LAN
+# body search a script can trust (its keyword index may be off), so this lists them all, a page of
+# SO_FORGEJO_PAGE at a time, and split_gate reads each body. An owner Forgejo does not have is a 400, so a
+# GitHub owner with no Forgejo namesake refuses loudly, never passes on an empty list. One host: the listed hosts are one instance under its LAN
 # and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
   local host out all='[]' page=1
@@ -147,11 +148,11 @@ fj_open_prs() {
   [ -n "$host" ] || { echo '[]'; return 0; }
   [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
   while :; do
-    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=50&page=$page" 2>&1) ||
+    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) ||
       { echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1; }
     all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
       { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
-    [ "$(jq length <<<"$out")" -eq 50 ] || break
+    [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break
     page=$((page + 1))
   done
   printf '%s' "$all"
