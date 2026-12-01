@@ -372,11 +372,8 @@ $("b-root").addEventListener("click", (e) => {
     let body, ok;
     if (kind === "reopen") {
       if (!v) { bSay("Say what made the close false.", true); return; }
-      bst.form = null;
-      bWrite({ verb: "reopen", profile: r.profile, project: r.project, lane: r.lane, id: r.id, why: v }, `Reopened ${r.id}.`);
-      return;
-    }
-    if (kind === "done" || kind === "drop") {
+      body = { verb: "reopen", id: r.id, why: v }; ok = `Reopened ${r.id}.`;
+    } else if (kind === "done" || kind === "drop") {
       const how = q("formkind").value;
       if (!v) { bSay(CLOSE_NEED[how], true); return; }
       body = { verb: kind, [how]: v }; ok = kind === "done" ? "Done." : "Dropped.";

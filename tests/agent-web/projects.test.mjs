@@ -358,7 +358,7 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   ctx.sent = [];
   click("b-root", { formgo: "0" });
   await settle(); await settle();
-  assert.deepEqual(lastWrite(), { verb: "reopen", profile: "bnb", project: "demo", lane: "agent", id: "dm-7", why: "the PR was reverted" });
+  assert.deepEqual(lastWrite(), { verb: "reopen", profile: "bnb", project: "demo", lane: "agent", raw: "- [x] fix(ui): fix the menu", id: "dm-7", why: "the PR was reverted" });
   ctx.input = { closed: { ...ctx.input.closed, actions: [] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");

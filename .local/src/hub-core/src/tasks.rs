@@ -1291,11 +1291,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             proof,
             unverified,
         } => {
-            let proof = proof.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let why = unverified
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let (proof, why) = (given(proof), given(unverified));
             a.extend(["--exact".into(), "done".into()]);
             match (proof, why) {
                 (Some(p), None) if one_line(p) => a.extend(["--proof".into(), p.into()]),
@@ -1329,8 +1325,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             return Ok(a);
         }
         Verb::Drop { raw, why, dup } => {
-            let why = why.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let dup = dup.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
             match (why, dup) {
                 (Some(y), None) if one_line(y) => a.extend(["--why".into(), y.into()]),
