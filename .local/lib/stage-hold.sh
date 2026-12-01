@@ -18,7 +18,7 @@
 stage_file() { printf '%s\n' "${AGENT_STAGES_FILE:-$HOME/.config/agentctl/stages.json}"; }
 
 stage_hold() {
-  local f; f=$(stage_file)
+  local f=${AGENT_STAGES_FILE:-$HOME/.config/agentctl/stages.json}
   jq -er --arg s "$1" 'first(.stages[] | select(.id == $s) | .hold | strings | select(length > 0))' "$f" 2>/dev/null ||
     { echo "stage_held: the stage registry $f names no hold for stage $1" >&2; return 1; }
 }

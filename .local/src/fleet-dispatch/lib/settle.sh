@@ -326,14 +326,10 @@ item_ask() {
     END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
 }
 
-# settle_held [log] -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
+# settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
 # (merged -> done) into land, so the one switch stops both. No row is closed or handed back, and once it is released
-# the next pass settles them (close_row, settle_row, unstart_orphans). With `log` a held read is logged: the reap's
-# unstart_orphans passes it, once a reap.
-settle_held() {
-  stage_held land >/dev/null || return 1
-  [ -z "${1:-}" ] || logline "settle: land is held, so no row is closed or handed back"
-}
+# the next pass settles them (close_row, settle_row, unstart_orphans, which logs it once a reap).
+settle_held() { stage_held land >/dev/null; }
 
 # close_row <slug> [open] [item json] -- an item with a row, done ok, whose row is still started (or, with `open`, not
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before

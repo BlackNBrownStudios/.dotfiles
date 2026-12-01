@@ -344,7 +344,7 @@ SCRATCH_BODY_MIN=200
 . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
 PROJECT_MAP_FILE="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
 
-HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}" STAGE_HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
+HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 
 # review_gate: a tier-3 item (`fleet-dispatch item-tier`, the one beside this script: harness or tooling, promoted from a row or
 # queued by hand) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>,

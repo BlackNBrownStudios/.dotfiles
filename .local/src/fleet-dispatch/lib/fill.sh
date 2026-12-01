@@ -121,11 +121,12 @@ finding_held_rows() {
     $holds[item_view($askers).k] as $h | if ($h // "") == "" then . else . + {held_by: $h} end' <<<"$1"
 }
 
-# held_fill -- while the dispatch hold stops starts, top the queue up to the low water as a pass's fill would, so
+# held_fill -- while the dispatch hold stops starts (stage_held dispatch), top the queue up to the low water as a pass's fill would, so
 # the release finds the work queued: the dispatch stage's hold stops starts only, and the promote hold stops this
 # fill (fill_day). The run verb calls it after the pass, under its lock, just before the judge (main); the gates that pace starts are not read.
 held_fill() {
   local want qroom
+  stage_held dispatch >/dev/null || return 0
   want=$(( DISPATCH_LOW_WATER - $(queue_depth) )); qroom=$(queue_headroom)
   [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0

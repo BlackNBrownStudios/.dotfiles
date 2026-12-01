@@ -56,8 +56,8 @@ workflow_gate() {
   exit "$HUMAN_MERGE"
 }
 
-# hold_gate: the land stage's hold (agent-hold set land) refuses every merge it does not grant. And a hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path
-# in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
+# hold_gate: the land stage's hold (agent-hold set land, read through stage_held) refuses every merge it does not grant.
+# A hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
 # epic or plan: agent-queue grant-names) or this session. Checked before the checks and again on the
 # head that would merge, so a hold set during the wait still stops it. A repo no scope names costs no
 # file read; a file list or a hold that cannot be read, or a PR whose repo it cannot name, refuses. Why: home-config #1333, a
@@ -66,10 +66,9 @@ workflow_gate() {
 hold_gate() {
   local name='' scopes files names='' out
   [ -z "${item:-}" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
-  # The land stage's one switch (stage_held land, stages.json): its hold stops every merge but one it grants.
   # shellcheck disable=SC2086 # a word list: one --for name each
-  out=$(stage_held land ${names:+--for $names}) &&
-    fail hold "land is held: ${out#held: }. Nothing merged: wait for agent-hold release land, or ask its setter to grant ${item:-<item>} (agent-hold grant land ${item:-<item>})"
+  out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}) &&
+    fail hold "land is held: ${out#held: }. Nothing merged: wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}"
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
   if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
