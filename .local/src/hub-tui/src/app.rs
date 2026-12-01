@@ -654,6 +654,8 @@ pub struct App {
     pub reports: Option<Result<hub_core::reports::View, String>>,
     /// The Reports inner tab shown, Today or Archive.
     pub reports_inner: &'static str,
+    /// The Settings inner tab shown (Fleet, Intake, Projects, Apps, Switches, Watches).
+    pub settings_inner: &'static str,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
     /// agent-queue's items and week, for the Queue tab and Home's running list and numbers.
@@ -846,6 +848,7 @@ impl App {
             outbox_said: None,
             reports: None,
             reports_inner: "today",
+            settings_inner: "fleet",
             focus_day: None,
             queue: None,
             qv: QueueView::default(),

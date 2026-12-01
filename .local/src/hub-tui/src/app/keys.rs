@@ -563,6 +563,26 @@ impl App {
         }
     }
 
+    /// Settings' own keys: Left and Right step its inner tabs, each from its top.
+    pub(super) fn settings_key(&mut self, k: KeyEvent) -> bool {
+        if self.tab != Tab::Settings
+            || k.modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
+        match k.code {
+            KeyCode::Left | KeyCode::Right => {
+                let back = k.code == KeyCode::Left;
+                self.settings_inner =
+                    crate::innertabs::step(crate::settingstab::tab(), self.settings_inner, back);
+                self.scroll = 0;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Show a day on Log (None: the newest, live one) and read its record.
     pub(super) fn open_day(&mut self, d: Option<String>) {
         self.day = d;

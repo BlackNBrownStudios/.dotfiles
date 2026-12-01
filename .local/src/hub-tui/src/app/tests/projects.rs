@@ -454,6 +454,32 @@ fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
 }
 
 #[test]
+fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    a.runner = Arc::new(Fake::default());
+    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
+    let strip = |a: &mut App| crate::fit::plain(&a.page_lines(120)[0]);
+    a.handle(Msg::Tab(Tab::Settings, None));
+    assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
+    a.handle(key(KeyCode::Right));
+    assert_eq!(a.settings_inner, "intake");
+    assert!(strip(&mut a).contains("[Intake]"));
+    a.handle(key(KeyCode::Left));
+    a.handle(key(KeyCode::Left));
+    assert_eq!(a.settings_inner, "watches", "Left wraps from Fleet");
+    // A request names the inner tab; a word naming none leaves it as it is.
+    a.handle(Msg::Tab(Tab::Settings, Some("projects".into())));
+    assert_eq!(a.settings_inner, "projects");
+    a.handle(Msg::Tab(Tab::Settings, Some("nope".into())));
+    assert_eq!(a.settings_inner, "projects");
+    // negative control: the keys are Settings' only on Settings
+    a.handle(Msg::Tab(Tab::Reports, None));
+    a.handle(key(KeyCode::Right));
+    assert_eq!(a.settings_inner, "projects");
+}
+
+#[test]
 fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Home, tx);

@@ -490,7 +490,10 @@ impl App {
         if self.tab == Tab::Log && self.log_key(k) {
             return;
         }
-        if self.tab == Tab::Daily && self.daily_key(k) || self.reports_key(k) {
+        if self.tab == Tab::Daily && self.daily_key(k)
+            || self.reports_key(k)
+            || self.settings_key(k)
+        {
             return;
         }
         if self.tab == Tab::Sessions && self.sessions_key(k) {
@@ -781,6 +784,12 @@ impl App {
             (Tab::Reports, Some(q)) => {
                 let today = chrono::Local::now().format("%Y-%m-%d").to_string();
                 self.reports_inner = reportstab::inner_of(&q, &today);
+            }
+            // `hub tab 'settings watches'`: that inner tab; a word naming none leaves it as it is.
+            (Tab::Settings, Some(q)) => {
+                if let Some(id) = crate::innertabs::named(crate::settingstab::tab(), &q) {
+                    self.settings_inner = id;
+                }
             }
             // `hub tab 'infra runs pr:=o/r#7'`: the runs table under that query (a PR's CI runs).
             (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {
