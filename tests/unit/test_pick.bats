@@ -164,7 +164,7 @@ setup() {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local lib f
   for lib in ask route backlog sizelink held priority; do
-    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage.bats <"$REPO_ROOT/tests/integ/inbox_triage.bats"
+    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage/inbox_triage_sweep.bats <"$REPO_ROOT/tests/integ/inbox_triage/inbox_triage_sweep.bats"
     assert_success
   done
   # Every part in the folder is sourced by name from the entry, or the list above and the entry drift apart.

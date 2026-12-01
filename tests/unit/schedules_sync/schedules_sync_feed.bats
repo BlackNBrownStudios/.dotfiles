@@ -1,0 +1,600 @@
+#!/usr/bin/env bats
+# schedules-sync, the exporter feed and the nightly: feed paging, direct reads, jobs, quarantine lanes and the night set.
+# One of the tests/unit/schedules_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 29 (estimated by test share of the old schedules_sync.bats; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+
+# quarantine_files: o/game's base has scripts/test/quarantine.py, a stand-in that reports the
+# list's line count and the --today it was given, and a two-entry quarantine.txt.
+quarantine_files() {
+  QUAR="$XDG_STATE_HOME/ci/quarantine.json"
+  serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
+[{"name":"quarantine.py","sha":"q1","type":"file"},{"name":"quarantine.txt","sha":"q2","type":"file"},{"name":"results.py","sha":"q3","type":"file"}]
+EOF
+  blob o/game q1 'import json, sys
+a = sys.argv
+n = sum(1 for l in open(a[a.index("--file") + 1]) if l.strip())
+print(json.dumps({"today": a[a.index("--today") + 1], "entries": n, "rows": [{"row": "ucp-1", "entries": n, "ends": "2025-11-10", "days_left": 4}]}))'
+  blob o/game q2 'P.A.one  2025-11-10  ucp-1 leak
+P.A.two  2025-11-10  ucp-1 leak'
+}
+
+# zip_art <id> <member> <text> [<member> <text> ...]: artifact <id>'s zip, served at its /zip path
+zip_art() {
+  local id="$1"; shift
+  python3 - "$GHD/$(key "repos/o/game/actions/artifacts/$id/zip")" "$@" <<'EOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for name, text in zip(sys.argv[2::2], sys.argv[3::2]):
+        z.writestr(name, text)
+EOF
+}
+
+# The nightly 50 uploaded its summary and suite output; 51, newer, skipped (no summary).
+nightly_artifacts() {
+  echo '{"artifacts":[]}' | serve 'repos/o/game/actions/runs/51/artifacts?per_page=100&page=1'
+  serve 'repos/o/game/actions/runs/50/artifacts?per_page=100&page=1' <<'EOF'
+{"artifacts":[{"id":7,"name":"playmode-summary"},{"id":8,"name":"test-runs-playmode-1"},
+ {"id":9,"name":"test-runs-editmode"},{"id":10,"name":"ui-shots-1"},{"id":11,"name":"test-runs-playmode-2","expired":true}]}
+EOF
+  zip_art 7 summary.txt 'ok    A  ==> 3/5 passed, 0 failed, 2 known red, 0 skipped
+FAIL  B  ==> 1/3 passed, 1 failed, 1 known red, 0 skipped
+NOT RUN C  never started' durations.txt '12 P.A'
+  zip_art 8 suite-1/A.txt '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one
+  KNOWN    P.B.four (2.5s)
+  Passed   P.A.one (0.3s)
+==> 3/5 passed' suite-1/batch-1.txt '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one
+==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.two' \
+    run/editor.log '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.Log.ignored
+  KNOWN    P.Log.ignored (1.0s)'
+  zip_art 9 suite-2/E.txt '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.E.three("a b")
+  KNOWN    P.E.five("x (y)") (10.0s)
+  KNOWN    P.B.four (2.4s)'
+}
+
+nightly_runs() {
+  runs "$(gh_run 51 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success 1 workflow_dispatch '' 'Tests (all)')" \
+       "$(gh_run 50 .github/workflows/test.yml 2025-11-05T10:01:00Z completed failure 1 schedule '' 'Tests (all)')" \
+       "$(gh_run 49 .github/workflows/test.yml 2025-11-05T09:00:00Z completed failure 1 push '' 'Tests (affected)')" \
+       "$(gh_run 48 .github/workflows/test.yml 2025-11-04T10:01:00Z completed cancelled 1 schedule '' 'Tests (all)')" "$@" | page1
+}
+
+# A clone whose artifact.py is a stub lister: `ls "" --run N` prints run N's artifacts, `get <name> --run N --dir D`
+# copies that artifact's files into D; every call is logged. Run 50 holds the nightly, 51 nothing.
+store_artifacts() {
+  local c="$SANDBOX/clone" s="$SANDBOX/clone/store"
+  mkdir -p "$c/.github/actions/artifact" "$s/51" "$s/50/playmode-summary" "$s/50/test-runs-playmode-1/suite-1"
+  cat > "$c/.github/actions/artifact/artifact.py" <<'PY'
+import os, shutil, sys
+a = sys.argv[1:]
+here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "store")
+with open(os.path.join(here, "calls"), "a") as f:
+    f.write(os.environ["GITHUB_REPOSITORY"] + " " + " ".join(a) + "\n")
+run = a[a.index("--run") + 1]
+d = os.path.join(here, run)
+if a[0] == "ls":
+    for n in sorted(os.listdir(d)):
+        print(n, run, "2025-11-13", 100)
+elif os.path.isdir(os.path.join(d, a[1])):
+    shutil.copytree(os.path.join(d, a[1]), a[a.index("--dir") + 1], dirs_exist_ok=True)
+else:
+    sys.exit("artifact: no such artifact " + a[1])
+PY
+  printf 'ok  A  ==> 3/5 passed, 0 failed, 2 known red, 0 skipped\n' > "$s/50/playmode-summary/summary.txt"
+  printf '==> known red now passes, take it off q.txt: P.A.one\n  KNOWN    P.B.four (2.5s)\n' > "$s/50/test-runs-playmode-1/suite-1/A.txt"
+  jq --arg c "$c" '.paths = {($c): "game"} | .trackers.game.artifactStore = ".github/actions/artifact/artifact.py"' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+}
+
+# night_file <sha> <json>: o/game's config/ci/nightly.json on main, as the contents API answers it
+night_file() {
+  printf '{"sha":"%s","content":"%s"}' "$1" "$(printf '%s' "$2" | base64 -w0)" | serve 'repos/o/game/contents/config/ci/nightly.json?ref=main'
+}
+
+@test "feed: the exporter's records reach the archive, paged by cursor; its repos are not asked of GitHub in its window, older runs are" {
+  game_files
+  feed 0 e1 2 true "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB")" \
+    "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" \
+    "$(gh_run 10 .github/workflows/checks.yml 2025-11-04T10:00:00Z completed success 1 push)"
+  feed 2 e1 3 false "$(frec 31 1 false 2025-11-06T11:00:00Z)"
+  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=100'
+  run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.run_id, .source, .complete, (.jobs | map(.name))])' "$JOBS"
+  assert_output '[[30,"exporter",true,["Feed fail"]],[31,"exporter",false,[]],[10,"github",true,["a"]]]'
+  run jq -c '.[0].jobs[0] | [.url, .runner_name, .steps]' <(jq -s . "$JOBS")
+  assert_output '["https://gh/j/7","hp-victus-1",[{"number":1,"name":"Set up job","conclusion":"success","started_at":"2025-11-06T10:02:00Z","completed_at":"2025-11-06T10:02:05Z"}]]'
+  run grep -c '/jobs' "$GHD/calls"
+  assert_output 1
+  run jq -c '.repos[0].workflows[0].runs | map([.id, .failed_jobs])' "$STATE"
+  assert_output '[[30,["Feed fail"]]]'
+  run jq -c '.exporter | [.epoch, .cursor, .repos, .error]' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '["e1",3,["o/game","o/empty"],null]'
+  # warm: reads on from cursor 3, appends nothing it has
+  feed 3 e1 3 false ''
+  : > "$KD/calls"; before=$(wc -l < "$JOBS")
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run cat "$KD/calls"
+  assert_output --partial 'cursor=3&limit=100'
+  refute_output --partial 'cursor=0'
+  [ "$(wc -l < "$JOBS")" -eq "$before" ]
+}
+
+@test "feed: a new epoch (the exporter restarted) reads its window again from 0 without duplicating rows" {
+  game_files
+  feed 0 e1 1 false "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB")"
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  run "$SUBJECT"
+  assert_success
+  feed 1 e2 1 false ''
+  feed 0 e2 1 false "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB")"
+  : > "$KD/calls"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run grep -c cursor= "$KD/calls"
+  assert_output 2
+  run jq -c '.exporter | [.epoch, .cursor]' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '["e2",1]'
+  run wc -l < "$JOBS"
+  assert_output 1
+}
+
+@test "negative control: a feed that is down is recorded, and its repos' runs and jobs wait instead of being read from GitHub" {
+  game_files
+  feed 0 e1 1 false "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB")" "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)"
+  run "$SUBJECT"
+  assert_success
+  touch "$KD/down"
+  runs "$(gh_run 32 .github/workflows/test.yml 2025-11-06T11:40:00Z completed failure)" | page1
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_failure 1
+  assert_output --partial 'o/game: exporter feed'
+  run jq -r '.exporter.error, .repos["github:o/game"].error, .repos["github:o/game"].synced_at' "$XDG_STATE_HOME/ci/sync.json"
+  assert_line --index 0 --partial 'no endpoints available'
+  assert_line --index 1 --partial 'exporter feed'
+  assert_line --index 2 2025-11-06T12:00:00Z
+  run grep -cE '/jobs|o/game/actions/runs' "$GHD/calls"
+  assert_output 0
+  run jq -sc 'map(.id)' "$LEDGER"
+  assert_output '[30]'
+  run jq -c '.repos[0] | [.error != null, (.workflows[0].runs | map([.id, .failed_jobs]))]' "$STATE"
+  assert_output '[true,[[30,["Feed fail"]]]]'
+  # with no feed ever read there is no repo list: nothing is read from GitHub
+  rm "$JOBS" "$XDG_STATE_HOME/ci/sync.json"
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762431600 run "$SUBJECT"
+  assert_failure 1
+  assert_output --partial 'no repo list'
+  [ ! -s "$GHD/calls" ]
+}
+
+@test "negative control: a feed that fails after a page keeps that page's runs in the ledger and the state, and records the error" {
+  game_files
+  feed 0 e1 2 true '' "$(gh_run 40 .github/workflows/test.yml 2025-11-06T11:50:00Z in_progress null)"
+  touch "$KD/down-2"
+  run "$SUBJECT"
+  assert_failure 1
+  assert_output --partial 'o/game: exporter feed'
+  run jq -sc 'map([.id, .status])' "$LEDGER"
+  assert_output '[[40,"in_progress"]]'
+  run jq -c '.repos[0] | [.error != null, (.workflows[0].runs | map(.id))]' "$STATE"
+  assert_output '[true,[40]]'
+  run jq -c '[.exporter.cursor, .repos["github:o/game"].error != null]' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '[2,true]'
+  # the page answers again: the error clears and run 40 stays
+  rm "$KD/down-2"; feed 2 e1 2 false ''
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.error, (.workflows[0].runs | map(.id))]' "$STATE"
+  assert_output '[null,[40]]'
+}
+
+@test "feed runs: a run the ledger holds open since before the feed's window, gone from its status's list, is read by id and closes; a fresh open one is not" {
+  game_files
+  feed 0 e1 1 false '' "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z in_progress null)" \
+    "$(gh_run 21 .github/workflows/test.yml 2025-11-06T11:00:00Z in_progress null)"
+  gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z completed success | serve 'repos/o/game/actions/runs/20'
+  runs "$(gh_run 21 .github/workflows/test.yml 2025-11-06T11:00:00Z in_progress null)" \
+    | serve 'repos/o/game/actions/runs?status=in_progress&per_page=100&page=1'
+  run "$SUBJECT"
+  assert_success
+  run grep -c 'actions/runs' "$GHD/calls"
+  assert_output 0   # served this pass by the feed: not asked
+  feed 1 e1 1 false ''
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run grep -c 'actions/runs?status=in_progress' "$GHD/calls"
+  assert_output 1
+  run grep -c 'actions/runs/20$' "$GHD/calls"
+  assert_output 1
+  run grep -c 'actions/runs/21$' "$GHD/calls"
+  assert_output 0
+  run "$SUBJECT" runs o/game
+  run jq -c 'map([.id, .status])' <<<"$output"
+  assert_output '[[20,"completed"],[21,"in_progress"]]'
+}
+
+@test "feed runs: stale open runs cost one status listing per pass, not a read each; a rerun's old attempt is read once and closes" {
+  game_files
+  # 20 and 22 stay queued, 23 is in progress; 24's and 25's attempt 1 were superseded by a finished attempt 2
+  feed 0 e1 1 false '' "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)" \
+    "$(gh_run 22 .github/workflows/test.yml 2025-11-04T10:05:00Z queued null)" \
+    "$(gh_run 23 .github/workflows/test.yml 2025-11-04T10:10:00Z in_progress null)" \
+    "$(gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z in_progress null)" \
+    "$(gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed success 2)" \
+    "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z in_progress null)" \
+    "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z completed success 2)"
+  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=100"; done
+  runs "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)" \
+       "$(gh_run 22 .github/workflows/test.yml 2025-11-04T10:05:00Z queued null)" \
+    | serve 'repos/o/game/actions/runs?status=queued&per_page=100&page=1'
+  runs "$(gh_run 23 .github/workflows/test.yml 2025-11-04T10:10:00Z in_progress null)" \
+    | serve 'repos/o/game/actions/runs?status=in_progress&per_page=100&page=1'
+  run "$SUBJECT"
+  assert_success
+  feed 1 e1 1 false ''
+  # ar-4126: no listing serves attempt 1 again, so it is read from its attempt, once
+  gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed cancelled | serve 'repos/o/game/actions/runs/24/attempts/1'
+  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=100"
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762430700 run "$SUBJECT"
+  assert_success
+  run grep -c 'actions/runs/24/attempts/1$' "$GHD/calls"
+  assert_output 1
+  run jq -sc 'map(select(.id == 24)) | group_by(.attempt) | map(last | [.attempt, .status, .conclusion])' "$LEDGER"
+  assert_output '[[1,"completed","cancelled"],[2,"completed","success"]]'
+  # 25's attempt 1 is gone from GitHub (a 404): it closes, unknown and gone, once, and no pass asks
+  # its jobs; left open, gone attempts took every read a pass and the rest never closed
+  run grep -c 'actions/runs/25/attempts/1' "$GHD/calls"
+  assert_output 1
+  run jq -sc 'map(select(.id == 25)) | group_by(.attempt) | map(last | [.attempt, .status, .conclusion, .gone])' "$LEDGER"
+  assert_output '[[1,"completed",null,true],[2,"completed","success",null]]'
+  rows=$(wc -l < "$LEDGER")
+  for pass in 1762431000 1762431600; do
+    : > "$GHD/calls"
+    SCHEDULES_NOW=$pass run "$SUBJECT"
+    assert_success
+    run grep -c 'actions/runs' "$GHD/calls"
+    assert_output 2   # one listing per open status, nothing by id
+  done
+  [ "$(wc -l < "$LEDGER")" = "$rows" ]   # an unchanged run writes no row
+  # negative control: a listing that fails errors the repo; nothing is read by id or closed
+  touch "$GHD/$(key 'repos/o/game/actions/runs?status=queued&per_page=100&page=1').fail"
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762432200 run "$SUBJECT"
+  assert_failure 1
+  run jq -r '.repos["github:o/game"].error' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output 'HTTP 502'
+  run grep -c 'actions/runs/' "$GHD/calls"
+  assert_output 0
+  [ "$(wc -l < "$LEDGER")" = "$rows" ]
+}
+
+@test "feed runs: a status listing stops paging once it has every stale run; a stale row with no status is read by id" {
+  game_files
+  feed 0 e1 1 false '' "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)" \
+    "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z queued null | jq -c 'del(.status)')"
+  run "$SUBJECT"
+  assert_success
+  jq -nc "{workflow_runs: ([$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)] + [range(1000;1099) | {id: ., status: \"queued\"}])}" \
+    | serve 'repos/o/game/actions/runs?status=queued&per_page=100&page=1'
+  feed 1 e1 1 false ''
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run cat "$GHD/calls"
+  assert_line 'repos/o/game/actions/runs?status=queued&per_page=100&page=1'
+  refute_line --partial 'page=2'
+  assert_line 'repos/o/game/actions/runs/25'
+  refute_line 'repos/o/game/actions/runs/20'
+}
+
+@test "feed runs: a repo's runs come from the feed alone, and its scheduled runs reach the state; actions/runs is never listed" {
+  game_files
+  R30="$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z in_progress null)"
+  P31="$(gh_run 31 .github/workflows/checks.yml 2025-11-06T10:05:00Z completed success 1 push)"
+  feed 0 e1 1 false '' "$R30" "$P31"
+  # a runs page GitHub would serve: never asked, so run 99 never lands
+  runs "$(gh_run 99 .github/workflows/test.yml 2025-11-06T11:00:00Z completed success)" \
+    | serve 'repos/o/game/actions/runs?per_page=100&page=1'
+  run "$SUBJECT"
+  assert_success
+  run grep -c 'actions/runs?' "$GHD/calls"
+  assert_output 0
+  run jq -sc 'map([.repo, .id, .status, .path, .title, .event])' "$LEDGER"
+  assert_output '[["o/game",30,"in_progress",".github/workflows/test.yml","t30","schedule"],["o/game",31,"completed",".github/workflows/checks.yml","t31","push"]]'
+  run jq -c '.repos[0].workflows[0].runs | map([.id, .status])' "$STATE"
+  assert_output '[[30,"in_progress"]]'
+  run "$SUBJECT" runs o/game
+  assert_success
+  run jq -c 'map(.id)' <<<"$output"
+  assert_output '[30,31]'
+  # the run finishes and the feed serves its new state: the ledger and the state take it
+  feed 1 e1 2 false '' "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" runs o/game --branch main
+  run jq -c 'map([.id, .status, .conclusion])' <<<"$output"
+  assert_output '[[30,"completed","failure"],[31,"completed","success"]]'
+  run jq -c '.repos[0].workflows[0].runs | map([.id, .conclusion])' "$STATE"
+  assert_output '[[30,"failure"]]'
+  [ ! -e "$XDG_STATE_HOME/ci/runs-feed.jsonl" ]
+  run "$SUBJECT" compare-feed
+  assert_failure 2
+}
+
+@test "direct: a run of 130 jobs pages through; a page that fails after the first keeps the read jobs as partial" {
+  game_files
+  runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-04T11:00:00Z completed success 1 push)" \
+       "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" | page1
+  jobs100=$(jq -nc '[range(100) | {id: ., name: "j\(.)", conclusion: "success"}]')
+  jobs30=$(jq -nc '[range(100;130) | {id: ., name: "j\(.)", conclusion: "success"}]')
+  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
+  echo "{\"total_count\":130,\"jobs\":$jobs30}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100&page=2'
+  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=100'
+  run "$SUBJECT"
+  assert_success
+  run jq -sc 'map([.run_id, .complete, (.jobs | length)])' "$JOBS"
+  assert_output '[[30,true,3],[41,false,100],[40,true,130]]'  # 30 is game_files' feed record
+  # the partial one is asked again next pass, the complete one is not
+  : > "$GHD/calls"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  run grep -c 'runs/41/attempts' "$GHD/calls"
+  assert_output 2
+  run grep -c 'runs/40/attempts' "$GHD/calls"
+  assert_output 0
+}
+
+@test "direct: runs past the feed's window spend at most the backfill budget a pass, newest first; the rest waits; the feed's own are never read" {
+  game_files
+  runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-04T11:00:00Z completed success 1 push)" \
+       "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-04T11:20:00Z completed success 1 push)" \
+       "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:50:00Z completed success 1 push)" | page1
+  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  SCHEDULES_BACKFILL_CALLS=2 run "$SUBJECT"
+  assert_success
+  run jq -sc 'map(.run_id)' "$JOBS"
+  assert_output '[30,42,41]'
+  SCHEDULES_BACKFILL_CALLS=2 SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  run jq -sc 'map(.run_id) | sort' "$JOBS"
+  assert_output '[30,40,41,42]'
+  run grep -c 'runs/43/' "$GHD/calls"
+  assert_output 0  # in the window: the feed's, never asked of GitHub
+}
+
+@test "jobs: one repo's records in created order, by run and since; fails closed with no archive or bad usage" {
+  run "$SUBJECT" jobs o/game
+  assert_failure 1
+  game_files
+  feed 0 e1 2 false "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB"),$(frec 31 1 false 2025-11-06T11:00:00Z)"
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  run "$SUBJECT"
+  run "$SUBJECT" jobs o/game
+  assert_success
+  run jq -c 'map([.run_id, .attempt, .complete])' <<<"$output"
+  assert_output '[[30,1,true],[31,1,false]]'
+  run "$SUBJECT" jobs O/Game --since 2025-11-06T10:30:00Z
+  run jq -c 'map(.run_id)' <<<"$output"
+  assert_output '[31]'
+  run "$SUBJECT" jobs o/game --run 30
+  run jq -c 'map(.run_id)' <<<"$output"
+  assert_output '[30]'
+  run "$SUBJECT" jobs o/empty
+  assert_output '[]'
+  run "$SUBJECT" jobs o/game --run x
+  assert_failure 2
+  run "$SUBJECT" jobs
+  assert_failure 2
+}
+
+@test "quarantine: a lane per repo with quarantine.py on its base: its report, and the last nightly's KNOWN and now-passing counts" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos | map([.repo, .base, .error, .report.today, .report.entries, .report.rows[0].row, .files])' "$QUAR"
+  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"quarantine.py":"q1","quarantine.txt":"q2"}]]'
+  # 51 has no summary (a skipped night), so 50 is the last nightly; an editor.log is not read,
+  # an expired artifact is not asked for, and a test named in a batch and alone counts once.
+  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing, .nightly.now_passing_tests, .nightly.logs, .no_summary]' "$QUAR"
+  assert_output '[50,3,3,["P.A.one","P.A.two","P.E.three(\"a b\")"],2,["51:1"]]'
+  # the quarantined tests results.py marked KNOWN (failed), once each; a test in neither list did not run
+  run jq -c '.repos[0].nightly.known_tests' "$QUAR"
+  assert_output '["P.B.four","P.E.five(\"x (y)\")"]'
+  # a repo with no quarantine is no lane, and is asked again a day later, not every pass
+  run jq -c '.absent' "$QUAR"
+  assert_output '{"o/empty":"2025-11-06T12:00:00Z"}'
+  run grep -c 'artifacts/11' "$GHD/calls"
+  assert_output 0
+
+  : > "$GHD/calls"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  # warm: an unchanged listing is a 304, no blob, artifact or zip is asked again, o/empty waits
+  run grep -E 'scripts/test|blobs/q|artifacts' "$GHD/calls"
+  assert_output 'repos/o/game/contents/scripts/test?ref=main (conditional)'
+  run jq -c '.repos[0] | [.nightly.run_id, .nightly.now_passing, .report.entries, .error]' "$QUAR"
+  assert_output '[50,3,2,null]'
+
+  # a day later the report's today moves with no new read of the list
+  : > "$GHD/calls"
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
+  run jq -c '[.repos[0].report.today, .absent]' "$QUAR"
+  assert_output '["2025-11-07",{"o/empty":"2025-11-07T12:00:00Z"}]'
+  run grep -c 'blobs/q' "$GHD/calls"
+  assert_output 0
+}
+
+@test "quarantine: a repo with an artifactStore reads the nightly's test-runs from the store, never GitHub's artifacts API" {
+  game_files; quarantine_files; nightly_runs
+  store_artifacts
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing_tests, .nightly.known_tests, .nightly.logs, .no_summary, .error]' "$QUAR"
+  assert_output '[50,2,["P.A.one"],["P.B.four"],1,["51:1"],null]'
+  run grep -c 'artifacts' "$GHD/calls"
+  assert_output 0
+  run cat "$SANDBOX/clone/store/calls"
+  assert_line 'o/game ls  --run 51'
+  assert_line --partial 'o/game get test-runs-playmode-1 --run 50 --dir '
+  # warm: the run attempt is read once, so the next pass asks the store nothing
+  : > "$SANDBOX/clone/store/calls"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run cat "$SANDBOX/clone/store/calls"
+  assert_output ''
+  run jq -c '.repos[0] | [.nightly.run_id, .error]' "$QUAR"
+  assert_output '[50,null]'
+}
+
+@test "negative control: an artifactStore the map cannot place in a clone is the lane's error, and GitHub is not asked instead" {
+  game_files; quarantine_files; nightly_runs
+  store_artifacts
+  jq '.paths = {}' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run grep -c 'artifacts' "$GHD/calls"
+  assert_output 0
+  run jq -c '.repos[0] | (.error | test("artifactStore"))' "$QUAR"
+  assert_output true
+}
+
+@test "negative control: a nightly read that fails keeps the last good lane with the error, and the pass still exits 0" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  # a newer nightly with a summary whose zip is gone
+  echo '{"artifacts":[{"id":12,"name":"playmode-summary"}]}' | serve 'repos/o/game/actions/runs/52/artifacts?per_page=100&page=1'
+  nightly_runs "$(gh_run 52 .github/workflows/test.yml 2025-11-06T11:00:00Z completed success 1 workflow_dispatch '' 'Tests (all)')"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .report.entries, (.error | test("Not Found"))]' "$QUAR"
+  assert_output '[50,3,2,true]'
+  # a report that fails is the lane's error too, never a blank
+  blob o/game q1b 'import sys; sys.exit("quarantine.txt:3: needs a date")'
+  sed -i 's/"q1"/"q1b"/' "$GHD/$(key 'repos/o/game/contents/scripts/test?ref=main')"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.report.entries, .error]' "$QUAR"
+  assert_output '[2,"quarantine.py report: quarantine.txt:3: needs a date"]'
+}
+
+@test "quarantine: a report that imports a sibling, which reads a table by its repo-root path, runs from the cache" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  # as the playground's: quarantine.py imports flake_patterns.py, which reads
+  # scripts/test/flake-causes.json from the repo root two levels above itself
+  serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
+[{"name":"quarantine.py","sha":"q4","type":"file"},{"name":"quarantine.txt","sha":"q2","type":"file"},
+ {"name":"flake_patterns.py","sha":"q5","type":"file"},{"name":"flake-causes.json","sha":"q6","type":"file"}]
+EOF
+  blob o/game q4 'import json, sys
+import flake_patterns
+a = sys.argv
+print(json.dumps({"today": a[a.index("--today") + 1], "entries": 2, "rows": [], "causes": flake_patterns.names()}))'
+  blob o/game q5 'import json, os
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+def names():
+    with open(os.path.join(ROOT, "scripts", "test", "flake-causes.json")) as f:
+        return [c["name"] for c in json.load(f)["causes"]]'
+  blob o/game q6 '{"causes":[{"name":"frame-timing"}]}'
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.error, .report.causes, (.files | keys)]' "$QUAR"
+  assert_output '[null,["frame-timing"],["flake-causes.json","flake_patterns.py","quarantine.py","quarantine.txt"]]'
+
+  # a day later the listing is a 304: the report runs again from the cached siblings, no blob read
+  : > "$GHD/calls"
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
+  run jq -c '.repos[0] | [.error, .report.today, .report.causes]' "$QUAR"
+  assert_output '[null,"2025-11-07",["frame-timing"]]'
+  run grep -c 'blobs/q' "$GHD/calls"
+  assert_output 0
+
+  # the table moves: only its blob is read again
+  blob o/game q6b '{"causes":[{"name":"frame-timing"},{"name":"scene-load"}]}'
+  sed -i 's/"q6"/"q6b"/' "$GHD/$(key 'repos/o/game/contents/scripts/test?ref=main')"
+  : > "$GHD/calls"
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
+  run jq -c '.repos[0] | [.error, .report.causes]' "$QUAR"
+  assert_output '[null,["frame-timing","scene-load"]]'
+  run grep -o 'blobs/q[0-9a-z]*' "$GHD/calls"
+  assert_output 'blobs/q6b'
+
+  # a sibling the base drops leaves the cache, so it is never imported from there
+  quarantine_files
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
+  run bash -c 'find "$1" -maxdepth 1 -type f -printf "%f\n" | sort' _ "$XDG_STATE_HOME/ci/quarantine/o/game/scripts/test"
+  assert_output 'quarantine.py
+quarantine.txt'
+}
+
+@test "night set: config/ci/nightly.json is kept on the repo's entry, an unchanged one is a 304, a missing one is asked again a day later" {
+  game_files; runs | page1
+  night_file n1 '{"_comment": "x", "night": {"test.yml": "Tests (all)"}, "wide": {"hd.yml": "HD (all)"}, "held": {"multi.yml": "Multi (all)"}}'
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos | map([.repo, .night.night, .night.wide, .night.held, .night.sha, .night_absent])' "$STATE"
+  assert_output '[["o/game",{"test.yml":"Tests (all)"},{"hd.yml":"HD (all)"},{"multi.yml":"Multi (all)"},"n1",null],["o/empty",null,null,null,null,"2025-11-06T12:00:00Z"]]'
+
+  # warm: the same file is a conditional 304 and keeps its night; o/empty is not asked for a day
+  : > "$GHD/calls"
+  run "$SUBJECT"
+  assert_success
+  run grep nightly.json "$GHD/calls"
+  assert_output 'repos/o/game/contents/config/ci/nightly.json?ref=main (conditional)'
+  run jq -c '.repos[0].night | [.night, .sha]' "$STATE"
+  assert_output '[{"test.yml":"Tests (all)"},"n1"]'
+
+  # a moved sha is read again; a day on, o/empty is asked again and still has none
+  night_file n2 '{"night": {"test.yml": "Tests (all)", "soak.yml": "Soak (all)"}}'
+  : > "$GHD/calls"
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) run "$SUBJECT"
+  assert_success
+  run jq -c '.repos | map([.night.night, .night.held, .night.sha, .night_absent])' "$STATE"
+  assert_output '[[{"test.yml":"Tests (all)","soak.yml":"Soak (all)"},{},"n2",null],[null,null,null,"2025-11-07T12:00:00Z"]]'
+  run grep -c 'o/empty/contents/config/ci/nightly.json' "$GHD/calls"
+  assert_output 1
+}
+
+@test "night set: the core and extended tiers read as the state's night and held" {
+  game_files; runs | page1
+  night_file n1 '{"core": {"test.yml": "Tests (all)"}, "wide": {}, "extended": {"multi.yml": "Multi (all)"}}'
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0].night | [.night, .wide, .held, .sha]' "$STATE"
+  assert_output '[{"test.yml":"Tests (all)"},{},{"multi.yml":"Multi (all)"},"n1"]'
+}
+
+@test "night set: a failed read of nightly.json keeps the last set with its error, and the repo's sync stays good" {
+  game_files; runs | page1
+  night_file n1 '{"night": {"test.yml": "Tests (all)"}}'
+  run "$SUBJECT"
+  assert_success
+  touch "$GHD/repos_o_game_contents_config_ci_nightly.json_ref_main.fail"
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.error, .night.night, .night.sha, .night.error]' "$STATE"
+  assert_output '[null,{"test.yml":"Tests (all)"},"n1","HTTP 502"]'
+  # The next good read (a 304) clears it: a kept error held every nightly: item on the repo for good.
+  rm "$GHD/repos_o_game_contents_config_ci_nightly.json_ref_main.fail"
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0].night | [.night, .sha, has("error")]' "$STATE"
+  assert_output '[{"test.yml":"Tests (all)"},"n1",false]'
+}
+
+@test "negative control: a nightly.json that is not a JSON object is kept with its error, never read as an empty night" {
+  game_files; runs | page1
+  night_file n3 '["test.yml"]'
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0].night | [.night, .held, .sha, .error]' "$STATE"
+  assert_output '[{},{},"n3","config/ci/nightly.json: not a JSON object"]'
+  # Unchanged on the next pass, it stays broken.
+  run "$SUBJECT"
+  run jq -c '.repos[0].night.error' "$STATE"
+  assert_output '"config/ci/nightly.json: not a JSON object"'
+}

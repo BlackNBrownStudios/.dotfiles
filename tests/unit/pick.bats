@@ -98,11 +98,13 @@ setup() {
   refute_line integ/sessionizer.bats
 }
 
-# A Python tool's package (ar-6827): schedules_sync.bats names `.local/bin/schedules-sync`, never a part.
+# A Python tool's package (ar-6827): tests/unit/schedules_sync/*.bats name `.local/bin/schedules-sync`, never a part.
 @test "a changed part of a tool folder's Python package picks the tests that name its command" {
   PICK_CHANGED=.local/src/schedules-sync/schedules_sync/ledger.py run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
-  assert_line unit/schedules_sync.bats
+  assert_line unit/schedules_sync/schedules_sync_ledger.bats
+  assert_line unit/schedules_sync/schedules_sync_feed.bats
+  assert_line unit/schedules_sync/schedules_sync_prs.bats
 }
 
 # A tool folder (ar-6698): tests/unit/<tool>/x.bats is a file of the tier, so main runs it and a
@@ -246,5 +248,7 @@ setup() {
   PICK_CHANGED=.local/bin/agent-land run --separate-stderr "$SUBJECT" notes HEAD
   assert_success
   assert_line unit/agent_land/agent_land_plan_rows.bats
-  refute_line integ/inbox_triage.bats
+  refute_line integ/inbox_triage/inbox_triage_sweep.bats
+  refute_line integ/inbox_triage/inbox_triage_outbox.bats
+  refute_line integ/inbox_triage/inbox_triage_session.bats
 }

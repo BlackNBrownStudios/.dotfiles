@@ -1,651 +1,23 @@
 #!/usr/bin/env bats
-# project-stage-check runs the Requirements rows of stages.md for a project, and
-# project-map-doctor 6c turns its exit into WARN or FAIL. A tiny stages doc stands in for
-# the real one, so each test pins one row kind against a real repo and lab dir.
+# project-stage-check, --file and the shipped stages.md: the rollup row, its gaps and the stage rows it ships.
+# One of the tests/integ/project_stage_check/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 61 (estimated by test share of the old project_stage_check.bats; tests/shard.sh reads it until main's table lists this file)
 
-setup() {
-  bats_require_minimum_version 1.5.0
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
-  sandbox_init basic
-
-  CHECK="$REPO_ROOT/.local/bin/project-stage-check"
-  DOCTOR="$REPO_ROOT/.local/bin/project-map-doctor"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
-  export LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
-  export AGENT_DIR="$HOME/agent"
-  mkdir -p "$AGENT_DIR/plans" "$AGENT_DIR/lessons" "$AGENT_DIR/sessions"
-  printf 'draft dev alpha beta prod\n' > "$NOTES_FIXTURE/stages"
-
-  export STAGES_DOC="$HOME/stages.md"
-  cat > "$STAGES_DOC" <<'EOF'
-# Stages
-
-## Requirements
-
-Enforced from: 2026-11-19
-
-| Stage | Applies | Requirement | Check | Dept |
-|---|---|---|---|---|
-| draft | base | A lab sheet | `[ -f "$LAB/README.md" ]` | product |
-| draft | game | The shared packages | `grep -q blacknbrown "$REPO/Packages/manifest.json"` | engineering |
-| dev | base | A README where the project lives | `[ -f README.md ]` | engineering |
-| dev | app | An app-only row | `false` | product |
-| alpha | base | Plays start to finish | human | product |
-| alpha | base | A deploy workflow | not yet: needs the forge API | ops |
-| alpha | base | A cell with a \| pipe | `printf 'a\|b' \| grep -q b` | engineering |
-| beta | base | A changelog | `[ -f CHANGELOG.md ]` | engineering |
-
-## Elsewhere
-
-| draft | base | A table outside Requirements | `false` | product |
-
-## Departments
-
-| Id | Title | Question | Owns |
-| --- | --- | --- | --- |
-| product | Product | Is it the thing? | the brief |
-| engineering | Engineering | Does it build? | the README |
-| ops | Ops | Does it stay up? | the runbook |
-EOF
-
-  # A game inside a monorepo: the packages live at the repo root, its README in its folder.
-  REPO="$HOME/games"
-  mkdir -p "$REPO/Packages" "$REPO/Assets/Games/Shooter"
-  printf '{"dependencies":{"com.blacknbrown.core":"1.0.0"}}\n' > "$REPO/Packages/manifest.json"
-  printf '# shooter\n' > "$REPO/Assets/Games/Shooter/README.md"
-  export PROJECT_MAP_FILE="$HOME/project-map.json"
-  jq -n --arg r "$REPO" '{
-    paths: {($r): "games-canon"},
-    trackers: {
-      "games-canon": {system: "board"},
-      shooter: {repo: "games-canon", path: "Assets/Games/Shooter", lab: "personal", type: "game"},
-      default: {system: "board"}
-    }}' > "$PROJECT_MAP_FILE"
-
-  ROOTS="$HOME/vault/personal/projects/current"
-  printf '%s\n' "$ROOTS" > "$NOTES_FIXTURE/path.personal.projects"
-  printf 'lab_roots() { printf "%%s\\n" "%s"; }\n' "$ROOTS" > "$HOME/lab-roots.sh"
-  export LAB_ROOTS_LIB="$HOME/lab-roots.sh"
-  LAB="$ROOTS/shooter"
-  mkdir -p "$LAB"
-  printf '# shooter\n' > "$LAB/summary.md"
-  declare_stage dev
-  export STAGE_GATE_TODAY=2026-11-01
-  # The row a --file run adds on the agent sheet, as `notes ptask --agent add` prints it.
-  printf -- '- [ ] chore(stage): meet the beta stage standard <!-- id:sh-7 -->\n' > "$NOTES_FIXTURE/ptask.agent.added"
-}
-
-declare_stage() { printf '# shooter\nVersion: v0.1.0 #%s\n\n## Tasks\n' "$1" > "$LAB/README.md"; }
-
-@test "the declared stage and every stage below it run, for base and the project's type" {
-  run "$CHECK" shooter
-  assert_success
-  assert_line --index 0 --regexp '^PASS +draft +A lab sheet$'
-  assert_line --index 1 --regexp '^PASS +draft +The shared packages$'
-  assert_line --index 2 --regexp '^PASS +dev +A README where the project lives$'
-  assert_line --index 3 'gate: shooter meets #dev'
-  refute_output --partial 'app-only'
-  refute_output --partial 'alpha'
-  refute_output --partial 'outside Requirements'
-}
-
-@test "a predicate runs from the project's own folder in a monorepo, not the repo root" {
-  rm "$REPO/Assets/Games/Shooter/README.md"
-  printf '# games\n' > "$REPO/README.md"
-  run "$CHECK" shooter
-  assert_output --regexp 'FAIL +dev +A README where the project lives'
-}
-
-@test "human rows are listed, prose rows are TODO, and an escaped pipe stays in its cell" {
-  run "$CHECK" shooter --stage alpha
-  assert_success
-  assert_output --regexp 'HUMAN alpha +Plays start to finish'
-  assert_output --regexp 'TODO +alpha +A deploy workflow \(not yet: needs the forge API\)'
-  assert_output --regexp 'PASS +alpha +A cell with a \| pipe'
-}
-
-@test "before the Enforced from date a failing row reports and exits 0" {
-  run "$CHECK" shooter --stage beta
-  assert_success
-  assert_output --regexp 'FAIL +beta +A changelog'
-  assert_output --partial 'gate: shooter fails 1 row(s) for #beta (report-only until 2026-11-19)'
-}
-
-@test "from the Enforced from date a failing row blocks with exit 1" {
-  STAGE_GATE_TODAY=2026-11-19 run "$CHECK" shooter --stage beta
-  assert_failure 1
-  assert_output --partial 'gate: shooter fails 1 row(s) for #beta'
-  refute_output --partial 'report-only'
-}
-
-@test "--json gives the stage, counts, gate and each row, with the text mode's exit" {
-  run "$CHECK" shooter --stage alpha --json
-  assert_success
-  assert_equal "$(jq -c '[.project, .type, .stage, .met, .total, .fail, .human, .todo, .enforced_from, .blocks]' <<<"$output")" \
-    '["shooter","game","alpha",4,6,0,1,1,"2026-11-19",false]'
-  assert_equal "$(jq -r '.requirements[5] | "\(.stage) \(.result) \(.requirement)"' <<<"$output")" 'alpha PASS A cell with a | pipe'
-  assert_equal "$(jq -r '.requirements[4].check' <<<"$output")" 'not yet: needs the forge API'
-  refute_output --partial 'gate:'
-  STAGE_GATE_TODAY=2026-11-19 run "$CHECK" shooter --stage beta --json
-  assert_failure 1
-  assert_equal "$(jq -c '[.fail, .blocks, .requirements[-1].result]' <<<"$output")" '[1,true,"FAIL"]'
-}
-
-@test "--by-dept groups each row under its department's title with a met count, in the Departments order" {
-  run "$CHECK" shooter --stage alpha --by-dept
-  assert_success
-  assert_line --index 0 'Product: 1/2 met'
-  assert_line --index 1 --regexp '^  PASS +draft +A lab sheet$'
-  assert_line --index 2 --regexp '^  HUMAN alpha +Plays start to finish$'
-  assert_line --index 3 'Engineering: 3/3 met'
-  assert_line --index 7 'Ops: 0/1 met'
-  assert_line --index 8 --regexp '^  TODO +alpha +A deploy workflow'
-  refute_output --partial 'app-only'
-  for flag in --json --systems '--system docs'; do
-    # shellcheck disable=SC2086 # one flag and its argument
-    run "$CHECK" shooter --by-dept $flag
-    assert_failure 2
-    assert_output --partial '--by-dept is a stage-mode view and takes only --stage'
-  done
-}
-
-@test "a Dept cell outside Departments, an empty one or a missing column exits 2 and names the row" {
-  sed -i 's/^\(| draft | base | A lab sheet | .*| \)product |$/\1sales |/' "$STAGES_DOC"
-  run "$CHECK" shooter
-  assert_failure 2
-  assert_output --partial 'the Requirements row "A lab sheet" names Dept "sales"'
-  run "$CHECK" --requirements
-  assert_failure 2
-  sed -i 's/^\(| draft | base | A lab sheet | .*| \)sales |$/\1 |/' "$STAGES_DOC"
-  run "$CHECK" shooter
-  assert_failure 2
-  assert_output --partial 'names Dept ""'
-  sed -i 's/^\(| draft | base | A lab sheet | [^|]* |\).*$/\1/' "$STAGES_DOC"
-  run "$CHECK" shooter
-  assert_failure 2
-  assert_output --partial 'names Dept ""'
-}
-
-@test "--json carries each row's dept, and every row of the shipped stages.md names a known one" {
-  run "$CHECK" shooter --stage alpha --json
-  assert_equal "$(jq -r '[.requirements[].dept] | join(" ")' <<<"$output")" 'product engineering engineering product ops engineering'
-  run bash -c '"$0" --requirements --json | jq -r "[.requirements[].dept] | unique | join(\" \")"' "$CHECK"
-  assert_output 'engineering ops product'
-  # NEGATIVE CONTROL: the real doc exits 2 when any row names a dept its Departments table lacks.
-  STAGES_DOC="$REPO_ROOT/.local/src/docs/stages.md" run "$CHECK" --requirements --json
-  assert_success
-  assert_equal "$(jq '[.requirements[] | select(.dept == null or .dept == "")] | length' <<<"$output")" 0
-}
-
-@test "--requirements --json carries the Departments table, and a reworded requirement keeps its dept" {
-  run "$CHECK" --requirements --json
-  assert_success
-  assert_equal "$(jq -c '.departments' <<<"$output")" '[{"id":"product","title":"Product","question":"Is it the thing?","owns":"the brief"},{"id":"engineering","title":"Engineering","question":"Does it build?","owns":"the README"},{"id":"ops","title":"Ops","question":"Does it stay up?","owns":"the runbook"}]'
-  assert_equal "$(jq -r '.requirements[] | select(.requirement == "A lab sheet") | .dept' <<<"$output")" product
-  # NEGATIVE CONTROL: rewording the requirement leaves its Dept cell, so the department stays.
-  sed -i 's/| A lab sheet |/| A reworded lab sheet |/' "$STAGES_DOC"
-  run "$CHECK" --requirements --json
-  assert_success
-  assert_equal "$(jq -r '.requirements[] | select(.requirement == "A reworded lab sheet") | .dept' <<<"$output")" product
-  # The shipped doc carries the nine departments.
-  STAGES_DOC="$REPO_ROOT/.local/src/docs/stages.md" run "$CHECK" --requirements --json
-  assert_equal "$(jq -r '[.departments[].id] | join(" ")' <<<"$output")" 'product engineering ops design analytics marketing legal support money'
-}
-
-# docs_tree: the game's docs: x.md, a data file that is not a doc, and an ignored doc.
-docs_tree() {
-  mkdir -p "$REPO/Assets/Games/Shooter/docs"
-  printf '# x\n## Rollback\n' > "$REPO/Assets/Games/Shooter/docs/x.md"
-  printf '{"zebra": 1}\n' > "$REPO/Assets/Games/Shooter/docs/data.json"
-  printf '# ignored\n' > "$REPO/Assets/Games/Shooter/docs/ignored.md"
-}
-
-# origin_repo: $REPO as a git repo whose origin/HEAD holds the game's docs, removed from the
-# working tree, the shape of a clone that is behind its remote.
-origin_repo() {
-  docs_tree
-  printf 'docs/ignored.md\n' > "$REPO/Assets/Games/Shooter/.gitignore"
-  git -C "$REPO" init -q -b main
-  git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm docs
-  git clone -q --bare "$REPO" "$HOME/origin.git"
-  git -C "$REPO" remote add origin "$HOME/origin.git"
-  git -C "$REPO" fetch -q origin && git -C "$REPO" remote set-head origin -a >/dev/null
-  rm -r "$REPO/Assets/Games/Shooter/docs"
-  cat >> "$STAGES_DOC" <<'EOF2'
-
-## Requirements
-
-| dev | base | A doc on origin | `doc docs/x.md` | engineering |
-| dev | base | Its text on origin | `doc_text docs/x.md \| grep -qx '## Rollback'` | ops |
-| dev | base | Its path on origin | `doc_files \| grep -qx docs/x.md` | engineering |
-| dev | base | A grep on origin | `doc_grep rollback docs` | ops |
-| dev | base | A doc nowhere | `doc docs/missing.md` | engineering |
-| dev | base | A word only outside the docs | `doc_grep zebra docs` | ops |
-| dev | base | An ignored file | `doc_files \| grep -qx docs/ignored.md` | ops |
-EOF2
-}
-
-@test "doc helpers read the project's folder on origin/HEAD, so a clone behind its remote still passes" {
-  origin_repo
-  run "$CHECK" shooter
-  assert_line --regexp '^PASS +dev +A doc on origin$'
-  assert_line --regexp '^PASS +dev +Its text on origin$'
-  assert_line --regexp '^PASS +dev +Its path on origin$'
-  assert_line --regexp '^PASS +dev +A grep on origin$'
-  # NEGATIVE CONTROL: a path on neither origin nor disk fails, a word only in a .json is no doc,
-  # and an ignored file is not on origin.
-  assert_line --regexp '^FAIL +dev +A doc nowhere$'
-  assert_line --regexp '^FAIL +dev +A word only outside the docs$'
-  assert_line --regexp '^FAIL +dev +An ignored file$'
-  refute_output --partial 'no default branch fetched'
-}
-
-@test "doc helpers read origin's default branch with no origin/HEAD, as merge_proof_ref finds it" {
-  origin_repo
-  git -C "$REPO" remote set-head origin -d
-  run "$CHECK" shooter
-  refute_output --partial 'no default branch fetched'
-  assert_line --regexp '^PASS +dev +A doc on origin$'
-}
-
-@test "doc helpers read the working tree with no origin, and warn when origin has no default branch fetched" {
-  origin_repo
-  git -C "$REPO" remote set-head origin -d
-  git -C "$REPO" update-ref -d refs/remotes/origin/main
-  run "$CHECK" shooter
-  assert_output --partial 'its origin remote has no default branch fetched'
-  assert_line --regexp '^FAIL +dev +A doc on origin$'
-  git -C "$REPO" remote remove origin
-  docs_tree
-  run "$CHECK" shooter
-  refute_output --partial 'no default branch fetched'
-  assert_line --regexp '^PASS +dev +A doc on origin$'
-  assert_line --regexp '^PASS +dev +Its text on origin$'
-  assert_line --regexp '^PASS +dev +Its path on origin$'
-  assert_line --regexp '^PASS +dev +A grep on origin$'
-  assert_line --regexp '^FAIL +dev +A doc nowhere$'
-  # NEGATIVE CONTROL: the working tree reads lose neither rule; `find .` saw the ignored file.
-  assert_line --regexp '^FAIL +dev +A word only outside the docs$'
-  assert_line --regexp '^FAIL +dev +An ignored file$'
-}
-
-@test "doc helpers read the Forgejo remote a Forgejo-canonical checkout lands on, not only origin (home-config's is forgejo)" {
-  origin_repo
-  git -C "$REPO" remote rename origin forgejo
-  git -C "$REPO" remote set-url forgejo https://forge.test/o/games.git
-  export SO_FORGEJO_HOSTS=forge.test
-  mkdir -p "$REPO/.forgejo/workflows" && : > "$REPO/.forgejo/workflows/mirror-to-github.yaml"
-  run "$CHECK" shooter
-  refute_output --partial 'no default branch fetched'
-  assert_line --regexp '^PASS +dev +A doc on origin$'
-  assert_line --regexp '^PASS +dev +Its text on origin$'
-  assert_line --regexp '^PASS +dev +A grep on origin$'
-  assert_line --regexp '^FAIL +dev +A doc nowhere$'
-  # An unfetched forgejo remote says so and reads the working tree, which lacks the docs.
-  git -C "$REPO" update-ref -d refs/remotes/forgejo/main
-  git -C "$REPO" remote set-head forgejo -d
-  run "$CHECK" shooter
-  assert_output --partial 'its forgejo remote has no default branch fetched'
-  assert_line --regexp '^FAIL +dev +A doc on origin$'
-  # Marked, but no remote on a listed host: it says so and reads origin, the mirror.
-  git -C "$REPO" remote add origin "$HOME/origin.git" && git -C "$REPO" fetch -q origin
-  export SO_FORGEJO_HOSTS=other.test
-  run "$CHECK" shooter
-  assert_output --partial 'none of its remotes is on a host SO_FORGEJO_HOSTS lists'
-  assert_line --regexp '^PASS +dev +A doc on origin$'
-  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin; with no origin, the
-  # docs only on the forgejo remote are not read.
-  git -C "$REPO" remote remove origin
-  git -C "$REPO" remote set-url forgejo "$HOME/origin.git" && git -C "$REPO" fetch -q forgejo
-  export SO_FORGEJO_HOSTS=forge.test
-  rm "$REPO/.forgejo/workflows/mirror-to-github.yaml"
-  run "$CHECK" shooter
-  refute_output --partial 'none of its remotes'
-  assert_line --regexp '^FAIL +dev +A doc on origin$'
-}
-
-@test "systems.md: a secret scan in a Forgejo workflow gates PRs, as one in a GitHub workflow does" {
-  write_systems_doc
-  { sed -n '1,/^## Criteria/p' "$REPO_ROOT/.local/src/docs/systems.md"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
-    grep -F '| security | base | A secret scan gates' "$REPO_ROOT/.local/src/docs/systems.md"; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
-  mkdir -p "$REPO/.forgejo/workflows"
-  printf 'on: push
-' > "$REPO/.forgejo/workflows/checks.yaml"
-  run "$CHECK" shooter --system security
-  # NEGATIVE CONTROL: a workflow that runs no scan does not pass.
-  assert_line --regexp '^FAIL +security +A secret scan gates'
-  printf 'jobs:\n  scan:\n    steps:\n      - run: gitleaks git\n' > "$REPO/.forgejo/workflows/checks.yaml"
-  run "$CHECK" shooter --system security
-  assert_line --regexp '^PASS +security +A secret scan gates'
-}
-
-@test "systems.md: the docs index passes only when it names each doc and each subdirectory of the docs tree" {
-  write_systems_doc
-  { sed -n '1,/^## Criteria/p' "$SYSTEMS_DOC"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
-    grep -F '| docs | base | A docs index' "$REPO_ROOT/.local/src/docs/systems.md"; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
-  d="$REPO/Assets/Games/Shooter/docs"
-  mkdir -p "$d/operations"
-  printf '# arch\n' > "$d/architecture.md"; printf '# deploy\n' > "$d/operations/deploy.md"; printf '{}\n' > "$d/data.json"
-  printf '# Docs\n\n- [Architecture](architecture.md)\n' > "$d/README.md"
-  run "$CHECK" shooter --system docs
-  # NEGATIVE CONTROL: the operations/ tree is in no link.
-  assert_line --regexp '^FAIL +docs +A docs index'
-  printf -- '- [Deploy](operations/deploy.md)\n' >> "$d/README.md"
-  run "$CHECK" shooter --system docs
-  assert_line --regexp '^PASS +docs +A docs index'
-  rm "$d/README.md"
-  run "$CHECK" shooter --system docs
-  assert_line --regexp '^FAIL +docs +A docs index'
-}
-
-@test "systems.md: repo-wide rows read origin's default branch, so a clone behind its remote passes and an unpushed file does not" {
-  write_systems_doc
-  { sed -n '1,/^## Criteria/p' "$REPO_ROOT/.local/src/docs/systems.md"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
-    for r in 'Dependencies pinned by a lockfile' 'A CI workflow in the repo' 'A secret scan gates' 'Automated tests are in the repo' 'The deploy doc says how to roll back'; do
-      grep -F "$r" "$REPO_ROOT/.local/src/docs/systems.md"; done; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
-  mkdir -p "$REPO/.github/workflows" "$REPO/docs/operations" "$REPO/tests"
-  printf 'on: pull_request\n' > "$REPO/.github/workflows/ci.yml"
-  printf '# gitleaks\n' > "$REPO/.github/SECURITY.md"
-  printf '## Rollback\n' > "$REPO/docs/operations/deploy.md"
-  printf 'x\n' > "$REPO/tests/a.txt"
-  git -C "$REPO" init -q -b main
-  git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm repo
-  git clone -q --bare "$REPO" "$HOME/origin.git"
-  git -C "$REPO" remote add origin "$HOME/origin.git"
-  git -C "$REPO" fetch -q origin && git -C "$REPO" remote set-head origin -a >/dev/null
-  # NEGATIVE CONTROL: a lockfile only in the working tree is not on origin.
-  printf '{}\n' > "$REPO/Cargo.lock"
-  run "$CHECK" shooter --systems
-  assert_line --regexp '^FAIL +security +Dependencies pinned by a lockfile'
-  assert_line --regexp '^PASS +ci +A CI workflow in the repo'
-  # Origin gains the lockfile and the clone does not fetch the checkout up: its tree has lost the rest.
-  git clone -q "$HOME/origin.git" "$HOME/other"
-  printf '{}\n' > "$HOME/other/Packages/packages-lock.json"
-  git -C "$HOME/other" add -A && git -C "$HOME/other" -c user.name=t -c user.email=t@t commit -qm lock && git -C "$HOME/other" push -q origin main
-  git -C "$REPO" fetch -q origin
-  rm "$REPO/Cargo.lock"
-  git -C "$REPO" rm -rq .github docs tests && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm behind
-  run "$CHECK" shooter --systems
-  assert_line --regexp '^PASS +security +Dependencies pinned by a lockfile'
-  assert_line --regexp '^PASS +security +A secret scan gates'
-  assert_line --regexp '^PASS +ci +A CI workflow in the repo'
-  assert_line --regexp '^PASS +tests +Automated tests are in the repo'
-  assert_line --regexp '^PASS +deploy +The deploy doc says how to roll back'
-}
-
-@test "systems.md: repo-wide rows read the working tree with no origin" {
-  write_systems_doc
-  { sed -n '1,/^## Criteria/p' "$REPO_ROOT/.local/src/docs/systems.md"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
-    for r in 'The deploy doc says how to roll back' 'A secret scan gates' 'The dedicated server image is named'; do
-      grep -F "$r" "$REPO_ROOT/.local/src/docs/systems.md"; done; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
-  mkdir -p "$REPO/docs/operations" "$REPO/.githooks" "$REPO/scripts/build/games"
-  run "$CHECK" shooter --systems
-  # NEGATIVE CONTROL: with none of the files, every row fails.
-  assert_line --regexp '^FAIL +deploy +The deploy doc says how to roll back'
-  assert_line --regexp '^FAIL +security +A secret scan gates'
-  assert_line --regexp '^FAIL +netcode +The dedicated server image'
-  # NEGATIVE CONTROL: "scroll back" is not a rollback.
-  printf 'Scroll back up to the logs.\n' > "$REPO/docs/operations/deploy.md"
-  run "$CHECK" shooter --systems
-  assert_line --regexp '^FAIL +deploy +The deploy doc says how to roll back'
-  # Two words, as a doc usually writes it, pass the same as "rollback".
-  printf '## Roll back\n' > "$REPO/docs/operations/deploy.md"
-  printf 'gitleaks protect\n' > "$REPO/.githooks/pre-commit"
-  printf '{"image":"x"}\n' > "$REPO/scripts/build/games/shooter.json"
-  run "$CHECK" shooter --systems
-  assert_line --regexp '^PASS +deploy +The deploy doc says how to roll back'
-  assert_line --regexp '^PASS +security +A secret scan gates'
-  assert_line --regexp '^PASS +netcode +The dedicated server image'
-}
-
-@test "an unknown project, an unknown stage or no declared stage exits 2" {
-  run "$CHECK" nobody
-  assert_failure 2
-  assert_output --partial 'no lab dir and no project-map type for "nobody"'
-  run "$CHECK" shooter --stage gold
-  assert_failure 2
-  assert_output --partial 'unknown stage "gold"'
-  printf '# shooter\n' > "$LAB/README.md"
-  run "$CHECK" shooter
-  assert_failure 2
-  assert_output --partial 'declares no stage'
-}
-
-@test "a repo the map names but this machine has not cloned is not judged" {
-  mv "$REPO" "$HOME/moved"
-  run "$CHECK" shooter
-  assert_failure 2
-  assert_output --partial 'is not checked out here'
-}
-
-@test "a missing project folder reports stage gaps without borrowing repo or lab files" {
-  mv "$REPO/Assets/Games/Shooter" "$HOME/moved"
-  printf '# repo\n' > "$REPO/README.md"
-  run "$CHECK" shooter --json
-  assert_success
-  assert_equal "$(jq -c '[.met, .fail, (.requirements | map(.result))]' <<<"$output")" \
-    '[2,1,["PASS","PASS","FAIL"]]'
-  STAGE_GATE_TODAY=2026-11-19 run "$CHECK" shooter --json
-  assert_failure 1
-  assert_equal "$(jq -c '[.fail, .blocks]' <<<"$output")" '[1,true]'
-}
-
-@test "with no repo a repo-file row reads as missing, never as the lab sheet" {
-  jq '.trackers.shooter = {lab: "personal", type: "game"}' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.t"
-  mv "$PROJECT_MAP_FILE.t" "$PROJECT_MAP_FILE"
-  run "$CHECK" shooter
-  assert_output --regexp 'PASS +draft +A lab sheet'
-  assert_output --regexp 'FAIL +dev +A README where the project lives'
-}
-
-# -- the doctor's 6c, which runs the checker for every lab project --
-
-@test "doctor: a project that meets its stage passes" {
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
-  assert_output --partial 'PASS  all 1 lab projects declare a stage and meet it'
-}
-
-@test "doctor: a failing row warns in the report-only window and names the stage it is at" {
-  declare_stage beta
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
-  assert_output --partial 'WARN  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter'
-}
-
-@test "doctor: a failing row fails once the gate is enforced" {
-  declare_stage beta
-  STAGE_GATE_TODAY=2026-11-19 run "$DOCTOR" "$PROJECT_MAP_FILE"
-  assert_failure
-  assert_output --partial 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta)'
-}
-
-@test "doctor: a project with no stage warns and names the command that sets one" {
-  printf '# shooter\n' > "$LAB/README.md"
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
-  assert_output --partial 'lab project "shooter" declares no stage'
-}
-
-@test "doctor: a project the checker cannot judge is SKIP, and the section does not PASS" {
-  mv "$REPO" "$HOME/moved"
-  run "$DOCTOR" "$PROJECT_MAP_FILE"
-  assert_output --partial 'SKIP  project-stage-check could not run for "shooter"'
-  refute_output --partial 'declare a stage and meet it'
-}
-
-# -- systems mode: the Criteria rows of systems.md, met/total per system --
-
-write_systems_doc() {
-  export SYSTEMS_DOC="$HOME/systems.md"
-  cat > "$SYSTEMS_DOC" <<'DOC'
-# Systems
-
-## Systems
-
-| System | Applies | What it is |
-| --- | --- | --- |
-| docs | base | The docs |
-| netcode | game | Multiplayer |
-| payments | app | Purchases |
-
-## Criteria
-
-| System | Applies | Criterion | Check | Why |
-| --- | --- | --- | --- | --- |
-| docs | base | A README | `[ -f README.md ]` | first read |
-| docs | base | An architecture doc | `[ -f docs/architecture.md ]` | the shape |
-| netcode | game | A pipeline that exits early | `ls "$REPO" "$REPO/missing" 2>/dev/null \| grep -q .` | pipefail |
-| netcode | game | Plays under lag | human | real players |
-| netcode | app | An app-only row inside a game system | `false` | never runs |
-| payments | app | Receipts verified | `false` | never runs |
-DOC
-}
-
-@test "systems: rows run for base and the type, with met/total per system, and a FAIL exits 1" {
-  write_systems_doc
-  run "$CHECK" shooter --systems
-  assert_failure 1
-  assert_line --index 0 --regexp '^PASS +docs +A README$'
-  assert_line --index 1 --regexp '^FAIL +docs +An architecture doc$'
-  assert_line --index 2 --regexp '^PASS +netcode +A pipeline that exits early$'
-  assert_line --index 3 --regexp '^HUMAN +netcode +Plays under lag$'
-  assert_line --index 4 'systems: shooter: docs 1/2, netcode 1/2'
-  refute_output --partial 'app-only'
-  refute_output --partial 'payments'
-}
-
-@test "systems: a missing project folder still evaluates repository criteria and emits JSON" {
-  write_systems_doc
-  mv "$REPO/Assets/Games/Shooter" "$HOME/moved"
-  printf '# repo\n' > "$REPO/README.md"
-  mkdir -p "$REPO/docs"
-  printf '# arch\n' > "$REPO/docs/architecture.md"
-  run "$CHECK" shooter --systems --json
-  assert_failure 1
-  assert_equal "$(jq -c '[.met, .total, [.systems[] | [.id, .met, .fail, .human]]]' <<<"$output")" \
-    '[1,4,[["docs",0,2,0],["netcode",1,0,1]]]'
-}
-
-@test "systems: a project missing docs/architecture.md fails the docs criterion, and adding it passes" {
-  write_systems_doc
-  run "$CHECK" shooter --system docs
-  assert_failure 1
-  assert_output --regexp 'FAIL +docs +An architecture doc'
-  mkdir -p "$REPO/Assets/Games/Shooter/docs"
-  printf '# arch\n' > "$REPO/Assets/Games/Shooter/docs/architecture.md"
-  run "$CHECK" shooter --system docs
-  assert_success
-  assert_line 'systems: shooter: docs 2/2'
-}
-
-@test "systems: --json gives met, total and each row per system" {
-  write_systems_doc
-  run "$CHECK" shooter --systems --json
-  assert_failure 1
-  assert_equal "$(jq -c '[.project, .type, .met, .total]' <<<"$output")" '["shooter","game",2,4]'
-  assert_equal "$(jq -c '[.systems[] | [.id, .met, .total, .fail, .human, .todo]]' <<<"$output")" '[["docs",1,2,1,0,0],["netcode",1,2,0,1,0]]'
-  assert_equal "$(jq -r '.systems[0].criteria[1] | "\(.result) \(.criterion)"' <<<"$output")" 'FAIL An architecture doc'
-}
-
-@test "systems: an unknown system, one that does not apply, or a Criteria row naming no system exits 2" {
-  write_systems_doc
-  run "$CHECK" shooter --system nope
-  assert_failure 2
-  assert_output --partial 'unknown system "nope" (want: docs netcode payments)'
-  run "$CHECK" shooter --system payments
-  assert_failure 2
-  assert_output --partial 'system "payments" does not apply to "shooter", which takes: base game store'
-  printf '| ghost | base | A row with no system | `true` | none |\n' >> "$SYSTEMS_DOC"
-  run "$CHECK" shooter --systems
-  assert_failure 2
-  assert_output --partial 'a Criteria row names unknown system "ghost"'
-}
-
-@test "systems: --list prints the doc systems for base and the type, then the project's own" {
-  write_systems_doc
-  run "$CHECK" shooter --list
-  assert_success
-  assert_line --index 0 "$(printf 'docs\tdoc\t\tThe docs')"
-  assert_line --index 1 "$(printf 'netcode\tdoc\t\tMultiplayer')"
-  refute_output --partial 'payments'
-  jq '.trackers.shooter.systems = {netcode: {aliases: ["mp", "lobby"]}, dispatch: {is: "The queue", aliases: ["queue"]}}' \
-    "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
-  run "$CHECK" shooter --list
-  assert_success
-  assert_line --index 1 "$(printf 'netcode\tdoc\tmp,lobby\tMultiplayer')"
-  assert_line --index 2 "$(printf 'dispatch\town\tqueue\tThe queue')"
-  run "$CHECK" shooter --list --json
-  assert_success
-  assert_equal "$(jq -c '[.[] | [.id, .source, (.aliases | length)]]' <<<"$output")" '[["docs","doc",0],["netcode","doc",2],["dispatch","own",1]]'
-}
-
-@test "systems: an own entry cannot pull in another type's system or reuse an alias, --list needs no checkout, and takes no --file" {
-  write_systems_doc
-  setmap() { jq ".trackers.shooter.systems = $1" "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"; }
-  setmap '{payments: {aliases: ["iap"]}}'
-  run "$CHECK" shooter --list
-  assert_failure 2
-  assert_output --partial 'payments does not apply to a game project'
-  setmap '{netcode: {aliases: ["queue"]}, dispatch: {is: "The queue", aliases: ["queue"]}}'
-  run "$CHECK" shooter --list
-  assert_failure 2
-  assert_output --partial 'an alias names two systems or is itself a system id: queue'
-  setmap '{dispatch: {is: "The queue", aliases: ["docs"]}}'
-  run "$CHECK" shooter --list
-  assert_failure 2
-  assert_output --partial 'is itself a system id: docs'
-  setmap '{dispatch: {is: "The queue", aliases: ["queue"]}}'
-  mv "$REPO" "$HOME/gone"
-  run "$CHECK" shooter --list
-  assert_success
-  assert_line --index 2 "$(printf 'dispatch\town\tqueue\tThe queue')"
-  run "$CHECK" shooter --list --file
-  assert_failure 2
-  assert_output --partial '--list takes only --json'
-}
-
-@test "systems: a malformed own entry exits 2 and names it, never an empty list" {
-  write_systems_doc
-  for bad in '{netcode: "mp"}' '{netcode: {aliases: "mp"}}' '{Dispatch: {is: "x"}}' '"dispatch"'; do
-    jq ".trackers.shooter.systems = $bad" "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
-    run "$CHECK" shooter --list
-    assert_failure 2
-    assert_output --partial 'cannot read the systems of "shooter"'
-  done
-  jq '.trackers.shooter.systems = {dispatch: {aliases: ["queue"]}}' "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
-  run "$CHECK" shooter --list
-  assert_failure 2
-  assert_output --partial 'own systems need an "is" line: dispatch'
-}
-
-@test "a stage row can require a system by calling the checker, so the predicate lives in one doc" {
-  write_systems_doc
-  cat >> "$STAGES_DOC" <<'EOF2'
-
-## Requirements
-
-| dev | base | The docs system meets its criteria | `project-stage-check "$NAME" --system docs` | engineering |
-EOF2
-  mkdir -p "$HOME/bin"; ln -s "$CHECK" "$HOME/bin/project-stage-check"
-  PATH="$HOME/bin:$PATH" run "$CHECK" shooter
-  assert_output --regexp 'FAIL +dev +The docs system meets its criteria'
-  mkdir -p "$REPO/Assets/Games/Shooter/docs"
-  printf '# arch\n' > "$REPO/Assets/Games/Shooter/docs/architecture.md"
-  PATH="$HOME/bin:$PATH" run "$CHECK" shooter
-  assert_output --regexp 'PASS +dev +The docs system meets its criteria'
-}
+load 'common'
 
 # -- --file: a stage's failing rows on one rollup row under the open epic for its target --
 
 epics() { jq -n --argjson e "$1" '[{name: "shooter", epics: $e}]' > "$NOTES_FIXTURE/stats.json"; }
-# board <lines>: the agent sheet's Tasks; board_row <row> writes one row and its parse.
-board() { mkdir -p "$LAB/agent"; printf '# shooter agent\n\n## Tasks\n%s\n' "$1" > "$LAB/agent/README.md"; }
+
 board_row() { board "$1"; parses "$1"; }
+
 # parses <row> [title] [area]: `notes row parse` answers it as chore(<area>): <title>, by default
 # chore(beta): A changelog (a lookup table, never the grammar: that lives in notes-cli alone)
 parses() { printf '%s\tchore\t%s\t%s\t1\n' "$1" "${3:-beta}" "${2:-A changelog}" >> "$NOTES_FIXTURE/row.parse"; }
+
 # license_row: a second beta row that fails until LICENSE exists.
 license_row() { sed -i 's/^| beta | base | A changelog .*/&\n| beta | base | A license | `[ -f LICENSE ]` | engineering |/' "$STAGES_DOC"; }
+
 # rollup <id> <stage> <prio> <line>...: an open rollup row of <stage> with these list lines.
 rollup() {
   local id="$1" s="$2" p="$3"; shift 3
@@ -653,13 +25,47 @@ rollup() {
   printf '  from project-stage-check shooter --file: the stages.md rows this project fails for #%s, one a line; a met row leaves the list and the row closes when none is left\n' "$s"
   [ $# -eq 0 ] || printf '  %s\n' "$@"
 }
-# from <check>: the from line a per-row filing left under its row.
-from() { printf '  from project-stage-check shooter --file, stages.md #beta, check: `%s`' "$1"; }
+
 # ptask_calls: the `notes ptask` calls the run made, each with its multi-line arguments.
 ptask_calls() { awk '/^notes /{ p = /^notes ptask/ } p' "$NOTES_FIXTURE/calls.log"; }
+
 HEAD_BETA='from project-stage-check shooter --file: the stages.md rows this project fails for #beta, one a line; a met row leaves the list and the row closes when none is left'
+
 CL='#beta: A changelog, check: `[ -f CHANGELOG.md ]`'
+
 LI='#beta: A license, check: `[ -f LICENSE ]`'
+
+# wrap_notes <case pattern> <exit> [stderr]: a notes on PATH that prints [stderr] and exits <exit>
+# when its arguments match, else runs the stub.
+wrap_notes() {
+  mkdir -p "$HOME/bin"
+  printf '#!/usr/bin/env bash\ncase "$*" in %s) printf "notes %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf %%s %q >&2; exit %s ;; esac\nexec %q "$@"\n' \
+    "$1" "${3:-}" "$2" "$(command -v notes)" > "$HOME/bin/notes"
+  chmod +x "$HOME/bin/notes"
+}
+
+# -- predicates in the real stages.md, run against fixtures --
+
+# real_check <requirement prefix>: the Check cell of that row in the shipped stages.md, as the
+# only Requirements row of the test's doc.
+real_row() {
+  local row
+  row="$(grep -F "| $1" "$REPO_ROOT/.local/src/docs/stages.md" | head -1)"
+  [ -n "$row" ] || { echo "no row: $1" >&2; return 1; }
+  { printf '# Stages\n\n## Requirements\n\n| Stage | Applies | Requirement | Check | Dept |\n|---|---|---|---|---|\n%s\n\n' "$row"; real_depts; } > "$STAGES_DOC"
+}
+
+# real_depts: the Departments section of the shipped stages.md, which every Dept cell must name.
+real_depts() {
+  awk '/^## /{p = ($0 == "## Departments")} p' "$REPO_ROOT/.local/src/docs/stages.md"
+}
+
+# rs_stub <stages-json>: release-state's snapshot as the stage rows read it.
+rs_stub() {
+  printf '{"rows": [], "stages": %s}\n' "$1" > "$SANDBOX/rs.json"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/rs.json" > "$SANDBOX/bin/release-state"
+  chmod +x "$SANDBOX/bin/release-state"
+}
 
 @test "file: every failing row of the stage goes on one rollup row under the stage epic" {
   license_row
@@ -1022,15 +428,6 @@ notes ptask shooter --agent drop sh-8 --dup sh-7"
   assert_not_called 'done'
 }
 
-# wrap_notes <case pattern> <exit> [stderr]: a notes on PATH that prints [stderr] and exits <exit>
-# when its arguments match, else runs the stub.
-wrap_notes() {
-  mkdir -p "$HOME/bin"
-  printf '#!/usr/bin/env bash\ncase "$*" in %s) printf "notes %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf %%s %q >&2; exit %s ;; esac\nexec %q "$@"\n' \
-    "$1" "${3:-}" "$2" "$(command -v notes)" > "$HOME/bin/notes"
-  chmod +x "$HOME/bin/notes"
-}
-
 @test "file: a priority the open sprint holds is kept and is no failure; any other tag failure is" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(rollup sh-7 beta low "$CL")"
@@ -1223,22 +620,6 @@ wrap_notes() {
   assert_output ''
 }
 
-# -- predicates in the real stages.md, run against fixtures --
-
-# real_check <requirement prefix>: the Check cell of that row in the shipped stages.md, as the
-# only Requirements row of the test's doc.
-real_row() {
-  local row
-  row="$(grep -F "| $1" "$REPO_ROOT/.local/src/docs/stages.md" | head -1)"
-  [ -n "$row" ] || { echo "no row: $1" >&2; return 1; }
-  { printf '# Stages\n\n## Requirements\n\n| Stage | Applies | Requirement | Check | Dept |\n|---|---|---|---|---|\n%s\n\n' "$row"; real_depts; } > "$STAGES_DOC"
-}
-
-# real_depts: the Departments section of the shipped stages.md, which every Dept cell must name.
-real_depts() {
-  awk '/^## /{p = ($0 == "## Departments")} p' "$REPO_ROOT/.local/src/docs/stages.md"
-}
-
 @test "stages.md: a game's design doc is read at the repo root on origin/HEAD, whatever the default branch is called" {
   real_row 'draft | game | A pitch in the lab'
   mkdir -p "$LAB/docs" "$REPO/docs/games"; printf '# idea\n' > "$LAB/docs/idea.md"
@@ -1335,13 +716,6 @@ real_depts() {
   mkdir -p "$ROOTS/games-canon"; printf '# games\nVersion: v0.1.0 #dev\n' > "$ROOTS/games-canon/README.md"; printf '# g\n' > "$ROOTS/games-canon/summary.md"
   run "$CHECK" games-canon --stage dev
   assert_line --regexp '^PASS +dev +A build profile'
-}
-
-# rs_stub <stages-json>: release-state's snapshot as the stage rows read it.
-rs_stub() {
-  printf '{"rows": [], "stages": %s}\n' "$1" > "$SANDBOX/rs.json"
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/rs.json" > "$SANDBOX/bin/release-state"
-  chmod +x "$SANDBOX/bin/release-state"
 }
 
 @test "stages.md: no draft or dev row reads where a project deploys (a deploy is not the app being live)" {
