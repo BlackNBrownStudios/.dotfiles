@@ -506,11 +506,9 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
-# epic_verify_task <profile> <project> <epic id> <title> [project dir] -> the task of a verify item
+# epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
 # item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
-# A game with a playtest.md in its dir puts a look only the human can judge on that sheet, never an
-# ask: the human, 2026-11-30, "remove the playtest!! ... from human needs" (zAXQz5, Shape City).
 epic_verify_task() {
   local pf=''
   [ -z "$1" ] || pf=" --profile $1"
@@ -518,9 +516,5 @@ epic_verify_task() {
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
   echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file), leave the epic open, and close this item with those gaps named as its proof: the rows triage files, once they land, queue the epic's next verify."
-  if [ -n "${5:-}" ] && [ -f "$5/playtest.md" ]; then
-    echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge), never ask: add one playtest row naming what to play and what counts as yes (notes$pf ptask $2 --playtest add --game \"<game>\" \"<what to play>: <what counts as yes>\"), and close the epic on the artifact evidence with --proof \"<evidence>; playtest: <that row>\". A no at the playtest comes back as feedback on that sheet."
-  else
-    echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
-  fi
+  echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }
