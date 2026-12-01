@@ -63,7 +63,7 @@ def lister(repo):
     sys.exit(f"batch-only.py: {repo} has no artifactStore and clone in {MAP}; give --dir")
 
 
-def fetch(repo, run, dest):
+def fetch_test_runs(repo, run, dest):
     """Each test-runs-playmode-* artifact of the run into dest/<name>."""
     script, env = lister(repo), {**os.environ, "GITHUB_REPOSITORY": repo}
     ls = subprocess.run([sys.executable, "-I", script, "ls", "test-runs-playmode-", "--run", run],
@@ -87,7 +87,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(a.dir or tmp)
         if a.run:
-            fetch(a.repo or origin_repo(), a.run, tmp)
+            fetch_test_runs(a.repo or origin_repo(), a.run, tmp)
         left, last = read(root)
     total = len(last)
     rows = [{"class": c, "batch": b, "alone": last.get(c, "missing")} for c, b in sorted(left.items())]
