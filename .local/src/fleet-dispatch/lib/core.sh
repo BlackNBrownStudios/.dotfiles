@@ -15,6 +15,16 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit 78
   fi
+  # DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless the environment or the
+  # conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+    local sw
+    sw=$(dispatch_switches) || exit 78
+    [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
+      printf -v DISPATCH_OFF_PROJECTS '%s' "$(awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }' <<<"$sw")"
+    [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
+      printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
+  fi
   # The project share table (share_state) is <project>:<percent> words, one per project; a malformed or
   # repeated one stops loud, as a missing key does, never a cap read as off.
   local t seen=' '
@@ -29,6 +39,19 @@ dispatch_conf_load() {
     fi
     seen+="${t%%:*} "
   done
+}
+
+# dispatch_switches -- the project pages' tags as `notes projects --switches` prints them (`<project> <field>
+# <value>`, tab separated, sorted, a line two profiles share once; DISPATCH_SWITCHES_CMD for a test). A failed read is rc 1, never an empty
+# list: the off projects would then all dispatch.
+dispatch_switches() {
+  local out cmd="${DISPATCH_SWITCHES_CMD:-notes projects --switches}"
+  # The test seam is one command (a path may hold a space); the default is the word list.
+  if [ -n "${DISPATCH_SWITCHES_CMD:-}" ]; then out=$("$DISPATCH_SWITCHES_CMD"); else out=$(notes projects --switches); fi || {
+    printf 'fleet-dispatch: %s failed, so which projects are off and how much of the starts each may take is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' "$cmd" >&2
+    return 1
+  }
+  sort -u <<<"$out"
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say

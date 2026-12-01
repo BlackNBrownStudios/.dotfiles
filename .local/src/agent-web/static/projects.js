@@ -76,13 +76,6 @@ async function pFocusGo() {
   dialogClose(P_FOCUS_DLG);
   refreshProjects();
 }
-// An opened card's intake switch: paused, the project's board takes no new agent row (only the
-// person's own words); the rows already on it still run. notes writes `#intake/paused` on its page.
-async function pIntakeSet(key, intake) {
-  const [profile, name] = key.split("/");
-  try { await post("/api/projects/intake", { profile, name, intake }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
-  refreshProjects();
-}
 async function pFocusClear(key) {
   const [profile, name] = key.split("/");
   try { await post("/api/projects/prio", { profile, name, prio: "normal" }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
@@ -214,8 +207,7 @@ const pArg = () => pst.open + (pst.inner === "overview" ? "" : "/" + pst.inner +
 // summary word for word under it, every number named.
 const pTop = (c, chips) => cardHead(c.name, chips.filter(Boolean)) +
   cardLine([esc(c.profile)].concat(c.prio ? [`prio ${esc(c.prio)}`] : [])) +
-  `<div class="cline">${c.intake === "paused" ? `<span class="warn">intake paused: no new agent rows</span> ` : "intake open "}` +
-  `<button class="btn" data-pintake="${esc(pKey(c))}" data-pto="${c.intake === "paused" ? "open" : "paused"}" title="a paused board takes only your own words; its rows keep running">${c.intake === "paused" ? "Reopen intake" : "Pause intake"}</button>` +
+  `<div class="cline">${c.intake === "paused" ? `<span class="warn">intake paused: no new agent rows</span> <span class="muted">(reopen it in Settings, Projects)</span>` : "intake open "}` +
   (pst.pfmsg ? ` <span class="warn">${esc(pst.pfmsg)}</span>` : "") + `</div>` +
   `<div class="pprog">${c.window_share == null ? "" : `${meter(c.window_share / 100)}<span class="ppct">${esc(c.window_cell)}</span>`}</div>` +
   `<div class="psum">${esc(c.summary)}</div>`;
@@ -592,7 +584,6 @@ function renderProjects() {
 
 $("projects").addEventListener("click", (e) => {
   if (e.target.id === "p-back") { e.preventDefault(); pGo(null); return; }
-  if (e.target.dataset.pintake) { pIntakeSet(e.target.dataset.pintake, e.target.dataset.pto); return; }
   if (e.target.dataset.pfclear) { pFocusClear(e.target.dataset.pfclear); return; }
   const tab = e.target.closest("[data-ptab]");
   if (tab) { pInner(tab.dataset.ptab); return; }

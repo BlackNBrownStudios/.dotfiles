@@ -2,14 +2,18 @@
 //! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! per key, when a row opens. The Apps group is `hub_core::app_flags`: the flags of home-config's
-//! apps read from Forgejo master, and one audited write, a commit that Flux rolls out.
+//! per key, when a row opens. The Projects group's switches (intake, inbox, dispatch, share) are
+//! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
+//! one through `projects::set_switch`, the one writer. The Apps group is `hub_core::app_flags`: the
+//! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
+//! rolls out.
 
 use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
+use hub_core::projects;
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_live::{self, HoldReq, Live, ModeReq, PauseReq, ReleaseReq, WatchReq};
@@ -40,13 +44,14 @@ const APPS_SECS: u64 = 30;
 
 static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
-/// The Settings tab's routes: the page, one key's history, the live switches, the Apps group and the audited writes.
+/// The Settings tab's routes: the page, one key's history, the live switches, the Apps group, the project switches and the audited writes.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/settings", routing::get(get))
         .route("/api/settings/history", routing::get(history))
         .route("/api/settings/set", routing::post(set))
         .route("/api/settings/end", routing::post(end))
+        .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
         .route("/api/settings/hold", routing::post(hold))
         .route("/api/settings/release", routing::post(release))
@@ -66,7 +71,10 @@ pub fn outdate() {
 /// The page, unless it is the error page: that is answered and tried again on the next request.
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read(&System));
-    LAST.get_if((), read, |p| p.error.is_none()).await
+    LAST.get_if((), read, |p| {
+        p.error.is_none() && p.projects.error.is_none()
+    })
+    .await
 }
 
 pub async fn get() -> ApiResult<Json<Page>> {
@@ -103,6 +111,27 @@ pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
 pub async fn end(Json(b): Json<End>) -> ApiResult<StatusCode> {
     let r = act(move || settings::end(&System, &b)).await;
     if r.is_ok() {
+        written();
+    }
+    r
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectBody {
+    profile: String,
+    name: String,
+    /// One of `projects::SWITCHES`.
+    field: String,
+    value: String,
+}
+
+/// Set one project's switch. The cards read intake, so their read is dropped with the page's.
+pub async fn set_project(Json(b): Json<ProjectBody>) -> ApiResult<StatusCode> {
+    let r =
+        act(move || projects::set_switch(&System, &b.profile, &b.name, &b.field, &b.value)).await;
+    if r.is_ok() {
+        crate::projects::GATHERED.clear();
         written();
     }
     r
