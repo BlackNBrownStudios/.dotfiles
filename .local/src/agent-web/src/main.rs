@@ -29,6 +29,7 @@ mod feed;
 mod fleet;
 mod focus;
 mod infra;
+mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
@@ -122,6 +123,7 @@ struct AppState {
     jobs: jobs::Cache,
     actions: feed::Cache,
     work: worklog::Cache,
+    intake: intake::Cache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -182,6 +184,7 @@ fn new_state(
         phone,
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
+        intake: intake::Cache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -338,6 +341,7 @@ fn router(state: Shared) -> Router {
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
         .route("/api/log/work", get(worklog::get))
+        .route("/api/log/intake", get(intake::get))
         .route("/api/events", get(events_stream))
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
