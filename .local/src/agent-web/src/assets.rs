@@ -29,7 +29,7 @@ const WOFF2: &str = "font/woff2";
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
 /// ui.js is the shared helpers, md.js the markdown renderer,
-/// app.js the open session and the event stream, act.js the action table's buttons, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card Home
+/// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card Home
 /// draws, home.js the Home tab; each other script is one board tab.
 const FILES: &[(&str, &str, &[u8])] = &[
     (
@@ -47,6 +47,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
+    ("actbar.js", JS, include_bytes!("../static/actbar.js")),
     ("md.js", JS, include_bytes!("../static/md.js")),
     ("charts.js", JS, include_bytes!("../static/charts.js")),
     ("convo.js", JS, include_bytes!("../static/convo.js")),
@@ -81,7 +82,6 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("projects.js", JS, include_bytes!("../static/projects.js")),
     ("sprints.js", JS, include_bytes!("../static/sprints.js")),
     ("shepherd.js", JS, include_bytes!("../static/shepherd.js")),
-    ("act.js", JS, include_bytes!("../static/act.js")),
     ("work.js", JS, include_bytes!("../static/work.js")),
     ("intake.js", JS, include_bytes!("../static/intake.js")),
     ("actions.js", JS, include_bytes!("../static/actions.js")),

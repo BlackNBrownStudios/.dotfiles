@@ -1048,17 +1048,29 @@ impl App {
         self.controls.capacity = Some(capacity::read_fleet(runner.as_ref()));
     }
 
-    /// Start a timer the header says is stopped, confirmed; the re-read shows it on.
+    /// Run the action-table row a stopped timer's part offers (its Reload), confirmed; the
+    /// re-read shows the timer on.
     pub(super) fn start_timer(&mut self, name: String) {
-        let label = format!("start {name}");
-        self.controls.running = Some(label.clone());
+        self.controls.running = Some(name.clone());
         self.controls.said = None;
         let tx = self.tx.clone();
-        let runner = self.runner.clone();
+        let (runner, gather) = (self.runner.clone(), self.gather);
         std::thread::spawn(move || {
-            let r = hub_core::capacity::start(runner.as_ref(), &name);
-            audited(entry("timer.started", &name), &r);
-            let _ = tx.send(Msg::Acted(said(&label, r)));
+            let ctx = action_table::Ctx {
+                gather,
+                ..action_table::Ctx::new(runner.as_ref())
+            };
+            let def = action_table::find(&name);
+            let r = def
+                .as_ref()
+                .ok_or_else(|| format!("no action {name}"))
+                .and_then(|d| action_table::run(d, &action_table::Args::new(), true, &ctx));
+            let action = def.map_or_else(
+                || "action.refused".into(),
+                |d| action_table::audit_action(&d),
+            );
+            audited(entry(&action, ""), &r);
+            let _ = tx.send(Msg::Acted(said(&name, r)));
         });
     }
 

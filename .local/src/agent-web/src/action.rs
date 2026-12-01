@@ -3,14 +3,14 @@
 //! and answers with what it printed; an unknown name or a refused param is a 400 and writes
 //! nothing. A `do` row is a POST (audited, `audit::ROUTES`); a `view` row, a read, is a GET with
 //! its params in the query, and each method refuses the other kind. `GET /api/action` lists the
-//! rows, so a page draws a record's buttons and asks the confirm a row words (ui.js, act.js), and
+//! rows, so a page draws a row's button and asks the confirm it words (`static/actbar.js`), and
 //! `GET /api/sessions/snapshot` is the read beside the fleet's spin-down and up rows.
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx, SnapshotStatus};
+use hub_core::action_table::{self, Args, Ctx, Def, SnapshotStatus};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
@@ -25,15 +25,16 @@ pub struct Body {
     params: Args,
 }
 
-/// The routes; `main.rs` merges them, and `audit::ROUTES` names the write.
+/// The routes; `main.rs` merges them, and `audit::ROUTES` names the POST.
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/action", get(list))
+        .route("/api/action", get(rows))
         .route("/api/action/{name}", post(run).get(view))
         .route("/api/sessions/snapshot", get(snapshot))
 }
 
-async fn list() -> Json<Vec<action_table::Def>> {
+/// Every row's name, words, confirm, record and params: what a button draws.
+async fn rows() -> Json<Vec<Def>> {
     Json(action_table::table())
 }
 
@@ -91,8 +92,10 @@ async fn run(
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    // An action can change a queue item, and the sidebar joins the Queue cache's items.
+    // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
+    // re-arms a timer the Sessions header reads.
     s.queue.clear();
+    s.session_table.clear_capacity();
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))

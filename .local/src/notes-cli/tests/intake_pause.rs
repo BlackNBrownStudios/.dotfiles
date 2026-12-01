@@ -124,7 +124,8 @@ fn ok(o: &Output) {
     );
 }
 
-const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "fleet-bench")];
+/// The ingest runner: the one automated writer whose row reaches the board, so the pause is what holds it.
+const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "inbox-triage")];
 const ROW: &str = "fix(a1): the export stalls #size/s";
 
 #[test]

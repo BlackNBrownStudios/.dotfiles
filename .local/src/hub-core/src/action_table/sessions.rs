@@ -35,7 +35,7 @@ const LABEL: Param = Param {
 /// The fact the page showed: the row refuses when the session's fact has moved since.
 const FACT: Param = Param {
     name: "fact",
-    kind: Kind::Line,
+    kind: Kind::Arg,
     required: true,
 };
 const SESSION_ID: Param = Param {
@@ -45,7 +45,7 @@ const SESSION_ID: Param = Param {
 };
 const REASON: Param = Param {
     name: "reason",
-    kind: Kind::Line,
+    kind: Kind::Arg,
     required: false,
 };
 
@@ -123,6 +123,7 @@ pub(super) const ROWS: &[Def] = &[
     ),
     Def {
         on: Record::Fleet,
+        noun: "fleet",
         danger: true,
         ..row(
             "spin-down",
@@ -140,6 +141,7 @@ pub(super) const ROWS: &[Def] = &[
     },
     Def {
         on: Record::Fleet,
+        noun: "fleet",
         ..row(
             "spin-up",
             "Spin up",
@@ -391,6 +393,7 @@ mod tests {
         Ctx {
             runner: f,
             gather,
+            kind: |_| None,
             state,
             cwd_of: |sid| (sid == "gone-2222").then(|| "/home/u/.worktrees/dotfiles-x".into()),
         }

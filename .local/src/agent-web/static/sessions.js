@@ -7,7 +7,7 @@
 
 const sst = tblTab({
   tab: "sessions", id: "sessions", el: "ov-sessions", on: "scroll", api: "/api/sessions/table", hint: "search, or project:dotfiles pr:open item:none",
-  wait: "Loading the sessions.", state: { cap: null, capErr: null, confirm: null, snap: null, snapErr: null, page: null },
+  wait: "Loading the sessions.", state: { cap: null, capErr: null, snap: null, snapErr: null },
   // With a session open beside the list and no page asked for, the server sends the page holding it.
   params: (p) => { if (st.sel && SPLIT.matches && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
   shown: () => !st.sel && sessShows("sessions"), got: (t) => setBuckets(t.data.buckets), after: () => renderSide(), open: () => wst.open,
@@ -24,20 +24,19 @@ const refreshCapacity = coalesce(async () => {
 // after a spin here, never on the table's events (each read runs `session-snapshot status`).
 const refreshSnap = coalesce(async () => {
   try { sst.snap = await api("/api/sessions/snapshot"); sst.snapErr = null; } catch (e) { sst.snapErr = e.message; }
-  if (actT.err) actLoad();
   sst.render();
 });
-actBar("fleet", () => sst.render(), () => { refreshSnap(); refreshCapacity(); });
 
 // Whether the fleet is spun down for a reboot (`session-snapshot status`), with the action that
 // flips it: Spin down asks twice and takes an optional reason, Spin up asks once.
 function snapLine() {
   const v = sst.snap;
-  if (!actRead()) return actUnread();
+  if (!v && !sst.snapErr) return "";
   // Never read: both, so a fleet left down can still be brought up (snapErr says why in the head).
-  if (!v) return sst.snapErr ? `<div class="capline"><span class="capwarn">Spin state unread</span> ${actBtn("fleet", "spin-down", {}, { ask: "reason" })} ${actBtn("fleet", "spin-up")}</div>` + actSaid("fleet") : "";
-  const btn = v.down ? actBtn("fleet", "spin-up") : actBtn("fleet", "spin-down", {}, { ask: "reason" });
-  return `<div class="capline"><span class="${v.down ? "capwarn" : "muted"}" title="${esc(v.text)}">${esc(v.down ? "Spun down for a reboot" : "Fleet up")}</span> ${btn}</div>` + actSaid("fleet");
+  const names = !v ? ["spin-down", "spin-up"] : v.down ? ["spin-up"] : ["spin-down"];
+  const said = !v ? "Spin state unread" : v.down ? "Spun down for a reboot" : "Fleet up";
+  const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
+  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(v.text)}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
 // The table's sources move only with what is on screen, so a session open reads only its page.
 function refreshSessions() {
@@ -46,12 +45,11 @@ function refreshSessions() {
   refreshCapacity();
 }
 
-function capPart(p) {
-  const asked = sst.confirm === p.start;
-  const start = !p.start ? "" : asked
-    ? ` <span class="capask">${esc(p.confirm)} <button class="btn sm" data-go="${esc(p.start)}">Start</button> <button class="btn sm" data-keep>Cancel</button></span>`
-    : ` <button class="btn sm" data-start="${esc(p.start)}">Start</button>`;
-  return `<span class="${p.warn ? "capwarn" : ""}">${esc(p.text)}</span>${start}`;
+// A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
+// words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
+function capPart(p, i) {
+  const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: p.confirm }) : "";
+  return `<span class="${p.warn ? "capwarn" : ""}">${esc(p.text)}</span>${act}`;
 }
 
 function sessionsHead() {
@@ -140,12 +138,6 @@ function sessionsBody(d) {
     : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended today."}</div>`;
 }
 
-async function startTimer(name) {
-  sst.confirm = null;
-  try { await post(`/api/sessions/timer/${encodeURIComponent(name)}/start`, {}); sst.capErr = null; } catch (e) { sst.capErr = e.message; }
-  refreshCapacity();
-}
-
 const sessionId = (a) => a.session || a.target;
 
 // A row is a link, so Back returns to the table as it was left.
@@ -230,18 +222,19 @@ function pageHtml(p) {
     outcome + (s ? ovFold("page-state", "Fleet state", card(s, Date.now())) : "") + pageActs(p);
 }
 
-// The Details page's Labels and ledger fold: the action table's session rows (act.js). A live session takes
-// labels, a mark or page on the fact this page read (the server refuses one the state has moved
-// past) and a park that cancels its CI; an ended one with a transcript reopens.
+// The Details page's Labels and ledger fold: the action table's session rows (actbar.js), each bar
+// keyed by the session, so another session's page starts with nothing armed or said. A live
+// session takes labels, a mark or page on the fact this page read (the server refuses one the
+// state has moved past) and a park that cancels its CI; an ended one with a transcript reopens.
 function pageActs(p) {
-  if (!actRead()) return actUnread();
-  const t = { target: p.target };
-  const labels = (p.labels || []).map((l) => `<span class="chip">${esc(l)} ${actBtn("page", "label-clear", { ...t, label: l }, { text: "x" })}</span>`).join(" ");
+  const key = `page:${p.session_id || p.target}`, t = { target: p.target }, after = () => loadPage();
+  const labels = (p.labels || []).map((l) => `<span class="chip">${esc(l)} ${actBar(`${key}:label:${l}`, ["label-clear"], { ...t, label: l }, after, { label: "x" })}</span>`).join(" ");
+  const ledger = p.fact ? ["mark", "escalate", "park-cancel-ci"] : ["park-cancel-ci"];
   const body = p.live
-    ? `<div class="actrow">${labels} ${actBtn("page", "label-add", t, { ask: "label" })}</div>` +
-      `<div class="actrow">${p.fact ? `<span class="muted">${esc(p.fact)}</span> ${actBtn("page", "mark", { ...t, fact: p.fact })} ${actBtn("page", "escalate", { ...t, fact: p.fact })}` : ""} ${actBtn("page", "park-cancel-ci", t)}</div>`
-    : p.session_id ? `<div class="actrow">${actBtn("page", "resume", { session_id: p.session_id })}</div>` : "";
-  return body ? ovFold("page-acts", "Labels and ledger", body + actSaid("page")) : "";
+    ? `<div class="actrow">${labels} ${actBar(`${key}:labels`, ["label-add"], t, after)}</div>` +
+      `<div class="actrow">${p.fact ? `<span class="muted">${esc(p.fact)}</span> ` : ""}${actBar(`${key}:ledger`, ledger, { ...t, fact: p.fact }, after)}</div>`
+    : p.session_id ? `<div class="actrow">${actBar(`${key}:resume`, ["resume"], { session_id: p.session_id }, after)}</div>` : "";
+  return body ? ovFold("page-acts", "Labels and ledger", body) : "";
 }
 
 const loadPage = coalesce(async () => {
@@ -256,25 +249,15 @@ const loadPage = coalesce(async () => {
       Object.assign(st.sel, { name: p.name, summary: { text: p.task }, target: p.session_id || st.sel.target });
       renderHead();
     }
-    if (still()) { if (sst.page?.id !== id) actForget("page"); sst.page = { id, p }; }
     html = pageHtml(p);
-  } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; if (still()) sst.page = null; }
-  if (actT.err) actLoad();
-  if (still()) paint($("scroll"), html, wst.open);
+  } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; }
+  if (still()) abKeep(() => paint($("scroll"), html, wst.open));
 });
-// An action's arming and answer repaint the page as read; once it ran, the page is read again.
-actBar("page", () => {
-  const pg = sst.page;
-  if (pg && st.sel && sessionId(st.sel) === pg.id && st.view === "page") paint($("scroll"), pageHtml(pg.p), wst.open);
-}, () => loadPage());
 
 $("scroll").addEventListener("click", (e) => {
   const d = e.target.dataset || {};
   if (st.sel) return;
-  if (d.start) { sst.confirm = d.start; sst.render(); }
-  else if (d.keep !== undefined) { sst.confirm = null; sst.render(); }
-  else if (d.go) startTimer(d.go);
-  else if (d.unlinked !== undefined) sst.view({ q: "item:none", s: "" });
+  if (d.unlinked !== undefined) sst.view({ q: "item:none", s: "" });
   else {
     const tr = e.target.closest("tr[data-key]");
     const r = tr && sst.data && sst.data.rows.find((x) => x.key === tr.dataset.key);

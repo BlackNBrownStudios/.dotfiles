@@ -213,9 +213,9 @@ reap_close_ok() {
 # file_row <human|agent> <item json> <row text> -> where the row went: that side (the human sheet or
 # the agent board) of the board the item came from (a dotfiles item's row is on agent-runtime), else
 # its project's, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
-# reads from the drop reason skip_exits writes). fleet-dispatch is a direct filer (each caller's stamp
-# files a row once), so the row is filed, not sent to the outbox; exit 3 is a twin already open, exit
-# 4 a vouch notes could not make. A refused row is said on stderr here, so no caller has to.
+# reads from the drop reason skip_exits writes). Each caller's stamp files a row once; from the
+# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage, and from a hand start it
+# is filed. Exit 3 is a twin already open. A refused row is said on stderr here, so no caller has to.
 file_row() {
   local prof sheet row out re id='' rc=0 lane=() what=sheet
   [ "$1" = human ] || lane=(--agent) what=board
