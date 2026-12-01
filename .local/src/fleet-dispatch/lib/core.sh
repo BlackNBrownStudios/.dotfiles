@@ -424,14 +424,10 @@ queue_headroom() {
 usage() { sed -n '2,48p' "$SPLIT_DIR/fleet-dispatch"; }
 
 main() {
-  # A pass's flags are read before the lease guard: --help answers anywhere, and a bad flag stands nothing down.
-  if [ "${1:-}" = run ]; then
-    run_args "${@:2}" || return $(($? == 2 ? 2 : 0))
-  fi
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
-    run) lease_guard "$1" || return $(($? == 2)) ;;   # another holder is no fault, a lease no remote can say is
+    run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
     reap | start | fill | promote | pull-after | exits | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
