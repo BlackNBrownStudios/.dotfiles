@@ -304,14 +304,19 @@ test("a paused fleet says since when and why, and Resume posts at once", async (
   assert.deepEqual(posted()[0], ["/api/settings/resume", "{}"]);
 });
 
-test("a hold asks for a span and posts dispatch with it; a held dispatch offers Release, which asks first", async () => {
+test("a hold asks for a span and posts the action table's hold-set, dispatch unless another resource is named; a held dispatch offers Release, which asks first", async () => {
   let h = showLive(live());
   assert.match(h, /Nothing is held\./);
   fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
   fire("input", { target: { dataset: { lf: "holdReason" }, value: "deploy" } });
   lclick("hold");
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/hold", JSON.stringify({ resource: "dispatch", hours: 12, reason: "deploy" })]);
+  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "dispatch", hours: "12", reason: "deploy", confirm: true })]);
+  fire("input", { target: { dataset: { lf: "holdResource" }, value: " mac-desktop " } });
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted().at(-1), ["/api/action/hold-set", JSON.stringify({ target: "mac-desktop", hours: "12", reason: "", confirm: true })]);
+  fire("input", { target: { dataset: { lf: "holdResource" }, value: "" } });
   h = showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
   assert.match(h, /Dispatch is held: release it above/);
   assert.match(showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow({ kind: "claim", can_release: false })] } })), /held by a session's claim: its holder releases it/);
@@ -322,7 +327,7 @@ test("a hold asks for a span and posts dispatch with it; a held dispatch offers 
   assert.deepEqual(posted(), []);
   lclick("release", "dispatch", true);
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/release", JSON.stringify({ resource: "dispatch" })]);
+  assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
 });
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
@@ -378,7 +383,7 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.match(box.innerHTML, /Dispatch held for 4 hours \(was running\)\./);
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[1], ["/api/settings/release", JSON.stringify({ resource: "dispatch" })]);
+  assert.deepEqual(posted()[1], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
   // Resume: Undo pauses again with the reason it had.
   showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
   lclick("resume");
@@ -474,7 +479,7 @@ test("a refused write shows the server's words under its section, and a section 
   answer = () => refuse("agent-hold: dispatch is not held");
   lclick("hold");
   await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /id="live-msg-hold">Could not send to settings \(HTTP 400\): agent-hold: dispatch is not held/);
+  assert.match(box.innerHTML, /id="live-msg-hold">Could not send to action \(HTTP 400\): agent-hold: dispatch is not held/);
   const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], dispatch_held: false, rows: [] } }));
   assert.match(h, /not read: the pause flag: agentctl\/PAUSED: permission denied/);
   assert.match(h, /not read: the holds: holds: permission denied/);

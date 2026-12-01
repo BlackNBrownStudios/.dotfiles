@@ -224,9 +224,9 @@ mod tests {
     fn ran(name: &str, kv: &[(&str, &str)]) -> Result<Vec<String>, String> {
         let fake = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
-            runner: &fake,
             gather,
             kind: |_| None,
+            ..Ctx::new(&fake)
         };
         let a: Args = kv
             .iter()
@@ -311,9 +311,9 @@ mod tests {
         assert!(ran("inbox-capture", &[("target", "a\tb")]).is_ok());
         let fake = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
-            runner: &fake,
             gather,
             kind: |_| None,
+            ..Ctx::new(&fake)
         };
         let a: Args = [("target".to_string(), "- [ ] a".to_string())].into();
         assert_eq!(
