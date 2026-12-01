@@ -39,14 +39,16 @@ cmd_stopped() {
 }
 
 # stage_stopped -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by <who>:
-# <reason>. Clears with agent-hold release promote." A registry that names no stage reads as one held line.
+# <reason>. Clears with agent-hold release promote." A registry that names no stage reads as one held line, and a
+# switch that cannot be read (no `since`) clears once it can, since there is no hold to release.
 stage_stopped() {
-  local ids s out res since why
+  local ids s out res since why clears
   ids=$(stage_ids); [ -n "$ids" ] || ids=registry
   while IFS= read -r s; do
     out=$(stage_held "$s") || continue
     read -r _ res _ since why <<<"$out"
-    echo "${s^} held since $since ${why:-by nobody named}. Clears with agent-hold release $res."
+    clears="Clears with agent-hold release $res."; [ "$since" != - ] || clears="Clears once its switch can be read."
+    echo "${s^} held since $since ${why:-by nobody named}. $clears"
   done <<<"$ids"
 }
 

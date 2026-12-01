@@ -1160,6 +1160,7 @@ fleet-dispatch	row_task	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	finding_held_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	fill_day	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	held_fill	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	fill_promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	item_tag_depth	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	project_gaps	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	floor_shortfall	.local/src/fleet-dispatch/lib/fill.sh

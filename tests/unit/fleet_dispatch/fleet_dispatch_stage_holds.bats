@@ -90,7 +90,7 @@ setup_rows() {
   refute_output --partial 'Promote held'
   # A registry that cannot be read holds every stage, and says why.
   AGENT_STAGES_FILE="$SANDBOX/missing.json" run cmd_stopped
-  assert_output --partial 'names no hold for it, so its switch cannot be read'
+  assert_output --partial 'names no hold for it, so its switch cannot be read. Clears once its switch can be read.'
   # NEGATIVE CONTROL: nothing held, nothing printed.
   stub agent-hold 'exit 0'
   run cmd_stopped
@@ -106,8 +106,6 @@ setup_rows() {
   refute_output --partial 'closed game'
   run grep -c 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  run grep -c 'settle: land is held, so no row is closed or handed back' "$FLEET_DISPATCH_DIR/log.md"
-  assert_output 1
   # NEGATIVE CONTROL: released, the same item's row closes on its merge proof.
   stub agent-hold 'exit 0'
   run close_row fix-crash '' "$(agent-queue show fix-crash --json)"

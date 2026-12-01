@@ -328,7 +328,7 @@ item_ask() {
 
 # settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
 # (merged -> done) into land, so the one switch stops both. No row is closed or handed back, and once it is released
-# the next pass settles them (close_row, settle_row, unstart_orphans, which logs it once a reap).
+# the next pass settles them (close_row, settle_row, unstart_orphans). Nothing is logged: `stopped` and Home show the hold.
 settle_held() { stage_held land >/dev/null; }
 
 # close_row <slug> [open] [item json] -- an item with a row, done ok, whose row is still started (or, with `open`, not
