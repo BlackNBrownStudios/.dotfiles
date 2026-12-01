@@ -591,12 +591,7 @@ impl App {
             // Every operator-tunable value and where it came from (settingstab.rs, the same read
             // agent-web draws).
             (Tab::Settings, ..) => (
-                crate::settingstab::lines(
-                    self.settings.data.as_ref(),
-                    self.settings_inner,
-                    self.p,
-                    w,
-                ),
+                crate::settingstab::lines(self.settings.data.as_ref(), self.on.settings, self.p, w),
                 vec![],
             ),
             // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
@@ -611,7 +606,7 @@ impl App {
                 vec![],
             ),
             (Tab::Reports, ..) => (
-                reportstab::lines(self.reports.as_ref(), self.reports_inner, self.p, w),
+                reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w),
                 vec![],
             ),
             // The daily note's Focus lanes, read-only (focustab.rs).

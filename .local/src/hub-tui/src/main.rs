@@ -965,7 +965,7 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
             &hub_core::session_actions::System,
             &today,
         ));
-        a.reports_inner = section
+        a.on.reports = section
             .as_deref()
             .map_or("today", |q| reportstab::inner_of(q, &today));
         a.tab = Tab::Reports;

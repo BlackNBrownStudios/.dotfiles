@@ -652,10 +652,8 @@ pub struct App {
     pub outbox_said: Option<Result<String, String>>,
     /// The Reports tab's view; None until the first read.
     pub reports: Option<Result<hub_core::reports::View, String>>,
-    /// The Reports inner tab shown, Today or Archive.
-    pub reports_inner: &'static str,
-    /// The Settings inner tab shown (Fleet, Intake, Projects, Apps, Switches, Watches).
-    pub settings_inner: &'static str,
+    /// The inner tab shown on Reports and on Settings.
+    pub on: InnerOn,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
     /// agent-queue's items and week, for the Queue tab and Home's running list and numbers.
@@ -794,6 +792,24 @@ mod keys;
 
 mod draw;
 
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InnerOn {
+    /// Reports: Today or Archive.
+    pub reports: &'static str,
+    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    pub settings: &'static str,
+}
+
+impl Default for InnerOn {
+    fn default() -> Self {
+        InnerOn {
+            reports: "today",
+            settings: "fleet",
+        }
+    }
+}
+
 impl App {
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
@@ -847,8 +863,7 @@ impl App {
             outbox: None,
             outbox_said: None,
             reports: None,
-            reports_inner: "today",
-            settings_inner: "fleet",
+            on: InnerOn::default(),
             focus_day: None,
             queue: None,
             qv: QueueView::default(),

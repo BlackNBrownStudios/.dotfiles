@@ -154,8 +154,7 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The Intake inner tab: today's counts, the intake and queue caps, then one row per project with
-/// its intake paused, its inbox off or a row admitted or refused today.
+/// The Intake inner tab: today's counts, the intake and queue caps, then the projects.
 fn intake(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![today(&page.intake, p, w), Line::raw("")];
     match &page.error {
@@ -163,31 +162,36 @@ fn intake(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
             out.push(failed(why, p, w));
             out.push(Line::raw(""));
         }
-        None => out.extend(groups(page, "intake", p, w)),
+        None => out.extend(groups(page, true, p, w)),
     }
-    let g = &page.projects;
-    if let Some(why) = &g.error {
-        out.push(failed(&format!("Projects: {why}"), p, w));
-        return out;
+    match &page.projects.error {
+        Some(why) => out.push(failed(&format!("Projects: {why}"), p, w)),
+        None => out.extend(intake_projects(page, p, w)),
     }
-    let ik = &page.intake;
+    out
+}
+
+/// One row per project with its intake paused, its inbox off or a row admitted or refused today.
+fn intake_projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let all = &page.projects.rows;
     let count = |r: &ProjectRow| {
-        ik.rows
+        page.intake
+            .rows
             .iter()
             .find(|d| d.project == r.name)
             .map_or((0, 0), |d| (d.admitted, d.refused))
     };
     let set = |r: &&ProjectRow| r.intake == "paused" || r.inbox == "off" || count(r) != (0, 0);
-    let rows: Vec<_> = g.rows.iter().filter(set).collect();
-    out.push(heading(
+    let rows: Vec<_> = all.iter().filter(set).collect();
+    let mut out = vec![heading(
         format!(
             "PROJECTS  {} projects, {} paused, off or counted today",
-            g.rows.len(),
+            all.len(),
             rows.len()
         ),
         p,
         w,
-    ));
+    )];
     out.extend(
         Table {
             header: vec!["PROJECT", "INTAKE", "INBOX", "ADMITTED", "REFUSED"],
@@ -273,7 +277,7 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         return vec![failed(why, p, w)];
     }
     let mut out = vec![tally(page, p, w), Line::raw("")];
-    out.extend(groups(page, "fleet", p, w));
+    out.extend(groups(page, false, p, w));
     out.push(heading(
         "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`."
             .into(),
@@ -283,11 +287,16 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The registry groups one inner tab draws (`Group::inner`): each one's heading, table and the
-/// notes of the settings that carry one (a stale override, an unreadable value).
-fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The registry groups Intake (`intake`) or Fleet (every other) draws, by `Group::inner`, as
+/// agent-web splits them: each one's heading, table and the notes of the settings that carry one
+/// (a stale override, an unreadable value).
+fn groups(page: &Page, intake: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    for g in page.groups.iter().filter(|g| g.inner == inner) {
+    for g in page
+        .groups
+        .iter()
+        .filter(|g| (g.inner == "intake") == intake)
+    {
         out.extend(group(g, p, w));
     }
     out
@@ -563,12 +572,10 @@ mod tests {
                 stale: 1,
                 ..Tally::default()
             },
-            groups: vec![
-                Group {
-                    id: "pace".into(),
-                    title: Shown::name("Pace"),
-                    inner: "fleet",
-                    items: vec![
+            groups: vec![Group {
+                id: "pace".into(),
+                title: Shown::name("Pace"),
+                items: vec![
                     item(
                         "pace.BURN_OVER_PCT",
                         "400",
@@ -578,25 +585,8 @@ mod tests {
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
                 ],
-                },
-                Group {
-                    id: "queue".into(),
-                    title: Shown::name("Queue"),
-                    inner: "intake",
-                    items: vec![item("queue.cap", "30", false, "", "ok")],
-                },
-            ],
-            intake: IntakeGroup {
-                date: "2026-12-01".into(),
-                admitted: 3,
-                refused: 2,
-                rows: vec![hub_core::settings_page::IntakeDay {
-                    project: "demo".into(),
-                    admitted: 3,
-                    refused: 2,
-                }],
-                ..IntakeGroup::default()
-            },
+                ..Group::default()
+            }],
             projects: ProjectsGroup {
                 error: None,
                 rows: vec![
@@ -619,18 +609,42 @@ mod tests {
                         dispatch: "on",
                         ..ProjectRow::default()
                     },
-                    ProjectRow {
-                        profile: "home".into(),
-                        name: "quiet".into(),
-                        intake: "open",
-                        inbox: "on",
-                        dispatch: "on",
-                        ..ProjectRow::default()
-                    },
                 ],
                 ..ProjectsGroup::default()
             },
+            ..Page::default()
         }
+    }
+
+    /// [`page`] with the queue cap, today's counts and a project with nothing set or counted.
+    fn intake_page() -> Page {
+        let mut pg = page();
+        pg.groups.push(Group {
+            id: "queue".into(),
+            title: Shown::name("Queue"),
+            inner: "intake",
+            items: vec![item("queue.cap", "30", false, "", "ok")],
+        });
+        pg.intake = IntakeGroup {
+            date: "2026-12-01".into(),
+            admitted: 3,
+            refused: 2,
+            rows: vec![hub_core::settings_page::IntakeDay {
+                project: "demo".into(),
+                admitted: 3,
+                refused: 2,
+            }],
+            ..IntakeGroup::default()
+        };
+        pg.projects.rows.push(ProjectRow {
+            profile: "home".into(),
+            name: "quiet".into(),
+            intake: "open",
+            inbox: "on",
+            dispatch: "on",
+            ..ProjectRow::default()
+        });
+        pg
     }
 
     fn read_of(page: Page) -> Read {
@@ -649,7 +663,12 @@ mod tests {
 
     #[test]
     fn fleet_shows_its_groups_the_tally_and_a_stale_override_note_and_nothing_else() {
-        let s = text(&lines(Some(&read_of(page())), "", Palette::default(), 100));
+        let s = text(&lines(
+            Some(&read_of(intake_page())),
+            "",
+            Palette::default(),
+            100,
+        ));
         assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
         assert!(
             s.lines().next().unwrap().contains("[Fleet]"),
@@ -714,7 +733,7 @@ mod tests {
             s.lines().next().unwrap().contains("[Projects]"),
             "a section opens its tab: {s}"
         );
-        assert!(s.contains("3 projects, 1 with a switch set"), "{s}");
+        assert!(s.contains("2 projects, 1 with a switch set"), "{s}");
         assert!(s.contains("bnb/shape-city") && s.contains("30%"), "{s}");
         assert!(s.contains("until 12-01 14:30"), "{s}");
         assert!(!s.contains("bnb/demo") && !s.contains("INTAKE"), "{s}");
@@ -833,7 +852,7 @@ mod tests {
         let r = Read {
             page: Page {
                 error: Some("settings: boom".into()),
-                ..page()
+                ..intake_page()
             },
             live: live(),
         };
