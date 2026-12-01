@@ -213,6 +213,11 @@ enum Cmd {
         /// sheet's `### Done` as the sweep left it
         #[arg(long, value_name = "N", requires = "json")]
         done_days: Option<i64>,
+        /// With --json: the feed also carries `later`, every open task row aimed at a release
+        /// past its project's open version, in `rows`' shape. The priority pass reads it, so a
+        /// row filed into a later release is triaged before its release opens
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        later: bool,
         /// Print the agent-lane rows as `<project>\t<text>` instead of writing the board.
         /// READ-ONLY: this path never touches board.md. Exits 0 even with no rows —
         /// "nothing queued for the agent" is a valid answer, not an error, and the
