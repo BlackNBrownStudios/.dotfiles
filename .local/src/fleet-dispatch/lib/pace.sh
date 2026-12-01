@@ -189,7 +189,7 @@ share_door_of() {
 
 # held_return -- each queued item from a board row that has waited DISPATCH_STARVED_MIN or longer and that
 # the project share cap (share_why) or a firing finding (finding_hold) holds goes back to its row (agent-queue
-# return): the queue holds only work that can start, and the fill promotes the row again once the hold
+# return): a share-held item does not sit in the queue's order, and the fill promotes the row again once the hold
 # clears (a finding-held row stays on the board, ar-5767). Held in queued/, a let-go fill's leftovers sat
 # behind every other project's fresh row: ar-3412 and four more 9h on 2026-11-21, the queued age p90 494m
 # against its 420m bound (watch queue-age, ar-4554); on 2026-11-28 the landing-queue finding held 19

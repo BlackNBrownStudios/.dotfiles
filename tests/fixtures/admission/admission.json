@@ -106,9 +106,9 @@
       "id": "aq-cap-plan-add",
       "layer": "agent-queue",
       "who": "an agent filing a plan",
-      "trigger": "add --plan: the phases of a plan the board admitted as a whole",
+      "trigger": "add --plan: a plan's phases, queued as items chained by after: from any caller, or its phases the board admitted as a whole",
       "skips": "cap",
-      "reason": "its phases already passed the board's cap as one plan",
+      "reason": "a phase held at the cap leaves the phases after it nothing to wait on, and the plan passed intake as one piece",
       "owner": "human",
       "active": true
     },
@@ -119,6 +119,16 @@
       "trigger": "add --running",
       "skips": "board-only",
       "reason": "a session's record of its own work is no pull",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-plan",
+      "layer": "agent-queue",
+      "who": "an agent or the human queuing a plan",
+      "trigger": "add --plan: a plan's phases, queued as items",
+      "skips": "board-only",
+      "reason": "a plan's phases run as queue items with no board row; the plan is the record (plan pasted-content-id-c9cb-searched-for-bubbly-cloud P3, epic ar-3628)",
       "owner": "human",
       "active": true
     },
