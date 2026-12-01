@@ -436,6 +436,8 @@ bad += ["placed twice: " + w for w in sorted({w for w in placed if placed.count(
 style = {"fill": bar["capsule_fill"], "border": bar["capsule_border"], "padding": bar["capsule_padding"]}
 bad += ["pod " + i + " style differs" for i, g in groups.items() if {k: g.get(k) for k in style} != style]
 bad += ["pods differ in widget_spacing"] if len({g.get("widget_spacing") for g in groups.values()}) > 1 else []
+# The default end margins (~110 px each) pushed the host pod off a 1920 px screen (ar-7258).
+bad += ["margin_ends unset or over 16"] if not 0 <= bar.get("margin_ends", 999) <= 16 else []
 print(*bad, sep="\n")
 sys.exit(1 if bad else 0)
 ' "$REPO_ROOT/.config/noctalia/config.toml"

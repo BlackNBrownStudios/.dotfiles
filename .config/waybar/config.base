@@ -53,7 +53,7 @@
     // The notification panel: shown only while desk's notify part is swaync (docs/desk.md),
     // because swaync-client would D-Bus start swaync, which stops dunst. Click opens the
     // panel, right click toggles do-not-disturb. The text is how many pages wait, " 5" (its leading
-    // space keeps a lone bell flush), the hover them by group, from desk notify bell.
+    // space keeps a lone bell flush); the hover lists them by group. From desk notify bell.
     "custom/notify": {
         "format": "{icon}{}",
         "format-icons": {
