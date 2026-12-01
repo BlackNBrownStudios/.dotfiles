@@ -487,9 +487,10 @@ const settings = {
   projects: {
     error: null,
     rows: [
-      { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null },
-      { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30 },
+      { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" },
+      { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30, prio: "focus", focus_until: "12-01 14:30" },
     ],
+    focus_hours: [2, 8, 24],
   },
 };
 
@@ -508,11 +509,11 @@ const settingsLive = {
   pause: { error: null, paused: true, since: "Mon 30 Nov 07:00", reason: shown("note", "rebooting the workstation"), level: "warn" },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "human", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
   watches: {
-    error: null, tripped: 1, paused: 1,
+    error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24, 72, 168],
     rows: [
-      { name: "disk-pressure", state: "TRIP", level: "bad", severity: "high", system: "fleet", what: shown("note", "The workstation disk is past 90 percent used"), paused: false },
-      { name: "gateway-latency", state: "OK", level: "ok", severity: "medium", system: "llm", what: shown("note", "The gateway answers within its p95 budget"), paused: false },
-      { name: "store-sync-lag", state: "OK", level: "neutral", severity: "low", system: "notes", what: shown("note", "The notes store syncs within ten minutes"), paused: true },
+      { name: "disk-pressure", state: "TRIP", level: "bad", severity: "high", system: "fleet", what: shown("note", "The workstation disk is past 90 percent used"), paused: false, quarantine: null, can_quarantine: true },
+      { name: "gateway-latency", state: "OK", level: "ok", severity: "medium", system: "llm", what: shown("note", "The gateway answers within its p95 budget"), paused: false, quarantine: null, can_quarantine: false },
+      { name: "store-sync-lag", state: "OK", level: "neutral", severity: "low", system: "notes", what: shown("note", "The notes store syncs within ten minutes"), paused: true, quarantine: null, can_quarantine: false },
     ],
   },
 };
