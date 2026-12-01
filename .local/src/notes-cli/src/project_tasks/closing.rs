@@ -674,7 +674,7 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
     let Some(moved) = relink(&dir, &parent) else {
         return Ok(());
     };
-    let why = format!("{} while {id} was closed", moved.why());
+    let why = format!("{} (reopened {id})", moved.why());
     let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str());
     rewrite_rows(p, log, name, "tagged", &why, hit, |l| moved.apply(l))?;
     println!("  {why}");
@@ -738,33 +738,61 @@ pub fn tag(
     lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
-    let mut add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
+    let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
     let remove: Vec<String> = remove.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
     if add.is_empty() && remove.is_empty() {
         bail!("tag needs --add <tag> or --remove <tag>");
     }
     let dir = projects::project_dir(p, name)?;
-    for t in &mut add {
-        let moved = t.strip_prefix("#of/").and_then(|q| relink(&dir, q));
-        if let Some(moved) = moved {
-            eprintln!("  {}", moved.why());
-            *t = moved.onto.map(|q| format!("#of/{q}")).unwrap_or_default();
-        }
+    let mut moves = Vec::new();
+    let add: Vec<String> = add
+        .into_iter()
+        .filter(
+            |t| match t.strip_prefix("#of/").and_then(|q| relink(&dir, q)) {
+                Some(m) => {
+                    moves.push(m);
+                    false
+                }
+                None => true,
+            },
+        )
+        .collect();
+    let say = || moves.iter().for_each(|m| eprintln!("  {}", m.why()));
+    if add.is_empty() && remove.is_empty() && moves.iter().all(|m| m.onto.is_none()) {
+        say();
+        eprintln!("nothing tagged: no open row is above the closed parent");
+        return Ok(1);
     }
-    add.retain(|t| !t.is_empty());
-    refuse_rewrite(p, name, pick, lane, writer, |l| retag(l, &add, &remove))?;
+    let row = |l: &str| relinked(&retag(l, &add, &remove), &moves);
+    refuse_rewrite(p, name, pick, lane, writer, row)?;
     let change = add
         .iter()
         .map(|t| format!("+{t}"))
+        .chain(
+            moves
+                .iter()
+                .filter_map(|m| Some(format!("+#of/{}", m.onto.as_ref()?))),
+        )
         .chain(remove.iter().map(|t| format!("-{t}")))
         .collect::<Vec<_>>()
         .join(" ");
-    Ok(
-        edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
-            Some(retag(l, &add, &remove))
-        })?
-        .0,
-    )
+    let rc = edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
+        Some(row(l))
+    })?
+    .0;
+    say();
+    Ok(rc)
+}
+
+/// `line` linked under each move's open row, unless that row is `line` itself: a row tagged
+/// under its own closed child would name itself.
+fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
+    moves.iter().fold(line.to_string(), |l, m| match &m.onto {
+        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => {
+            md::add_tag(&l, &format!("#of/{q}"))
+        }
+        _ => l,
+    })
 }
 
 /// `t` as the `#tag` a row carries, or why it is not one. A release tag is refused: moving a
