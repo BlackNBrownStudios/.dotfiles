@@ -404,20 +404,23 @@ load 'common'
   row game agent 'fix the saver' '- [ ] fix the saver <!-- id:gm-2 -->'
   row game agent 'drop the cache' '- [ ] drop the cache <!-- id:gm-3 -->'
   boards() { grep -c '^notes board --json' "$NOTES_FIXTURE/calls.log" || true; }
-  promote_reads() {   # the board reads one promote of the row id made
-    local before; before=$(boards)
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] $2 <!-- id:$1 -->"
-    assert_success
-    [ -n "$(qitem queued "$1")" ] || fail "$1 was not queued"
-    echo $(( $(boards) - before ))
-  }
-  local first second none
-  first=$(DISPATCH_FEED_TTL=60 promote_reads gm-1 'tidy the loader')
-  second=$(DISPATCH_FEED_TTL=60 promote_reads gm-2 'fix the saver')
+  local b0 b1 b2 b3
+  b0=$(boards)
+  DISPATCH_FEED_TTL=60 run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [ ] tidy the loader <!-- id:gm-1 -->'
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "gm-1 was not queued"
+  b1=$(boards)
+  DISPATCH_FEED_TTL=60 run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [ ] fix the saver <!-- id:gm-2 -->'
+  assert_success
+  [ -n "$(qitem queued gm-2)" ] || fail "gm-2 was not queued"
+  b2=$(boards)
   # negative control: no time to live, every read goes to the board
-  none=$(promote_reads gm-3 'drop the cache')
-  assert_equal "$(( first - second ))" 1
-  [ "$none" -ge $(( first + 1 )) ] || fail "reads: $first with the cache cold, $second warm, $none with none"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [ ] drop the cache <!-- id:gm-3 -->'
+  assert_success
+  [ -n "$(qitem queued gm-3)" ] || fail "gm-3 was not queued"
+  b3=$(boards)
+  assert_equal "$(( (b1 - b0) - (b2 - b1) ))" 1
+  [ $(( b3 - b2 )) -ge $(( b1 - b0 + 1 )) ] || fail "reads: $(( b1 - b0 )) with the cache cold, $(( b2 - b1 )) warm, $(( b3 - b2 )) with none"
 }
 
 # 2026-11-19: a start of an open agent row without --agent was told "row no longer open".

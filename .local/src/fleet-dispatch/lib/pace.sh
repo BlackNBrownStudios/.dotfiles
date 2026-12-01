@@ -778,15 +778,17 @@ firing_findings() {
 # the span. Counted whole for the window on top of the busy reading it was counted twice, and the
 # double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). The log keeps a start
 # to its minute, so its age is taken as the least it can be (the minute's end), counting a start in the
-# last minute whole rather than short.
+# last minute whole rather than short. A start whose time cannot be parsed counts whole too.
 pending_load() {
-  local cores=${1:-$(pace_cores)} eps busy span load1 decay=0
+  local cores=${1:-$(pace_cores)} lines eps unparsed busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
-  eps=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null | date -f - +%s 2>/dev/null || true)
+  lines=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null)
+  eps=$(date -f - +%s 2>/dev/null <<<"$lines" || true)
+  unparsed=$(( $(grep -c . <<<"$lines" || true) - $(grep -c . <<<"$eps" || true) ))
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
-  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}")" '
+  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + unparsed ))" '
     NF { age = now - $1 - 59; if (age < 0) age = 0
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }

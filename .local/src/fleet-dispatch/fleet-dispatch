@@ -754,7 +754,7 @@ PLANS_FILED="$DIR/plans-filed"
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
 
-# cpu_busy <cores> -> the cores busy now, from the /proc/stat delta since the newest sample
+# cpu_busy <cores> -> "<cores busy now> <span s>", from the /proc/stat delta since the newest sample
 # (cpu_sample) at least CPU_SPAN_MIN seconds old; nothing when no sample is from the last
 # CPU_SPAN_MAX seconds or /proc/stat is unread. Under CPU_SPAN_MIN one frame swings (a 2 s top
 # frame read 17-41% within one busy hour, ar-975); past CPU_SPAN_MAX it is no longer now.

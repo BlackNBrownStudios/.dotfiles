@@ -320,14 +320,14 @@ load_sprints() {
 # and the sprints, do not move in seconds; a row started meanwhile is refused by the claim, not by this read.
 # A failed read returns 1 and caches nothing.
 promote_feed() {
-  local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out
-  if [ "$ttl" -gt 0 ] && [ -s "$f" ] && [ $(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )) -lt "$ttl" ]; then
-    cat "$f"; return 0
-  fi
+  local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out age
+  # A file dated in the future (a clock stepped back) is no fresh copy.
+  [ "$ttl" -le 0 ] || [ ! -s "$f" ] || { age=$(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )); [ "$age" -lt 0 ] || [ "$age" -ge "$ttl" ]; } || { cat "$f"; return 0; }
   out=$(notes board --json 2>/dev/null) || return 1
   if [ "$ttl" -gt 0 ]; then
     mkdir -p "${f%/*}" 2>/dev/null
-    { printf '%s' "$out" > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+    # The feed holds every project's rows: the owner alone reads it.
+    { (umask 077; printf '%s' "$out" > "$f.$$") && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
   fi
   printf '%s' "$out"
 }
