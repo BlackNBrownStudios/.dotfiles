@@ -280,16 +280,15 @@ skip_exits() {
   local -A gated=()
   while IFS= read -r id; do [ -z "$id" ] || gated[$id]=1; done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing")
     | (.tags_cased // .tags // [])[] | select(startswith("after/")) | .[6:]' <<<"$board")
-  # A row of a kind kinds.json or its kinds.*.enabled setting turns off (not epic) never reaches the judge, so it has no verdict: it
-  # takes the human exit as rule `kind`, its line `-` (no verdict to hold), unless it is a parent or its
-  # latest verdict already carries an exit, of any rule (a drop that failed: no second copy).
-  local kinds; kinds=$(settings_json_overlay kinds "$DISPATCH_KINDS" | jq -ce 'objects' 2>/dev/null) ||
-    { say "skip_exits: no kind registry at $DISPATCH_KINDS: no kind exit this pass"; kinds='{}'; }
+  # A row of a kind fill turns off (KIND_ON: kinds.json under its live kinds.*.enabled settings; not epic) never
+  # reaches the judge, so it has no verdict: it takes the human exit as rule `kind`, its line `-` (no verdict to
+  # hold), unless it is a parent or its latest verdict already carries an exit, of any rule (a drop that failed).
+  local k off=''; load_kinds; for k in "${!KIND_ON[@]}"; do [ "${KIND_ON[$k]}" != false ] || [ "$k" = epic ] || off+=" $k"; done
   # The size exit reads no verdict, so it keeps to the projects the judge covers, and reads each row's
   # exit and failure from the raw verdicts (exits_size_state).
   local elig ss; elig=$(exits_eligible); ss=$(exits_size_state)
   rows=$(jq -r --argjson prules "$(policy_rules)" --argjson n "$DISPATCH_DETAIL_CHARS" \
-      --argjson kinds "$kinds" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
+      --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
       --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
       --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map(select(.lane == "agent" and .verdict == "skip" and .exit == null and usable($prules)))
@@ -297,7 +296,7 @@ skip_exits() {
     | ($v | map(select(.lane == "agent" and .exit != null))
        | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $gone
     | $ssf[0] as $ss
-    | ($kinds | to_entries | map(select(.value.enabled == false and .key != "epic") | {key, value: true}) | from_entries) as $off
+    | ($off | split(" ") | map(select(. != "") | {key: ., value: true}) | from_entries) as $off
     | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
         and (bench_keyed | not))

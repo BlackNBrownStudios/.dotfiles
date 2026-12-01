@@ -110,8 +110,8 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it (settings_json_overlay), as skip_exits
-  # reads it, so a kind turned off by hand takes its exit in the same pass.
+  # The file with each live kinds.<kind>.enabled setting laid over it; skip_exits reads KIND_ON, so a kind
+  # turned off by hand takes its exit in the same pass.
   doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.

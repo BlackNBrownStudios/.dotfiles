@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # dispatch-conf.sh - the one reading of fleet-dispatch.conf, so every tool agrees on what a key holds:
 # fleet-dispatch's dispatch_conf_load sets its keys from dispatch_conf_pairs, and fleet-bench reads a switch with
-# dispatch_conf_value; both see a live `dispatch.*` setting ahead of the conf line. The off list is the project pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off),
-# which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
+# dispatch_conf_value; both see a live `dispatch.*` setting ahead of the conf line. The off list is the project
+# pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
 
 # shellcheck source=settings.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings.sh"   # settings_overrides, settings_conf_name: the live dispatch.* layer

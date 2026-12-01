@@ -181,8 +181,13 @@ pub fn intake_gated() -> Vec<String> {
 /// (`gate.rs`), gated or not; only the human's own words pass it, and 0 takes none. Its default is
 /// its row in the settings registry and a live override lays over it (`settings set
 /// intake.daily_cap N`, the Settings tab), so this asks the one reader, the `settings` CLI
-/// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default.
+/// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default. Read
+/// once a process: a filing checks it on each row, and the CLI is short-lived.
 pub fn intake_daily_cap() -> Result<u32> {
+    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    if let Some(cap) = CAP.get() {
+        return Ok(*cap);
+    }
     const KEY: &str = "intake.daily_cap";
     let out = std::process::Command::new("settings")
         .args(["get", KEY])
@@ -197,12 +202,13 @@ pub fn intake_daily_cap() -> Result<u32> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    text.trim().parse().with_context(|| {
+    let cap = text.trim().parse().with_context(|| {
         format!(
             "`settings get {KEY}` printed {:?}, not a whole number",
             text.trim()
         )
-    })
+    })?;
+    Ok(*CAP.get_or_init(|| cap))
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults

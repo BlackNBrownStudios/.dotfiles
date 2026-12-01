@@ -212,6 +212,11 @@ _settings_scan() {
     done
 }
 
+# _settings_bad_row KEY -> the one stderr line for a malformed override row of KEY
+_settings_bad_row() {
+    echo "${0##*/}: a $1 row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type (settings end $1 drops it, or delete the line)" >&2
+}
+
 # _settings_in_force KEY -> "<value>\t<source>" for KEY from _settings_scan; nothing when it runs on
 # its default; exit 1 on a malformed row of KEY
 _settings_in_force() {
@@ -227,10 +232,7 @@ _settings_in_force() {
 settings_overrides() {
     local out
     _settings_ready || return 1
-    if ! out=$(_settings_scan "$1."); then
-        echo "${0##*/}: a ${out#!} row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type (settings end ${out#!} drops it)" >&2
-        return 1
-    fi
+    out=$(_settings_scan "$1.") || { _settings_bad_row "${out#!}"; return 1; }
     [[ -z "$out" ]] || cut -f1,2 <<< "$out"
 }
 
@@ -241,10 +243,7 @@ settings_get() {
     local v row src
     _settings_ready || return 0
     settings_has "$1" || { echo "${0##*/}: $1 is not a setting in $SETTINGS_REGISTRY" >&2; return 0; }
-    if ! row=$(_settings_in_force "$1"); then
-        echo "${0##*/}: a $1 row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type (settings end $1 drops it, or delete the line)" >&2
-        return 0
-    fi
+    row=$(_settings_in_force "$1") || { _settings_bad_row "$1"; return 0; }
     if [[ -n "$row" ]]; then v=${row%%$'\t'*}; src=$SETTINGS_OVERRIDES
     else
         v=$(settings_default "$1")
@@ -284,10 +283,7 @@ settings_stale() {
 settings_override() {
     settings_has "$1" || return 0
     local row
-    row=$(_settings_in_force "$1") || {
-        echo "${0##*/}: a $1 row in $SETTINGS_OVERRIDES is not key|value|from|until|by of its type (settings end $1 drops it)" >&2
-        return 1
-    }
+    row=$(_settings_in_force "$1") || { _settings_bad_row "$1"; return 1; }
     printf '%s' "${row%%$'\t'*}"
 }
 
@@ -296,14 +292,14 @@ settings_override() {
 # file stays the default; a reader takes this in its place (kinds.json under kinds.*, classes.json
 # under classes.*). Exit 1 on a malformed row of one, or when FILE is not JSON.
 settings_json_overlay() {
-    local rows k v sets='[]'
+    local rows k v sets=''
     rows=$(settings_overrides "$1") || return 1
     while IFS=$'\t' read -r k v; do
         [[ -n "$k" ]] || continue
-        sets=$(jq -c --arg p "$(settings_conf_name "$k")" --arg t "${_ST_TYPE[$k]}" --arg v "$v" \
-            '. + [[($p | split(".")), (if $t | IN("bool", "int", "float") then ($v | fromjson) else $v end)]]' <<< "$sets") || return 1
+        sets+="$(settings_conf_name "$k")"$'\t'"${_ST_TYPE[$k]}"$'\t'"$v"$'\n'
     done <<< "$rows"
-    jq --argjson s "$sets" 'reduce $s[] as $x (.; setpath($x[0]; $x[1]))' "$2"
+    jq --arg s "$sets" 'reduce ($s | split("\n")[] | select(. != "") | split("\t")) as [$p, $t, $v]
+        (.; setpath($p | split("."); if $t | IN("bool", "int", "float") then $v | fromjson else $v end))' "$2"
 }
 
 # settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line
