@@ -554,7 +554,7 @@ pub(crate) fn add_via(
         refuse_unknown_system(text, &canon, systems)?;
     }
     let mut checked = Vec::new();
-    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, lane, want.is_some())? {
+    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, lane, want)? {
         return Ok(rc);
     }
     if writer.self_checks() {

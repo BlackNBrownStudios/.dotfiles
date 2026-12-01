@@ -111,7 +111,7 @@
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
-#   admission [--json]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
+#   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -215,6 +215,8 @@ AQ_ASKS="$(ask_root)"
 . "$AQ_BIN/../lib/human-ask.sh"   # human_work, requested_tag: whose work this is
 # shellcheck source=../lib/caller.sh
 . "$AQ_BIN/../lib/caller.sh"      # caller_pull, caller_hand, caller_at_hand: who is adding (agent-panel caller)
+# shellcheck source=../src/agent-queue/lib/admission-table.sh
+. "$AQ_BIN/../src/agent-queue/lib/admission-table.sh"   # admission_exempt <id>: every exemption below is a row of admission.json
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own, and
 # item_write_ok refuses one made without it. The lock this process holds is its own: AQ_LOCKED and
 # AQ_HELD from the environment would let it write with no lock at all.

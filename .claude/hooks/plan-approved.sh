@@ -3,6 +3,9 @@
 # open phases can reach the queue after its session is gone (fleet-dispatch reap, reconcile_plans).
 # The event fires only on an approved plan: a rejected one is a failed tool call. filePath is the
 # plan's real path, which differs per account (~/.claude-bnb/plans, ~/.claude/plans).
+# A headless run (`claude -p`) has no human to approve: its ExitPlanMode is answered by the harness,
+# so it earns no ledger line (ar-6692; a dispatched plan item runs interactive in plan mode and waits
+# on the human's approval, `fleet-dispatch start --mode plan`).
 # Fails open: nothing here may get in the way of the session that just got its plan approved.
 
 INPUT=$(cat)
@@ -11,9 +14,12 @@ plan=$(jq -r 'if .tool_response.isAgent == true then empty else .tool_response.f
 # shellcheck source=/dev/null
 . "$HOME/.config/shared-hooks/project-name.sh" 2>/dev/null || exit 0
 
+here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
+# shellcheck source=/dev/null
+. "$here/.local/lib/caller.sh" 2>/dev/null && caller_headless && exit 0
+
 ledger="${PLAN_LEDGER:-$HOME/.agent/plans/approved.jsonl}"
 cwd=$(jq -r '.cwd // empty' <<<"$INPUT")
-here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
 # shellcheck source=/dev/null
 . "$here/.local/lib/plan-phases.sh" 2>/dev/null
 # The rows the plan names pick its project, as plan-standard.sh checked it; the cwd only when it names none.
