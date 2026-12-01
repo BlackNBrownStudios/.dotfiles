@@ -419,8 +419,8 @@ fn collapse(steps: Vec<Step>) -> Vec<Step> {
     for s in steps {
         match out.last_mut() {
             Some(p) if p.phase == s.phase && p.word == s.word && p.why == s.why && p.by == s.by => {
-                p.n += 1;
-                p.last = s.at;
+                p.n += s.n;
+                p.last = p.last.max(s.last);
             }
             _ => out.push(s),
         }
@@ -441,7 +441,7 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
         return "landed";
     }
     if let Some(to) = item_to {
-        // A cancelled or finished item is `done`; the others are where the item is.
+        // Where the item is; a finished one is `done`.
         match to {
             "running" => return "running",
             "review" => return "review",
@@ -450,6 +450,9 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
             "done" => return "done",
             _ => {}
         }
+    }
+    if has("item", &|s| s.word.ends_with("cancelled")) {
+        return "dropped";
     }
     let row_opened = has("row", &|s| s.word.ends_with("opened"));
     if has("row", &|s| s.word == "done") {
@@ -471,7 +474,13 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
     {
         return "left";
     }
-    if has("dispatch", &|_| true) {
+    // The newest dispatch step says whether a session is still on it: reaped and settled end one.
+    let live = steps
+        .iter()
+        .rev()
+        .find(|s| s.phase == "dispatch")
+        .is_some_and(|s| s.word.starts_with("started"));
+    if live {
         return "running";
     }
     "filed"
@@ -509,14 +518,17 @@ pub fn build(log: &str) -> Vec<Line> {
         .filter(|(_, s)| !s.is_empty())
         .collect();
     let mut joins = Joins::default();
-    let roots: Vec<usize> = events
+    // An event with no key (no words, id or item) joins nothing and is left out; the pairs keep
+    // each root beside its event's index.
+    let roots: Vec<(usize, usize)> = events
         .iter()
-        .filter_map(|(e, _)| joins.join(keys(e)))
+        .enumerate()
+        .filter_map(|(n, (e, _))| joins.join(keys(e)).map(|r| (n, r)))
         .collect();
     // A join made after an event was placed moves its root: resolve every root at the end.
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (n, r) in roots.iter().enumerate() {
-        groups.entry(joins.root(*r)).or_default().push(n);
+    for (n, r) in roots {
+        groups.entry(joins.root(r)).or_default().push(n);
     }
     let mut lines: Vec<Line> = groups
         .into_values()
@@ -544,6 +556,19 @@ fn attention(state: &str) -> u8 {
     }
 }
 
+/// The id of a line with no board row: its folded words, cut to `ID_MAX` with a short hash of
+/// the whole when cut, so two long briefs that share a start stay two ids.
+fn words_id(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let folded = agent_core::lines::fold_line(text);
+    if folded.chars().count() <= ID_MAX {
+        return folded;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    folded.hash(&mut h);
+    format!("{}~{:04x}", clip(&folded, ID_MAX), h.finish() as u16)
+}
+
 fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     // The record is oldest first, so `members` already is.
     let evs: Vec<&(Ev, Vec<Step>)> = members.iter().map(|&n| &events[n]).collect();
@@ -551,7 +576,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     let id = evs
         .iter()
         .find_map(|(e, _)| id_of(e).map(str::to_string))
-        .unwrap_or_else(|| clip(&agent_core::lines::fold_line(&evs[0].0.text), ID_MAX));
+        .unwrap_or_else(|| words_id(&evs[0].0.text));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
@@ -818,5 +843,60 @@ mod tests {
         assert_eq!(s.total, 3);
         let (rows, _) = crate::table::View::new::<Line>("", "left", "", "").summary(&lines);
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn an_event_with_no_key_joins_no_line_and_shifts_no_other() {
+        let log = [
+            ev(
+                "09:00:00",
+                r##""action":"unparked","text":"","stage":"dispatch""##,
+            ),
+            record(),
+        ]
+        .join("\n");
+        assert_eq!(build(&log), build(&record()));
+    }
+
+    #[test]
+    fn two_long_briefs_that_share_a_start_get_two_ids() {
+        let brief = "check(watch): ".to_string() + &"the pool tripped ".repeat(8);
+        let a = words_id(&format!("{brief}on a"));
+        let b = words_id(&format!("{brief}on b"));
+        assert_ne!(a, b);
+        assert_eq!(words_id("short one"), "short one");
+    }
+
+    #[test]
+    fn a_settled_session_is_not_running_and_a_cancelled_item_is_dropped() {
+        let head = [
+            ev(
+                "10:00:00",
+                r##""action":"added","from":"outbox","text":"#agent fix it","stage":"intake""##,
+            ),
+            ev(
+                "10:00:31",
+                r##""action":"filed","from":"demo","to":"demo","lane":"agent","text":"#agent fix it","id":"de-9","by":"inbox-triage","stage":"intake""##,
+            ),
+            ev(
+                "10:05:30",
+                r##""action":"started","from":"demo","to":"lab:demo-1","text":"fix it","id":"de-9","stage":"dispatch","item":"de-9""##,
+            ),
+        ];
+        let state = |tail: String| {
+            let log = [head.join("\n"), tail].join("\n");
+            build(&log)[0].state
+        };
+        assert_eq!(state(String::new()), "running");
+        let settled = ev(
+            "10:30:00",
+            r##""action":"settled","text":"fix it","stage":"dispatch","item":"de-9""##,
+        );
+        assert_eq!(state(settled), "filed");
+        let cancelled = ev(
+            "10:30:00",
+            r##""action":"item-cancelled","text":"fix it","stage":"queue","item":"de-9""##,
+        );
+        assert_eq!(state(cancelled), "dropped");
     }
 }
