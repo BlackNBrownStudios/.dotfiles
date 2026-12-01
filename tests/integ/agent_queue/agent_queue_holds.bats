@@ -935,7 +935,7 @@ nrun() {
   legacy mine "after: par" --project level "the item"
   legacy nopr "after: par" --project level "an item with no PR yet"
   "$AQ" set mine pr=Kblack0610/game#12 >/dev/null
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --slug l1 "Land PR 12 on its branch"
   assert_failure 5
   assert_output --partial "held l1 -> level:lv-9 (#after/lv-9)"
@@ -963,10 +963,10 @@ nrun() {
   "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
   "$AQ" move base running >/dev/null
   "$AQ" set base pr=Org/game#7 >/dev/null
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --row lv-5 --after base --slug hand "chore(x): land lv-5 after base lands"
+  run "$AQ" add --project level --row lv-5 --after base --priority normal --slug hand "chore(x): land lv-5 after base lands"
   assert_failure 5
   assert_output --partial "held hand -> level:lv-5 (#after/lv-1)"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"
@@ -978,7 +978,7 @@ nrun() {
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
   # So does fleet-dispatch validate's item, which reviews base's open PR before it lands (ar-1689).
-  run env AGENT_QUEUE_PULL=dispatch AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
   assert_success
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
   # The phase's landing follow-up waits on base too: a landing is no plan phase.

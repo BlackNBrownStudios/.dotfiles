@@ -12,6 +12,8 @@ setup() {
   LOG="$NOTES_FIXTURE/calls.log"
   # No first-run wait before a "none reported" refusal; the cases for that wait set it themselves.
   export AGENT_LAND_CHECKS_FIRST_RUN_TRIES=0
+  # What agent-land's own queue adds see: the process tree puts agent-land above them, so the caller kind is land.
+  export AGENT_CALLER_FAKE='{"kind":"land"}'
 
   # gh: `pr view` answers from fixture files, `pr merge` flips the state to merged.state.
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"

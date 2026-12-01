@@ -3,12 +3,10 @@
 #
 # human-ask.sh - the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
 #
-# Two questions, never mixed:
-#   the caller   who is adding right now: headless_run, hand_caller, human_at_hand (shell, from the environment)
-#   the item     whose work this is: HUMAN_ASK_JQ's defs for jq (dispatch's pass order, floors and caps) and
-#                human_work for shell (agent-queue's cancel guard). requested_tag and the jq `requested` def
-#                are one test written twice; tests/unit/human_ask.bats pins the two to one truth table.
-#
+# It answers the item question only: whose work this is. HUMAN_ASK_JQ's defs for jq (dispatch's pass order,
+# floors and caps) and human_work for shell (agent-queue's cancel guard). requested_tag and the jq `requested`
+# def are one test written twice; tests/unit/human_ask.bats pins the two to one truth table. Who is calling is
+# lib/caller.sh's question (agent-panel caller), never this file's.
 # The item questions, in jq (every def reads one queue item):
 #   human_from      `from` is the human, which is also the default of an item with none
 #   human_ask       the item came from a #requested row whose words are the human's: dispatch copies the tag
@@ -29,8 +27,6 @@
 #                   Not `from: human`: that is agent-queue's default for an add with no --from, so a session's
 #                   own follow-ups carry it too (all 21 fresh ones, 2026-11-18). Not a bare #requested either:
 #                   an agent's `--want` stamps it too. An item with no `asked:` is no fresh ask.
-#
-# The caller questions need two functions of the sourcing script: find_item and fm_get (agent-queue's).
 
 # shellcheck disable=SC2016
 HUMAN_ASK_JQ='def requested: ((" " + (.tags // "") + " ") | test(" #?requested "));
@@ -47,30 +43,3 @@ requested_tag() { [[ " $1 " == *" requested "* || " $1 " == *" #requested "* ]];
 
 # human_work <from> <tags> -> whether the human asked for this work: added --from human, or a #requested row.
 human_work() { [ "$1" = human ] || requested_tag "$2"; }
-
-# headless_run -- the caller runs under a headless Claude run: Claude sets CLAUDE_CODE_ENTRYPOINT to sdk-cli for
-# `claude -p` (every agentctl runner and private launch) and sdk-* for an SDK host, and to cli in a session
-# with a pane. No human sits at one, so what it adds is an agent's, with or without a queue item (ar-3887).
-headless_run() { [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-* ]]; }
-
-# hand_caller <from> <from_given> -> true for the human: no --from but `human`, not a headless Claude run,
-# and no queue item, or one whose session the human opened (origin hand or resume). A finished or
-# unknown item is an agent's.
-hand_caller() {
-  [ -z "$2" ] || [ "$1" = human ] || return 1
-  ! headless_run || return 1
-  [ -n "${AGENT_QUEUE_ITEM:-}" ] || return 0
-  local f; f="$(find_item "$AGENT_QUEUE_ITEM")"
-  [ -n "$f" ] || return 1
-  case "$(fm_get "$f" origin)" in hand | resume) return 0 ;; esac
-  return 1
-}
-
-# human_at_hand <from> -- the human filed this, by hand or through a session they sit in: from human,
-# no dispatched session's $AGENT_QUEUE_ITEM (a hand_caller whose item is the human's own session is not
-# at hand), and not a headless run. A hand start skips the load and run-unit gates, so a machine
-# filer, or an unattended session that took the default from, waits for a dispatch pass.
-human_at_hand() { [ "$1" = human ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && ! headless_run; }
-
-# human_session -- the caller is an interactive Claude session (a headless `claude -p` sets another entrypoint).
-human_session() { [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ]; }

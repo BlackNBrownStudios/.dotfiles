@@ -481,7 +481,7 @@ ask_stub() {
   sheet '- a pause menu i can open mid match\n- make the credits roll\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #size/m"], "epic": "epic(ui): a pause menu the player can open mid-match"}' \
     '{"n": 2, "action": "file", "rows": ["feat(credits): roll the credits #size/s"], "epic": "epic(credits): credits that roll"}'
-  run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
   grep -q '"epic": "epic(<system>)' "$NOTES_FIXTURE/prompt.txt" || fail "the new-epic rule never reached the model"
@@ -519,7 +519,7 @@ ask_stub() {
   # the open version's rows in sheet order, then sc-5, aimed at a later release (ar-6525): sc-4, sc-6, sc-5
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 3, "priority": "high", "why": "requested"}' '{"n": 2, "priority": "medium", "why": "fault"}'
   # run from a session: the record still names inbox-priority, the lane judge-eval scores these by
-  CLAUDE_CODE_SESSION_ID=feedface0123 run "$TRIAGE" --backlog --priority
+  CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --priority
   assert_success
   assert_output --partial 'priority: tagged 2, left 0, refused 0'
   run notes log --json --action tagged
@@ -612,7 +612,7 @@ ask_stub() {
   sheet '' '- [ ] epic(ui): menus #epic <!-- id:sc-3 -->\n- [ ] the save is slow #size/s <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #pts/2 #size/s <!-- id:sc-7 -->\n  - [ ] a child step <!-- id:sc-8 -->\n'
   # rows reach the model in sheet order: sc-4, sc-5, sc-6; a second answer for n 1 is ignored
   answer '{"n": 1, "pts": 5}' '{"n": 1, "pts": 1}' '{"n": 2, "pts": 13}' '{"n": 3, "pts": 4}'
-  CLAUDE_CODE_SESSION_ID=feedface0123 run "$TRIAGE" --backlog --size --project scratch
+  CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --size --project scratch
   assert_success
   assert_output --partial 'size: scored 2, left 1, refused 0'
   run notes log --json --action tagged

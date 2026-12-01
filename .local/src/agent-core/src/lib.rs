@@ -6,6 +6,7 @@
 pub mod account;
 pub mod agent;
 pub mod asks;
+pub mod caller;
 pub mod dialog;
 pub mod names;
 pub mod parked;

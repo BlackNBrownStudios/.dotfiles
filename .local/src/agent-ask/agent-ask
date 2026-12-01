@@ -54,7 +54,7 @@
 #                                       delivery (`deliver`) and return.
 #                                       --by human (default from a board) | judge | shepherd | agent
 #                                       -> answered_by. Inside an agent session
-#                                       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set) the
+#                                       (a claude ancestor or a queue item, agent-panel caller) the
 #                                       default is agent and --by human is refused, except
 #                                       an attended session's relay: --by human --quote
 #                                       '<their words>' (relay_proof checks the transcript, and on
@@ -255,6 +255,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 . "$ASK_BIN/../lib/frontmatter.sh"
 # shellcheck source=../lib/ask-store.sh
 . "$ASK_BIN/../lib/ask-store.sh"
+# shellcheck source=../lib/caller.sh
+. "$ASK_BIN/../lib/caller.sh"   # caller_is, caller_in_session, caller_session: agent-panel caller
 ASKS_ROOT="$(ask_root)"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$ASK_BIN/../lib/dispatch-wake.sh"

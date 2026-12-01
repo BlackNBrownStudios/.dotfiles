@@ -1,5 +1,6 @@
 //! A hand session on the agent board: the shortlist it is shown, the rows it files, a game on its parent's version and a focus that ends.
 
+use super::caller::as_writer;
 use super::{add_as, add_from, add_human, agent, ids, ok, outbox, Home, HAND, SYSTEMS};
 use std::fs;
 use std::path::PathBuf;
@@ -259,7 +260,7 @@ fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
     .unwrap();
     ok(&h.run(&["projects", "--commit", "demo"]));
     let mut c = h.cmd(&["ptask", "game", "add", "fix(ui): a later game bug #low"]);
-    c.env("AGENTCTL_NAME", "inbox-triage");
+    as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
     ok(&c.output().unwrap());
     let sheet = fs::read_to_string(game.join("README.md")).unwrap();
     let row = sheet

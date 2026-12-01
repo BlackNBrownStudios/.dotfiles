@@ -15,7 +15,7 @@ ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)"
 # (`notes ptask add` exits 4), and triage alone decides it, through epic_new and the CLI's checks.
 # propose <epic text>: the add a queue item makes, so the outbox line is the writer's own.
 propose() {
-  run env AGENT_QUEUE_ITEM=fix-x CLAUDE_CODE_SESSION_ID= AGENTCTL_NAME= notes ptask scratch add -- "$1"
+  run env AGENT_QUEUE_ITEM=fix-x AGENT_CALLER_FAKE='{"kind":"session","item":"fix-x"}' CLAUDE_CODE_SESSION_ID= AGENTCTL_NAME= notes ptask scratch add -- "$1"
   assert_failure 4
 }
 
@@ -598,7 +598,7 @@ propose() {
   propose 'epic(audio): a mixer the player can tune #plan/mixer'
   answer '{"n": 1, "action": "file", "rows": ["epic(ui): a pause menu the player can open mid-match"], "why": "new"}' \
     '{"n": 2, "action": "file", "rows": ["epic(audio): a mixer the player can tune"], "why": "new"}'
-  run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'refused 1'
   [ "$(grep -c '^- \[ \] epic(' "$SHEET")" = 1 ] || fail "a second epic was filed: $(cat "$SHEET")"

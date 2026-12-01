@@ -409,7 +409,7 @@ keyed_row_left() {
   sheet '- the gun sound is off\n- the menu is slow\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent", "why": "names the gun"}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu is slow #high #size/s"]}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENT_CALLER_FAKE='{"kind":"machine"}' AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   # Each filing names its writer and how it was decided; a sweep that handled lines says so.
   run jq -r 'select(.action == "filed" or .action == "sweep") | [.action, .by, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"

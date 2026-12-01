@@ -571,7 +571,7 @@ quietrun() {
   run grep -c 'fix(logs): alpha error' "$BOARD"
   assert_output 1
   run cat "$PLOG"
-  assert_output --regexp "^--agent --dispatch --project agent-runtime --tags red cause:$(cause_of) "
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) "
 }
 
 @test "triage: a stderr error seen in two runs is one row; one seen once and a rotated range are none" {

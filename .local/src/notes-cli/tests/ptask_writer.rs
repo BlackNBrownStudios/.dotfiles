@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+#[path = "support/caller.rs"]
+mod caller;
 #[path = "ptask_writer/epics.rs"]
 mod epics;
 #[path = "ptask_writer/gate.rs"]
@@ -13,6 +15,8 @@ mod gate;
 mod hand;
 #[path = "ptask_writer/judged.rs"]
 mod judged;
+use caller::{as_writer, fake_caller};
+
 struct Home(PathBuf);
 
 #[test]
@@ -145,7 +149,8 @@ impl Home {
             )
             .env_remove("AGENT_QUEUE_ITEM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENTCTL_NAME");
+            .env_remove("AGENTCTL_NAME")
+            .env("AGENT_CALLER_FAKE", fake_caller(&[]));
         c
     }
 
@@ -1015,9 +1020,7 @@ fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output 
     args.extend_from_slice(flags);
     args.push(text);
     let mut c = h.cmd(&args);
-    for (k, v) in env {
-        c.env(k, v);
-    }
+    as_writer(&mut c, env);
     c.output().unwrap()
 }
 
@@ -1114,9 +1117,7 @@ fn add_from(
             None => c2.env_remove(k),
         };
     }
-    for (k, v) in env {
-        c2.env(k, v);
-    }
+    as_writer(&mut c2, env);
     // A test thread forking while the stub was open for writing holds it busy until its child
     // execs (ETXTBSY), an event no API reports, so the spawn is retried a bounded number of times.
     for _ in 0..100 {
@@ -1222,7 +1223,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         args.extend_from_slice(flags);
         args.push(text);
         let mut c = h.cmd(&args);
-        c.env(sess.0, sess.1);
+        as_writer(&mut c, &[sess]);
         c.output().unwrap()
     };
     let before = h.sheet();
@@ -1306,6 +1307,7 @@ fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() 
     let o = add_as(
         &h,
         &[
+            ("AGENT_QUEUE_ITEM", "abcdef01"),
             ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"),
             ("AGENTCTL_NAME", "ask-sweep"),
         ],
@@ -1349,8 +1351,6 @@ const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
 /// [`add_as`] on the human lane, where an epic lives.
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {
     let mut c = h.cmd(&["ptask", "demo", "add", text]);
-    for (k, v) in env {
-        c.env(k, v);
-    }
+    as_writer(&mut c, env);
     c.output().unwrap()
 }

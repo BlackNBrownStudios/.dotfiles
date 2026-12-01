@@ -140,11 +140,11 @@ row_brief() {
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
-# merge-owed steps (AGENT_QUEUE_PULL=land: deploy, after-merge), dispatch's validate or adopt of a PR
+# merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
 # already open. Nothing else: new work waits for the cap like any row (an add the board holds, a
 # release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
-  [ -n "$1" ] || [ "${AGENT_QUEUE_PULL:-}" = land ] || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
+  [ -n "$1" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
   echo 1
 }
 
@@ -234,7 +234,7 @@ file_story() {
        # (as retask refuses). A tag a hashtag cannot carry (cause:, ask:) stays on the item alone. A
        # session's add leaves the twin as it is, as add_row_prio does: its "low" would demote the
        # human's #urgent row, and its words would replace the human's brief (ar-2943).
-       if [ -n "${AQ_ADD_REPEAT-}" ] && [ -n "$untouched" ] && [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ]; then
+       if [ -n "${AQ_ADD_REPEAT-}" ] && [ -n "$untouched" ] && ! caller_in_session; then
          [ -z "$brief" ] || notes --profile "$lab" ptask "$project" --agent edit "$id" "--brief=$brief" >/dev/null 2>&1 ||
            echo "agent-queue: the open row $id on $project kept its old brief: rewrite it with notes --profile $lab ptask $project --agent edit $id --brief=<the task>" >&2
          [ -z "$prio" ] || rt+=("$prio")
@@ -457,7 +457,8 @@ prior_story() {
 # that takes an urgent row still rises to it (plan_takes_rank). 63 of 85 urgent items in 3 days were
 # session plan phases that inherited urgent (ar-4349).
 add_priority() {
-  local session="${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}"
+  local session=""
+  ! caller_in_session || session=1
   # A machine filer's plan (--from auto:*) names none: its phases go at normal, so a session that runs
   # the filer, or a dispatch pass that inherited AGENT_QUEUE_ITEM, is not refused for it.
   local filer_plan=''
@@ -488,7 +489,7 @@ board_row_priority() {
 # story row was filed at it already. A session's add leaves a linked row as it is: every session names
 # a priority (ar-2943), and its "low" would demote the human's #urgent row. It retags with bump.
 add_row_prio() {
-  [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ] || return 0
+  ! caller_in_session || return 0
   row_prio_write "$1" "$2"
 }
 
@@ -501,7 +502,7 @@ add_row_prio() {
 # gate; one with an open PR still is, since a landing is no plan phase (stack_dependent). Nothing for any other follow-up.
 landing_after() {
   local f s out=''
-  [ -n "$1" ] && [ -z "${AGENT_QUEUE_PULL:-}" ] || return 0
+  [ -n "$1" ] && ! caller_pull || return 0
   f="$(find_item "$1")" && [ -n "$f" ] || return 0
   [ -n "$(fm_get "$f" pr)$(fm_get "$f" open_pr)" ] || return 0
   [[ "$2" =~ (^|[^A-Za-z])[Ll]and(ing)?([^A-Za-z]|$) ]] || return 0
@@ -550,7 +551,7 @@ add_parse_args() {
       --slug) slug="${2:?}"; shift 2 ;;
       --title) title="$(oneline "${2:?}")"; shift 2 ;;
       --epic) epic="${2:?}"; shift 2 ;;
-      --want) want="${2:?}"; ! headless_run || die "--want names a human's channel; a headless Claude run ($CLAUDE_CODE_ENTRYPOINT) has no human at hand, so its add carries none"; shift 2 ;;
+      --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="${2:?}"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N>, not $pr"; shift 2 ;;
@@ -645,18 +646,20 @@ add_admit() {
     check_after "$after" "$slug"
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
-  if [ -z "$running" ] && { [ -z "${AGENT_QUEUE_PULL:-}" ] || [[ "$from" != board:* ]]; }; then
-    add_gates "$slug" "${after:-$(landing_after "${AGENT_QUEUE_ITEM:-}" "$text")}" "$tags"; after="$AFTER_ITEMS"
+  if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
+    add_gates "$slug" "${after:-$(landing_after "$(caller_item)" "$text")}" "$tags"; after="$AFTER_ITEMS"
     job_keep_gates "$mode" "$running" "$from" "$from_given"
   fi
   # Admission: every add that is not running or the board's own pull counts against the cap
   # (see admit); a queue item's session adding without --from is recorded as from the item.
   capped=1
   case "$from" in trainee | auto:epics | auto:validate | canary) capped='' ;; esac
-  case "${AGENT_QUEUE_PULL:-}" in hand | land) capped='' ;; esac
+  # agent-land's merge-owed steps and the human's `fleet-dispatch start` are never held by the cap.
+  ! caller_land || capped=''
+  ! caller_start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || capped=''
   { [ -z "$running" ] && [ -z "$GATES" ] && [ -z "${AQ_ADMITTED:-}" ] && [ "$mode" != job ]; } || capped=''   # a job item runs no session: it holds none of the room the cap protects
-  [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "${AGENT_QUEUE_ITEM:-}" ] || from="item:$AGENT_QUEUE_ITEM"
+  [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
   # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606).
   ctype='' carea='' ok=''
@@ -798,7 +801,7 @@ add_write() {
   [ -z "$running" ] && [ "${AGENT_QUEUE_START:-1}" = 1 ] || return 0
   # A --plan phase starts from add_plan, once its whole chain is written.
   [ -z "${AQ_ITEM_PLAN:-}" ] || return 0
-  [ "$mode" = plan ] || { human_at_hand "$from" && { [ "$priority" = urgent ] || [ -n "$want" ] || human_session; }; } || return 0
+  [ "$mode" = plan ] || { caller_at_hand "$from" && { [ "$priority" = urgent ] || [ -n "$want" ] || caller_human_session; }; } || return 0
   start_at_add "$f" "$slug" "$priority"
 }
 
@@ -811,12 +814,13 @@ cmd_add() {
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked
+  caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
   after="$(word_list "$after")"
   priority="$(add_priority "$priority" "$priority_given$running$want$dry" "$planf" "$tags" "$from")" || exit 1
   # A session's --running add with no priority files its new story at normal, real work in its turn; a
   # row it links gives its own below. The human's add by hand (no session) keeps high (ar-4374).
-  [ -z "$running" ] || [ -n "$priority_given" ] || [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ] || priority=normal
+  [ -z "$running" ] || [ -n "$priority_given" ] || ! caller_in_session || priority=normal
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   add_check_args
   add_resolve

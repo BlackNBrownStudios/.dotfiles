@@ -188,7 +188,7 @@ SH
     printf '{"type":"user","cwd":"%s","sessionId":"%s"}\n' "$HOME/.dotfiles" "$s" >"$HOME/.claude/projects/p/$s.jsonl"
   done
   printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$SANDBOX/bin/agent-panel"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel"
   id="$(blocked sid-8 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"
   blocked sid-9 demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1

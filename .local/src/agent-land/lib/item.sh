@@ -297,9 +297,8 @@ link_task_row() {
 # view or dispatch pass read a unity sprint (ar-4887). A line in a code fence or a quote, and a
 # placeholder (`<command>`, none, n/a), is no step. The slug names the PR, a hash of the step and the
 # repo, so a re-run of this landing adds none twice, even after the body was edited. The add is
-# from the landed item but not run as it (AGENT_QUEUE_ITEM empty), so that item's own after: never
-# gates it. It goes into the queue as agent-land's own pull (AGENT_QUEUE_PULL=land, never held by the
-# cap): a board-only add from a dispatched session goes to the outbox, where triage kept it in
+# from the landed item, and agent-land is kind land (agent-panel caller), so that item's own after: never
+# gates it. It goes into the queue as agent-land's own pull (never held by the cap): a board-only add from a dispatched session goes to the outbox, where triage kept it in
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 deploy_steps() {
@@ -316,7 +315,7 @@ deploy_steps() {
     rc=0
     # the repo last: agent-queue cuts a slug at 40 characters
     slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
-    out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
+    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
       "chore(deploy): $step (left by $pr_ref)"$'\n\n'"$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." 2>&1) || rc=$?
     case "$rc" in
       0) echo "deploy: added $slug: $step" ;;
@@ -335,7 +334,7 @@ deploy_steps() {
 # starts, so it carries this merge too; one already started may have read an older base, so a new one
 # is added. Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
 # host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
-# them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (AGENT_QUEUE_PULL=land), as
+# them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (kind land), as
 # deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
 # ConvergenceDrift fired on 8 hosts (ar-5865). Never fails the landing.
 # A step with {role} names what to apply (after_merge_roles): the item's task carries a "Roles:" line,
@@ -411,7 +410,7 @@ after_merge_add() {
   local slug=$1 step=$2 task="$3 $2" out rc=0
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  out=$(AGENT_QUEUE_ITEM='' AGENT_QUEUE_PULL=land aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
+  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
     "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
   case "$rc" in
     0) echo "after-merge: added $slug: $step" ;;

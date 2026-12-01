@@ -15,7 +15,7 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
 @test "a job item is written with its run:, light weight and mode, and the cap never holds it" {
   job_runner_conf game-build
   export AGENT_QUEUE_CAP=1
-  unset AGENT_QUEUE_PULL # a hand caller goes through admission itself
+  unset AGENT_CALLER_FAKE # a hand caller goes through admission itself
   run "$AQ" add --project game --slug one "feat(menu): one"
   assert_success
   # Negative control: the cap holds the next plain add.
@@ -115,7 +115,7 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
 
 @test "only the human queues a job item: a dispatched session's add is refused" {
   job_runner_conf game-build
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   printf 'slug: runner\nproject: game\npriority: high\nfrom: human\norigin: run\nqueued: 2026-11-26T00:00:00Z\n---\nthe session\n' > "$SANDBOX/runner.md"
   mkdir -p "$AGENT_QUEUE_DIR/running" && cp "$SANDBOX/runner.md" "$AGENT_QUEUE_DIR/running/2026-11-26T00-00-00-runner.md"
   run env AGENT_QUEUE_ITEM=runner "$AQ" add --project game --priority normal --mode job --run "game-build all beta" --slug j-agent

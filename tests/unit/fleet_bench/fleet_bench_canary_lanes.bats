@@ -162,7 +162,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   refute_output --partial 'canary:'
   [ ! -s "$QLOG.slugs" ] || fail "retro queued: $(cat "$QLOG.slugs")"
   [ ! -e "$QLOG" ] || fail "retro cancelled: $(cat "$QLOG")"
-  run env AGENT_QUEUE_PULL=dispatch "$SUBJECT_TRIAGE" canary queue --max 1
+  run "$SUBJECT_TRIAGE" canary queue --max 1
   assert_output --partial "canary: retired 1 queued item(s) of an earlier week than $week"
   assert_equal "$(cat "$QLOG")" "cancel c-old --why canary: superseded by the $week set"
   # An unreadable queue is said, never read as nothing to retire.

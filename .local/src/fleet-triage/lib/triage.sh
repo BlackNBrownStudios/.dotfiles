@@ -355,7 +355,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
 # so the watches bound it, and fleet-dispatch widens its red floor by one for each. Outside
-# TRIAGE_FIX_CAP is not outside the queue cap: the promote is a dispatch pull (--dispatch), so at the cap it makes
+# TRIAGE_FIX_CAP is not outside the queue cap: the promote runs under fleet-dispatch, a dispatch pull, so at the cap it makes
 # room or leaves its row on the board for a pass (agent-queue make_room, admit).
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
 # promote that refuses is said with its reason (ar-4654).
@@ -462,7 +462,7 @@ triage_promote() {
         restart=(--restart) ;;
       *) continue ;;
     esac
-    err=$($TRIAGE_PROMOTE_CMD --agent --dispatch "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
+    err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
   done <<<"$1"

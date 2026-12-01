@@ -423,12 +423,6 @@ runnable() {
 # queue_headroom -> how many more items agent-queue's cap admits now (agent-queue admission): the most a
 # fill promotes, since an add over the cap is held and its row un-started again. Unreadable, it is no
 # limit here: agent-queue still holds each add past the cap.
-# start_pull -> the AGENT_QUEUE_PULL of a `start` or `promote` from the command line: `hand` (never held by
-# the cap, agent-queue pull_ok) when no queue item's session runs it, the human at a terminal or the
-# hub; a session dispatch started that starts another is a pull like dispatch's own, capped. A machine
-# caller with no item says so with `promote --dispatch` (fleet-triage triage's reds).
-start_pull() { [ -n "${AGENT_QUEUE_ITEM:-}" ] && echo dispatch || echo hand; }
-
 queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
@@ -475,7 +469,7 @@ main() {
     covered) cmd_covered ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
-    promote) shift; PULL=$(start_pull) cmd_promote "$@" ;;
+    promote) shift; cmd_promote "$@" ;;
     pull-after) shift; PULL=after cmd_pull_after "$@" ;;
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
@@ -488,7 +482,7 @@ main() {
     requested-stalled) cmd_requested_stalled ;;
     stats) shift; cmd_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
-    start) shift; PULL=$(start_pull) cmd_start "$@" ;;
+    start) shift; cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;

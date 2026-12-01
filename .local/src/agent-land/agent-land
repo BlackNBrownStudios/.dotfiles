@@ -91,14 +91,14 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 . "$LAND_BIN/../lib/plan-phases.sh"
 # shellcheck source=../lib/judge.sh
 . "$LAND_BIN/../lib/judge.sh"
+# shellcheck source=../lib/caller.sh
+. "$LAND_BIN/../lib/caller.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/ask-store.sh
 . "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/moved-misses-pick.sh
 . "$LAND_BIN/../lib/moved-misses-pick.sh"
-# shellcheck source=../lib/human-ask.sh
-. "$LAND_BIN/../lib/human-ask.sh"   # headless_run: whether a headless Claude run is calling (the --admin gate)
 # shellcheck source=../lib/pr-slug.sh
 . "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by
 # Once its PR is merged (pr_landed, set past the refusals), a failure left only the record, and a
@@ -294,13 +294,11 @@ fi
 R=()
 [ -z "$repo" ] || R=(-R "$repo")
 if [ "${#admin[@]}" -gt 0 ]; then
-  aorigin=$(jq -r '.origin // ""' <<<"$it") lorigin=''
-  if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then
-    lorigin=$(aq_retry show "$AGENT_QUEUE_ITEM" --json 2>/dev/null | jq -r '.origin // "unknown"') || lorigin=unknown
-    [ -n "$lorigin" ] || lorigin=unknown
-  fi
-  { ! headless_run && admin_origin_ok "$aorigin" && admin_origin_ok "$lorigin"; } ||
-    die "--admin is the human's: queue item $item${aorigin:+ is origin $aorigin}${lorigin:+, the launch item ${AGENT_QUEUE_ITEM} is origin $lorigin}; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop"
+  # The caller is the human when agent-panel caller says so (a terminal, or a session whose launch item has origin hand
+  # or resume: the derivation reads it), whatever its environment claims; the landed item's own origin is a second fact.
+  aorigin=$(jq -r '.origin // ""' <<<"$it")
+  { caller_is human && admin_origin_ok "$aorigin"; } ||
+    die "--admin is the human's: queue item $item${aorigin:+ is origin $aorigin}, caller kind $(caller_kind); only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop"
 fi
 # Every real step reads this checkout (head, forge remote, merge proof); --repo only redirects gh.
 # Outside a checkout a merged PR got through repo, merge and body, then failed proof (ar-2371).

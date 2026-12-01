@@ -121,7 +121,7 @@ queue() {
   ROW=''
   project=$(item_project "$1"); task=$(task_text "$1")
   if [ "$DRY" = 1 ]; then printf 'would queue [%s] --tags "%s" %s\n' "$project" "$tags" "$task"; return 0; fi
-  out=$(AGENTCTL_NAME=research-pick AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' agent-queue add --project "$project" \
+  out=$(AGENTCTL_NAME=research-pick agent-queue add --project "$project" \
     --from "research:$1" --tags "$tags" --repeat --slug "research-$1" --title "research($1)" -- "$task" 2>&1) || rc=$?
   case $rc in
     0) return 0 ;;

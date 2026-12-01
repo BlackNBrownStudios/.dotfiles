@@ -17,9 +17,9 @@ cmd_show() {
 # session has no human at it. relay_proof and `said` (agent-hold set --by human) both check through it.
 human_words() {
   local quote="$1" since="$2" sid t said hits
-  [ -z "${AGENT_QUEUE_ITEM:-}" ] || { echo "a dispatched session (AGENT_QUEUE_ITEM set) has no human at it" >&2; return 1; }
-  sid="${CLAUDE_CODE_SESSION_ID:-}"
-  [ -n "$sid" ] || { echo "no CLAUDE_CODE_SESSION_ID to find the transcript by" >&2; return 1; }
+  caller_is human || { echo "the caller is a $(caller_kind) (agent-panel caller), and a dispatched session or a machine has no human at it" >&2; return 1; }
+  sid="$(caller_session)"
+  [ -n "$sid" ] || { echo "no Claude session above this process to find the transcript by" >&2; return 1; }
   t="$(session_transcript "$sid")"
   [ -n "$t" ] || { echo "no transcript for session $sid" >&2; return 1; }
   command -v agent-panel >/dev/null 2>&1 || { echo "agent-panel is not installed" >&2; return 1; }
@@ -114,21 +114,27 @@ cmd_said() {
 
 # cmd_answer_cli [--by who] [--quote words] <id> <answer...>: the `answer` subcommand. `human` needs
 # the human's own channel (a board, or the reply typed into the session). Called from inside an
-# agent session (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set) the answer is the agent's: `agent`
+# agent session (caller_in_session: a claude ancestor or a queue item) the answer is the agent's: `agent`
 # is the default, and `human` is accepted only as a relay with proof: `--by human --quote` from an
 # attended session passes relay_proof, and the ask records the human, `relayed_by` the session and
 # their words in `answer_note`. `judge` and `shepherd` are never allowed (the judge and the sweeps
 # call cmd_answer directly), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
 # answered_by human with no human answer; a bare `--by human` is still refused, so an agent's own
-# claim proves nothing. The boards run outside a session and strip those two variables.
+# claim proves nothing. The boards run outside a session, which the derived caller sees, so none strips an environment.
 cmd_answer_cli() {
   local by=human in_agent="" quote="" quoted=""
-  [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ] || { in_agent=1; by=agent; }
+  ! caller_in_session || in_agent=1
+  # Only the human's own hand answers as the human: a terminal, a board or the hub (kind human, no session). A session, a
+  # machine or a caller of unknown kind answers as the agent, whatever its environment says.
+  { caller_is human && [ -z "$in_agent" ]; } || by=agent
   while [ "${1:-}" = --by ] || [ "${1:-}" = --quote ]; do
     case "$1" in --by) by="${2:-}" ;; --quote) quote="$(oneline "${2:-}")"; quoted=1 ;; esac
     shift 2 2>/dev/null || shift $#
   done
   case "$by" in human|judge|shepherd|agent) ;; *) echo "agent-ask: --by is human, judge, shepherd or agent" >&2; return 2 ;; esac
+  if [ -z "$in_agent" ] && [ "$by" = human ] && ! caller_is human; then
+    echo "agent-ask: only the human's own hand answers as human, and this caller is a $(caller_kind) (agent-panel caller)" >&2; return 2
+  fi
   if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
     echo "agent-ask: --quote is the words of the human an attended session relays, with --by human, from inside a session" >&2; return 2
   fi
@@ -140,7 +146,7 @@ cmd_answer_cli() {
       relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above)" >&2; return 1; }
       f="$(find_ask "$id")"
       cmd_answer --by human "$id" "$@" || return $?
-      fm_set "$f" relayed_by "$CLAUDE_CODE_SESSION_ID" answer_note "relayed in session $CLAUDE_CODE_SESSION_ID: $RELAY_NOTE$(cut -c1-300 <<<"$quote")"
+      fm_set "$f" relayed_by "$(caller_session)" answer_note "relayed in session $(caller_session): $RELAY_NOTE$(cut -c1-300 <<<"$quote")"
       return 0
     else
       echo "agent-ask: an agent session answers as agent, not $by; the human answers from a board or in the session, and an attended session relays their words with --by human --quote '<their words>'" >&2; return 2

@@ -835,7 +835,7 @@ OUT
 # row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
-  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
   # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
   ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
   dir="$HOME/.notes/lab/projects/current/game"
@@ -877,10 +877,10 @@ OUT
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" add --project game --slug s1 "bare from a session"
   assert_failure
   assert_output --partial "a session's add passes --priority"
-  AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --slug s2 "bare from a dispatched session"
+  AGENT_CALLER_FAKE= AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --slug s2 "bare from a dispatched session"
   assert_failure
   plan_fixture
-  AGENT_QUEUE_ITEM=u1 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
+  AGENT_CALLER_FAKE= AGENT_QUEUE_ITEM=u1 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
   assert_failure
   assert_output --partial "a session's add passes --priority"
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
@@ -906,7 +906,7 @@ OUT
 # item's own story row name their origin, so notes writes them directly.
 @test "a session's held follow-up that notes inboxes (exit 4) is reported as inboxed, with no row" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 4 > "$NOTES_FIXTURE/story.rc"
   echo "inboxed: follow-up" > "$NOTES_FIXTURE/story.out"
   : > "$NOTES_FIXTURE/calls.log"
@@ -922,7 +922,7 @@ OUT
 # then, and the shortlist reaches the session so it can join one or file with --checked.
 @test "a held follow-up that notes answers with a shortlist (exit 5) has no row and prints the shortlist" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 5 > "$NOTES_FIXTURE/story.rc"
   printf 'dm-4\t62\tagent\tfix(menu): the follow-up already filed\n' > "$NOTES_FIXTURE/story.out"
   : > "$NOTES_FIXTURE/calls.log"
@@ -937,7 +937,7 @@ OUT
 # PR no board row records (release-links). The session joins a row, or reruns with --checked, which notes takes.
 @test "an add whose own story row notes answers with a shortlist (exit 5) queues nothing; --checked files it" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   echo 5 > "$NOTES_FIXTURE/story.rc"
   printf 'dm-4\t62\tagent\tfix(menu): the work already filed\n' > "$NOTES_FIXTURE/story.out"
   rc=0; "$AQ" add --project level --running --want human --slug mine "fix(menu): the session's own work" 2>"$SANDBOX/err" || rc=$?
@@ -959,7 +959,7 @@ OUT
 
 @test "a story row for work already on the ledger and a plan's rows name their origin, new work and a want name none" {
   story_notes
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug own --running "feat(menu): own row"
   assert_success
@@ -972,18 +972,18 @@ OUT
   # A queued add that continues work already on the ledger names it (story_owed): agent-land's
   # merge-owed step, dispatch's validate or adopt of an open PR.
   : > "$NOTES_FIXTURE/calls.log"
-  AGENT_QUEUE_PULL=land run "$AQ" add --project level --slug deploy-1 --from item:own "chore(deploy): restart it"
+  AGENT_CALLER_FAKE='{"kind":"land"}' run "$AQ" add --project level --slug deploy-1 --from item:own "chore(deploy): restart it"
   assert_success
   assert_called "ptask level --agent add --origin agent-queue -- chore(deploy): restart it #high"
   for f in auto:validate auto:adopt; do
     : > "$NOTES_FIXTURE/calls.log"
-    AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --slug "owed-${f#auto:}" --from "$f" "chore(menu): owed by $f"
+    AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug "owed-${f#auto:}" --from "$f" "chore(menu): owed by $f"
     assert_success
     assert_called "ptask level --agent add --origin agent-queue -- chore(menu): owed by $f #high"
   done
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
-  AGENT_QUEUE_PULL=dispatch run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
   assert_success
   assert_called "ptask level --agent add -- check(epics): verify it #high"
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/orig.md"

@@ -1,5 +1,6 @@
 //! A gated board: what a hand session may file, the daily cap and the follow-ups it holds.
 
+use super::caller::as_writer;
 use super::{add_as, add_from, ids, ok, Home, HAND};
 use std::fs;
 
@@ -419,12 +420,11 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
     fs::write(h.0.join("notes/projects/current/demo/README.md"), sheet).unwrap();
     // inbox-triage files a session's outbox line, as its sweep does.
     let file = |pick: &str, row: &str| {
-        h.cmd(&[
+        let mut c = h.cmd(&[
             "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
-        ])
-        .env("AGENTCTL_NAME", "inbox-triage")
-        .output()
-        .unwrap()
+        ]);
+        as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
+        c.output().unwrap()
     };
     // The verify pass's gap under its epic passes the gate, and the cap holds it, as it holds the
     // same pass's row not under its epic and another item's row under the epic.

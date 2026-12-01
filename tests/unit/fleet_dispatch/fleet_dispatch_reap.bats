@@ -9,7 +9,7 @@ load 'common'
 # plan_reconcile_fixture [rows json] -> an orphaned plan (phase 1 done, 2 and 3 open), a board feed of those rows,
 # and an agent-queue whose add records its call and exits 5 with a held line, as a filed plan does.
 plan_reconcile_fixture() {
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session
   jq -c '.[]' <<<"${1:-[]}" > "$NOTES_FIXTURE/board.rows"
@@ -40,6 +40,8 @@ epics_fixture() { printf '%s\n' "$1" > "$NOTES_FIXTURE/stats.json"; }
 real_epic_board() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  # A hand start: dispatch's pull is admitted, and the real notes files the rows as the person's (a runner's go to the outbox).
+  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
   local dir="$HOME/.notes/lab/projects/current/game"
   board="$dir/agent/README.md"
   mkdir -p "$dir/agent" "$HOME/.config/notes"
@@ -142,7 +144,7 @@ real_epic_board() {
 
 @test "reap files an approved plan whose session is gone as its phase rows, queues nothing, and files it once" {
   # dispatch's pass is not a pull: only the board fills the queue (agent-queue pull_ok)
-  unset AGENT_QUEUE_PULL
+  unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session
   # game has no board here: agent-queue files nothing and fails, so the plan is not marked filed
