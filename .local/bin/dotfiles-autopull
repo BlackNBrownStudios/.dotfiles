@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dotfiles-autopull - keep the stowed checkouts current: ~/.dotfiles and the private overlay
-# ~/.dotfiles-private (DOTFILES, DOTFILES_PRIVATE).
+# ~/.dotfiles-private, whatever $DOTFILES and $DOTFILES_PRIVATE say.
 #
 #   dotfiles-autopull               the shell-start pass (~/.zshrc): every checkout, at most once
 #                                   per DOTFILES_AUTOPULL_INTERVAL (6h), silent unless it moves one
@@ -38,7 +38,11 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
-REPOS=("$PUB" "$PRIV")
+# The stowed checkouts, whatever $DOTFILES and $DOTFILES_PRIVATE say: those point a script at a
+# worktree, and a session that set one and landed ran skill-deploy against its worktree, every skill
+# link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.
+export DOTFILES="$PUB_STOWED" DOTFILES_PRIVATE="$PRIV_STOWED"
+REPOS=("$DOTFILES" "$DOTFILES_PRIVATE")
 THROTTLE_SECS="${DOTFILES_AUTOPULL_INTERVAL:-21600}" # 6h
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull"
 STAMP="$CACHE_DIR/last-pull"
@@ -88,7 +92,7 @@ log_report() {
 attach_missing() {
   local out rc n m what
   [ -x "$DEPLOY" ] || return 0
-  out=$(DOTFILES="${REPOS[0]}" DOTFILES_PRIVATE="${REPOS[1]}" capped "$DEPLOY_SECS" "$DEPLOY" --apply --missing 2>&1)
+  out=$(capped "$DEPLOY_SECS" "$DEPLOY" --apply --missing 2>&1)
   rc=$?
   n=$(printf '%s\n' "$out" | grep -c '^  linked ')
   m=$(printf '%s\n' "$out" | grep -c '^  pruned ')
@@ -110,7 +114,7 @@ attach_missing() {
 attach_skills() {
   local out rc n names
   [ -x "$SKILL_DEPLOY" ] || return 0
-  out=$(DOTFILES="${REPOS[0]}" DOTFILES_PRIVATE="${REPOS[1]}" capped "$DEPLOY_SECS" "$SKILL_DEPLOY" --quiet 2>&1)
+  out=$(capped "$DEPLOY_SECS" "$SKILL_DEPLOY" --quiet 2>&1)
   rc=$?
   n=$(printf '%s\n' "$out" | grep -cE '^(LINKED|RELINKED|REMOVED) ')
   if [ "$rc" -ne 0 ]; then
@@ -218,7 +222,7 @@ attach_notes() {
   cmp -s "$crate/target/release/notes" "$live" && return 0
   left=$(($1 - $(date +%s)))
   [ "$left" -gt 0 ] || left=1
-  out=$(DOTFILES="${REPOS[0]}" capped "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
+  out=$(capped "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then log_report "notes-bootstrap --build-only" "$rc" "$out"; fi
   if cmp -s "$crate/target/release/notes" "$live"; then
