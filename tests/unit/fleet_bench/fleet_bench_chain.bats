@@ -533,6 +533,12 @@ LIB
   run "$SUBJECT" chain --check
   assert_success
   restore
+  # a gated board row holding a phase of that plan (plan_gated_rows) owns it too
+  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"open\", id: \"g-9\", type: \"fix\", tags: [\"of/g-0\", \"after/g-6\"],
+                   details: [\"Phase 3 of the plan /p/x.md: the last step.\"]}]" "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
   jq -c ".rows += [$plan_row]" "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
   # a merged item whose row is still open

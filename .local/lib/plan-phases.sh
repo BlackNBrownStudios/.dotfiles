@@ -94,18 +94,17 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
          | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0);'
-# A jq def, the one rule for who owns a started board row (a `notes board --json` row): an item of $items (active
-# queue items, plus plan_gated_rows) names it as its `row`, the board:<project>:<id> it came from, or in its
-# `takes`; or it is a plan row (row_plan, the jq form of plan_row_plan) whose plan an item names: dispatch
-# promoted it into that plan's chain, and agent-land closes it with the last phase. fleet-dispatch's orphan
-# pass leaves an owned row alone and fleet-bench's board_orphan_started counts the others, so the two agree.
-# Why: the count owned a row by `row` alone and read plan-chain and takes rows as orphans (ar-6517).
+# A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
+# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
+# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
+# row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join("\n") else tostring end
-  | capture("(^|\\s)Run the open phases of the approved plan (?<p>/[^\n]*?[.]md) in order, one PR each") | .p;
-  def row_owned($items): "\(.project):\(.id)" as $k | (first(row_plan) // null) as $p
-  | any($items[]; ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k
-      or ((.takes // "") | split(" ") | any(. == $k)) or ($p != null and names_plan($p)));'
+ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
+  | capture("Run the open phases of the approved plan (?<p>/\\S+?[.]md) in order") | .p;
+  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .lane as $l | (first(row_plan) // null) as $p
+  | any($items[]; ((.lane // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
+      or ($p != null and names_plan($p)));'
 # holds_plan (above): does the item hold phases of plan $p for a session reading its own plan's open
 # phases? Its `plan:` field, or a task whose "Phase N of <plan path>" names a phase of this plan. A task
 # that only cites the path (a bug report quoting it, "Execute <plan>", "start from the running plan"), or
