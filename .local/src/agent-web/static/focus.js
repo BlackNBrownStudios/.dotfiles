@@ -69,7 +69,7 @@ async function takePicks() {
   renderFocus();
   try { t.out = (await runAction("batch-take", {})).output || "Took each pick."; } catch (e) { t.err = e.message; }
   t.busy = false;
-  renderFocus();
+  await refreshFocus();
 }
 
 // The day's briefing, read whole with the day, as an open fold; a day without one draws none.

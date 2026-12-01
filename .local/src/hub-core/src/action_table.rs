@@ -5,10 +5,7 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows today are the session actions (`session_actions::Action`, which words them), the
-//! briefing's batch take, holds (any resource) and a runner's budget raise; a later phase of the
-//! agent-web epic appends its rows to [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
-//! a CLI command that has no row and is not on its `PENDING` list.
+//! The rows today are the session actions (`session_actions::Action`, which words them), the briefing's batch take, holds (any resource) and a runner's budget raise; a later phase of the agent-web epic appends its rows to [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run a CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
 
@@ -213,6 +210,14 @@ fn hold_set() -> Def {
             let hours = a["hours"]
                 .parse::<u32>()
                 .map_err(|_| "hold-set: hours is not a number".to_string())?;
+            let held = (ctx.holds)();
+            if let Some(e) = held.error {
+                return Err(e);
+            }
+            // A re-set drops a hold's grants and a claim is one session's: set only a free resource.
+            if held.rows.iter().any(|r| r.resource == a["target"]) {
+                return Err(format!("{} is already held: release it first", a["target"]));
+            }
             let req = HoldReq {
                 resource: a["target"].clone(),
                 hours,
@@ -310,13 +315,12 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Text => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Number => {
             let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
+            let digits = || whole.chars().chain(frac.chars());
             v.len() <= 8
                 && !whole.is_empty()
                 && !frac.is_empty()
-                && whole
-                    .chars()
-                    .chain(frac.chars())
-                    .all(|c| c.is_ascii_digit())
+                && digits().all(|c| c.is_ascii_digit())
+                && digits().any(|c| c != '0')
         }
     }
 }
@@ -521,20 +525,19 @@ mod tests {
     fn a_hold_is_set_on_any_resource_for_a_span_and_released_only_when_in_force() {
         let (r, said) = ran(
             "hold-set",
-            &[
-                ("target", "mac-desktop"),
-                ("hours", "4"),
-                ("reason", "deploy"),
-            ],
+            &[("target", "unity"), ("hours", "4"), ("reason", "deploy")],
             false,
         );
         assert!(r.is_ok());
         assert_eq!(
             said,
-            ["agent-hold set mac-desktop --by human --kind resource --until @15400 -- deploy"]
+            ["agent-hold set unity --by human --kind resource --until @15400 -- deploy"]
         );
-        // Negative controls: a span not offered, a flag for a resource, hours that are no number.
+        // Negative controls: a span not offered, a flag for a resource, hours that are no number,
+        // and a resource already held (a re-set drops grants; a claim is one session's).
         for kv in [
+            [("target", "critical"), ("hours", "4")],
+            [("target", "mac-desktop"), ("hours", "4")],
             [("target", "x"), ("hours", "48")],
             [("target", "--by"), ("hours", "4")],
             [("target", "x"), ("hours", "soon")],
@@ -571,7 +574,18 @@ mod tests {
                 .0
                 .is_err()
         );
-        for usd in ["", "-5", "5e3", "5.", ".5", "1.2.3", "5 6", "123456789"] {
+        for usd in [
+            "",
+            "-5",
+            "5e3",
+            "5.",
+            ".5",
+            "1.2.3",
+            "5 6",
+            "123456789",
+            "0",
+            "0.00",
+        ] {
             let (r, said) = ran("budget-raise", &[("target", "dream"), ("usd", usd)], true);
             assert!(r.is_err(), "{usd:?}");
             assert!(said.is_empty(), "{usd:?}");

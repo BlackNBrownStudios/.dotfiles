@@ -416,15 +416,16 @@ test("the briefing's Decisions carry Take all picks, which runs the batch-take a
   assert.ok(h.indexOf('data-f="take"') > h.indexOf("<h3>Decisions</h3>"));
   assert.ok(h.indexOf('data-f="take"') > h.indexOf("ask one"));
   const was = ctx.fetch, wasConfirm = ctx.confirm, asked = [];
-  ctx.fetch = async (url, init) => { asked.push([url, init?.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
+  ctx.fetch = async (url, init) => { if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
   ctx.confirm = () => false;
   await run("takePicks()");
   assert.deepEqual(asked, [], "declined: nothing is posted");
   ctx.confirm = () => true;
   await run("takePicks()");
   assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
+  assert.equal(run("fcs.data.brief.sections.length"), 2, "the note is read again after a take");
   assert.match(box("d-note").innerHTML, /<div class="muted">took 2<\/div>/);
-  ctx.fetch = reply(400, { error: "no picks" });
+  ctx.fetch = async (url, init) => (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
   await run("takePicks()");
   assert.match(box("d-note").innerHTML, /no picks/);
   ctx.fetch = was; ctx.confirm = wasConfirm;

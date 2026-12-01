@@ -233,7 +233,7 @@ function needActClick(box, t) {
   if (t.closest("[data-nyes]")) { runNeedAction(key, kind, box.dataset.ntarget); return; }
   if (t.closest("[data-nno]")) { a.ask = false; renderHome(); return; }
   if (!t.closest("[data-nask]")) return;
-  if (NEED_ACTS[kind].usd && !/^\d+(\.\d+)?$/.test((a.usd || "").trim())) { a.err = "Give the dollars to add, such as 5 or 2.50."; renderHome(); return; }
+  if (NEED_ACTS[kind].usd && !(/^\d+(\.\d+)?$/.test((a.usd || "").trim()) && /[1-9]/.test(a.usd))) { a.err = "Give the dollars to add, such as 5 or 2.50."; renderHome(); return; }
   a.err = ""; a.ask = true; a.usd = (a.usd || "").trim();
   renderHome();
 }
