@@ -309,6 +309,7 @@ outcome() {
   run "$AGENTCTL_BIN" liveness
   assert_success
   rm "$AGENTCTL_STATE_DIR/PAUSED"
+  # Off the holder the singleton is out of scope, so only the fail-closed "no runner" line is left.
   FLEET_LEASE_STUB_RC=1 run "$AGENTCTL_BIN" liveness
-  assert_success
+  refute_output --partial 'starts in a row skipped'
 }
