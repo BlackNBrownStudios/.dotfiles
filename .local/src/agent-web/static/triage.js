@@ -8,7 +8,11 @@
 // A line with no kept answer changes only after Propose keeps one; a line of a project switched
 // `#inbox/off` shows with no actions, since no dry run or apply reads it.
 
-const tri = { data: null, err: null, approved: new Set(), busy: "", said: null, built: false };
+// The quiet wait before a pushed outbox event re-reads the review: a UI debounce, not a poll. The
+// box autosaves every 1.5s while typing and each save is an event, and one read runs every reader.
+const TRI_EVENT_IDLE_MS = 5000;
+
+const tri = { data: null, err: null, approved: new Set(), busy: "", said: null, built: false, timer: null };
 
 // The approvals the page holds: only lines still waiting with a kept answer stay approved.
 function triKeep() {
@@ -63,7 +67,7 @@ function triRender() {
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   const body = !d ? `<div class="muted">Reading the waiting lines...</div>`
     : lines.length ? tblRec(lines.map((l, i) => triLine(l, i, opts)), "o-intake") : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
-  el.innerHTML = secHead("intake", "Intake", d ? lines.length : null) + triHead(d) + errs + said + body;
+  el.innerHTML = secHead("outbox-intake", "Intake", d ? lines.length : null) + triHead(d) + errs + said + body;
 }
 
 // One action-table row, after `ask` when the row asks first (actRun); then reads the review again
@@ -129,7 +133,8 @@ function triChange(e) {
   if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${l.text}" to ${to}'s inbox?`);
 }
 
-// outbox.js draws the box once and calls these: show on every open, onEvent on its pushed kinds.
+// outbox.js draws the box once and calls these: show on every open (a read now), onEvent on its
+// pushed kinds (a read once they go quiet).
 const TRIAGE = {
   show() {
     if (!tri.built) {
@@ -140,5 +145,5 @@ const TRIAGE = {
     triRender();
     triRead();
   },
-  onEvent() { triRead(); },
+  onEvent() { clearTimeout(tri.timer); tri.timer = setTimeout(triRead, TRI_EVENT_IDLE_MS); },
 };

@@ -128,7 +128,10 @@ fn join(lines: &mut [Line], kept: Vec<Kept>) {
 /// board project, sorted, as the move targets.
 fn inboxes(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<(), String> {
     let mut board: Board = json(BOARD, &run(runner, BOARD)?)?;
-    board.projects.sort_by(|a, b| a.project.cmp(&b.project));
+    // One row per name; a name on two profiles keeps the one with lines waiting.
+    board
+        .projects
+        .sort_by(|a, b| a.project.cmp(&b.project).then(b.inbox.cmp(&a.inbox)));
     board.projects.dedup_by(|a, b| a.project == b.project);
     for p in board.projects.iter().filter(|p| p.inbox > 0) {
         let argv = ["notes", "ptask", p.project.as_str(), "inbox", "--json"];
@@ -224,6 +227,7 @@ mod tests {
     const OUTBOX_LINES: &str = r#"[{"line":1,"raw":"- fix waybar chip","text":"fix waybar chip","details":[]},
         {"line":2,"raw":"- same twice","text":"same twice"},{"line":3,"raw":"- same twice","text":"same twice"}]"#;
     const BOARD: &str = r#"{"today":"2026-11-30","projects":[
+        {"profile":"work","project":"game","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":1},
         {"profile":"home","project":"quiet","inbox":0},
         {"profile":"home","project":"game","inbox":1}],"rows":[],"done":[]}"#;
