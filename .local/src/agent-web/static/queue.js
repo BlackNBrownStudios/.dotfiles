@@ -591,9 +591,6 @@ $("queue").addEventListener("change", (e) => {
 $("queue").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.k;
   if (k) {
-    // The element's own state, every time: a redraw that lands before this async event re-inserts
-    // the fold as the map last said, so comparing with the map would lose the click.
-    qst.open[k] = e.target.open;
     // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none.
     if (k.startsWith(HIST_K)) {
       const slug = k.slice(HIST_K.length);

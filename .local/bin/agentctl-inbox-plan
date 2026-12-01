@@ -121,6 +121,24 @@ add_splits() {
   return 0
 }
 
+# split_fault <plan size> <split row>...: sets SPLIT_FAULT and returns 0 when the plan leaves a row at
+# size l. Dispatch parks an unsplit L row in a hold nothing revisits (ar-7214), so an L plan with
+# fewer than 2 split rows, or any L split row, is refused to the person.
+split_fault() {
+  local size="$1" r; shift
+  # A plan names its size (the prompt's answer shape has one): none, or one outside s, m, l, could hide an L row.
+  [ -n "$size" ] || { SPLIT_FAULT="the plan names no size of s, m or l"; return 0; }
+  if [ "$size" = l ] && [ "$#" -lt 2 ]; then
+    SPLIT_FAULT="the plan is size l with no split of 2 to 6 rows of size s or m (split the row by hand, or edit its words to plan it again)"; return 0
+  fi
+  for r; do
+    if [[ "${r,,}" =~ (^|[[:space:]])#size/l([^[:alnum:]_/-]|$) ]]; then
+      SPLIT_FAULT="the plan's split has a size l row: $(clean 80 <<<"$r") (split the row by hand, or edit its words to plan it again)"; return 0
+    fi
+  done
+  return 1
+}
+
 # plan_row <row json> <board json>: one model call and its writes.
 plan_row() {
   local row="$1" board="$2" p id lane text raw details open epics epic repo sub prompt out rc wd err ans first
@@ -169,12 +187,12 @@ plan_row() {
     < <(jq -r '[.approach[]? | strings] | .[:6][]' <<<"$ans")
   while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && dets+=(--detail "check: $d"); done \
     < <(jq -r '[.checks[]? | strings] | .[:6][]' <<<"$ans")
-  mapfile -t rows < <(jq -r '[.split[]? | strings] | .[:6][]' <<<"$ans")
+  mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
-  size="$(jq -r '.size // "" | tostring' <<<"$ans")"
+  size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
   # The row's words without #plan; its size the plan's, set by the size writer (tag) once edited.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
-  [[ "$size" =~ ^[sml]$ ]] || size=""
+  split_fault "$size" "${rows[@]}" && { refused "$p" "$SPLIT_FAULT" "$text"; return 1; }
   # The epic the plan names goes on with `tag` once the words are in (reparent_args), never in
   # --text: the board's text carries no #of/, and edit refuses one naming another parent.
   epic="$(jq -r '.epic // "" | tostring' <<<"$ans")"
