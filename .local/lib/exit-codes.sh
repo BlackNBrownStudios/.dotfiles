@@ -8,7 +8,8 @@
 #                    pane or a budget held the call
 #   EX_CONFIG    78  the tool's own configuration is missing or wrong, so it stops rather than guess
 #
-# Sourced by agent-queue (LOCK_BUSY), agent-run (EX_BUDGET, role_die), fleet-dispatch and priority.sh.
+# Sourced by agent-queue (LOCK_BUSY), agent-land (QUEUE_BUSY), agent-run (EX_BUDGET, role_die), agent-ask,
+# fleet-dispatch, fleet-shepherd and priority.sh.
 
 EX_TEMPFAIL=75
 EX_CONFIG=78

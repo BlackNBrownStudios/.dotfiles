@@ -18,9 +18,11 @@
 # `jq --argjson`). PRIORITIES_FILE names another table; the default is the copy beside this checkout.
 # A table that is missing or unreadable stops the caller, never a silent default.
 
-: "${PRIORITIES_FILE:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/priority/priorities.json}"
+PRIO_LIB_DIR=$(readlink -f "${BASH_SOURCE[0]}")   # one fork: this file may be a stow link
+PRIO_LIB_DIR=${PRIO_LIB_DIR%/*}
+: "${PRIORITIES_FILE:=$PRIO_LIB_DIR/../../.config/priority/priorities.json}"
 
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/exit-codes.sh"
+. "$PRIO_LIB_DIR/exit-codes.sh"
 
 # One jq call: the default word, the {word: rank} object, then the words in rank order.
 prio_load() {
@@ -67,9 +69,13 @@ prio_text_rank_set() {
 prio_text_rank() { prio_text_rank_set "$1"; echo "$PRIO"; }
 
 prio_text_word() {
-  local w
-  for w in "${PRIO_WORDS[@]}"; do
+  local i w
+  for i in "${!PRIO_WORDS[@]}"; do   # the default word last, as prio_text_rank_set ranks it
+    [ "$i" != "$PRIO_DEFAULT_RANK" ] || continue
+    w=${PRIO_WORDS[i]}
     [[ " $1 " =~ [[:space:]]"#$w"[[:space:]] ]] && { echo "$w"; return 0; }
   done
+  w=${PRIO_WORDS[PRIO_DEFAULT_RANK]}
+  [[ " $1 " =~ [[:space:]]"#$w"[[:space:]] ]] && echo "$w"
   return 0
 }

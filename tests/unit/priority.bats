@@ -44,6 +44,11 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
   assert_output $'urgent\n[]'
 }
 
+@test "prio_text_word agrees with prio_text_rank on a row tagged twice: the default word loses" {
+  run in_lib 'prio_text_word "a #low #normal"; prio_text_word "a #normal"; prio_text_rank "a #low #normal"'
+  assert_output $'low\nnormal\n3'
+}
+
 @test "the jq rank object ranks as the shell does" {
   run in_lib 'jq -nr --argjson rank "$PRIO_RANK_JSON" "[\"low\",\"urgent\",\"bogus\"] | map(\$rank[.] // 9) | join(\",\")"'
   assert_output '3,0,9'

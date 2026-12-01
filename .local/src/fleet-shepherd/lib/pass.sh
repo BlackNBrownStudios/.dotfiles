@@ -513,7 +513,7 @@ run_locked() {
   [ "$rc" = "$EX_TEMPFAIL" ] || return "$rc"
   if [ "$fn" = cmd_check_routed ]; then
     echo "$NAME: a run held the run lock past ${FLEET_SHEPHERD_CHECK_WAIT}s: no check; run it again once that run ends" >&2
-    return 75
+    return "$EX_TEMPFAIL"
   fi
   echo "$NAME: a run or a check holds the run lock now: no second pass"
   publish WORKED "a run or a check held the run lock: no second pass"
