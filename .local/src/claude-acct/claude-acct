@@ -214,6 +214,8 @@ plans-store|token|token-prefix|setup-token|link|trust|-h|--help) ;;
     SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as sources() reads them
     ;;
 esac
+# shellcheck source=../lib/fmt.sh
+. "$ACCT_BIN/../lib/fmt.sh"   # JQ_EPOCH: usage reads five_hour.resets_at with its offset
 # BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn
 # before room calls an account committed, and the allowance dispatch's spare reads. The one jq
 # prefix room and FLEET_JQ share.
