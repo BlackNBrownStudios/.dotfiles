@@ -4,10 +4,23 @@
 
 # admission_now -> "<runnable> <cap>": the queued items that can start now, and the cap. An item held on its
 # own after: or tags (hold_for) waits in the queue and counts once its hold clears, as dispatch starts it then.
+# Deriving a hold asks gh, rbw and agent-ask for every queued item, which must not run under the exclusive lock
+# (collect_rows, ar-2544, ar-3025): there the count reads headers alone (--rows) and leaves out the items
+# admission_held found held before the lock. An item queued since then counts, so the race errs toward the cap.
 admission_now() {
   local runnable
-  runnable="$(snap_json '[.[] | select(.hold == null)]' queued | jq 'length')" || return 1
+  if [ "${AQ_HELD-}" = excl ]; then
+    runnable="$(snap_json --rows "[.[] | select(.slug as \$s | ${AQ_ADM_HELD:-[]} | index(\$s) | not)] | length" queued)" || return 1
+  else
+    runnable="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || return 1
+  fi
   printf '%s %s\n' "$runnable" "$AQ_CAP"
+}
+
+# admission_held -> AQ_ADM_HELD, a JSON array of the slugs of the queued items held now, for admission_now under
+# the lock. Called before the lock (add_admit); unset, every queued item counts.
+admission_held() {
+  AQ_ADM_HELD="$(snap_json '[.[] | select(.hold != null) | .slug]' queued)" || AQ_ADM_HELD='[]'
 }
 
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose

@@ -665,6 +665,7 @@ add_admit() {
   # after it nothing to wait on, since they chain by item after: (add_plan_queue).
   [ -z "${AQ_ITEM_PLAN:-}" ] || capped=''
   [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
+  [ -z "$capped" ] || admission_held
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
   # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606).
   ctype='' carea='' ok=''

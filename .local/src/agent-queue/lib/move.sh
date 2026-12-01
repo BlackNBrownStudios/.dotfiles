@@ -281,9 +281,12 @@ cmd_requeue() {
   header_del "$f" lane_run
   # The session that asked is not closed: it is the caller, and stops.
   if [ "$(state_of "$f")" != queued ]; then
-    local AQ_LOCKED=1
-    # A subshell, so a die inside the move returns here too, and the tag is taken off again.
-    if ! (cmd_move "$slug" queued); then
+    local AQ_LOCKED=1 mark rc=0
+    # A subshell, so a die inside the move returns here too, and the tag is taken off again. The move's
+    # board mark (AQ_MARK) comes back on the substitution and its own output goes out on fd 6, or the
+    # subshell would drop the mark and leave a requeued item's row in Now.
+    { mark="$(cmd_move "$slug" queued >&6 && printf '%s' "${AQ_MARK-}")" || rc=$?; } 6>&1
+    if [ "$rc" -ne 0 ]; then
       f="$(find_item "$slug")"
       if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi
       item_event item-set "$f" --why "tags=$tags"
@@ -291,6 +294,7 @@ cmd_requeue() {
       return 1
     fi
     unset AQ_LOCKED
+    AQ_MARK=$mark
     f="$(find_item "$slug")"
   fi
   unlock
@@ -498,8 +502,9 @@ lane_outcome() {
 
 # pull_after <slug> <file> -- an item that closed ok pulls the board rows gated #after/<its row> now
 # (fleet-dispatch pull-after: promoted behind the same gates and room a pass checks, the urgent and high
-# ones started), so a plan's next phase takes the slot the closing session frees and waits for no
-# dispatch pass. An item with no row has nothing waiting on it there. A failed pull leaves the rows for
+# ones started), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes the
+# slot the closing session frees and waits for no dispatch pass; a phase queued as an item is released by its
+# own after: instead. An item with no row has nothing waiting on it there. A failed pull leaves the rows for
 # the next pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
 # fleet-dispatch pull-after --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind
 # ar-4356, which the shepherd closed with the pull skipped and the fleet share cap, now DISPATCH_PROJECT_SHARE, kept a pass from filling it).

@@ -391,15 +391,22 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 # beside the phase rows or for plans nobody ran (97 rows, 93 dropped). NEGATIVE CONTROL: that row's
 # brief, "Run the open phases of the approved plan", is filed no more. A plan's phases chain by item
 # after:, which a board row cannot carry once it goes through intake, so a filer's plan queues them too.
-@test "a filer's --plan queues each open phase as an item, the later one held after the first, each on its own story row naming its item; no plan row" {
+@test "a filer's --plan queues each open phase as an item past the cap, the later one held after the first, each on its own story row naming its item; no plan row" {
   story_notes
+  # The queue is at its cap: a plan's phases go in past it by design (AQ_ITEM_PLAN), since the plan is work
+  # already given and a phase held at the cap would leave the phases after it nothing to wait on.
+  export AGENT_QUEUE_CAP=1
+  "$AQ" add --project level --slug full "feat(menu): fills the cap" >/dev/null
   unset AGENT_CALLER_FAKE
   echo 20 > "$NOTES_FIXTURE/story.seq"
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/orphan.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map("\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20= orphan-p2=level:lv-21=after orphan-p1"
+  refute_output --partial "held by admission"
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20= orphan-p2=level:lv-21=after orphan-p1"
+  # Two can start against a cap of one; the held second phase is not counted.
+  assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
   assert_called "ptask level --agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
   assert_called "--detail=item: orphan-p1 --origin plan -- one (P1, P)"
   assert_called "--detail=item: orphan-p2 --origin plan -- two (P2, P)"
