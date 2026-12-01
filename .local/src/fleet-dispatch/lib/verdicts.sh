@@ -80,7 +80,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
   if [ -n "$DISPATCH_SCHEMA" ]; then
-    # The rule is held to the policy's ids too: "(stage)" (now stage-scope), copied with the policy's parentheses, was
+    # The rule is held to the policy's ids too: "(stage)" (now stage-limit), copied with the policy's parentheses, was
     # an error verdict on 2026-11-14 that kept runner-score red for a day.
     jq --argjson n "$n" --argjson rules "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
         | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end' "$DISPATCH_SCHEMA" > "$wd/schema.json" ||
