@@ -509,22 +509,22 @@ ask_stub() {
 
 @test "--backlog --priority: each untagged row gets the model's priority through ptask tag, a tagged row is not asked, a bad answer writes nothing" {
   export INBOX_PRIORITY_CMD=model-stub
-  sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers #requested <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n'
+  sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n- [ ] the menu flickers #requested #v0.2.0 <!-- id:sc-5 -->\n'
   # a profile with automation = false: its rows never reach the model
   printf '[profile.gig]\nroot = "~/.notes/gig"\nautomation = false\n' >>"$HOME/.config/notes/config.toml"
   mkdir -p "$HOME/.notes/gig/projects/current/gp"
   : >"$HOME/.notes/gig/projects/current/gp/summary.md"
   printf '# gp\n\nVersion: v0.1.0\n\n## Tasks\n- [ ] the gig row <!-- id:gp-1 -->\n' >"$HOME/.notes/gig/projects/current/gp/README.md"
   gig_before="$(cat "$HOME/.notes/gig/projects/current/gp/README.md")"
-  # rows reach the model in sheet order: sc-4, sc-5, sc-6
-  answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "requested"}' '{"n": 3, "priority": "medium", "why": "fault"}'
+  # the open version's rows in sheet order, then sc-5, aimed at a later release (ar-6525): sc-4, sc-6, sc-5
+  answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 3, "priority": "high", "why": "requested"}' '{"n": 2, "priority": "medium", "why": "fault"}'
   # run from a session: the record still names inbox-priority, the lane judge-eval scores these by
   CLAUDE_CODE_SESSION_ID=feedface0123 run "$TRIAGE" --backlog --priority
   assert_success
   assert_output --partial 'priority: tagged 2, left 0, refused 0'
   run notes log --json --action tagged
   assert_equal "$(jq -sc 'map([.id, .by, .why])' <<<"$output")" '[["sc-4","inbox-priority","+#why/fault +#normal"],["sc-5","inbox-priority","+#why/requested +#high"]]'
-  grep -qx '2. \[sc-5\] the menu flickers #requested' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  grep -qx '3. \[sc-5\] the menu flickers #requested' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
   refute grep -q 'logo\|gig row' "$NOTES_FIXTURE/prompt.txt"
   grep -q "red on main" "$NOTES_FIXTURE/prompt.txt" || fail "the rubric lost its red-on-main clause"
   grep -q $'^feature\tnormal\t' "$NOTES_FIXTURE/prompt.txt" || fail "the priority pass lost the normal reasons"
@@ -537,7 +537,7 @@ ask_stub() {
   refute grep -q "belongs to one of the open epics" "$NOTES_FIXTURE/prompt.txt"
   run tasks
   assert_output --regexp 'the save is slow .*#normal.*id:sc-4'
-  assert_output --regexp 'the menu flickers .*#high.*id:sc-5'
+  assert_output --regexp 'the menu flickers #requested #v0.2.0 #why/requested #high <!-- id:sc-5'
   assert_output --regexp '\[ \] the jump is floaty <!-- id:sc-6 -->'
   assert_equal "$(cat "$HOME/.notes/gig/projects/current/gp/README.md")" "$gig_before"
 }

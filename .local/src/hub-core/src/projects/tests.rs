@@ -337,7 +337,7 @@ fn the_intake_key_toggles_and_writes_through_the_cli_only() {
     assert_eq!(next_intake("open"), "paused");
     assert_eq!(next_intake("paused"), "open");
     let r = Argv(Default::default());
-    set_intake(&r, "bnb", "shape-city", "paused").unwrap();
+    set_switch(&r, "bnb", "shape-city", "intake", "paused").unwrap();
     assert_eq!(
         *r.0.borrow(),
         [
@@ -352,8 +352,39 @@ fn the_intake_key_toggles_and_writes_through_the_cli_only() {
         ]
     );
     r.0.borrow_mut().clear();
-    assert!(set_intake(&r, "bnb", "--all", "paused").is_err());
-    assert!(set_intake(&r, "bnb", "demo", "stopped").is_err());
+    assert!(set_switch(&r, "bnb", "--all", "intake", "paused").is_err());
+    assert!(set_switch(&r, "bnb", "demo", "intake", "stopped").is_err());
+    assert!(set_switch(&r, "bnb", "demo", "prio", "focus").is_err());
+    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
+}
+
+#[test]
+fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
+    let r = Argv(Default::default());
+    for (field, value) in [
+        ("inbox", "off"),
+        ("dispatch", "on"),
+        ("share", "30"),
+        ("share", "none"),
+    ] {
+        set_switch(&r, "bnb", "demo", field, value).unwrap();
+    }
+    assert_eq!(r.0.borrow()[2], "--share");
+    r.0.borrow_mut().clear();
+    for (field, value) in [
+        ("inbox", "paused"),
+        ("dispatch", "maybe"),
+        ("share", "0"),
+        ("share", "101"),
+        ("share", "-5"),
+        ("share", "30.5"),
+        ("share", "on"),
+    ] {
+        assert!(
+            set_switch(&r, "bnb", "demo", field, value).is_err(),
+            "{field} {value}"
+        );
+    }
     assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
 }
 
