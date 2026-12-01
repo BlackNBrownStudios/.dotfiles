@@ -121,14 +121,24 @@ fn a_hand_sessions_plan_phase_files_past_the_gate_and_a_queue_items_waits() {
     let hand = plan(None);
     assert!(!hand.self_checks() && !hand.inboxes() && !hand.capped());
     assert!(plan(s("q1")).inboxes());
+    // A hand session's story row files too, but another script it runs is that script's row.
+    let script = |name: &str| {
+        let parent = ["bash".to_string(), format!("/x/{name}")];
+        Writer::of(None, s("c1"), None, Some(name), &parent, false)
+    };
+    let story = script(crate::ingest::ORIGIN_STORY);
+    assert!(story.hand && !story.inboxes() && !story.capped());
+    let other = script("research-pick");
+    assert!(other.hand && other.name.as_deref() == Some("research-pick") && other.inboxes());
 }
 
 #[test]
-fn a_watch_red_from_a_runners_own_shell_bypasses_ingest_and_nothing_else_does() {
+fn a_watch_red_from_fleet_benchs_own_shell_bypasses_ingest_and_nothing_else_does() {
     let s = |v: &str| Some(v.to_string());
-    let keyed = |item, session, key: &str| {
-        Writer::of(item, session, s("fleet-triage"), None, &[], false).keyed(s(key))
+    let from = |runner: &str, item, session, key: &str| {
+        Writer::of(item, session, s(runner), None, &[], false).keyed(s(key))
     };
+    let keyed = |item, session, key: &str| from("fleet-bench", item, session, key);
     for (key, watch) in [
         ("check(watch): intake-stuck tripped since", "intake-stuck"),
         (
@@ -138,18 +148,21 @@ fn a_watch_red_from_a_runners_own_shell_bypasses_ingest_and_nothing_else_does() 
     ] {
         let red = keyed(None, None, key);
         assert_eq!(red.bypass().as_deref(), Some(watch));
-        assert!(!red.inboxes() && red.capped(), "{key}");
+        // Uncapped: a full or paused board must not hold the red that says intake is broken.
+        assert!(!red.inboxes() && !red.capped(), "{key}");
         assert_eq!(red.added_why(), Some(format!("ingest-bypass:{watch}")));
     }
-    // NEGATIVE CONTROLS: the key from a queue item or a session that inherited the runner name,
-    // a watch off the list, a longer watch name, and no key at all all wait in the outbox.
+    // NEGATIVE CONTROLS: the key from another runner, a queue item or a session that inherited
+    // the runner name, a watch off the list, a longer watch name, and no key at all all wait in
+    // the outbox.
     let red = "check(watch): intake-stuck tripped since";
     for w in [
+        from("research-pick", None, None, red),
         keyed(s("q1"), None, red),
         keyed(None, s("c1"), red),
         keyed(None, None, "check(watch): fleet-liveness tripped since"),
         keyed(None, None, "check(watch): intake-stuck-extra tripped since"),
-        Writer::of(None, None, s("fleet-triage"), None, &[], false),
+        Writer::of(None, None, s("fleet-bench"), None, &[], false),
     ] {
         assert!(w.bypass().is_none() && w.inboxes(), "{:?}", w.key);
         assert!(w.added_why().is_none());
@@ -232,6 +245,8 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     new.ts = chrono::Local::now().to_rfc3339();
     crate::ingest::record(&v.p, &new);
     assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
+    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
 }
 
 #[test]

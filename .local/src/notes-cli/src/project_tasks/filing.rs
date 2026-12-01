@@ -62,7 +62,7 @@ pub(crate) const ORIGIN_PLAN: &str = "plan";
 const CARRIED_ORIGINS: [&str; 2] = [ORIGIN_PLAN, crate::ingest::ORIGIN_STORY];
 
 /// The carried origin an inbox line names (`#origin/plan`, `#origin/agent-queue`), if any.
-pub(super) fn carried_origin(text: &str) -> Option<&'static str> {
+pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
     let tags = md::find_hashtags(text);
     CARRIED_ORIGINS
         .into_iter()
@@ -76,6 +76,10 @@ pub(crate) fn without_origin(text: &str) -> String {
         .filter(|t| t.to_lowercase().starts_with("origin/"))
         .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
 }
+
+/// The runner fleet-triage files a watch's red as (`AGENTCTL_NAME=fleet-bench`, `--origin
+/// fleet-bench`): the one writer whose keyed red may bypass ingest ([`Writer::bypass`]).
+const RED_FILER: &str = "fleet-bench";
 
 /// The triage runner: its new epics, like a hand session's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
@@ -94,8 +98,9 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   writes it, unless it runs a tool the process vouches for (below);
 /// - the two ingest runners, inbox-triage and inbox-plan, write the row now: they are the intake,
 ///   told by their systemd unit, which a process cannot rewrite;
-/// - a runner's own shell (no session or item) whose `--key` is `check(watch): <w>` for a watch on
-///   `ingest_bypass` writes the row now: that red says ingest itself is broken;
+/// - fleet-bench's own shell (no session or item), the runner watch reds are filed as, writes a
+///   row keyed `check(watch): <w>` for a watch on `ingest_bypass` now, uncapped: that red says
+///   ingest itself is broken;
 /// - every other writer (a queue item, a dispatched or headless session, any other runner) leaves
 ///   its row, on either lane, in the outbox.
 ///
@@ -262,17 +267,27 @@ impl Writer {
         self.person
     }
 
-    /// An automated writer that is no hand session, no ingest runner and no ingest-bypass red: its
-    /// row goes to the outbox.
+    /// An automated writer that is no hand session's own add or vouched tool, no ingest runner and
+    /// no ingest-bypass red: its row goes to the outbox. A hand session running any other script
+    /// that vouches for its name is that script's row, automated, so it waits for triage too.
     pub(super) fn inboxes(&self) -> bool {
-        self.automated && !self.hand && !self.ingest && self.bypass().is_none()
+        let hand = self.hand
+            && self
+                .name
+                .as_deref()
+                .is_none_or(|n| CARRIED_ORIGINS.contains(&n));
+        self.automated && !hand && !self.ingest && self.bypass().is_none()
     }
 
-    /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only a
-    /// runner's own shell, keyed `check(watch): <w>` as fleet-triage keys a red (`watch_key`), so
-    /// neither a session nor the row's title can claim it.
+    /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only
+    /// fleet-bench's own shell ([`RED_FILER`], the runner fleet-triage files reds as), keyed
+    /// `check(watch): <w>` as it keys a red (`watch_key`), so neither a session, another runner
+    /// nor the row's title can claim it.
     pub(super) fn bypass(&self) -> Option<String> {
-        let key = self.key.as_deref().filter(|_| self.runner)?;
+        let key = self
+            .key
+            .as_deref()
+            .filter(|_| self.runner && self.name.as_deref() == Some(RED_FILER))?;
         let watch = key.strip_prefix("check(watch): ")?.split(' ').next()?;
         crate::config::ingest_bypass()
             .into_iter()
@@ -296,9 +311,12 @@ impl Writer {
     /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: every
     /// writer of new work. Work already on the board passes: the person's own words, agent-queue's
     /// story row of an item already started (`ingest::ORIGIN_STORY`), and a plan's phase
-    /// ([`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted.
+    /// ([`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted. An
+    /// ingest-bypass red passes too: it says intake is broken, so a full or paused board must not
+    /// hold it, and its key keeps it to one row.
     pub(super) fn capped(&self) -> bool {
         !self.person
+            && self.bypass().is_none()
             && !matches!(
                 self.name.as_deref(),
                 Some(ORIGIN_PLAN | crate::ingest::ORIGIN_STORY)
@@ -437,7 +455,9 @@ pub(super) fn followup_refusal(
     block: &[String],
     how: &Filing,
 ) -> Result<Option<String>> {
-    if lane != Lane::Agent || !session_line(&line.text) {
+    // A plan's phase or a story row waited in the outbox only because a queue session filed it:
+    // filed directly it passes both the gate and the cap (`Writer::capped`), so it does here.
+    if lane != Lane::Agent || !session_line(&line.text) || carried_origin(&line.text).is_some() {
         return Ok(None);
     }
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
@@ -494,6 +514,15 @@ pub(super) fn filing_texts(
 /// its key every pass would burn a judgement each time.
 pub(super) const DROPPED_DAYS: i64 = 7;
 
+/// Whether `text` holds `key` as whole words: `check(watch): x` is not `check(watch): x-extra`.
+fn names_key(text: &str, key: &str) -> bool {
+    text.match_indices(key).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + key.len()..].chars().next();
+        before.is_none_or(char::is_whitespace) && after.is_none_or(char::is_whitespace)
+    })
+}
+
 /// Whether the row keyed `key` for project `name` is already proposed: an open outbox line for
 /// `name` carries the key, or triage dropped one within [`DROPPED_DAYS`] (a `dropped` event from
 /// the outbox or `name` whose text holds it). An unkeyed line needs no lookup: `outbox::append`
@@ -502,7 +531,7 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<boo
     let tag = format!("#p:{name}");
     let open = crate::outbox::lines(p)?
         .iter()
-        .any(|l| l.text.split_whitespace().any(|w| w == tag) && l.text.contains(key));
+        .any(|l| l.text.split_whitespace().any(|w| w == tag) && names_key(&l.text, key));
     if open {
         return Ok(true);
     }
@@ -512,7 +541,7 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<boo
         .any(|e| {
             e.action == "dropped"
                 && (e.from == name || e.from == "outbox")
-                && e.text.contains(key)
+                && names_key(&e.text, key)
                 && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
         }))
 }
