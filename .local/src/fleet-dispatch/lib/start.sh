@@ -481,11 +481,8 @@ item_brief() {
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
   fi
-  # A legal-pr item (fill.sh promote: the judge's legal-pr rule) drafts a site's privacy or terms pages: it stops at the PR,
-  # whatever its tier, and its PR is parked for the human, who approves the text before it merges (ask VrW5JU).
-  if [[ "$tags" == *" legal-pr "* ]]; then legal=1 pr_only=' --pr-only' owner=' pr_owner=human'; fi
-  load_kinds
-  kind=$(item_kind "$it")
+  [[ "$tags" != *" legal-pr "* ]] || { legal=1 pr_only=' --pr-only' owner=' pr_owner=human'; }
+  load_kinds; kind=$(item_kind "$it")
   [ -z "$kind" ] || { entry=${KIND_ENTRY[$kind]:-}; exit_=${KIND_EXIT[$kind]:-}; }
   entry=${entry:-/one-shot}
   # A verify item (reconcile_epics) carries its whole method in its task: no entry skill, and it
@@ -524,19 +521,16 @@ item_brief() {
     proof_brief "$slug" "$kind" "$row" "$(jq -r .project <<<"$it")" "$harness"
     return
   fi
-  if [ -n "$legal" ]; then
-    echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text, and their merge closes the item."
-  fi
+  [ -z "$legal" ] || legal_pr_brief
   if [ -n "$row" ] && [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, promoted from a board row that is already started. Open the PR and do not merge: the human's merge closes the row."
-    echo "When the PR is open: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   elif [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, and that item is its only record: touch no board or sheet row for it."
-    echo "When the PR is open: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   else
     echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, and that item is its record: touch no other board or sheet row."
     echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}."
   fi
+  [ -z "$pr_only" ] || echo "When the PR is open: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}."
   if headless "$harness"; then
     echo "Right after the PR opens, run: agent-queue set $slug pr=<owner/repo#N>$owner. A run cut off with a PR open then waits for the human instead of reading failed."
@@ -546,6 +540,13 @@ item_brief() {
     return
   fi
   ask_rule "$key"
+}
+
+# legal_pr_brief -- the extra brief of a `legal-pr` item (fill.sh promote tags it from the judge's legal-pr rule): it drafts
+# a site's privacy or terms pages, so it stops at its PR whatever its tier, and the PR is parked for the human, who
+# approves the text before it merges (ask VrW5JU, ar-7194).
+legal_pr_brief() {
+  echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text, and their merge closes the item."
 }
 
 # plan_stage <slug> <tags> -- what a headless plan item does first: write the plan, post it as an
