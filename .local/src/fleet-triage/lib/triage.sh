@@ -104,7 +104,7 @@ board_upsert() {
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
-        # The board's daily cap (intake_daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
+        # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say "$p: sent to the outbox, where inbox-triage files it" ;;
         *) say "add failed for $p"; failed+=("$p") ;;

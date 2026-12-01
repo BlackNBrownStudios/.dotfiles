@@ -73,6 +73,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use hub_core::action_table::{self, Args, Ctx};
 use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Action};
 use hub_core::session_table::{self, Live};
@@ -87,6 +88,7 @@ use tokio_stream::{Stream, StreamExt};
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 
+mod action;
 mod warm;
 mod watcher;
 use watcher::*;
@@ -336,7 +338,7 @@ fn router(state: Shared) -> Router {
         .route("/api/queue", get(queue::list).post(queue::add))
         .route("/api/queue/cancel", post(queue::cancel))
         .route("/api/queue/bump", post(queue::bump))
-        .merge(settings::routes())
+        .merge(settings::routes().merge(action::routes()))
         .route("/api/queue/projects", get(queue::projects))
         .route("/api/queue/stats", get(queue::stats))
         .route("/api/queue/candidates", get(queue::candidates))
@@ -656,10 +658,13 @@ async fn session_action(
     let act = Action::parse(&action)
         .ok_or_else(|| bad(StatusCode::BAD_REQUEST, format!("no action {action}")))?;
     let out = tokio::task::spawn_blocking(move || {
-        let snap = actions::gather(&actions::System);
-        let account = Some(b.account.as_str()).filter(|a| !a.is_empty());
-        let steps = actions::plan(act, &target, account, &snap.sessions(), &snap.accounts)?;
-        actions::execute(&steps, &actions::System)
+        let def = action_table::find(act.name()).ok_or("no such action")?;
+        let params = Args::from([
+            ("target".to_string(), target),
+            ("account".to_string(), b.account),
+        ]);
+        // The page confirmed with the prompt the table words.
+        action_table::run(&def, &params, true, &Ctx::new(&actions::System))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?

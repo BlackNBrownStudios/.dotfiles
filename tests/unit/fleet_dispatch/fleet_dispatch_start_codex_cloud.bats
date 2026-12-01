@@ -416,14 +416,14 @@ load 'common'
   assert_output 'codex opencode'
 }
 
-@test "kit answers on a node with no settings registry (the fleet-agent image), where a pass stops at the settle window" {
+@test "kit answers on a node with no settings registry (the fleet-agent image), where a pass stops at its conf" {
   export SETTINGS_REGISTRY="$SANDBOX/none/settings.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
-  # negative control: a verb that reads the load still refuses the unreadable window
+  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry
   run "$REPO_ROOT/.local/bin/fleet-dispatch" status
   assert_failure 78
-  assert_output --partial 'pace.WAKE_SETTLE_MIN is not a whole number of minutes'
+  assert_output --partial "cannot read the settings registry $SETTINGS_REGISTRY"
 }
 
 @test "host_runs: a worker runs a harness its kit has, past claude only one it lists ready, and under a lane sandbox only with srt" {

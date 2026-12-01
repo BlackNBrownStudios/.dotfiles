@@ -367,14 +367,18 @@ item_json() {
 # a lag_places, when set, of a number not below 0, and a min_live per class, when set, of a whole number not below 0. Plain, it is the order's config and needs
 # `on: true`; --mix (agent-queue mix) takes it on or off and also needs a starve_days of whole days
 # (default 3) inside the window. Only mix checks starve_days, so
-# a bad watch setting never turns the order off. Any other file fails, printing nothing.
+# a bad watch setting never turns the order off. Any other file fails, printing nothing (a file that is not
+# JSON: jq's error). `on` is the setting classes.on: the file's value, or a live `settings set classes.on` laid
+# over it (settings_json_overlay), whose malformed row fails it too, named on stderr.
 class_cfg() {
+  local doc
+  [ -r "$AQ_CLASSES" ] && doc=$(settings_json_overlay classes "$AQ_CLASSES") || return 1
   jq -ce --argjson mix "$([ "${1:-}" = --mix ] && echo true || echo false)" 'def days: type == "number" and . >= 1 and . == floor;
     select(($mix or .on == true) and (.classes | type) == "array" and (.classes | length) > 0 and (.window_days // 7 | days)
       and (.lag_places == null or (.lag_places | type == "number" and . >= 0))
       and all(.classes[]; .min_live == null or (.min_live | type == "number" and . >= 0 and . == floor))
       and (($mix | not) or ((.starve_days // 3 | days) and (.starve_days // 3) <= (.window_days // 7))))' \
-    "$AQ_CLASSES" 2>/dev/null
+    <<<"$doc" 2>/dev/null
 }
 
 # class_started <cfg> -> {window: {<class>: n}, recent: {<class>: n}, live: {<class>: n}} (live: those running or waiting): each class's started items that
