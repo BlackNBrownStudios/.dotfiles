@@ -313,12 +313,12 @@ chain_queue() {
 }
 
 # chain_pipeline <now> -> chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (pipeline_json).
-# An empty step's age reads 0, as its score does: ? (unreadable) is only a step whose WIP could not be read.
+# Each step's measure (pipeline_json), its age p90, 0 for an empty step: ? only when its WIP could not be read.
 chain_pipeline() {
   pipeline_json "$1" | jq -r 'def n: if . == null then "?" else . end;
     "chain_drift=\(.drift | n)",
     "chain_inbox_drift=\(.inbox_drift | n)",
-    (.steps[] | select(.step | IN("backlog", "queued", "running", "review", "waiting")) | "step_age_p90_\(.step)=\(if .wip == 0 then 0 else .age_p90_min | n end)"),
+    (.steps[] | select(.step | IN("backlog", "queued", "running", "review", "waiting")) | "step_age_p90_\(.step)=\(.measure | n)"),
     (.steps[] | select(.step == "queued") | "queue_net_24h=\(if .in_24h == null or .out_24h == null then "?" else .in_24h - .out_24h end)")'
 }
 
