@@ -1,7 +1,7 @@
 //! The one home of how a number reads: money, tokens, durations, ages and counts. Every surface
 //! (agent-web through hub-core, the hub TUI, the agent panel, notes) calls these, so `$214` and
 //! `2h28m` read the same everywhere. It lives in agent-core, the crate every one of them already
-//! builds from, so a surface reaches it with no new dependency; a copy elsewhere fails the `number-formatters` Owners row (`fact-owners check`, run by `tests/unit/fleet_states_doc.bats`).
+//! builds from, so a surface reaches it with no new dependency; the page's `ui.js` cannot call it, so `fmt-vectors.json` is the one reading both are tested against; a copy elsewhere fails the `number-formatters` Owners row (`fact-owners check`, run by `tests/unit/fleet_states_doc.bats`).
 
 /// Dollars as the views show them: cents under $100, whole dollars above. [`usd_est`] is the
 /// second form, for an estimate, not a measured price.
@@ -156,6 +156,28 @@ mod tests {
         assert_eq!(age(300), "5m");
         assert_eq!(age(7200), "2h");
         assert_eq!(age(3 * 86400), "3d");
+    }
+
+    /// The reading the web page's `ui.js` is held to by `tests/agent-web/fmt.test.mjs`: one file, two languages.
+    #[test]
+    fn the_shared_vectors_read_as_the_page_reads_them() {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../fmt-vectors.json")).unwrap();
+        let rows = |k: &str| v[k].as_array().unwrap().iter().map(|r| (r[0].as_f64().unwrap(), r[1].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        for (n, want) in rows("usd") {
+            assert_eq!(usd(n), want, "usd {n}");
+        }
+        for (n, want) in rows("tokens") {
+            assert_eq!(tokens(Some(n)), want, "tokens {n}");
+        }
+        for (n, want) in rows("dur_secs") {
+            assert_eq!(dur_secs(n), want, "dur_secs {n}");
+        }
+        for (n, want) in rows("dur_min") {
+            assert_eq!(dur_min(Some(n as i64)), want, "dur_min {n}");
+        }
+        for (n, want) in rows("age_min") {
+            assert_eq!(age_min(n), want, "age_min {n}");
+        }
     }
 
     #[test]

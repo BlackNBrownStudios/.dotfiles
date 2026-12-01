@@ -199,31 +199,40 @@ function stamp(t) {
   if (d.toDateString() === new Date().toDateString()) return clock(m);
   return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${clock(m)}`;
 }
-// Minutes as one coarse unit, for an age: "5m", "3h", "2d".
+// Minutes as an age: dur, and past two days "2.8d". Every number below reads as agent_core::fmt
+// does (`age_min`, `dur_min`, `dur_secs`, `tokens`, `usd`): tests/agent-web/fmt.test.mjs holds each
+// to agent-core's fmt-vectors.json, the file fmt.rs is tested against.
 function ageMin(min) {
   if (min == null || isNaN(min)) return "";
-  min = Math.max(0, Math.round(min));
-  return min < 60 ? `${min}m` : min < 2880 ? `${Math.round(min / 60)}h` : `${Math.round(min / 1440)}d`;
+  min = Math.max(0, min);
+  return min >= 2880 ? `${(min / 1440).toFixed(1)}d` : dur(min);
 }
 // How long ago a time was, as ageMin words.
 const ago = (t) => ageMin((Date.now() - tms(t)) / 60000);
 // How long since a time, exact: the dur words.
 const waited = (t) => dur(Math.max(0, Date.now() - tms(t)) / 60000);
-// "3m", "2h 5m", "4d 3h".
+// Seconds as "45s", "36m", "2h28m", "3d4h"; "-" for none.
+function durSecs(s) {
+  if (!isFinite(s) || s < 0) return "-";
+  s = Math.trunc(s);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  return `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h`;
+}
+// Minutes as durSecs; "-" for none.
 function dur(min) {
   if (min == null || isNaN(min)) return "-";
   min = Math.round(min);
-  if (min < 60) return `${min}m`;
-  if (min < 1440) return `${Math.floor(min / 60)}h${min % 60 ? " " + (min % 60) + "m" : ""}`;
-  return `${Math.floor(min / 1440)}d ${Math.floor((min % 1440) / 60)}h`;
+  return min < 60 ? `${Math.max(0, min)}m` : durSecs(min * 60);
 }
 
 const pct = (v) => (v == null ? "-" : Math.round(v * 100) + "%");
-// A token or call count in words: "950", "12k", "3.4M", "1.2B".
-const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
+// A token or call count in words: "950", "12k", "3.4M", "61M", "1.2B".
+const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e7 ? Math.round(n / 1e6) + "M" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n)));
 // Dollars: cents under $100, whole dollars above; a missing figure is "-".
-const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)));
-const secs = (s) => (s == null || !(s > 0) ? "-" : s < 60 ? Math.round(s) + "s" : dur(s / 60));
+const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2)));
+const secs = (s) => (s == null || !(s > 0) ? "-" : durSecs(s));
 // One labelled line of a detail card: `<b>key</b> value`, the value as HTML; an empty one draws nothing.
 const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
 // A table cell that carries its column's label, so a phone stacks a row into labelled lines; `v` is HTML.
