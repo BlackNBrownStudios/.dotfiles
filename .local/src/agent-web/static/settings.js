@@ -247,7 +247,7 @@ function settingsMode(m) {
   const held = m.dispatch_held_by ? `<div class="warn">Dispatch is held by ${esc(m.dispatch_held_by)}.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
     `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${held}${liveMsg("mode")}` +
-    `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="#infra/machines">Infra</a> and <a href="#ci">CI</a>.</div></div>`;
+    `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div></div>`;
 }
 
 function settingsHolds(h) {
