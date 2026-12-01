@@ -172,7 +172,7 @@ lpt() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files total n i t sep="" seats best runner kind fits=0 run=0
+  local picked arg tier max files total n i t sep="" seats best runner kind fits=0 run=0 full=0
   local -a tiers=() ns=() ks=() kinds=()
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
@@ -181,6 +181,8 @@ matrix() {
   for arg in "$@"; do
     [[ $arg =~ ^([a-z]+)=([1-9][0-9]*)$ ]] || die "'$arg' is not <tier>=<max>"
     tier=${BASH_REMATCH[1]} max=${BASH_REMATCH[2]}
+    # A full pick is every tier named at its max, editors too: a run that picks no editors file
+    # leaves that room to hosted, so it holds no more hosted seats than a full run would.
     fits=$((fits + max))
     [ "$tier" = editors ] || [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
     files=$(tier_files "$tier" "$picked")
@@ -216,7 +218,7 @@ matrix() {
     for t in "${!tiers[@]}"; do ks[t]=${ns[t]}; done
     seats=0
   else
-    seats=$((10#$SHARD_POOL_MAX))
+    seats=$((10#$SHARD_POOL_MAX)) full=$fits
     fits=$((fits - seats))
     ((fits >= 0)) || fits=0
     ((run - fits >= seats)) || seats=$((run - fits))
@@ -229,7 +231,9 @@ matrix() {
     ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
   done
   [ -z "${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] || {
-    echo "shard.sh: hosted fits $fits shards, a full pick's less $((10#$SHARD_POOL_MAX)) pool seats; this pick has $run" >&2
+    seats=0
+    for t in "${!tiers[@]}"; do seats=$((seats + ks[t])); done
+    echo "shard.sh: a full pick is $full shards and N is $((10#$SHARD_POOL_MAX)), so hosted fits $fits; this pick has $run, $seats of them on the pool" >&2
     for t in "${!tiers[@]}"; do echo "shard.sh: ${tiers[t]}: the last ${ks[t]} of ${ns[t]} shards on the pool, the rest hosted" >&2; done
   }
   printf '['
