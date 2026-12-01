@@ -22,7 +22,7 @@ const COMMIT_TYPES: &[&str] = &[
 ];
 
 /// fleet-dispatch's `kinds.json`, the home of the row kinds: its keys are every row type.
-const KINDS_JSON: &str = include_str!("../../../../.config/fleet-dispatch/kinds.json");
+pub(crate) const KINDS_JSON: &str = include_str!("../../../../.config/fleet-dispatch/kinds.json");
 
 /// A word a bare `type: ` prefix names: a row kind (a `kinds.json` key) or a commit type.
 fn is_kind(word: &str) -> bool {
