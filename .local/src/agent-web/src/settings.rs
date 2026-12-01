@@ -76,7 +76,7 @@ pub fn outdate() {
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read(&System));
     LAST.get_if((), read, |p| {
-        p.error.is_none() && p.projects.error.is_none()
+        p.error.is_none() && p.projects.error.is_none() && p.intake.error.is_none()
     })
     .await
 }

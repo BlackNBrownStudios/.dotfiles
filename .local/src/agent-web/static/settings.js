@@ -7,8 +7,12 @@
 // /api/settings/set or /end, which audit it as agent-web; the server's own words come back on a
 // refusal. A standing override older than the page's stale days is a second default: it is flagged,
 // and `settings promote KEY` makes it the default.
-// The Projects group is a table of each project's switches (intake, inbox, dispatch, share), tags on
-// its page: a pick posts /api/settings/project, which `notes projects` writes.
+// The Intake group holds every gate on new agent rows: the fleet switch (the setting intake.open, one
+// click closes every board, one reopens), the daily cap and the queue cap, and a table of each project's
+// own intake and inbox picks with the rows its cap admitted and refused today (hub_core::settings_page
+// IntakeGroup, `notes ingest cap`). The Projects group is a table of each project's other switches
+// (dispatch, share, focus); a project's intake and inbox are tags on its page: a pick posts
+// /api/settings/project, which `notes projects` writes.
 //
 // Switches and Watches are the live state that has a writer of its own, from /api/settings/live
 // (hub_core::settings_live): the fleet pause, the machine mode, the dispatch hold and every hold in
@@ -105,11 +109,11 @@ function settingsHistory(it) {
     h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`).join("") + `</table></div>`;
 }
 
-function settingsItem(it) {
+function settingsItem(it, extra = "") {
   const cls = SETTINGS_SOURCE[it.source] || "muted";
   const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ` +
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
-    (it.stale ? ` <span class="pill warn">stale</span>` : "");
+    (it.stale ? ` <span class="pill warn">stale</span>` : "") + extra;
   const promote = it.source === "override"
     ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
@@ -142,19 +146,64 @@ function settingsProjects(g) {
     const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
     const share = { ...r, share: r.share == null ? "none" : r.share };
     return `<tr><td class="n">${esc(key)}</td><td class="muted">${esc(r.stage || "-")}</td>` +
-      settingsSwitch(r, "intake", [["open", "open"], ["paused", "paused"]]) +
-      settingsSwitch(r, "inbox", [["on", "on"], ["off", "off"]]) +
       settingsSwitch(r, "dispatch", [["on", "on"], ["off", "off"]]) +
       settingsSwitch(share, "share", shares) + settingsPrio(r, g.focus_hours || []) + `</tr>`;
   }).join("");
   const msg = sset.msg["p:"];
   return secHead("settings-projects", "Projects", g.rows.length) +
     `<div class="panel scroll">${errPanel(msg, { id: "set-msg-projects" })}<table class="tbl"><tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
-    `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
-    `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
     `<th title="off: dispatch starts none of its rows">dispatch</th>` +
     `<th title="the most of the starts dispatch gives it">share</th><th title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>${rows}</table>` +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>, <code>#dispatch/off</code>, <code>#dispatch/share/N</code>); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div></div>`;
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are under Intake above); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div></div>`;
+}
+
+// ---- Intake: every gate on new agent rows ----
+
+// The registry groups the Intake section draws: the daily cap (intake) and the queue cap (queue).
+const INTAKE_GROUPS = new Set(["intake", "queue"]);
+const INTAKE_KEY = "intake.open";
+const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
+
+// The fleet switch: its state, today's counts, and the one button that closes every board or reopens them.
+function settingsIntakeSwitch(it, ik) {
+  if (!it) return errPanel(`${INTAKE_KEY} is not in the settings registry, so the fleet switch cannot be drawn: run settings get ${INTAKE_KEY}`, { card: true });
+  const closed = it.value_text === "paused", busy = sset.busy === it.key;
+  const state = it.source === "unreadable" ? `<span class="bad">unreadable</span>`
+    : closed ? `<span class="bad">Closed: every board refuses new agent rows</span>` : `<span class="ok">Open</span> <span class="muted">each board follows its own switch and the daily cap</span>`;
+  const btn = `<button class="btn ${closed ? "primary" : "danger"}" data-intake="${closed ? "open" : "close"}"${busy ? " disabled" : ""}>${busy ? "Working..." : closed ? "Open intake" : "Close intake"}</button>`;
+  const today = ik.error ? `<span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span>` : `<span class="muted">today${ik.date ? ` (${esc(ik.date)})` : ""}: ${esc(intakeCounts(ik))}</span>`;
+  return `<div class="panel set-form"><div class="set-row"><b>Fleet intake</b> ${state}${it.source === "default" ? "" : ` <span class="muted">${esc(it.source_text)}, by ${esc(it.by)}</span>`}</div>` +
+    `<div class="set-row">${btn} ${today}</div>${errPanel(sset.msg[it.key], { id: "set-msg-intake" })}` +
+    `<div class="muted fold">${esc(it.description)} The same setting as <code>settings set ${INTAKE_KEY} paused</code>; Open ends the override. Only the person's own words (<code>--want</code>) and work already on the board pass while it is closed.</div></div>`;
+}
+
+// Each project's own intake and inbox picks beside the rows its cap admitted and refused today.
+function settingsIntakeProjects(d, ik) {
+  const g = d.projects;
+  if (g.error) return errPanel(g.error, { card: true });
+  const by = new Map((ik.rows || []).map((r) => [r.project, r]));
+  const rows = g.rows.map((r) => {
+    const n = by.get(r.name) || { admitted: 0, refused: 0 };
+    return `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
+      settingsSwitch(r, "intake", [["open", "open"], ["paused", "paused"]]) +
+      settingsSwitch(r, "inbox", [["on", "on"], ["off", "off"]]) +
+      `<td class="n">${n.admitted}</td><td class="n${n.refused ? " warn" : ""}">${n.refused}</td></tr>`;
+  }).join("");
+  return `<div class="panel scroll">${errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" })}<table class="tbl"><tr><th data-role="lead">project</th>` +
+    `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
+    `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
+    `<th title="new agent rows its cap admitted today">admitted</th><th title="new agent rows its cap or its pause refused today">refused</th></tr>${rows}</table>` +
+    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes ingest cap</code> counts the rows.</div></div>`;
+}
+
+function settingsIntake(d) {
+  const ik = d.intake || { error: null, rows: [], admitted: 0, refused: 0 };
+  const items = d.groups.filter((g) => INTAKE_GROUPS.has(g.id)).flatMap((g) => g.items);
+  const fleet = items.find((i) => i.key === INTAKE_KEY);
+  const caps = items.filter((i) => i !== fleet).map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
+  const sev = fleet?.value_text === "paused" ? "bad" : "";
+  return secHead("settings-intake", "Intake", d.projects.error ? null : d.projects.rows.length, sev) + settingsIntakeSwitch(fleet, ik) +
+    (caps ? `<div class="panel">${caps}</div>` : "") + settingsIntakeProjects(d, ik);
 }
 
 // ---- Switches and Watches: the live state, each through its own writer ----
@@ -326,9 +375,9 @@ function appsBody(d) {
 
 function settingsBody(d) {
   if (d.error) return errPanel(d.error, { card: true });
-  return settingsTally(d) + d.groups.map((g) =>
-    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map(settingsItem).join("")}</div>`).join("") +
-    settingsProjects(d.projects) + appsBody(sapps.data);
+  return settingsTally(d) + d.groups.filter((g) => !INTAKE_GROUPS.has(g.id)).map((g) =>
+    secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("") +
+    settingsIntake(d) + settingsProjects(d.projects) + appsBody(sapps.data);
 }
 
 // The field in use keeps focus through a repaint: a poll or a pushed event redraws the tab.
@@ -400,12 +449,30 @@ const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsW
 async function settingsProjectSet(key, field, value) {
   if (field === "prio" && value === "keep") return;
   const [profile, name] = key.split("/");
-  sset.busy = "p:" + key; sset.msg["p:"] = "";
+  const sec = field === "intake" || field === "inbox" ? "p:intake" : "p:";
+  sset.busy = "p:" + key; sset.msg[sec] = "";
   settingsRender();
   try {
     if (field === "prio") await post("/api/projects/prio", { profile, name, ...settingsPrioBody(value) });
     else await post("/api/settings/project", { profile, name, field, value });
-  } catch (e) { sset.msg["p:"] = `${key} ${field}: ${e.message}`; }
+  } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
+  sset.busy = "";
+  settingsRender();
+  settingsRefresh();
+}
+
+// The fleet switch: Close sets intake.open to paused until it is ended; Open ends every override of it (a window, the standing row), which returns it to open.
+async function settingsIntakeFlip(to) {
+  const it = settingsItemOf(INTAKE_KEY);
+  if (!it) return;
+  const key = it.key;
+  sset.busy = key; sset.msg[key] = "";
+  settingsRender();
+  try {
+    if (to === "close") await post("/api/settings/set", { key, value: "paused", from: "", until: "" });
+    else for (const r of it.schedule.filter((x) => x.can_end)) await post("/api/settings/end", r.start != null ? { key, from: r.start } : { key });
+    delete sset.hist[key];
+  } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
   settingsRefresh();
@@ -448,6 +515,7 @@ $("settings").addEventListener("click", (e) => {
   if (b.dataset.qopen !== undefined) { sset.qopen = b.dataset.qopen; sset.ldraft.qWhy = ""; settingsRender(); }
   else if (b.dataset.lk) settingsLiveClick(b);
   else if (b.dataset.keep !== undefined) { sset.ask = ""; settingsRender(); }
+  else if (b.dataset.intake) settingsIntakeFlip(b.dataset.intake);
   else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
