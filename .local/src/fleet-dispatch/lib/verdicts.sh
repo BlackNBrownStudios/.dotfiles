@@ -221,14 +221,16 @@ human_merge_set() {
 #    DISPATCH_PLAN_BACKLOG #plan rows are open, then kick inbox-plan; its plan splits or rewrites the
 #    row, so the judge reads it again with the plan. A row the rest wait behind keeps its verdict and
 #    is tagged on a later pass. A row inbox-plan already planned (a `goal:` detail) that the judge,
-#    reading that plan, still skips by such a rule is held (below): a second plan would not help.
+#    reading that plan, still skips by such a rule is held (below): a second plan would not help. One
+#    still skipped `too-big` takes the human exit instead, its plan lines as the sheet row's details: an
+#    L row nobody splits is a decision for the human, never a silent hold (ar-7215).
 #  - human (DISPATCH_HUMAN_RULES): a rule names a person only when the judge also set agent_only false;
 #    a skip it marked agent_only true takes the plan exit instead, then is held. An #urgent, #high,
 #    #normal, bare or #requested row a person is needed for is filed on the human sheet
 #    (file_row human), a #low one kept in improvements.md (`notes improve`) unless an open row gates
 #    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
 #    so no worker takes it there; then the agent row is dropped with a --why naming where it went.
-#  - hold: a row no person is needed for (a plan or waits skip with its plan made, or a human rule the
+#  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule the
 #    judge marked agent_only true) never reaches the human sheet or improvements.md. It stays on the
 #    agent board with its exit recorded as `hold`, so a pass does not take it again; a text edit or a new
 #    policy judges it afresh (ar-5968: "rows do not come in aggressively", 2026-11-25).
@@ -262,7 +264,7 @@ human_merge_set() {
 # past the room), then the counts. Sets PLAN_TAGGED, EXITS_TAKEN and EXITS_HELD.
 skip_exits() {
   local dry='' follow='' board rows room p prof id raw line dsig dj rule req prio planned d e body why where gate hm
-  local -a add
+  local -a add det
   local -A ids=() n=()
   case "${1:-}" in
     '') ;;
@@ -341,9 +343,7 @@ skip_exits() {
     if [ "$e" != hold ]; then
       [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
     fi
-    if [ "$rule" = kind ]; then why="dispatch never starts it: $(jq -r '.reason // ""' <<<"$d") (kinds.json)"
-    elif [ "$rule" = human-merge ]; then why="dispatch never starts it: $(jq -r '.reason // ""' <<<"$d")"
-    else why="dispatch skipped it ($rule): $(jq -r '.reason // ""' <<<"$d")"; fi
+    why=$(exit_why "$rule" "$planned" "$d")
     case "$e" in
       plan)
         add=(--add plan); [ "$req" = true ] && add+=(--add go)
@@ -356,7 +356,8 @@ skip_exits() {
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
-          where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)")
+          mapfile -t det < <(spent_plan_lines "$rule" "$planned" "$board" "$p" "$id")
+          where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)" "${det[@]}")
           case "$where" in "not filed"*) continue ;; esac
         else
           np "$prof" improve "$p" --why "$why" -- "$body" >/dev/null 2>&1 || { say "skip_exits: notes improve refused $p $id"; continue; }
@@ -392,12 +393,29 @@ skip_exits() {
   "$HERE/agentctl-inbox-plan" --kick || say "skip_exits: could not start inbox-plan"
 }
 
+# exit_why <rule> <planned> <verdict json> -> the why a skip's exit records: on the drop, in improvements.md.
+# Each opens "dispatch skipped it" or "dispatch never starts it", which judge-eval's skip_move reads.
+exit_why() {
+  local r; r=$(jq -r '.reason // ""' <<<"$3")
+  if [ "$1" = kind ]; then echo "dispatch never starts it: $r (kinds.json)"
+  elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "dispatch skipped it (too-big): inbox-plan planned it and it is still too big for one session, so split it, cut it to S or M, or drop it"
+  elif [ "$1" = human-merge ]; then echo "dispatch never starts it: $r"
+  else echo "dispatch skipped it ($1): $r"; fi
+}
+
+# spent_plan_lines <rule> <planned> <board json> <project> <id> -> the row's detail lines (its plan), one a
+# line, for the sheet row of a too-big skip whose plan is spent (ar-7215); nothing for any other exit.
+spent_plan_lines() {
+  [ "$1" = too-big ] && [ "$2" = true ] || return 0
+  jq -r --arg p "$4" --arg id "$5" '.rows[]? | select(.project == $p and .id == $id) | .details[]?' <<<"$3"
+}
+
 # skip_exit_pick <ids array name> <rule> <id> <body> <verdict json> <planned> <dsig> <line> -> "<exit> TAB <gate>"
 # for the exit a skip takes, or nothing when it takes none this pass. A waits skip gates on what it names
 # when that is safe, else takes the plan exit; a plan rule takes it; a human rule is a person only when the
 # judge also set agent_only false (agent_only true is its word that none is needed), so it takes the plan
 # exit instead. A plan exit already spent on the row is `hold`: a second plan would not help, and the row
-# stays on the agent board.
+# stays on the agent board. A too-big row is the exception: still L after its plan, it takes the human exit.
 skip_exit_pick() {
   local -n _ids=$1
   local rule=$2 id=$3 body=$4 d=$5 planned=$6 dsig=$7 line=$8 e='' gate=''
@@ -416,7 +434,7 @@ skip_exit_pick() {
     # a plan made before the verdict that dsig cannot date: the judge may not have read it yet (a
     # sized row has no verdict to read it: its plan is made and the row is still L)
     [ "$dsig" != - ] || [ "$line" = - ] || return 0
-    e=hold
+    if [ "$rule" = too-big ]; then e=human; else e=hold; fi
   fi
   printf '%s\t%s\n' "$e" "$gate"
 }
