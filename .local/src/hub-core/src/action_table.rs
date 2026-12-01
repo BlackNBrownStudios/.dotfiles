@@ -298,21 +298,6 @@ const NAME: Param = Param {
     required: true,
 };
 const ON_NAME: &[Param] = &[NAME];
-const HOURS: Param = Param {
-    name: "hours",
-    kind: Kind::Word,
-    required: true,
-};
-const REASON: Param = Param {
-    name: "reason",
-    kind: Kind::Text,
-    required: false,
-};
-const USD: Param = Param {
-    name: "usd",
-    kind: Kind::Number,
-    required: true,
-};
 const SERVER: Param = Param {
     name: "server",
     kind: Kind::Word,
@@ -554,118 +539,6 @@ fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         check: true,
         ok,
     }])
-}
-
-/// The `agent-ask batch --take` the briefing offers: each pending ask of the day's batch answered
-/// with its recommendation, as the one reply the human gives.
-fn batch_take() -> Def {
-    Def {
-        name: "batch-take",
-        label: "Take all picks",
-        describe: "answer each ask of today's Decisions with its recommendation",
-        danger: false,
-        confirm: Confirm::Once,
-        on: Record::Briefing,
-        noun: "batch",
-        verb: "take",
-        params: &[],
-        cli: &["agent-ask batch"],
-        build: Build::Do(|_, _, _| Ok(vec![cmd(&["agent-ask", "batch", "--take"])])),
-    }
-}
-
-/// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day.
-fn hold_set() -> Def {
-    Def {
-        name: "hold-set",
-        label: "Hold",
-        describe: "hold the resource for the span, so what checks it waits",
-        danger: false,
-        confirm: Confirm::No,
-        on: Record::Hold,
-        noun: "hold",
-        verb: "set",
-        params: &[NAME, HOURS, REASON],
-        cli: &["agent-hold set"],
-        build: Build::Do(|_, a, ctx| {
-            let hours = a["hours"]
-                .parse::<u32>()
-                .map_err(|_| "hold-set: hours is not a number".to_string())?;
-            let held = (ctx.holds)();
-            if let Some(e) = held.error {
-                return Err(e);
-            }
-            // A re-set drops a hold's grants and a claim is one session's: set only a free resource.
-            if held.rows.iter().any(|r| r.resource == a["target"]) {
-                return Err(format!("{} is already held: release it first", a["target"]));
-            }
-            let req = HoldReq {
-                resource: a["target"].clone(),
-                hours,
-                reason: a.get("reason").cloned().unwrap_or_default(),
-            };
-            Ok(vec![Step {
-                argv: settings_live::hold_argv(&req, (ctx.now)())?,
-                check: true,
-                ok: &[],
-            }])
-        }),
-    }
-}
-
-/// `agent-hold release <resource>` for a hold in force that is not a claim.
-fn hold_release() -> Def {
-    Def {
-        name: "hold-release",
-        label: "Release",
-        describe: "end the hold, so what waited on it goes on",
-        danger: false,
-        confirm: Confirm::Once,
-        on: Record::Hold,
-        noun: "hold",
-        verb: "release",
-        params: &[NAME],
-        cli: &["agent-hold release"],
-        build: Build::Do(|_, a, ctx| {
-            let h = (ctx.holds)();
-            if let Some(e) = h.error {
-                return Err(e);
-            }
-            let req = ReleaseReq {
-                resource: a["target"].clone(),
-            };
-            Ok(vec![Step {
-                argv: settings_live::release_argv(&h, &req)?,
-                check: true,
-                ok: &[],
-            }])
-        }),
-    }
-}
-
-/// `agentctl budget <runner> raise <usd>`: lifts the runner's day cap for the rest of today.
-fn budget_raise() -> Def {
-    Def {
-        name: "budget-raise",
-        label: "Raise today",
-        describe: "lift the runner's daily budget by the amount, for the rest of today",
-        danger: false,
-        confirm: Confirm::Once,
-        on: Record::Runner,
-        noun: "budget",
-        verb: "raise",
-        params: &[NAME, USD],
-        cli: &["agentctl budget"],
-        build: Build::Do(|_, a, _| {
-            Ok(vec![cmd(&[
-                "agentctl",
-                "budget",
-                &a["target"],
-                "raise",
-                &a["usd"],
-            ])])
-        }),
-    }
 }
 
 /// Sentinel's and the pager's rows: each runs the CLI verb as the human would, and the CLI keeps
@@ -957,10 +830,17 @@ fn project_and_setting_rows() -> Vec<Def> {
     ]
 }
 
+mod hold_rows;
+
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
-    t.extend([batch_take(), hold_set(), hold_release(), budget_raise()]);
+    t.extend([
+        hold_rows::batch_take(),
+        hold_rows::hold_set(),
+        hold_rows::hold_release(),
+        hold_rows::budget_raise(),
+    ]);
     t.extend(agentctl_rows());
     t.extend(dispatch_rows());
     t.extend(shepherd_rows());
@@ -1067,6 +947,8 @@ pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    mod hold_rows;
+
     use super::*;
     use std::cell::RefCell;
 
@@ -1385,134 +1267,6 @@ mod tests {
         let got = checked(&park, &args(&[("target", "lab/x:1")])).unwrap();
         assert_eq!(got, args(&[("target", "lab/x:1")]));
         assert!(checked(&park, &args(&[("target", "")])).is_err());
-    }
-
-    fn holds() -> Holds {
-        use crate::settings_live::HoldRow;
-        Holds {
-            rows: vec![
-                HoldRow {
-                    resource: "critical".into(),
-                    can_release: true,
-                    ..HoldRow::default()
-                },
-                HoldRow {
-                    resource: "mac-desktop".into(),
-                    kind: "claim".into(),
-                    can_release: false,
-                    ..HoldRow::default()
-                },
-            ],
-            ..Holds::default()
-        }
-    }
-
-    /// The commands a row runs, with a fixed clock and fixed holds.
-    fn ran(
-        name: &str,
-        kv: &[(&str, &str)],
-        confirmed: bool,
-    ) -> (Result<String, String>, Vec<String>) {
-        let fake = Fake(RefCell::new(vec![]));
-        let ctx = Ctx {
-            gather,
-            now: || 1_000,
-            holds,
-            ..Ctx::new(&fake)
-        };
-        let r = run(&find(name).unwrap(), &args(kv), confirmed, &ctx);
-        let said = fake.0.borrow().clone();
-        (r, said)
-    }
-
-    #[test]
-    fn the_briefing_take_runs_the_batch_take_after_a_confirm() {
-        assert!(ran("batch-take", &[], false).0.is_err());
-        let (r, said) = ran("batch-take", &[], true);
-        assert!(r.is_ok());
-        assert_eq!(said, ["agent-ask batch --take"]);
-        assert!(ran("batch-take", &[("target", "x")], true).0.is_err());
-        assert_eq!(audit_action(&find("batch-take").unwrap()), "batch.taken");
-    }
-
-    #[test]
-    fn a_hold_is_set_on_any_resource_for_a_span_and_released_only_when_in_force() {
-        let (r, said) = ran(
-            "hold-set",
-            &[("target", "unity"), ("hours", "4"), ("reason", "deploy")],
-            false,
-        );
-        assert!(r.is_ok());
-        assert_eq!(
-            said,
-            ["agent-hold set unity --by human --kind resource --until @15400 -- deploy"]
-        );
-        // Negative controls: a span not offered, a flag for a resource, hours that are no number,
-        // and a resource already held (a re-set drops grants; a claim is one session's).
-        for kv in [
-            [("target", "critical"), ("hours", "4")],
-            [("target", "mac-desktop"), ("hours", "4")],
-            [("target", "x"), ("hours", "48")],
-            [("target", "--by"), ("hours", "4")],
-            [("target", "x"), ("hours", "soon")],
-        ] {
-            let (r, said) = ran("hold-set", &kv, false);
-            assert!(r.is_err(), "{kv:?}");
-            assert!(said.is_empty(), "{said:?}");
-        }
-        let (r, said) = ran("hold-release", &[("target", "critical")], true);
-        assert!(r.is_ok());
-        assert_eq!(said, ["agent-hold release critical"]);
-        assert!(ran("hold-release", &[("target", "critical")], false)
-            .0
-            .is_err());
-        for t in ["mac-desktop", "nothing"] {
-            let (r, said) = ran("hold-release", &[("target", t)], true);
-            assert!(r.is_err(), "{t}");
-            assert!(said.is_empty());
-        }
-        assert_eq!(audit_action(&find("hold-set").unwrap()), "hold.set");
-        assert_eq!(
-            audit_action(&find("hold-release").unwrap()),
-            "hold.released"
-        );
-    }
-
-    #[test]
-    fn a_budget_raise_takes_a_runner_and_a_dollar_amount_only() {
-        let (r, said) = ran("budget-raise", &[("target", "dream"), ("usd", "5.5")], true);
-        assert!(r.is_ok());
-        assert_eq!(said, ["agentctl budget dream raise 5.5"]);
-        assert!(
-            ran("budget-raise", &[("target", "dream"), ("usd", "5")], false)
-                .0
-                .is_err()
-        );
-        for usd in [
-            "",
-            "-5",
-            "5e3",
-            "5.",
-            ".5",
-            "1.2.3",
-            "5 6",
-            "123456789",
-            "0",
-            "0.00",
-        ] {
-            let (r, said) = ran("budget-raise", &[("target", "dream"), ("usd", usd)], true);
-            assert!(r.is_err(), "{usd:?}");
-            assert!(said.is_empty(), "{usd:?}");
-        }
-        assert!(
-            ran("budget-raise", &[("target", "--x"), ("usd", "5")], true)
-                .0
-                .is_err()
-        );
-        assert_eq!(
-            audit_action(&find("budget-raise").unwrap()),
-            "budget.raised"
-        );
     }
 
     #[test]
