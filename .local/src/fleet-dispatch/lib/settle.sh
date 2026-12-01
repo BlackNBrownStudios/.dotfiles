@@ -779,21 +779,26 @@ branch_pr() {
     jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
 }
 
-# item_with_branch_pr <slug> <session> -> the item's JSON as agent-queue shows it, for settle_item and
-# settle_sessionless. An item with no pr: and no report gets its PR recorded as pr: first: the one in its
-# open_pr: (agent-land sets it before the checks, pr: only on merge; ar-4551), else the one its pushed branch
-# opened when agent-land never ran. It then settles by the MERGED/OPEN/CLOSED arms, not as "no PR" and not
-# by a takeover that starts a second copy of work already in review. 2026-12-01 let-do-a-pass-dapper-forest-p2
-# failed "no PR" with #4377 open and green in its open_pr:, and its chain stopped behind it.
+# item_with_branch_pr <slug> <session> [--no-branch] -> the item's JSON as agent-queue shows it, for settle_item and
+# settle_sessionless. An item with no pr: and no report gets its PR recorded as pr: first: the one its pushed
+# branch opened at that head (branch_pr, the strongest proof: a later run's PR beats an older one agent-land
+# recorded), else the one in its open_pr: (agent-land sets it before the checks, pr: only on merge; ar-4551).
+# It then settles by the MERGED/OPEN/CLOSED arms, not as "no PR" and not by a takeover that starts a second
+# copy of work already in review. --no-branch skips the forge read (settle_sessionless runs every pass on an
+# item that may stay sessionless for days). 2026-12-01 let-do-a-pass-dapper-forest-p2 failed "no PR" with
+# #4377 open and green in its open_pr:, and its chain stopped.
 item_with_branch_pr() {
-  local it pr from
+  local it pr='' from
   it=$(agent-queue show "$1" --json 2>/dev/null)
-  if [ -z "$(jq -r '(.pr // "") + (.report // "")' <<<"$it" 2>/dev/null)" ]; then
-    pr=$(jq -r '.open_pr // ""' <<<"$it") from="open_pr:"
-    [ -n "$pr" ] || { pr=$(branch_pr "$it") from="branch's"; } || pr=''
-    if [ -n "$pr" ] && agent-queue set "$1" "pr=$pr" >/dev/null; then
+  [ -z "$(jq -r '(.pr // "") + (.report // "")' <<<"$it" 2>/dev/null)" ] || { printf '%s\n' "$it"; return 0; }
+  [ "${3:-}" = --no-branch ] || { pr=$(branch_pr "$it") from="branch's"; } || pr=''
+  [ -n "$pr" ] || { pr=$(jq -r '.open_pr // ""' <<<"$it") from="open_pr:"; }
+  if [ -n "$pr" ]; then
+    if agent-queue set "$1" "pr=$pr" >/dev/null; then
       logline "reaped $2: queue item $1 had no PR recorded; its $from PR $pr recorded"
       it=$(agent-queue show "$1" --json 2>/dev/null)
+    else
+      logline "reaped $2: queue item $1 had no PR recorded; recording its $from PR $pr failed"
     fi
   fi
   printf '%s\n' "$it"
@@ -847,7 +852,7 @@ takeover_branch() {
 settle_sessionless() {
   local it pr note flag
   past_reap_grace "$2" || return 0
-  it=$(item_with_branch_pr "$1" unrecorded)
+  it=$(item_with_branch_pr "$1" unrecorded --no-branch)
   [ -n "$it" ] || return 0
   pr=$(jq -r '.pr // ""' <<<"$it")
   if [ -n "$pr$(jq -r '.report // ""' <<<"$it")" ]; then

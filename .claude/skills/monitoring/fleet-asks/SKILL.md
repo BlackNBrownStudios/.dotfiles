@@ -42,7 +42,7 @@ Before an ask that hands the human an action (run, click, sign in, label, merge,
 
 ## Relay the human's answer
 
-- In an attended session, any message that shows the human pending asks (a list, an answer-pass report, their answers in their own words) carries one `<id> <option>` line per ask it would answer (for example `jDj89B not-now`), shown before their go. Their next words post each with `agent-ask answer --by human --quote '<their words>' <id> <option>` (#3830 matches the words to the lines in the text they answered). Never ask for a separate yes: "go", "do it" or "answer them on your recs" is the answer. Why: 2026-12-01 a go on recs was refused because no id had been shown, and the human had to answer twice.
+- In an attended session, any message that shows the human pending asks (a list, an answer-pass report, their answers in their own words) carries one `<id> <option>` line per ask it would answer (for example `jDj89B not-now`), shown before their go. Their next words post each line exactly as shown, with `agent-ask answer --by human --quote '<their words>' <id> <option>` (#3830 matches the words to the lines in the text they answered). Never ask for a separate yes: "go", "do it" or "answer them on your recs" is the answer. Why: 2026-12-01 a go on recs was refused because no id had been shown, and the human had to answer twice.
 - If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog
