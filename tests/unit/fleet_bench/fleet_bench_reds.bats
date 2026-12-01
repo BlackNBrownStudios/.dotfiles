@@ -1,0 +1,170 @@
+#!/usr/bin/env bats
+# fleet-bench, reds (lib/reds.sh): each red fix's outcome against what is red now, its project, board row, area and name.
+# One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 7 (estimated at 0.9 s a test, the rate fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+
+@test "reds: each red fix's outcome is read against what is red now, and the unfixed merges are a KPI" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch fine OK -100 normal; watch back TRIP -600 normal; watch stuck TRIP -90000 normal
+  red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1
+  red_item b done 'check(watch): back tripped since 2026-11-01, expected: back' -7200 -3600 r#2 sha2
+  red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
+  red_item d done 'check(watch): other tripped since 2026-11-01' -7200 -3600 r#4 -
+  red_item e running 'fix(runner): beta is FAILED: x' -600 - - -
+  red_item f done 'check(watch): gone tripped since 2026-11-01' -7200 -3600 - - ok
+  red_item g done 'check(watch): gone tripped since 2026-11-01' -7200 -3600 - - failed
+  red_item h done 'fix: not a red' -7200 -3600 r#9 sha9 ok 'night'
+  red_item i done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 - - cancelled   # handed to its owner while the watch is still red
+  red_item j done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#10 sha10 cancelled   # a merge outranks the cancel: its red still reads
+  for w in fine back stuck; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
+  for w in other gone; do parses "check(watch): $w tripped since 2026-11-01" check watch "$w tripped since 2026-11-01"; done
+  parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
+  run "$SUBJECT" reds --json
+  assert_success
+  run jq -rs 'map("\(.slug) \(.red) \(.outcome) \(.fix_min)") | .[]' <<<"$output"
+  assert_output "$(printf '%s\n' 'a watch fine fixed 60' 'b watch back came back 60' 'c watch stuck still red 60' \
+    'd watch other needs merge null' 'e runner beta fixing null' 'f watch gone cleared null' 'g watch gone no fix null' 'i watch stuck cancelled null' 'j watch stuck still red 60')"
+  run "$SUBJECT" reds
+  assert_line '9 red fixes in 7d: 1 came back, 1 cancelled, 1 cleared, 1 fixed, 1 fixing, 1 needs merge, 1 no fix, 2 still red'
+  assert_line '| a | watch fine | fixed | '"$(date -u -d "@$((T0 - 7200))" +%FT%H:%M)"' | 60 | r#1 |'
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
+  # SENTINEL_SINCE (a watch's fix) after these fixes finished: none of them counts; one before them: all do
+  SENTINEL_SINCE=$((T0 - 1800)) run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 0
+  SENTINEL_SINCE=$((T0 - 7200)) run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
+}
+
+@test "reds: a fix in hand names its session and is due at the p90 of the window's merged fix times" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch fine OK -100 normal
+  red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1   # 60 min
+  red_item b done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6000 r#2 sha2   # 20 min
+  red_item c done 'check(watch): fine tripped since 2026-11-01, expected: fine' -9000 -3600 r#3 sha3   # 90 min
+  red_item e running 'fix(runner): beta is FAILED: x' -600 - - -
+  red_item q queued 'fix(runner): gamma is FAILED: x' -60 - - -
+  jq -c 'if .slug == "e" then . + {session: "lab:dotfiles-agent-7"} else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
+  parses "check(watch): fine tripped since 2026-11-01, expected: fine" check watch "fine tripped since 2026-11-01, expected: fine"
+  parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
+  parses 'fix(runner): gamma is FAILED: x' fix runner 'gamma is FAILED: x'
+  # Three merged fixes, 20, 60 and 90 minutes: the nearest-rank p90 is 90
+  REDS_ETA_SAMPLES=3 run "$SUBJECT" reds --json
+  assert_success
+  run jq -rs 'map("\(.slug) \(.session) \(.due)") | .[]' <<<"$output"
+  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
+  # Too few merged fixes for a basis: no due time, never a guessed one
+  REDS_ETA_SAMPLES=4 run "$SUBJECT" reds --json
+  assert_equal "$(jq -rs 'map(.due) | unique | @json' <<<"$output")" '[null]'
+}
+
+@test "reds: each row carries the project of its queue item, so the Alerts tab can file a fix under it" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch fine OK -100 normal
+  red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1
+  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
+  jq -c '. + {project: "home-config"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -r '.project' <<<"$output")" home-config
+  # an item naming no project reads as "", never null: hub-core's Red.project is a String
+  jq -c 'del(.project)' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -c '.project' <<<"$output")" '""'
+}
+
+@test "reds: each row names its board row id, the ticket the Alerts tab links, from row: or a board: from; none reads null" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch fine OK -100 normal
+  red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1
+  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
+  jq -c '. + {row: "agent-runtime:ar-5133"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -r '.row' <<<"$output")" ar-5133
+  jq -c 'del(.row) + {from: "board:home-config:hc-9"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -r '.row' <<<"$output")" hc-9
+  # negative control: an item with no row and no board: from keeps its line, with row null
+  jq -c 'del(.row) + {from: "human"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -c '.row' <<<"$output")" null
+  assert_equal "$(jq -r '.slug' <<<"$output")" a
+}
+
+@test "reds: a merged fix whose red is routed to alert reads alert route and is not unfixed; with no alert line it counts" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  printf '^check.watch.: (paged|repaged) tripped\talert\t-\tthe watch pages\t-\n' > "$TRIAGE_ROUTES"
+  watch paged TRIP -90000 normal; watch repaged TRIP -600 normal; watch stuck TRIP -90000 normal
+  red_item a done 'check(watch): paged tripped since 2026-11-01, expected: paged' -7200 -3600 r#1 sha1
+  red_item b done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#2 sha2
+  red_item c done 'check(watch): repaged tripped since 2026-11-01, expected: repaged' -7200 -3600 r#3 sha3   # tripped again after the merge
+  for w in paged repaged stuck; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
+  run "$SUBJECT" reds --json
+  assert_success
+  run jq -rs 'map("\(.slug) \(.outcome)") | .[]' <<<"$output"
+  assert_output "$(printf '%s\n' 'a alert route' 'b still red' 'c alert route')"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 1
+  # NEGATIVE CONTROL: with no alert line for it, the same red counts as unfixed
+  : > "$TRIAGE_ROUTES"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
+}
+
+@test "reds: a red's area and name come from one notes row parse; a title it does not parse reads as itself, and a failed parse fails" {
+  log_triage_setup
+  red_item a running 'fix(watch): kitchen-puck, voice is down' -600 - - -
+  red_item b running 'the kitchen puck is down' -600 - - -
+  printf '{"slug":"c","state":"running","title":"fix(watch): two\\nlines","queued":null,"tags":"red"}\n' >> "$ITEMS"
+  red_item d done 'fix(watch): , x' -7200 -3600 r#4 sha4
+  parses 'fix(watch): , x' fix watch ', x'
+  parses 'fix(watch): kitchen-puck, voice is down' fix watch 'kitchen-puck, voice is down'
+  parses 'fix(watch): two lines' fix watch 'two lines'
+  run "$SUBJECT" reds --json
+  assert_success
+  run jq -rs 'map("\(.slug) \(.red)") | .[]' <<<"$output"
+  assert_output "$(printf '%s\n' 'a watch kitchen-puck' 'b the kitchen puck is down' 'c watch two' 'd fix(watch): , x')"
+  assert_equal "$(grep -c '^row parse' "$NLOG")" 1
+  # NEGATIVE CONTROL: a notes that cannot parse is said, and the KPIs read ? rather than counting the reds untyped
+  printf '#!/usr/bin/env bash\n[ "$1" != row ] || exit 1\n' > "$SANDBOX/bin/notes"
+  run "$SUBJECT" reds
+  assert_failure
+  assert_output --partial 'reds: notes row parse failed'
+  refute_output --partial 'cannot read the queue'
+  run "$SUBJECT" ledger
+  assert_line 'reds_unfixed=?'
+}
+
+@test "reds: red titles past the 128 KB one argument can carry still parse, read as a file" {
+  log_triage_setup
+  local pad i
+  pad=$(printf 'x%.0s' {1..1000})
+  for i in $(seq 1 140); do
+    printf '{"slug":"s%s","state":"running","title":"fix(watch): w%s %s","queued":null,"tags":"red"}\n' "$i" "$i" "$pad"
+  done >> "$ITEMS"
+  parses "fix(watch): w7 $pad" fix watch "w7 $pad"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_equal "$(jq -rs 'map(select(.slug == "s7")) | .[0].red' <<<"$output")" 'watch w7'
+}
+
+@test "reds: an unreadable queue fails and says so, and its KPIs read ? instead of 0" {
+  log_triage_setup
+  TRIAGE_ITEMS_CMD=false run "$SUBJECT" reds
+  assert_failure
+  assert_output --partial 'reds: cannot read the queue'
+  TRIAGE_ITEMS_CMD=false run "$SUBJECT" ledger
+  assert_line 'reds_unfixed=?'
+  assert_line 'red_fix_min_p50=?'
+}

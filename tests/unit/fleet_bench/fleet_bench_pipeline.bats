@@ -1,0 +1,486 @@
+#!/usr/bin/env bats
+# fleet-bench, the pipeline (lib/chain.sh): WIP, age, flows and drift per step, its --check names, the dispatch why and the snapshot.
+# One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 21 (estimated at 0.9 s a test, the rate fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+bats_require_minimum_version 1.5.0
+
+@test "pipeline: WIP and age per step from the state files, flows from the record, no bottleneck inside the bounds" {
+  pipeline_fixture
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '[.steps[] | [.step, .wip, .age_p90_min, .in_1h, .out_24h, .ratio]], .drift, .bottleneck' <<<"$output"
+  assert_output "$(printf '%s\n' '[["inbox",3,null,2,4,null],["backlog",2,4560,0,1,null],["admission",null,null,null,null,null],["queued",1,120,1,1,0.67],["dispatch",null,null,null,null,null],["running",1,60,1,1,0.5],["review",1,30,1,0,null],["waiting",1,10,1,0,null],["done",1,null,1,0,null]]' 0 null)"
+  run "$SUBJECT" pipeline
+  assert_success
+  assert_line 'queued       1        2h    2h      2h         1/0         2/1        16m   20m      3h'
+  assert_line 'bottleneck: none, every step with a bound is inside it'
+  assert_line 'growing over 24h: inbox +1, backlog +2, queued +1, running +1, review +1, waiting +1'
+  assert_line "drift: 0 queue items the record and the queue folders place apart (it sees queue items from $(at 86400))"
+  run "$SUBJECT" chain --check
+  assert_success
+}
+
+@test "pipeline: queued ages from ready, so a held item counts in WIP but not in the age (ar-1089)" {
+  pipeline_fixture
+  H=$(item h1 queued high human "{\"queued\":\"$(at 400000)\",\"hold\":\"at:2026-12-01T09:00\"}")
+  items_stub "$Q" "$H" "$R" "$V" "$W"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '.steps[] | select(.step == "queued") | [.wip, .age_p90_min, .oldest_min]' <<<"$output"
+  assert_output '[2,120,120]'
+  # NEGATIVE CONTROL: the same item with a ready (hold released) at its queued time reads days old
+  H=$(item h1 queued high human "{\"queued\":\"$(at 400000)\",\"ready\":\"$(at 400000)\"}")
+  items_stub "$Q" "$H" "$R" "$V" "$W"
+  run "$SUBJECT" pipeline --json
+  run jq -c '.steps[] | select(.step == "queued") | [.wip, .age_p90_min]' <<<"$output"
+  assert_output '[2,6666]'
+}
+
+@test "pipeline: the step furthest past its bound is the bottleneck, and chain --check names it" {
+  pipeline_fixture
+  echo step_age_p90_queued_max=60 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" pipeline
+  assert_line 'bottleneck: queued, age p90 2h against a bound of 1h (2x)'
+  run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'step_age_p90_queued 120 (max 60)'
+}
+
+@test "pipeline: a move the record missed is drift, and chain --check trips on it" {
+  # NEGATIVE CONTROL: r1 finished, but its move to done never reached the record
+  pipeline_fixture
+  items_stub "$Q" "$V" "$W"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = 1 ]
+  run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'chain_drift 1 (max 0)'
+  # an item queued after the record began to see queue items, with no event of it, is drift too;
+  # one queued before that is older than the record, not missed
+  items_stub "$Q" "$V" "$W" "$(item new queued high human "{\"queued\":\"$(at 60)\"}")" "$(item old queued high human "{\"queued\":\"$(at 100000)\"}")"
+  run "$SUBJECT" pipeline --json
+  [ "$(jq '.drift' <<<"$output")" = 2 ]
+}
+
+@test "pipeline: an inbox line the record holds open but no inbox holds is inbox drift, and chain --check trips on it" {
+  # NEGATIVE CONTROL: the record holds four lines open in the inbox step, the outbox and ## Inbox three
+  pipeline_fixture
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.inbox_drift' <<<"$output")" = 0 ]
+  jq -c '(.steps[] | select(.step == "inbox") | .open) = 4' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
+  run "$SUBJECT" pipeline --json
+  [ "$(jq '.inbox_drift' <<<"$output")" = 1 ]
+  run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'chain_inbox_drift 1 (max 0)'
+  # a live line the record never saw added is drift the other way, counted the same
+  jq -c '(.steps[] | select(.step == "inbox") | .open) = 1' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
+  run "$SUBJECT" pipeline --json
+  [ "$(jq '.inbox_drift' <<<"$output")" = 2 ]
+}
+
+@test "pipeline: an unreadable inbox or a record with no inbox count leaves inbox drift null" {
+  pipeline_fixture
+  export BENCH_INBOX_CMD=false
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '[.drift, .inbox_drift]' <<<"$output"
+  assert_output '[0,null]'
+  run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output 'unreadable: chain_inbox_drift could not be counted'
+  # a record from before notes printed open is no count either
+  export BENCH_INBOX_CMD=inbox-stub
+  jq -c '(.steps[] | select(.step == "inbox")) |= del(.open)' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
+  run "$SUBJECT" pipeline --json
+  [ "$(jq '.inbox_drift' <<<"$output")" = null ]
+}
+
+@test "pipeline: an unreadable record leaves flows and drift null and trips nothing, and WIP still reads" {
+  pipeline_fixture
+  export BENCH_STEPS_CMD=false
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '[.drift, .since, (.steps[] | [.wip, .in_1h])]' <<<"$output"
+  assert_output '[null,null,[3,null],[2,null],[null,null],[1,null],[null,null],[1,null],[1,null],[1,null],[1,null]]'
+  # an unread drift is UNKNOWN to chain --check, not a trip (ar-5413)
+  run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output 'unreadable: chain_drift chain_inbox_drift could not be counted'
+  # the line-per-step shape notes printed before items_since is not a record either
+  printf '{"step":"inbox"}\n{"step":"queued"}\n' > "$RJSON"
+  export BENCH_STEPS_CMD=steps-stub
+  run "$SUBJECT" pipeline --json
+  [ "$(jq '.drift' <<<"$output")" = null ]
+}
+
+@test "pipeline: backlog counts the agent board rows of the profile with automation on that no live item holds, as room does (ar-4991)" {
+  pipeline_fixture
+  run "$SUBJECT" pipeline --json
+  assert_success
+  # g-1 and the doing g-3; g-2 is q1's, and the human-lane, automation-off and work-profile rows are not the board's
+  assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" 2
+  # room counts the same rows with g-2 in them
+  run "$SUBJECT" room
+  assert_output --partial 'board_open 3'
+  # NEGATIVE CONTROL: with no profile the backlog cannot be counted, so it reads null, never every profile
+  run env BENCH_PROFILE= "$SUBJECT" pipeline --json
+  assert_success
+  assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
+}
+
+@test "pipeline: doors_24h counts rows and inbox lines per writer, out_24h splits moves from drops (ar-4991)" {
+  pipeline_fixture
+  : > "$LEDGER_CONF_DIR/inbox-triage.conf"
+  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts} + $2"; }
+  {
+    ev 3600 '{action: "added", stage: "backlog", by: "human", from: "game", text: "fix(a): one"}'
+    ev 3500 '{action: "filed", from: "game", text: "fix(a): two, no writer"}'
+    ev 3400 '{action: "filed", by: "inbox-triage", from: "game", text: "fix(a): three"}'
+    ev 3300 '{action: "filed", by: "inbox-triage", from: "game", text: "fix(a): four"}'
+    ev 3200 '{action: "added", stage: "intake", by: "3ab9facc", from: "outbox", text: "a line a session put in the outbox"}'
+    ev 3100 '{action: "added", stage: "backlog", by: "ar-4071", from: "game", text: "fix(a): a follow-up"}'
+    ev 3000 '{action: "filed", by: "ladder-scout", from: "game", text: "fix(a): a session slug"}'
+    ev 2900 '{action: "merged", stage: "land", id: "g-1"}'
+    ev 2800 '{action: "done", id: "g-2"}'
+    ev 2700 '{action: "dropped", id: "g-3", why: "dup:ar-1"}'
+    ev 2600 '{action: "improvement", id: "g-4"}'
+    ev 2600 '{action: "dropped", id: "g-4", why: "dropped: kept in game improvements.md: dispatch skipped it"}'
+    ev 2500 '{action: "dropped", id: "g-5", why: "dropped: moved: ideas.md"}'
+    ev 2400 '{action: "dropped", id: "g-6", why: "dropped: stale"}'
+    ev 2300 '{action: "dup", id: "g-7"}'
+    ev 2200 '{action: "filed", by: 7, from: "game", text: "a writer that is not a string is a session"}'
+    ev 172000 '{action: "added", stage: "backlog", by: "human", from: "game", text: "fix(a): two days old"}'
+    echo 'not json'
+    echo '{"ts": 5, "action": "added", "by": "human"}'
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  assert_equal "$(jq -c '.doors_24h' <<<"$output")" '[{"door":"session","rows":3,"lines":1},{"door":"human","rows":2,"lines":0},{"door":"inbox-triage","rows":2,"lines":0}]'
+  assert_equal "$(jq -c '.out_24h' <<<"$output")" '{"merged":1,"done":1,"dup":2,"moved":2,"dropped":1}'
+  run "$SUBJECT" pipeline
+  assert_line 'doors 24h (rows filed, + inbox lines): session 3 +1, human 2, inbox-triage 2'
+  assert_line 'out 24h: merged 1, done 1, dup 2, moved 2, dropped 1'
+  # a conf names its runner by NAME, else by its file name
+  rm "$LEDGER_CONF_DIR/inbox-triage.conf"; echo NAME=inbox-triage > "$LEDGER_CONF_DIR/triage.conf"
+  run "$SUBJECT" pipeline --json
+  assert_equal "$(jq -c '.doors_24h[2]' <<<"$output")" '{"door":"inbox-triage","rows":2,"lines":0}'
+  # NEGATIVE CONTROL: with no conf named for it, inbox-triage is a session writer
+  rm "$LEDGER_CONF_DIR/triage.conf"
+  run "$SUBJECT" pipeline --json
+  assert_equal "$(jq -c '.doors_24h' <<<"$output")" '[{"door":"session","rows":5,"lines":1},{"door":"human","rows":2,"lines":0}]'
+  # an unreadable record leaves both null and says so
+  rm "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --json
+  assert_equal "$(jq -c '[.doors_24h, .out_24h]' <<<"$output")" '[null,null]'
+  run "$SUBJECT" pipeline
+  assert_line 'doors 24h: the ingest record is unreadable'
+  refute_line --regexp '^out 24h'
+}
+
+# pipeline_flow_fixture: pipeline_fixture plus the admission cap and the class mix, canned in $ADM
+# and $MIX (agent-queue admission --json, agent-queue mix --json), both inside their bounds.
+pipeline_flow_fixture() {
+  pipeline_fixture
+  ADM="$SANDBOX/adm.json" MIX="$SANDBOX/mix.json"
+  echo '{"on":true,"runnable":40,"limit":50,"held_7d":3,"admits":true}' > "$ADM"
+  jq -cn '{on: false, window_days: 7, starve_days: 3, starved: [], classes: [
+    {name: "bug", share: 20, runnable: 2, started: 3, recent: 1, pct: 30},
+    {name: "requested", share: 40, runnable: 5, started: 7, recent: 2, pct: 70},
+    {name: "research", share: 10, runnable: 0, started: 0, recent: 0, pct: 0}]}' > "$MIX"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ADM" > "$SANDBOX/bin/adm-stub"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$MIX" > "$SANDBOX/bin/mix-stub"
+  chmod +x "$SANDBOX/bin/adm-stub" "$SANDBOX/bin/mix-stub"
+  export BENCH_ADMISSION_CMD=adm-stub BENCH_MIX_CMD=mix-stub
+}
+
+@test "pipeline: shows the cap and each class's starts against its share, and --check cap, age and mix pass inside their bounds (plan P4)" {
+  pipeline_flow_fixture
+  run "$SUBJECT" pipeline
+  assert_success
+  assert_line 'cap: 40 runnable against a cap of 50'
+  assert_line 'mix (off), started in 7d against share: bug 3 (30% of 20%), requested 7 (70% of 40%), research 0 (0% of 10%)'
+  assert_line 'starved: none'
+  run "$SUBJECT" pipeline --json
+  [ "$(jq -c '[.admission.limit, (.mix.classes | length)]' <<<"$output")" = '[50,3]' ]
+  for c in cap age mix; do
+    run "$SUBJECT" pipeline --check "$c"
+    assert_success
+    assert_output ''
+  done
+}
+
+@test "pipeline --check: runnable over the cap, queued age past its bound and a starved class each trip their own check; an unreadable source exits 2" {
+  # NEGATIVE CONTROL: the same fixture, each source pushed past its bound in turn
+  pipeline_flow_fixture
+  echo '{"on":true,"runnable":53,"limit":50,"held_7d":3,"admits":false}' > "$ADM"
+  run "$SUBJECT" pipeline --check cap
+  assert_failure 1
+  assert_output 'runnable 53 is over the cap of 50'
+  run "$SUBJECT" pipeline
+  assert_line 'cap: 53 runnable against a cap of 50, over by 3'
+  # at the cap is the cap holding, not a bypass; a cap that is off never trips
+  echo '{"on":true,"runnable":50,"limit":50}' > "$ADM"
+  run "$SUBJECT" pipeline --check cap
+  assert_success
+  echo '{"on":false,"runnable":90,"limit":0}' > "$ADM"
+  run "$SUBJECT" pipeline --check cap
+  assert_success
+  run "$SUBJECT" pipeline --check age
+  assert_success
+  echo step_age_p90_queued_max=60 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" pipeline --check age
+  assert_failure 1
+  assert_output 'queued age p90 120m is past its bound of 60m'
+  # an empty queued step has no p90: nothing waits too long, so it passes, never "unreadable"
+  items_stub "$R" "$V" "$W"
+  run "$SUBJECT" pipeline --check age
+  assert_success
+  assert_output ''
+  # starved while the mix is off shows in the view, but nothing balances the classes, so no trip
+  jq -c '.starved = ["bug", "research"]' "$MIX" > "$MIX.new" && mv "$MIX.new" "$MIX"
+  run "$SUBJECT" pipeline --check mix
+  assert_success
+  run "$SUBJECT" pipeline
+  assert_line 'starved: bug, research, runnable and none started in 3d'
+  jq -c '.on = true' "$MIX" > "$MIX.new" && mv "$MIX.new" "$MIX"
+  run "$SUBJECT" pipeline --check mix
+  assert_failure 1
+  assert_output 'starved: bug, research (runnable, none started in 3d)'
+  export BENCH_ADMISSION_CMD=false BENCH_MIX_CMD=false
+  run "$SUBJECT" pipeline --check cap
+  assert_failure 2
+  run "$SUBJECT" pipeline --check mix
+  assert_failure 2
+  run "$SUBJECT" pipeline
+  assert_success
+  assert_line 'cap: unreadable'
+  assert_line 'mix: unreadable'
+  run "$SUBJECT" pipeline --check
+  assert_failure 2
+}
+
+@test "pipeline --check chain-lag: an urgent or high handoff p90 over 24h past its bound trips; inside it, low, an empty window and no chain field do not (ar-3263)" {
+  # NEGATIVE CONTROL: the same canned stats, each pushed past the bound in turn
+  echo '{"done":{},"by_project":{},"chain":{"h24":{"urgent":{"n":5,"p50":0,"p90":60},"high":{"n":3,"p50":0,"p90":12},"low":{"n":4,"p50":900,"p90":4000}}}}' > "$QSTATS"
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_success
+  assert_output ''
+  jq -c '.chain.h24.urgent.p90 = 61' "$QSTATS" > "$QSTATS.new" && mv "$QSTATS.new" "$QSTATS"
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 61m over 5 handoffs'
+  # the bound is the threshold when one is set
+  echo chain_handoff_p90_max=90 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_success
+  echo chain_handoff_p90_max=10 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 10m: urgent p90 61m over 5 handoffs, high p90 12m over 3 handoffs'
+  # no chain started in 24h passes; stats with no chain field is unreadable, not green
+  echo '{"done":{},"by_project":{},"chain":{"by_priority":{},"h24":{}}}' > "$QSTATS"
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_success
+  echo '{"done":{},"by_project":{}}' > "$QSTATS"
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_failure 2
+}
+
+@test "pipeline --check held: a queued item with a pending gate trips it; a desk turn, a running hold and a clear queue pass; an unreadable list exits 2" {
+  items_stub "$(item a queued high human)" "$(item b queued high human '{"hold":"hold:unity (behind c, unity-build)"}')" \
+    "$(item d queued high human '{"hold":"hold:unity (desk:auth waits for the human, away)"}')" \
+    "$(item e running high human '{"hold":"after x"}')"
+  export BENCH_ITEMS_CMD=items-stub
+  run "$SUBJECT" pipeline --check held
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: the same queue with two items still behind their gates
+  items_stub "$(item a queued high human)" "$(item f queued high human '{"hold":"after up"}')" \
+    "$(item g queued high human '{"hold":"rbw:infra/key (not in rbw)"}')"
+  run "$SUBJECT" pipeline --check held
+  assert_failure 1
+  assert_output '2 queued with a pending gate, which belongs on its board row: f (after up), g (rbw:infra/key (not in rbw))'
+  export BENCH_ITEMS_CMD=false
+  run "$SUBJECT" pipeline --check held
+  assert_failure 2
+}
+
+@test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {
+  items_stub "$(item a queued high human)" "$(item b running high human '{"session":"lab/x:1"}')" \
+    "$(item c review high human '{"sessions":"lab/y:1"}')"
+  export BENCH_ITEMS_CMD=items-stub
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: a running and a waiting item that lost their sessions
+  items_stub "$(item a queued high human)" "$(item d running high human)" "$(item e waiting high human '{"session":""}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_failure 1
+  assert_output '2 running, review or waiting with no session: d (running), e (waiting)'
+  export BENCH_ITEMS_CMD=false
+  run "$SUBJECT" pipeline --check owner
+  assert_failure 2
+}
+
+@test "pipeline: a step carries the record's problems, and queued says why dispatch stopped" {
+  pipeline_fixture
+  jq -c '(.steps[] | select(.step == "running")) += {problems_n: 1, problems: [{ts: "t", subject: "r1", kind: "failed", why: "died", n: 1}]}' "$RJSON" > "$RJSON.new"
+  mv "$RJSON.new" "$RJSON"
+  export BENCH_STOPPED_CMD="echo {\"line\":\"Dispatch\\u0020stopped\"}"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '[.steps[] | [.step, .problems_n, (.problems | length), .blocked]]' <<<"$output"
+  assert_output '[["inbox",null,0,null],["backlog",null,0,null],["admission",null,0,null],["queued",null,0,"Dispatch stopped"],["dispatch",null,0,null],["running",1,1,null],["review",null,0,null],["waiting",null,0,null],["done",null,0,null]]'
+  run "$SUBJECT" pipeline
+  assert_line 'blocked at queued: Dispatch stopped'
+  assert_line 'problems over 24h: running 1'
+}
+
+# ar-4387: any start ends the hold (agent-proof.sh), so a hold that stands is stopped. It once read "held,
+# floors started N" while floor starts kept it standing (ar-4985).
+@test "pipeline: a standing hold reads dispatch stopped, from the live hold even with no dispatch record (ar-4985, ar-4387)" {
+  pipeline_fixture
+  lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
+  stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the present target is 40' 'Clears when a live session ends'
+  jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the present target is 40", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
+  {
+    echo "{\"ts\":\"$(lt 5000)\",\"outcome\":\"WORKED\",\"gate\":\"\",\"started\":1,\"floor\":true}"
+    for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"pace target\",\"started\":0,\"floor\":false}"; done
+  } > "$BENCH_PASSES"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '.steps[] | select(.step == "dispatch") | [.wip, .measure, .measure_bound, .score, .verdict, .held_kind, .clears, .why, has("floor_starts")]' <<<"$output"
+  assert_output '[50,64,60,1.07,"stopped","slots","Clears when a live session ends",[{"reason":"pace target","n":3}],false]'
+  run "$SUBJECT" pipeline --json
+  run jq -r '.headline.text' <<<"$output"
+  assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the present target is 40. Clears when a live session ends.'
+  # The hold is read live from fleet-dispatch, so an unreadable dispatch record still reads stopped
+  rm "$BENCH_PASSES"
+  run "$SUBJECT" pipeline --json
+  run jq -r '.steps[] | select(.step == "dispatch") | .verdict' <<<"$output"
+  assert_output 'stopped'
+  # NEGATIVE CONTROL: a hold a start ended: `stopped` prints nothing, and the headroom the pass wrote first is no hold
+  export BENCH_STOPPED_CMD=true
+  run "$SUBJECT" pipeline --json
+  run jq -c '.steps[] | select(.step == "dispatch") | [.measure, .verdict]' <<<"$output"
+  assert_output '[0,"ok"]'
+}
+
+# ar-5022: the why tally reads fleet-dispatch's pass record (passes.jsonl), not the words of activity.log.
+@test "pipeline: the dispatch why reads the pass record: a start, a start on a floor and a failed start, the last hour only, a torn line skipped (ar-5022)" {
+  pipeline_fixture
+  lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
+  jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
+  rec() { printf '{"ts":"%s","outcome":"%s","gate":"%s","started":%s,"floor":%s}\n' "$(lt "$1")" "$2" "$3" "$4" "$5"; }
+  {
+    rec 100 WORKED '' 1 false
+    rec 150 WORKED '' 1 false
+    rec 200 WORKED '' 1 true
+    rec 300 WORKED '' 1 true
+    rec 400 FAILED 'a start failed' 0 false
+    rec 500 BLOCKED 'no account has room' 0 false
+    rec 7200 BLOCKED 'older than the hour' 0 false
+    echo 'not json'
+  } > "$BENCH_PASSES"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '.steps[] | select(.step == "dispatch") | .why' <<<"$output"
+  assert_output '[{"reason":"started","n":2},{"reason":"started on a floor","n":2},{"reason":"a start failed","n":1}]'
+  # NEGATIVE CONTROL: activity.log's words alone give no pass: the record is the only source
+  rm "$BENCH_PASSES"; echo "[$(lt 100)] outcome=WORKED started queue item f0" > "$SANDBOX/activity.log"
+  run "$SUBJECT" pipeline --json
+  run jq -c '.steps[] | select(.step == "dispatch") | .why' <<<"$output"
+  assert_output 'null'
+}
+
+@test "pipeline: the dispatch stop reason reaches the snapshot whole, past the 160 the stop line keeps (ar-4985)" {
+  pipeline_fixture
+  why="no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and $(printf 'a great many more words %.0s' 1 2 3 4 5)"
+  why=${why% }
+  stop_stub "$((T0 - 600))" "$why" 'Clears when an account is back under its pace' 'Dispatch stopped 10m: no account has room'
+  : > "$BENCH_PASSES"   # a record that was read and holds no pass
+  run "$SUBJECT" pipeline --json
+  assert_success
+  json=$output
+  run jq -r '.steps[] | select(.step == "dispatch") | .held' <<<"$json"
+  assert_output "$why"
+  run jq -r '.headline.text' <<<"$json"
+  assert_output "dispatch, stopped 10m: $why. Clears when an account is back under its pace."
+  run jq -r '.steps[] | select(.step == "queued") | .blocked' <<<"$json"
+  assert_output 'Dispatch stopped 10m: no account has room'
+  # NEGATIVE CONTROL: the reason is past the cut, so a 160 cut would have lost its tail
+  [ "${#why}" -gt 160 ]
+}
+
+@test "pipeline: admission scores the items the queue cap held in 24h, and a step with no bound reads -, never ok (ar-4985)" {
+  pipeline_fixture
+  export BENCH_ADMISSION_CMD="echo {\"held_7d\":5,\"day\":{\"held\":2,\"why\":{\"cap\":2}}}"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  json=$output
+  run jq -c '.steps[] | select(.step == "admission" or .step == "done" or .step == "inbox") | [.step, .measure, .measure_bound, .score, .verdict]' <<<"$json"
+  assert_output "$(printf '%s\n' '["inbox",null,null,null,"-"]' '["admission",2,null,null,"-"]' '["done",null,null,null,"-"]')"
+  run jq -c '.steps[] | select(.step == "admission") | .why' <<<"$json"
+  assert_output '[{"reason":"cap","n":2}]'
+  # NEGATIVE CONTROL: with a bound, the same count scores against it and reads ok
+  echo admission_held_24h_max=4 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" pipeline --json
+  run jq -c '.steps[] | select(.step == "admission") | [.score, .verdict]' <<<"$output"
+  assert_output '[0.5,"ok"]'
+}
+
+@test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {
+  pipeline_fixture
+  source "$SUBJECT"
+  [ ! -s "$PROGRESS" ]
+  publish_window "$T0"
+  run jq -c '[.as_of, (.steps | length)]' "$PIPELINE_SNAPSHOT"
+  assert_output "[$T0,9]"
+}
+
+@test "pipeline: no problems and no stop leave a clean snapshot, and a failed write keeps the last one" {
+  pipeline_fixture
+  source "$SUBJECT"
+  publish_window "$T0"
+  run jq -c '[.steps[] | select((.problems | length) > 0 or .blocked)] | length' "$PIPELINE_SNAPSHOT"
+  assert_output 0
+  before=$(cat "$PIPELINE_SNAPSHOT")
+  chmod a-w "${PIPELINE_SNAPSHOT%/*}"
+  run pipeline_snapshot '{"new":true}'
+  chmod u+w "${PIPELINE_SNAPSHOT%/*}"
+  assert_failure
+  [ "$(cat "$PIPELINE_SNAPSHOT")" = "$before" ]
+}
+
+@test "pipeline: a rollup that fails leaves the last snapshot, as_of and all" {
+  pipeline_fixture
+  source "$SUBJECT"
+  publish_window "$T0"
+  before=$(cat "$PIPELINE_SNAPSHOT")
+  pipeline_json() { return 1; }
+  run publish_window "$((T0 + 600))"
+  assert_success
+  assert_output --partial "the rollup failed"
+  [ "$(cat "$PIPELINE_SNAPSHOT")" = "$before" ]
+}
+
+@test "pipeline: the gauges carry WIP, the age ratio, moves and drift per step" {
+  pipeline_fixture
+  source "$SUBJECT"
+  run bench_prom "$T0" "$(pipeline_json "$T0")"
+  assert_success
+  assert_line 'agent_chain_wip{step="backlog"} 2'
+  assert_line 'agent_chain_age_ratio{step="running"} 0.5'
+  assert_line 'agent_chain_score{step="queued"} 0.67'
+  assert_line 'agent_chain_moves{step="inbox",dir="in"} 2'
+  assert_line 'agent_chain_drift 0'
+  assert_line 'agent_chain_inbox_drift 0'
+  refute_output --regexp '^agent_chain_(age_minutes|dwell_minutes)'
+  assert_line 'agent_bench_kpi{kpi="step_age_p90_queued",window="7d"} 120'
+  assert_line 'agent_bench_kpi_limit{kpi="chain_drift"} 0'
+}

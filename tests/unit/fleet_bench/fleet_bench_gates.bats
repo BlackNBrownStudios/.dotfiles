@@ -4,9 +4,9 @@
 # sourced gates.sh it moved to.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
   printf '#!/usr/bin/env bash\necho "$*" > "%s/gates-args"\necho the-report\n' "$SANDBOX" > "$SANDBOX/bin/gate-stub"

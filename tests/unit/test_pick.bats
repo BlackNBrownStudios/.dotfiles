@@ -11,7 +11,7 @@ setup() {
 
 @test "picker: a script change picks the tests that name it, and only those" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_bench.bats <"$REPO_ROOT/tests/unit/fleet_bench.bats"
+  run test_picked .local/bin/fleet-bench tests/unit/fleet_bench/fleet_bench_sample.bats <"$REPO_ROOT/tests/unit/fleet_bench/fleet_bench_sample.bats"
   assert_success
   run test_picked .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
   assert_failure

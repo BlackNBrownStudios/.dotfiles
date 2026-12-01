@@ -1,0 +1,148 @@
+#!/usr/bin/env bats
+# fleet-bench, asks and the ledger (lib/ledger.sh): asks in hub Home's order, and the worktrees_held and lesson_held_share KPIs.
+# One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 8 (estimated at 0.9 s a test, the rate fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+bats_require_minimum_version 1.5.0
+
+# stub_needs: BENCH_NEEDS_CMD prints {needs, errors} from needs.jsonl (one need per line) and
+# errors.json; needs.fail makes it exit 1, as a hub that cannot run
+stub_needs() {
+  export BENCH_NEEDS_CMD=needs-stub BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  printf '#!/usr/bin/env bash
+[ -e "%s/needs.fail" ] && exit 1
+jq -cs --slurpfile e "%s/errors.json" "{needs: ., errors: \$e[0]}" "%s/needs.jsonl"
+' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/needs-stub"
+  printf '#!/usr/bin/env bash\necho "notify $*" >> "%s"\n' "$SANDBOX/pages" > "$SANDBOX/bin/agent-notify"
+  chmod +x "$SANDBOX/bin/needs-stub" "$SANDBOX/bin/agent-notify"
+  : > "$SANDBOX/needs.jsonl"; echo '[]' > "$SANDBOX/errors.json"
+}
+
+asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$SUBJECT"; }
+
+@test "asks keep hub Home's ranked order and list the ones holding a live session first" {
+  stub_needs
+  {
+    need x lab/game-agent-1:1 4 "" 3
+    need z "" 100
+    need y lab/other:1 8 land
+    # a session row is Home's, not an ask
+    jq -nc '{kind: "session", id: "lab/s:1", project: "game", text: "dialog", score: {session: true, phases: 0, holds: "session", age_min: 5}}'
+  } > "$SANDBOX/needs.jsonl"
+  run asks_order
+  # negative control: by age alone z (100h) would lead and y (8h) would beat x (4h)
+  assert_output 'x z y'
+  BENCH_NOW=$T0 run "$SUBJECT" asks
+  assert_success
+  assert_output --partial '| x | lab/game-agent-1:1 | 4h | session, 3 phases | - | x question |'
+  assert_output --partial '| y | lab/other:1 | 8h | session | land | y question |'
+  assert_output --partial '| z | game | 4d | - | - | z question |'
+  refute_output --partial 'dialog'
+  [ ! -e "$BENCH_SCORECARD_DIR/asks.md" ]        # the bare verb only prints
+}
+
+@test "asks --write writes asks.md and prints the top one, with no page and no verdict of its own" {
+  stub_needs
+  { need p lab/game-agent-1:1 1 go; need old "" 72; } > "$SANDBOX/needs.jsonl"
+  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_success
+  assert_output '2 questions wait on you, 1 holding up a session. Top: p question (1h, recommend go). List: fleet-bench asks.'
+  [ ! -e "$SANDBOX/pages" ]
+  [ ! -e "$AGENTCTL_STATE_DIR/briefing/last-outcome" ]
+  run grep -c '^| old | game |' "$BENCH_SCORECARD_DIR/asks.md"
+  assert_output 1
+}
+
+@test "asks quotes a question's first sentence whole, and names one too long instead of cutting it" {
+  stub_needs
+  q() { need a "" 2 "" 0 "$1" > "$SANDBOX/needs.jsonl"; }
+  q 'Real money: which US state do you live in? It decides whether the bot may trade at all.'
+  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_output '1 question waits on you, none holding up a session. Top: Real money: which US state do you live in? (2h). List: fleet-bench asks.'
+  q 'Should the nightly retry every red shard on the spare runner pool before it pages anyone about it'
+  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_output '1 question waits on you, none holding up a session. Top: a game question, ask a (2h). List: fleet-bench asks.'
+  q 'Nightly retries: should the nightly retry every red shard on the spare runner pool before it pages anyone'
+  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_output '1 question waits on you, none holding up a session. Top: Nightly retries, ask a (2h). List: fleet-bench asks.'
+  refute_output --partial '...'
+}
+
+@test "asks rejects --page, whose page is hub needs --page now (negative control)" {
+  stub_needs
+  run "$SUBJECT" asks --page
+  assert_failure 2
+  [ ! -e "$SANDBOX/pages" ]
+}
+
+@test "no pending ask writes None twice; a hub that fails or could not read agent-ask exits 1" {
+  stub_needs
+  BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_success
+  assert_output ''
+  run grep -c '^None\.$' "$BENCH_SCORECARD_DIR/asks.md"
+  assert_output 2
+  echo '["agent-ask could not be read, so no asks are shown"]' > "$SANDBOX/errors.json"
+  BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_failure
+  echo '[]' > "$SANDBOX/errors.json"; touch "$SANDBOX/needs.fail"
+  BENCH_NOW=$T0 run "$SUBJECT" asks --write
+  assert_failure
+}
+
+@test "ledger: worktrees_held counts come from the newest worktree-gc row; ? with no row, a stale one or a bad one" {
+  kpi_setup
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=?'
+  assert_line 'worktrees_held_over_7d=?'
+  export BENCH_NOW=$(date +%s); now=$BENCH_NOW
+  printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"held\":50,\"held_over_7d\":40}" "{\"epoch\":$((now - 3600)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=36'
+  assert_line 'worktrees_held_over_7d=17'
+  printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=?'
+  printf '%s\n' "{\"epoch\":$((now + 86400)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=?'
+  printf 'not json\n' > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held_over_7d=?'
+}
+
+@test "kpi: worktrees_held_over_7d trips past its --check bound" {
+  kpi_setup
+  export BENCH_NOW=$(date +%s)
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
+  printf '%s\n' worktrees_held_over_7d_max=10 >> "$KPI_THRESHOLDS"
+  printf '%s\n' "{\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" kpi --check worktrees_held
+  assert_failure
+  assert_output --partial 'worktrees_held_over_7d 17 (max 10)'
+  printf '%s\n' "{\"epoch\":$BENCH_NOW,\"held\":9,\"held_over_7d\":2}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" kpi --check worktrees_held
+  assert_success
+}
+
+@test "ledger: lesson_held_share is held over held plus recurring; ? with no verdict yet or no cache" {
+  kpi_setup
+  BENCH_LESSONS_CMD='echo {"held":3,"recurring":1,"no_baseline":2,"early":5}' run "$SUBJECT" ledger
+  assert_success
+  assert_line 'lesson_held_share=0.75'
+  BENCH_LESSONS_CMD='echo {"held":0,"recurring":0,"no_baseline":2,"early":5}' run "$SUBJECT" ledger
+  assert_line 'lesson_held_share=?'
+  BENCH_LESSONS_CMD=false run "$SUBJECT" ledger
+  assert_line 'lesson_held_share=?'
+}
+
+@test "ledger: the dropped insight_expired_share KPI is gone (dream writes no insights.md, ar-4460)" {
+  kpi_setup
+  run "$SUBJECT" ledger
+  assert_success
+  assert_line 'lesson_held_share=?'
+  refute_output --partial insight_expired_share
+}
