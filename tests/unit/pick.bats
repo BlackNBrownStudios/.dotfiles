@@ -30,7 +30,7 @@ setup() {
 
 @test "a change the picker cannot judge runs the whole tier, and says why" {
   local c
-  for c in tests/helpers/sandbox.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/shard.sh tests/broad.txt .github/workflows/tests.yml .local/lib/test-pick.sh; do
+  for c in tests/helpers/sandbox.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/broad.txt; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" unit HEAD
     assert_success
     [ "$output" = "$ALL_UNIT" ]
@@ -43,6 +43,65 @@ setup() {
   assert_success
   [ "$output" = "$ALL_UNIT" ]
   [[ "$stderr" == *"full: git diff no-such-rev failed"* ]]
+}
+
+# The line of a tests.yml job's key at HEAD, for a hunk that sits in that job.
+workflow_line() { git -C "$BATS_TEST_DIRNAME" show HEAD:.github/workflows/tests.yml | grep -n "^  $1:\$" | cut -d: -f1; }
+workflow_hunk() { printf '@@ -%s,1 +%s,1 @@\n-old\n+new\n' "$1" "$1"; }
+
+# Plan ar-7175 P4: 39 of 398 main commits in 48 h touched the harness and ran all 31 shards.
+@test "a tests.yml change runs the whole tier only when it reaches the jobs that run the fast tier" {
+  local job n
+  for job in weights image fast; do
+    n=$(workflow_line $job)
+    PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk $((n + 3))) run --separate-stderr "$SUBJECT" unit HEAD
+    assert_success
+    [ "$output" = "$ALL_UNIT" ]
+    [[ "$stderr" == *"full: the change touches the jobs that run the fast tier"* ]]
+  done
+  # Outside every job, a job added or removed, a key edited: the whole tier.
+  PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk 5) run --separate-stderr "$SUBJECT" integ HEAD
+  [ "$output" = "$(cd "$BATS_TEST_DIRNAME/.." && shopt -s nullglob && printf '%s\n' integ/*.bats integ/*/*.bats)" ]
+  n=$(workflow_line rust)
+  PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(printf '@@ -%s,0 +%s,1 @@\n+  newjob:\n' "$n" "$((n + 1))") run --separate-stderr "$SUBJECT" unit HEAD
+  [ "$output" = "$ALL_UNIT" ]
+  # A diff that cannot be read counts as reaching.
+  PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF='' run --separate-stderr "$SUBJECT" unit HEAD
+  [ "$output" = "$ALL_UNIT" ]
+  # The jobs that run the other tiers and the lint cannot change what a unit file does.
+  for job in rust notes lint ui gate; do
+    n=$(workflow_line $job)
+    PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk $((n + 3))) run --separate-stderr "$SUBJECT" unit HEAD
+    assert_success
+    [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
+    [[ "$stderr" == *"unit: picked ${#lines[@]} of "* ]]
+  done
+  # The ui and notes tiers still take every change to the file.
+  n=$(workflow_line rust)
+  PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk $((n + 3))) run --separate-stderr "$SUBJECT" ui HEAD
+  [[ "$stderr" == *"full: the change touches the test harness"* ]]
+}
+
+@test "a change to a picker file runs the tests that name it plus a replay of recent main commits" {
+  mkdir -p "$BATS_TEST_TMPDIR/replay" "$BATS_TEST_TMPDIR/none"
+  printf '.local/bin/fleet-dispatch\n' >"$BATS_TEST_TMPDIR/replay/1"
+  local c
+  for c in .local/lib/test-pick.sh tests/pick.sh tests/shard.sh; do
+    PICK_CHANGED=$c PICK_REPLAY_DIR="$BATS_TEST_TMPDIR/replay" run --separate-stderr "$SUBJECT" unit HEAD
+    assert_success
+    assert_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
+    [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
+    [[ "$stderr" == *"a picker file changed"* ]]
+    # The negative control: with no commit to replay, the same change does not pick it.
+    PICK_CHANGED=$c PICK_REPLAY_DIR="$BATS_TEST_TMPDIR/none" run --separate-stderr "$SUBJECT" unit HEAD
+    refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
+  done
+  # The files that name the picker are picked on their own.
+  PICK_CHANGED=.local/lib/test-pick.sh PICK_REPLAY_DIR="$BATS_TEST_TMPDIR/none" run --separate-stderr "$SUBJECT" unit HEAD
+  assert_line unit/test_pick.bats
+  # The ui tier keeps the whole tier on a picker change.
+  PICK_CHANGED=tests/pick.sh run --separate-stderr "$SUBJECT" ui HEAD
+  [[ "$stderr" == *"full: the change touches the test harness"* ]]
 }
 
 # A moved file's old path must reach the picker: the diff runs without rename detection (ar-5655).

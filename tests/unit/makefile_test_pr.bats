@@ -76,7 +76,7 @@ gate() { env -u CI -u PR_BASE make -s --no-print-directory -C "$FIX/tests" test-
 }
 
 @test "a harness change runs every file, as the PR gate does" {
-  echo "# touch" >> "$FIX/tests/pick.sh"
+  echo "# touch" >> "$FIX/tests/broad.txt"
   run gate
   assert_success
   assert_output --partial "ran unit/a.bats"

@@ -11,7 +11,11 @@
 # main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
-# tests, since the picker cannot see what such a change affects. For rust it is the crates the
+# tests, since the picker cannot see what such a change affects. Two harness changes are narrower
+# on the fast tiers (unit, integ): a change to pick.sh, test-pick.sh or shard.sh picks the tests that
+# name it plus a replay of the last PICK_REPLAY_N main commits through the new picker, and tests.yml
+# runs the whole tier only when the change reaches its weights, image or fast job or what sits
+# outside every job (plan ar-7175 P4; a history or diff that cannot be read runs the whole tier). For rust it is the crates the
 # change touches (its directory and its tests/rust-inputs.txt lines), plus every crate that names
 # one of them as a path dependency, at any depth; only the rust gate's own files count as harness.
 # For notes it is the bats files the notes job names in its FILES (tests.yml): every one when the
@@ -52,6 +56,66 @@ full() {
   echo "$tier: all $(wc -l <<<"$all") $what (full: $*)" >&2
   printf '%s\n' "$all"
   exit 0
+}
+
+# workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
+# jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
+# removed, or any line of weights (the pick and the shard table), image (the environment the
+# files run in) and fast (the run). Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
+PICK_GATE_JOBS='weights|image|fast'
+workflow_reaches_tier() {
+  local wf=.github/workflows/tests.yml diff
+  if [ -n "${PICK_WORKFLOW_DIFF+x}" ]; then
+    diff=$PICK_WORKFLOW_DIFF
+  else
+    diff=$(git -C "$ROOT" diff -U0 --no-renames "$base" HEAD -- "$wf") || return 0
+  fi
+  [ -n "$diff" ] || return 0
+  # A job or top-level key added, removed or edited is a change to the structure.
+  grep -qE '^[-+]([A-Za-z0-9_-]+|  [A-Za-z0-9_-]+):' <<<"$diff" && return 0
+  local st
+  set +e
+  git -C "$ROOT" show "HEAD:$wf" 2>/dev/null | PICK_WF_DIFF=$diff awk -v gate="$PICK_GATE_JOBS" '
+    BEGIN {
+      n = split(ENVIRON["PICK_WF_DIFF"], dl, "\n")
+      for (i = 1; i <= n; i++) {
+        if (dl[i] !~ /^@@ /) continue
+        h = dl[i]; sub(/^@@ -[0-9,]+ \+/, "", h); sub(/ @@.*/, "", h)
+        split(h, p, ","); c = (p[2] == "" ? 1 : p[2])
+        # A pure deletion (count 0) sits after line p[1]: both neighbours count.
+        for (k = p[1]; k < p[1] + (c == 0 ? 2 : c); k++) want[k] = 1
+      }
+      job = ""; seen = 0
+    }
+    /^jobs:/ { job = ""; seen = 1 }
+    seen && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job) }
+    want[NR] && (job == "" || job ~ ("^(" gate ")$")) { hit = 1 }
+    END { exit(!hit) }
+  '
+  st=("${PIPESTATUS[@]}")
+  set -e
+  # awk exits 1 for no hit; a file git could not show is unreadable, which counts as reaching.
+  [ "${st[0]}" -eq 0 ] && [ "${st[1]}" -eq 1 ] && return 1
+  return 0
+}
+
+# replay_lists <dir>: one file in <dir> for each of the last PICK_REPLAY_N commits on base's first
+# parents, holding the paths that commit changed, minus any that touched the harness, a picker file or
+# tests.yml (those picked the whole tier or a replay of their own). A shallow checkout is deepened
+# by one fetch; a history that still falls short fails, and the caller runs the whole tier.
+PICK_REPLAY_N=${PICK_REPLAY_N:-5}
+replay_lists() {
+  local dir=$1 sha n=0 files
+  [ "$(git -C "$ROOT" rev-list --first-parent --count -n "$((PICK_REPLAY_N + 1))" "$base")" -ge "$((PICK_REPLAY_N + 1))" ] ||
+    git -C "$ROOT" fetch --quiet --depth="$((PICK_REPLAY_N + 1))" origin "$(git -C "$ROOT" rev-parse "$base")" || return 1
+  [ "$(git -C "$ROOT" rev-list --first-parent --count -n "$((PICK_REPLAY_N + 1))" "$base")" -ge "$((PICK_REPLAY_N + 1))" ] || return 1
+  for sha in $(git -C "$ROOT" rev-list --first-parent -n "$PICK_REPLAY_N" "$base"); do
+    files=$(git -C "$ROOT" diff --no-renames --name-only "$sha^" "$sha") || return 1
+    n=$((n + 1))
+    grep -qE "$harness|$picker|^$workflow\$" <<<"$files" && continue
+    [ -n "$files" ] && printf '%s\n' "$files" >"$dir/$n"
+  done
+  return 0
 }
 
 [ -n "$base" ] || full "not a pull request"
@@ -105,8 +169,28 @@ if [ "$tier" = rust ]; then
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|shard\.sh|pick\.sh|broad\.txt)$|\.github/workflows/tests\.yml$|\.local/lib/test-pick\.sh$)'
+harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|broad\.txt)$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
+
+# The files that pick and shard, and the workflow that runs them. The fast tiers (unit, integ) take
+# a change to one without running the whole tier (plan ar-7175 P4: 39 of 398 main commits in 48 h
+# touched one and ran all 31 shards): a picker file picks the tests that name it plus a replay of
+# the last PICK_REPLAY_N main commits through the new picker, and tests.yml runs the whole tier only
+# when the change reaches what runs or sizes the tier. The ui and notes tiers keep the whole tier.
+picker='^(tests/(pick|shard)\.sh|\.local/lib/test-pick\.sh)$'
+workflow=.github/workflows/tests.yml
+replay=
+if [ "$tier" = unit ] || [ "$tier" = integ ]; then
+  # A tests.yml change reaches the tier only through the weights, image and fast jobs or what sits
+  # outside every job (its triggers, env, defaults); the jobs that run the other tiers and the
+  # lint cannot change what a unit or integ file does. A diff that cannot be read counts as reaching.
+  if grep -qxF "$workflow" <<<"$changed"; then
+    if workflow_reaches_tier; then full "the change touches the jobs that run the fast tier"; fi
+  fi
+  grep -qE "$picker" <<<"$changed" && replay=1
+else
+  grep -qE "$picker|^$workflow\$" <<<"$changed" && full "the change touches the test harness"
+fi
 
 if [ "$tier" = notes ] || [ "$tier" = ui ]; then
   # The image the job builds and runs in, and the actions that load it.
@@ -132,6 +216,32 @@ picked=$(
   sed -n "s#^\($tier/[^[:space:]#]*\.bats\).*#\1#p" broad.txt
 )
 picked=$(sort -u <<<"$picked" | grep . || true)
+if [ -n "$replay" ]; then
+  # What the new picker picks for the last few real changes: it runs the picker end to end, and a
+  # crash fails open to the whole tier. It cannot say what the picker should have picked; the
+  # tests that name it do (unit/pick.bats, unit/test_pick.bats).
+  rdir=${PICK_REPLAY_DIR-} rout=$(mktemp -d)
+  trap 'rm -rf "$rout" "${own-}"' EXIT
+  if [ -z "$rdir" ]; then
+    rdir=$(mktemp -d) own=$rdir
+    replay_lists "$rdir" || full "the history to replay could not be read"
+  fi
+  pids=() lists=()
+  for f in "$rdir"/*; do
+    [ -f "$f" ] || continue
+    lists+=("$rout/${f##*/}")
+    PICK_CHANGED=$(cat "$f") PICK_REPLAY_DIR="" "$DIR/pick.sh" "$tier" "$base" >"$rout/${f##*/}" 2>/dev/null &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || full "a replayed pick failed"; done
+  before=$(grep -c . <<<"$picked" || true)
+  picked=$(
+    printf '%s\n' "$picked"
+    for f in "${lists[@]}"; do cat "$f"; done
+  )
+  picked=$(sort -u <<<"$picked" | grep . || true)
+  echo "$tier: a picker file changed: the tests that name it plus a replay of ${#lists[@]} recent main commits, $(( $(grep -c . <<<"$picked" || true) - before )) more files" >&2
+fi
 if [ "$tier" = notes ]; then scope="any pick runs the whole job, $tests tests"; else scope="the tier has $tests tests"; fi
 echo "$tier: picked $(grep -c . <<<"$picked" || true) of $(wc -l <<<"$all") files for $(wc -l <<<"$changed") changed; $scope" >&2
 printf '%s\n' "$picked" | grep . || true
