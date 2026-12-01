@@ -59,12 +59,7 @@ pub fn run(p: &Profile, log: &Logger, name: &str, add: bool, task: Option<&str>)
         return Ok(());
     }
 
-    let mut input = String::new();
-    if let Some(t) = task {
-        input = task_line(t)?;
-    } else if add {
-        std::io::stdin().read_to_string(&mut input)?;
-    }
+    let input = to_add(add, task)?;
     let _lock = lock(p)?;
     let content = fs::read_to_string(file)?;
     let today = Local::now().date_naive();
@@ -86,6 +81,17 @@ pub fn run(p: &Profile, log: &Logger, name: &str, add: bool, task: Option<&str>)
 
     println!("{}", file.display());
     Ok(())
+}
+
+/// What `--add` files: the one `--task` line, else stdin; nothing without `--add`.
+fn to_add(add: bool, task: Option<&str>) -> Result<String> {
+    let mut input = String::new();
+    if let Some(t) = task {
+        input = task_line(t)?;
+    } else if add {
+        std::io::stdin().read_to_string(&mut input)?;
+    }
+    Ok(input)
 }
 
 /// `--task`'s text as the one open task line `add_lines` files: the text itself when it is

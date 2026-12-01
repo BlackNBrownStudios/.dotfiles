@@ -702,9 +702,7 @@ enum FocusCmd {
         /// A word (or two) from the task to move
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
-        /// The query is the task's whole line as `notes show` prints it, not words from it.
-        /// For agent-web's row buttons: a row changed since the page read it matches nothing,
-        /// so nothing is written. Pass the line after `--`, since it starts with `-`
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
         #[arg(long)]
         exact: bool,
         /// Destination profile (default: stay in the current one)
@@ -728,9 +726,7 @@ enum FocusCmd {
         /// A word (or two) from the task
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
-        /// The query is the task's whole line as `notes show` prints it, not words from it.
-        /// For agent-web's row buttons: a row changed since the page read it matches nothing,
-        /// so nothing is written. Pass the line after `--`, since it starts with `-`
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
         #[arg(long)]
         exact: bool,
     },
@@ -740,9 +736,7 @@ enum FocusCmd {
         /// A word (or two) from the task to ingest
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
-        /// The query is the task's whole line as `notes show` prints it, not words from it.
-        /// For agent-web's row buttons: a row changed since the page read it matches nothing,
-        /// so nothing is written. Pass the line after `--`, since it starts with `-`
+        /// The query is the row's whole line (`--exact -- "<line>"`): a changed row matches nothing
         #[arg(long)]
         exact: bool,
     },

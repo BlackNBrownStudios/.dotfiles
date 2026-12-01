@@ -578,17 +578,6 @@ mod tests {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/action/focus-move",
-            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
-        );
-        assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
-            ("note.focus-moved", "- [ ] a")
-        );
-        assert_eq!(e.to, serde_json::json!({"to": "work"}));
-        let e = entry(
-            "ken",
-            &Method::POST,
             "/api/queue/bump",
             br#"{"slug":"fix-x","priority":"high"}"#,
         );
@@ -614,6 +603,21 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("note.saved", "status/inbox", &Value::Null)
         );
+    }
+
+    #[test]
+    fn a_notes_action_names_the_row_it_acts_on_and_where_it_goes() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/focus-move",
+            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("note.focus-moved", "- [ ] a")
+        );
+        assert_eq!(e.to, serde_json::json!({"to": "work"}));
     }
 
     #[test]
