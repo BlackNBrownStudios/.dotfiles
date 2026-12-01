@@ -285,6 +285,8 @@ ask_stub() {
   run "$TRIAGE" --dry-run
   assert_success
   refute_output --partial 'did not parse'
+  # The dry run's kept answers dropped, so the sweep asks the model and its prompt is this sweep's.
+  rm -f -- "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"/inbox-triage/intake-*.jsonl
   { jq -cn '{ts: "2026-11-09T20:00:00-05:00", action: "left", from: "outbox", to: "", text: "an old line", why: "x", near: 7, stage: "intake"}'
     jq -cn --arg ts "$(date --iso-8601=seconds)" '{ts: $ts, action: "refused", from: "outbox", to: "", text: "a refused line", why: "x", stage: "intake"}'
   } >"$HOME/.local/state/notes/ingest.jsonl"
