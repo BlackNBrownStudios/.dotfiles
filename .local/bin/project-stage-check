@@ -527,15 +527,11 @@ file_rollup() {
       target_epic || { listed_says="0 listed"; return 0; }
       while IFS= read -r l; do args+=(--detail "$l"); done <<<"$brief"
       out="$(notes ptask "$BOARD" --agent add "chore(stage): meet the $TARGET stage standard${epic:+ #of/$epic} #size/m${prio:+ #$prio}" ${prio:+--why "$STAGE_WHY"} "${args[@]}" --origin project-stage-check)"; rc=$?
-      # Exit 3 is add's twin check: a concurrent run filed the rollup first, and its list stands.
-      if [ "$rc" -eq 3 ]; then
-        printf 'open    %-10s  meet the %s stage standard, filed by another run\n' rollup "$TARGET"
-        listed_says="0 listed, the rollup held by another run"; return 0
-      fi
-      if [ "$rc" -eq 4 ]; then
-        printf 'outbox  %-10s  meet the %s stage standard, in the outbox for inbox-triage\n' rollup "$TARGET"
-        listed_says="0 listed, the rollup in the outbox"; return 0
-      fi
+      # 3 is add's twin check (a concurrent run filed the rollup first, and its list stands); 4 sent it to the outbox for inbox-triage.
+      case "$rc" in
+        3) printf 'open    %-10s  meet the %s stage standard, filed by another run\n' rollup "$TARGET"; listed_says="0 listed, the rollup held by another run"; return 0 ;;
+        4) printf 'outbox  %-10s  meet the %s stage standard, in the outbox for inbox-triage\n' rollup "$TARGET"; listed_says="0 listed, the rollup in the outbox"; return 0 ;;
+      esac
       rid="$(marker_id <<<"$out")"
       if [ "$rc" -ne 0 ] || [ -z "$rid" ]; then
         failed=$((failed + 1)); printf 'error   %-10s  meet the %s stage standard (ptask add exit %s%s)\n' rollup "$TARGET" "$rc" "$([ "$rc" -ne 0 ] || echo ', no id')"
