@@ -371,7 +371,7 @@ git_repo() {
 promote_env() {
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   export SETTINGS_WORKTREES="$SANDBOX/wts" SO_FORGEJO_HOSTS=""
-  mkdir -p "$SANDBOX/gh" "$SANDBOX/stubbin"
+  mkdir -p "$SANDBOX/gh"
   gh_script "n=\$((\$(ls '$SANDBOX/gh' | wc -l) + 1)); { pwd; printf '%s\\n' \"\$@\"; } > '$SANDBOX/gh/'\$n; echo https://example.test/pr/\$n"
 }
 
@@ -638,7 +638,7 @@ ROWS
   promote_repo
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
   local fj="$SANDBOX/fj.git" d="$SANDBOX/fjrepo"
-  mkdir -p "$d"
+  mkdir -p "$d" "$SANDBOX/stubbin"
   sed 's/^DISPATCH_TARGET_PRESENT=.*/DISPATCH_TARGET_PRESENT="0"/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
   printf '#!/usr/bin/env bash\nc=${!#}; c=${c%%%% *}; exec git "${c#git-}" "%s"\n' "$fj" > "$SANDBOX/stubbin/fj-ssh"
   printf '#!/bin/sh\ncat > /dev/null\nprintf "%%s\\n" "$@" > "%s/curl.args"\necho "{\\"html_url\\": \\"https://forge.test/o/fjrepo/pulls/7\\"}"\n' "$SANDBOX" > "$SANDBOX/stubbin/fj-curl"
