@@ -71,6 +71,17 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     {
         return Err(format!("stage {:?} has no id or no hold", s.id));
     }
+    // A stage is drawn before the state it feeds, so one feeding no state would vanish from the views.
+    if let Some(s) = r
+        .stages
+        .iter()
+        .find(|s| r.states.iter().all(|st| st.id != s.to))
+    {
+        return Err(format!(
+            "stage {:?} feeds {:?}, which is no state",
+            s.id, s.to
+        ));
+    }
     Ok(r)
 }
 
@@ -116,6 +127,8 @@ mod tests {
         assert!(parse(r#"{"states": [], "stages": []}"#).is_err());
         let no_hold = r#"{"states": [{"id": "done", "label": "done"}], "stages": [{"id": "land", "from": "review", "to": "done", "hold": ""}]}"#;
         assert!(parse(no_hold).unwrap_err().contains("land"));
+        let to_typo = r#"{"states": [{"id": "done", "label": "done"}], "stages": [{"id": "land", "from": "review", "to": "dnoe", "hold": "land"}]}"#;
+        assert!(parse(to_typo).unwrap_err().contains("dnoe"));
         assert!(parse("not json").is_err());
         let e = read_at(Path::new("/nonexistent/stages.json")).unwrap_err();
         assert!(e.contains("/nonexistent/stages.json"), "{e}");
