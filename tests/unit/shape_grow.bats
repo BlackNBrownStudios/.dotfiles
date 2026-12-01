@@ -690,8 +690,9 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 }
 
 # The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these
-# two stop the caps it holds from being loosened and the tree from sitting over them unseen (the kinds of file
-# shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin).
+# two stop the caps from being loosened and the tree's files from sitting over the file cap unseen (the kinds
+# of file shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin). The
+# function cap is a ratchet, so no test pins the tree under it.
 @test "the repo's size.conf caps code files at 1,500 lines and functions at 60" {
   run grep -E '^(files|functions) ' "$ROOT/.config/shape-grow/size.conf"
   assert_line --index 0 --regexp '^files 1500 .*\.local/src/\*'
