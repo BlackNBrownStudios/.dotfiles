@@ -168,6 +168,7 @@ file_line() {
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
     FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
+    link_item "$p" "$out"
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
@@ -175,6 +176,24 @@ file_line() {
     say "$p: not filed, left in the inbox: $raw${err:+ ($err)}"
     note refused "$p" "$(tail -n 1 <<<"${err:-refused}" | clean 160)" "$text"
     FAILED=$((FAILED + 1)); return 1
+  fi
+}
+
+# link_item <project> <ptask file output>: a row written with the detail `item: <slug>` is agent-queue's story
+# row for an item that ran with none (file_story, its row waited in the outbox), so the item works it now:
+# `agent-queue set row=` marks it by the item's state, started, running or closed when it is done (repoint_row).
+# A twin writes no row and links nothing: the open row it joined may be another item's. A failed link says so
+# and never fails the filing; the row stands as filed.
+link_item() {
+  local p="$1" slug id prof out
+  slug="$(sed -n 's/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/\1/p' <<<"$2" | head -n 1)"
+  id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$2")"
+  [ -n "$slug" ] && [ -n "$id" ] || return 0
+  prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
+  if out="$(agent-queue set "$slug" "row=$p:$id" lane=agent ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+    say "$p: $id is the row of item $slug"
+  else
+    say "$p: $id not linked to item $slug ($(tail -n 1 <<<"$out")): agent-queue set $slug row=$p:$id lane=agent${prof:+ profile=$prof}"
   fi
 }
 
