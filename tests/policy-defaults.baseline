@@ -444,6 +444,7 @@
 .local/src/fleet-sessions/fleet-sessions FLEET_ITEM_DAYS
 .local/src/fleet-sessions/fleet-sessions FLEET_LEDGER_GRACE_MIN
 .local/src/fleet-sessions/fleet-sessions FLEET_MAIN_TTL
+.local/src/fleet-sessions/fleet-sessions FLEET_NIGHTLY_SETTLE_MIN
 .local/src/fleet-sessions/fleet-sessions FLEET_PANEL_TTL
 .local/src/fleet-sessions/fleet-sessions FLEET_SHARED_RED_BRANCHES
 .local/src/fleet-sessions/fleet-sessions FLEET_SHARED_RED_MIN
