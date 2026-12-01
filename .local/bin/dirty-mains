@@ -6,10 +6,14 @@
 # each checkout in project-map.json `paths`, one line naming: tracked changes (deletions
 # included) and non-ignored untracked files older than the age limit (younger is someone
 # mid-edit), and stashes older than the stash limit (every worktree of the clone shares them).
+# A checkout a live Unity editor holds (Temp/UnityLockfile plus a running editor on it, the
+# wt_editor_open check worktree gc uses; the lockfile shows the project is loaded, not only a
+# process started there) rewrites assets as it runs, so its tree changes are an info line and
+# no trip until the editor closes; its stashes still count.
 # The Sentinel watch dirty-mains runs it; main-checkout-branch covers the branch; dirty-park
 # sets what it names aside without deleting it.
 #
-# Usage: dirty-mains [--quiet]    exit 0 clean, 1 something reported, 2 map or stat.sh unreadable
+# Usage: dirty-mains [--quiet]    exit 0 clean (an info line may print), 1 something tripped, 2 map or a lib unreadable
 # Env:   DIRTY_MAINS_MAP (default ~/.config/shared-hooks/project-map.json),
 #        DIRTY_MAINS_AGE_MIN (60), DIRTY_MAINS_STASH_DAYS (30)
 set -uo pipefail
@@ -29,8 +33,13 @@ esac
 paths="$(jq -r '.paths // {} | keys[]' "$MAP" 2>/dev/null)" || {
   printf 'dirty-mains: cannot read the paths of %s\n' "$MAP" >&2; exit 2; }
 
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/stat.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh" || { printf 'dirty-mains: cannot load .local/lib/stat.sh\n' >&2; exit 2; }
+. "$here/../lib/stat.sh" || { printf 'dirty-mains: cannot load .local/lib/stat.sh\n' >&2; exit 2; }
+# wt_editor_open (worktree-repo.sh) and the wt_pids_inside it calls (worktree-state.sh).
+# shellcheck source=../src/tmux/lib/worktree-state.sh
+{ . "$here/../src/tmux/lib/worktree-state.sh" && . "$here/../src/tmux/lib/worktree-repo.sh"; } ||
+  { printf 'dirty-mains: cannot load the worktree editor check\n' >&2; exit 2; }
 
 now="$(date +%s)"
 cut_change=$((now - AGE_MIN * 60))
@@ -65,16 +74,24 @@ while IFS= read -r repo; do
   [ -n "$repo" ] || continue
   git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
   # A path that names a subdirectory of a clone is reported once, at the clone.
-  [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$(cd -P -- "$repo" && pwd -P)" ] || continue
-  parts=()
+  top="$(cd -P -- "$repo" && pwd -P)"
+  [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$top" ] || continue
+  tree=() parts=() held=""
   tracked="$( { git -C "$repo" diff -z --name-only HEAD -- 2>/dev/null || git -C "$repo" diff -z --name-only --cached -- 2>/dev/null; } | old_entries "$repo")"
-  [ -n "$tracked" ] && parts+=("tracked changes older than ${AGE_MIN}m: $(sample "$tracked")")
+  [ -n "$tracked" ] && tree+=("tracked changes older than ${AGE_MIN}m: $(sample "$tracked")")
   untracked="$(git -C "$repo" ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null | old_entries "$repo")"
-  [ -n "$untracked" ] && parts+=("untracked older than ${AGE_MIN}m: $(sample "$untracked")")
+  [ -n "$untracked" ] && tree+=("untracked older than ${AGE_MIN}m: $(sample "$untracked")")
+  if [ "${#tree[@]}" -gt 0 ] && [ -e "$top/Temp/UnityLockfile" ] && wt_editor_open "$top"; then
+    held="info: a live Unity editor holds it, not counted: ${tree[0]}"
+    [ "${#tree[@]}" -gt 1 ] && held="$held; ${tree[1]}"
+  elif [ "${#tree[@]}" -gt 0 ]; then
+    parts+=("${tree[@]}")
+  fi
   stashes="$(git -C "$repo" stash list --format='%ct %gd' 2>/dev/null | awk -v c="$cut_stash" '$1 <= c' | grep -c .)"
   [ "$stashes" -gt 0 ] && parts+=("$stashes stash(es) older than ${STASH_DAYS}d")
+  [ -n "$held" ] && parts+=("$held")
   [ "${#parts[@]}" -gt 0 ] || continue
-  found=1
+  [ "${#parts[@]}" -gt 1 ] || [ -z "$held" ] && found=1
   [ "$QUIET" = 1 ] && continue
   branch="$(git -C "$repo" symbolic-ref -q --short HEAD || printf 'detached')"
   line="${repo/#"$HOME"/\~} ($branch): ${parts[0]}"
