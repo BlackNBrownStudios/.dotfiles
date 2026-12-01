@@ -125,18 +125,31 @@ fn a_hand_sessions_want_stamps_its_row_and_a_plan_phase_still_files() {
         "{}",
         h.board()
     );
-    // NEGATIVE CONTROL: agent-queue filing a plan's phase files directly under a queue item.
-    ok(&add_from(
-        &h,
-        "agent-queue",
-        &[
-            ("AGENT_QUEUE_ITEM", "ar-9"),
-            ("AQ_ITEM_PLAN", "/tmp/plan.md"),
-        ],
-        &["--agent"],
-        &["--origin", "plan"],
-        "feat(ui): a plan's phase #size/s",
-    ));
+    // The hand session's `agent-queue add --plan` files its phase directly, with no self-check.
+    let phase = |env: &[(&str, &str)], text: &str| {
+        let mut env = env.to_vec();
+        env.push(("AQ_ITEM_PLAN", "/tmp/plan.md"));
+        add_from(
+            &h,
+            "agent-queue",
+            &env,
+            &["--agent"],
+            &["--origin", "plan"],
+            text,
+        )
+    };
+    ok(&phase(&[HAND], "feat(ui): a plan's phase #size/s"));
+    // NEGATIVE CONTROL: the same phase from a queue item goes to the outbox.
+    let o = phase(
+        &[("AGENT_QUEUE_ITEM", "ar-9")],
+        "feat(ui): an item's phase #size/s",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
 }
 

@@ -28,7 +28,7 @@ const ctx = vm.createContext({
   history: { replaceState() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "" }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const alst = run("alst");
 
@@ -119,6 +119,32 @@ test("a rule firing in many places is one row with its count, and opens its aler
   assert.match(o, /<td class="wrap">CVEs in nginx<div class="muted">nginx has 3<\/div><\/td><td class="wrap muted">image=nginx<\/td>/);
   assert.ok(!o.includes("What it checks"), "the descriptions differ: none on the row");
   assert.equal(o.split("routed to ntfy").length, 2, "the shared action once, on the row");
+});
+
+test("a standing hold's row opens to Release, which runs the hold-release action for its resource after a confirm", async () => {
+  const hold = alert("hold dispatch", { source: "hold", sev: "high", state: "firing", place: "~/.agent/holds/dispatch (by human)", about: "deploy", action: "release it" });
+  const h = show(data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } }));
+  assert.ok(!h.includes("data-hrel"), "closed rows carry no button");
+  const tr = { dataset: { key: "hold|hold dispatch|~/.agent/holds/dispatch (by human)" } };
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  assert.match(box.innerHTML, /<button class="btn sm" data-hrel="dispatch">Release<\/button>/);
+  const alertRow = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "x" });
+  show(data({ firing: [alertRow], rows: [alertRow], counts: { ...counts, firing: 1 } }));
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
+  assert.ok(!box.innerHTML.includes("data-hrel"), "only a hold has one");
+  const asked = [], was = { fetch: ctx.fetch, confirm: ctx.confirm, refresh: alst.refresh };
+  let refreshed = 0;
+  alst.refresh = async () => { refreshed++; };
+  ctx.fetch = async (url, init) => { asked.push([url, init?.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "hold-release", output: "" }), text: async () => "" }; };
+  const click = () => run(`releaseHold({ dataset: { hrel: "dispatch" } }, "hold|hold dispatch|~/.agent/holds/dispatch (by human)")`);
+  ctx.confirm = () => false;
+  await click();
+  assert.deepEqual(asked, [], "declined: nothing is posted");
+  ctx.confirm = () => true;
+  await click();
+  assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
+  assert.equal(refreshed, 1, "the list is read again");
+  Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm }); alst.refresh = was.refresh;
 });
 
 test("a rule firing in one place keeps its row and names its alert's summary", () => {

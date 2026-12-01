@@ -392,3 +392,127 @@ EOF
   run test_picked "docs/$(printf 'unnamed%s' -doc).md" tests/unit/test_pick.bats <"$BATS_TEST_FILENAME"
   assert_failure
 }
+
+# A temp repo with a changed lib: l.sh defines l_one and l_two; alpha-tool calls l_one, beta-tool
+# l_two, gamma-tool calls m_wrap from m.sh (which sources l.sh and calls l_two), delta-tool sources
+# l.sh and calls neither. The base commit is BASE; each case commits one change on top.
+_lib_repo() {
+  R="$BATS_TEST_TMPDIR/r"
+  mkdir -p "$R/.local/lib" "$R/.local/bin"
+  git -C "$R" init -q
+  printf '%s\n' '# l.sh: two functions' 'l_one() {' '  cat <<EOF' 'one' '# data' 'EOF' '}' 'l_two() {' '  echo two' '}' >"$R/.local/lib/l.sh"
+  printf '%s\n' '. "$D/l.sh"' 'm_wrap() {' '  l_two' '}' >"$R/.local/lib/m.sh"
+  printf '%s\n' '. "$D/../lib/l.sh"' 'l_one' >"$R/.local/bin/alpha-tool"
+  printf '%s\n' '. "$D/../lib/l.sh"' 'l_two' >"$R/.local/bin/beta-tool"
+  printf '%s\n' '. "$D/../lib/m.sh"' 'm_wrap' >"$R/.local/bin/gamma-tool"
+  printf '%s\n' '. "$D/../lib/l.sh"' 'echo plain' >"$R/.local/bin/delta-tool"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm base
+  BASE=$(git -C "$R" rev-parse HEAD)
+}
+
+# _lib_change <sed script>: applies it to l.sh and commits.
+_lib_change() {
+  sed -i "$1" "$R/.local/lib/l.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam change
+}
+
+# _lib_add <path> <line>...: writes the file (lines appended to an existing one) and makes it the base.
+_lib_add() {
+  local f=$1
+  shift
+  mkdir -p "$(dirname "$R/$f")"
+  printf '%s\n' "$@" >>"$R/$f"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm add
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+}
+
+# _lib_picks [tool]...: the tools (default the four of _lib_repo) whose run picks a test, for a
+# change to l.sh, one a line.
+_lib_picks() {
+  local t
+  [ "$#" -gt 0 ] || set -- alpha-tool beta-tool gamma-tool delta-tool
+  for t in "$@"; do
+    test_picked .local/lib/l.sh tests/x.bats <<<"run $t" && echo "$t"
+  done
+  return 0
+}
+
+@test "picker: a lib change picks the scripts that call a function it touched, through other libs too (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks
+  assert_output $'beta-tool\ngamma-tool'
+  # delta-tool sources l.sh: a test that runs it picks only when it calls l_two itself.
+  run test_picked .local/lib/l.sh tests/x.bats <<<$'run delta-tool\nl_two'
+  assert_success
+  run test_picked .local/lib/l.sh tests/x.bats <<<$'run delta-tool\nl_one'
+  assert_failure
+}
+
+@test "picker: a call through a default, a built name, a top-level line or a file two sources away is a call (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/bin/eps-tool '. "$D/../lib/l.sh"' '"${FN:-l_two}"'
+  _lib_add .local/lib/k.sh 'k_wrap() {' '  l_two' '}' 'cmd_go() {' '  l_two' '}'
+  _lib_add .local/bin/zeta-tool '. "$D/../lib/l.sh"' '. "$D/../lib/k.sh"' '"cmd_$1"'
+  _lib_add .local/lib/n.sh '. "$D/k.sh"'
+  _lib_add .local/bin/eta-tool '. "$D/../lib/l.sh"' '. "$D/../lib/n.sh"' 'k_wrap'
+  _lib_add .local/lib/p.sh '. "$D/l.sh"' 'P_X=$(l_two)'
+  _lib_add .local/bin/theta-tool '. "$D/../lib/p.sh"' 'echo plain'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks eps-tool zeta-tool eta-tool theta-tool delta-tool
+  assert_output $'eps-tool\nzeta-tool\neta-tool\ntheta-tool'
+}
+
+@test "picker: a comment-only lib change picks no script; a top-level change or no base picks every one (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/two functions/both functions/'
+  run _lib_picks
+  assert_output ''
+  _lib_change '1a L_X=1'
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+  unset TEST_PICK_BASE
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+}
+
+@test "picker: a '#' line inside a heredoc is data, so changing it touches its function (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/^# data/# other data/'
+  run _lib_picks
+  assert_output 'alpha-tool'
+}
+
+@test "picker: a '#' or blank line inside a quote is data; a quote left open or two heredocs on a line read as the whole lib (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/l.sh 'l_three() {' "  echo \"it's" '# title' '' "\" | sed 's/x/y/'" '}'
+  _lib_add .local/bin/eps-tool '. "$D/../lib/l.sh"' 'l_three'
+  _lib_change 's/^# title/# heading/'
+  run _lib_picks eps-tool beta-tool
+  assert_output 'eps-tool'
+  _lib_change '/^# heading/{n;s/^$/x/}'
+  run _lib_picks eps-tool beta-tool
+  assert_output 'eps-tool'
+  _lib_add .local/lib/l.sh 'l_open() {' '  echo "open' '}'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/l.sh 'l_cat() {' '  cat <<A <<B' 'a' 'A' 'b' 'B' '}'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+}

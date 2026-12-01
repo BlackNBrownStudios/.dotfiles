@@ -472,7 +472,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         b.decisions
     );
     assert!(
-        b.decisions[3].starts_with("Reply once: agent-ask batch --take"),
+        b.decisions[3].starts_with("Reply once: Take all picks"),
         "{:?}",
         b.decisions
     );

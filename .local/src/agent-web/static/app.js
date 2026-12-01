@@ -101,10 +101,12 @@ function renderActs() {
       + `<button class="btn" data-no ${st.act.busy ? "disabled" : ""}>Cancel</button>`;
   } else {
     const btns = (a.actions || []).map((n) => `<button class="btn${actOpt(n).danger ? " danger" : ""}" data-act="${esc(n)}" ${st.act.busy ? "disabled" : ""}>${esc(actLabel(n))}</button>`).join("");
-    if (btns) html += pfold("acts", "Actions", `<div class="actrow">${btns}</div>`);
+    // A nudge needs the shepherd's state row for the session; the command says so when there is none.
+    const say = a.parked ? "" : actBar(`say:${a.target}`, ["shepherd-say"], { target: a.target }, refreshAgents);
+    if (btns || say) html += pfold("acts", "Actions", `<div class="actrow">${btns} ${say}</div>`);
   }
   if (st.act.msg) html += (st.act.err ? errPanel(st.act.msg, { cls: "msg" }) : `<div class="msg">${esc(st.act.msg)}</div>`);
-  box.innerHTML = html;
+  abKeep(() => { box.innerHTML = html; });
 }
 
 $("acts").addEventListener("click", async (e) => {
