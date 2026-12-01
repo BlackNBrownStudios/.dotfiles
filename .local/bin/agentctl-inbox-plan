@@ -37,8 +37,8 @@ LIB="$HERE/../lib"
 # shellcheck source=../lib/settings.sh
 . "$LIB/settings.sh"
 # The two caps are settings: the conf line is the default, a live override moves it (settings.md).
-INBOX_PLAN_MAX="$(settings_get runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
-INBOX_PLAN_REVIEW_MAX="$(settings_get runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
+INBOX_PLAN_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
+INBOX_PLAN_REVIEW_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null

@@ -73,7 +73,7 @@ LIB="$HERE/../lib"
 # shellcheck source=../lib/settings.sh
 . "$LIB/settings.sh"
 # --watch: seconds with no save before a sweep runs; a setting, its conf line the default (settings.md)
-INBOX_SWEEP_QUIET="$(settings_get runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
+INBOX_SWEEP_QUIET="$(settings_require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null

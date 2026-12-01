@@ -348,14 +348,14 @@ ghost_check() {
   echo "${age}h"
 }
 
-# ghost_judged <run url> -> exit 0 when the run was judged in the last GHOST_AGE_H hours and that
+# ghost_judged <run url> <live> -> exit 0 when the run was judged in the last GHOST_AGE_H hours and that
 # verdict still stands: any verdict in a dry run, and any but would-cancel and cancel-failed once
-# cancels are on (undeletable stands, so a run GitHub will not delete is held), so the first live run
+# cancels are on (<live> is 1; undeletable stands, so a run GitHub will not delete is held), so the first live run
 # ends what the dry runs found. A run is asked about at most once a GHOST_AGE_H, which
 # keeps GitHub calls to the new ghosts and each kept run's log to a line a day.
-ghost_judged() {   # ghost_live (1 when cancels are on) is set by cmd_ghost_runs
+ghost_judged() {
   [ -s "$GHOSTS" ] || return 1
-  awk -F'\t' -v u="$1" -v since="$(( $(date +%s) - FLEET_SHEPHERD_GHOST_AGE_H * 3600 ))" -v live="$ghost_live" '
+  awk -F'\t' -v u="$1" -v since="$(( $(date +%s) - FLEET_SHEPHERD_GHOST_AGE_H * 3600 ))" -v live="${2:-0}" '
     $3 == u { t = $1; v = $2 }
     END { exit !(t >= since && !(live == 1 && (v == "would-cancel" || v == "cancel-failed"))) }' "$GHOSTS"
 }
@@ -391,7 +391,7 @@ cmd_ghost_runs() {
   while read -r slug id; do
     [ -n "$id" ] || continue
     url="https://github.com/$slug/actions/runs/$id"
-    ! ghost_judged "$url" || continue
+    ! ghost_judged "$url" "$ghost_live" || continue
     why="$(ghost_check "$slug" "$id")"; rc=$? refusal=""
     case $rc in
       0)
