@@ -547,6 +547,68 @@ EOF
   done
 }
 
+@test "two hosts ticking plan phases with their own proof and appending Results keep each phase once at its furthest tick and both lines, from either side (ar-7188)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "p$1$2"; peer "q$1$2"
+    f="plans/_live/$1$2.md"
+    mkdir -p "$SANDBOX/p$1$2/plans/_live"
+    printf '# plan\n\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [-] P3 three: started\n\n## Results\n- P0: seed\n' > "$SANDBOX/p$1$2/$f"
+    on "p$1$2" >/dev/null; on "q$1$2" >/dev/null
+    p="$SANDBOX/p$1$2/$f" q="$SANDBOX/q$1$2/$f"
+    # p ticks P1 with its proof and P3 done; q starts P1, ticks P2 and P3 with other proof; each appends a Results line.
+    sed -i -e 's/^- \[ \] P1 one$/- [x] P1 one (#11)/' -e 's/^- \[-\] P3 three: started$/- [x] P3 three (#13)/' "$p"
+    sed -i -e 's/^- \[ \] P1 one$/- [-] P1 one: running/' -e 's/^- \[ \] P2 two$/- [x] P2 two (#12)/' \
+      -e 's/^- \[-\] P3 three: started$/- [x] P3 three (#13, live)/' "$q"
+    echo '- P1: from p' >> "$p"; echo '- P2: from q' >> "$q"
+    if [ "$1" = a ]; then on "p$1$2" >/dev/null; run on "q$1$2"; else on "q$1$2" >/dev/null; run on "p$1$2"; fi
+    assert_success
+    run show "$ORIGIN" "$f"
+    refute_output --partial '<<<<<<<'
+    assert_line '- [x] P1 one (#11)'
+    assert_line '- [x] P2 two (#12)'
+    assert_line '- [x] P3 three (#13, live)'
+    assert_equal "$(grep -c 'P1 one' <<<"$output")" 1
+    assert_equal "$(grep -c 'P3 three' <<<"$output")" 1
+    assert_line '- P0: seed'
+    assert_line '- P1: from p'
+    assert_line '- P2: from q'
+  done
+  run cat "$SANDBOX/qab/.git/info/attributes"
+  assert_line 'plans/**/*.md merge=plan'
+}
+
+@test "an item one host ran to done while another moved it to running settles to the done copy whole, though git paired only the running move (ar-7188)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    ITEM="x$1$2"
+    peer "r$1$2"; queue_item "r$1$2"; peer "d$1$2"
+    move_item "r$1$2" running 'host: r'
+    # The close rewrites most of the item, so git reads it as a delete beside an add: a rename/delete.
+    mkdir -p "$SANDBOX/d$1$2/queue/done/2026-11-30"
+    printf -- '---\nslug: %s\nstatus: ok\nfinished: 2026-11-30T21:15:00Z\n---\ntask\n' "$ITEM" > "$SANDBOX/d$1$2/queue/done/2026-11-30/$ITEM.md"
+    rm "$SANDBOX/d$1$2/queue/queued/$ITEM.md"
+    if [ "$1" = a ]; then on "r$1$2" --now >/dev/null; run on "d$1$2" --now; else on "d$1$2" --now >/dev/null; run on "r$1$2" --now; fi
+    assert_success
+    run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued queue/running queue/done
+    assert_line "queue/done/2026-11-30/$ITEM.md"
+    refute_line "queue/running/$ITEM.md"
+    refute_line "queue/queued/$ITEM.md"
+    run show "$ORIGIN" "queue/done/2026-11-30/$ITEM.md"
+    assert_line 'status: ok'
+    refute_line 'host: r'
+  done
+  # Negative control: a real delete beside a running move has no copy to settle to, and still conflicts.
+  ITEM=z
+  peer g; queue_item g; peer h
+  move_item g running 'host: g'
+  rm "$SANDBOX/h/queue/queued/z.md"
+  on g --now >/dev/null
+  run on h --now
+  assert_failure
+  assert_output --partial 'queue/running/z.md'
+}
+
 @test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
   peer a; peer b
   ovr a 'pace.A|1|100||hand' 'pace.W|9|200|900|hand'
