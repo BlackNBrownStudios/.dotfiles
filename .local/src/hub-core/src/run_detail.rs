@@ -237,8 +237,8 @@ fn kind_of(j: &Job) -> String {
 pub fn money_text(cost_usd: Option<f64>, unpriced_min: f64) -> String {
     let rest = (unpriced_min > 0.0).then(|| format!("{} no rate", mins_text(unpriced_min)));
     match (cost_usd, rest) {
-        (Some(c), Some(r)) => format!("{} + {r}", crate::display::fmt::usd(c)),
-        (Some(c), None) => crate::display::fmt::usd(c),
+        (Some(c), Some(r)) => format!("{} + {r}", agent_core::fmt::usd(c)),
+        (Some(c), None) => agent_core::fmt::usd(c),
         (None, Some(r)) => r,
         (None, None) => "-".into(),
     }
@@ -252,7 +252,7 @@ fn mins_text(m: f64) -> String {
 fn cost_text(billed_min: Option<f64>, cost_usd: Option<f64>) -> String {
     match (billed_min, cost_usd) {
         (None, None) => "-".into(),
-        (None, Some(c)) => crate::display::fmt::usd(c),
+        (None, Some(c)) => agent_core::fmt::usd(c),
         (Some(m), None) => money_text(None, m),
         (Some(_), Some(c)) => money_text(Some(c), 0.0),
     }

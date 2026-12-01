@@ -79,7 +79,7 @@
         ]
       },
       "home": [
-        ".local/src/claude-acct/lib/park.sh",
+        ".local/lib/accounts.sh",
         ".local/src/agent-core/src/account.rs"
       ]
     }

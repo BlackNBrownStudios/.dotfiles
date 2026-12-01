@@ -12,9 +12,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::display::fmt::{dur_min, dur_secs};
 use crate::home::Level;
 use crate::prom::Series;
+use agent_core::fmt::{dur_min, dur_secs};
 
 /// fleet-dispatch runs every 15 minutes; three missed passes is a stopped timer, not a slow one.
 const PASS_LATE_SECS: i64 = 2700;

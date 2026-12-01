@@ -663,6 +663,9 @@ enum RowCmd {
     Parse,
     /// The types a filer may give a row, one space-separated line (`epic` is the human's)
     Types,
+    /// One line per stdin line -> the id in its `<!-- id: -->` marker, one a line, for each line
+    /// that has one (what `ptask add` printed, read for the row it filed); a line with none prints nothing
+    Id,
 }
 
 #[derive(Subcommand)]

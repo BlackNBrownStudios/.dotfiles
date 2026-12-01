@@ -130,7 +130,7 @@ fn burn_row(a: &Account, at: i64, p: Palette) -> Vec<Cell> {
         a.resets.map_or("-".into(), time).into(),
         pc(a.five_hour).into(),
         a.five_hour_resets.map_or("-".into(), time).into(),
-        hub_core::display::fmt::usd_opt(a.cost_24h).into(),
+        agent_core::fmt::usd_opt(a.cost_24h).into(),
     ]
 }
 
@@ -156,7 +156,7 @@ fn burn_total_row(f: &burn::Total, at: i64, p: Palette) -> Vec<Cell> {
         dash(),
         dash(),
         dash(),
-        hub_core::display::fmt::usd_opt(f.cost_24h).into(),
+        agent_core::fmt::usd_opt(f.cost_24h).into(),
     ]
 }
 

@@ -169,6 +169,17 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
 }
 
+@test "sources: an account: name_of left as a full config dir (a host with no accounts file) or \`default\` lands on that dir's source" {
+  sources_fixture
+  {
+    echo '{"slug":"a","account":"default","status":"ok","pr":"o/r#1","outcome":"landed"}'
+    echo '{"slug":"b","account":"/h/.claude-bnb/","status":"ok","pr":"o/r#2","outcome":"landed"}'
+  } > "$ITEMS"
+  run "$SUBJECT" sources --json
+  assert_success
+  assert_equal "$(jq -c '[.unattributed, [.sources[] | select(.name == "main" or .name == "bnb") | .landed]]' <<<"$output")" '[0,[1,1]]'
+}
+
 @test "sources: a points series younger than the window reads points_days and points_short, and the table marks its points and ratios; a full series is unmarked" {
   sources_fixture
   echo '{"slug":"a","account":"main","status":"ok","pr":"o/r#1","outcome":"landed"}' > "$ITEMS"

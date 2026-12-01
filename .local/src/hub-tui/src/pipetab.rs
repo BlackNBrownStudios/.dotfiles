@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::DataTable;
 use crate::fit::{cell, labelled, Cell, Table};
 use crate::fmt::{clock, dash, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// The columns drawn, as the web's, each the `Pipeline::COLUMNS` key it shows; `file` and
 /// `running` sort and filter without a column (the detail has the file).

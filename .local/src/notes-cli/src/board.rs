@@ -32,6 +32,7 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::fmt;
 use anyhow::{Context, Result};
 use chrono::Local;
 use std::fs;
@@ -145,8 +146,10 @@ fn playtest_line_for(dir: &std::path::Path, vault: &std::path::Path) -> Option<S
         return None;
     }
     let link = link_for("playtest.md", vault, Some(&crate::playtest::path(dir)));
-    let s = if n == 1 { "" } else { "s" };
-    Some(format!("- {n} playtest check{s} waiting -> {link}\n"))
+    Some(format!(
+        "- {} waiting -> {link}\n",
+        fmt::counted(n, "playtest check")
+    ))
 }
 
 /// The `N open` tail both renderers share, so the two counts cannot disagree. On the agent

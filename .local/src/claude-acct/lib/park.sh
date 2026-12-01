@@ -21,15 +21,6 @@ descends() {
     return 1
 }
 
-# name_of <dir> -> the account's name in the accounts file, or the dir itself
-name_of() {
-    local name dir
-    while IFS=$'\037' read -r name dir; do
-        [[ "$dir" == "$1" ]] && { printf '%s' "$name"; return; }
-    done < <(accounts)
-    printf '%s' "${1:-default}"
-}
-
 # carry_flags <pid> -> the CARRY_* flags from its command line, shell-quoted
 carry_flags() {
     local -a argv out=()
@@ -429,11 +420,7 @@ park_resolve_target() {
     fi
     [[ "$verb" == park && "$dry" == 0 ]] && drop_legacy_ledgers
     if [[ -n "$to_name" ]]; then
-        local n d known=0
-        while IFS=$'\037' read -r n d; do
-            [[ "$n" == "$to_name" ]] && { known=1; to_dir="$d"; }
-        done < <(accounts)
-        ((known)) || { echo "claude-acct: $verb: no account '$to_name' in $CONF (have: $(accounts | cut -d$'\037' -f1 | paste -sd' '))" >&2; return 2; }
+        to_dir=$(dir_of "$to_name" 2> >(sed "s/^/claude-acct: $verb: /" >&2)) || return 2
     fi
 }
 

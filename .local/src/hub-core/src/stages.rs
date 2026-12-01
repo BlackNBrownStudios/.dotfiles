@@ -568,7 +568,7 @@ fn gate(from: Option<&str>, today: NaiveDate) -> String {
             let days = (d - today).num_days();
             format!(
                 "report only until {from} (in {}), then a failing row blocks a stage move",
-                crate::display::fmt::counted(days as usize, "day")
+                agent_core::fmt::counted(days as usize, "day")
             )
         }
         Ok(_) => format!("enforced since {from}: a failing row blocks a stage move"),

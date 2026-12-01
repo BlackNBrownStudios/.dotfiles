@@ -309,7 +309,7 @@ start_claude_cmd() {
   [ "$mode" = plan ] || mode=bypassPermissions
   launch_mode claude "$mode"
   cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
-  acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
+  acct=$(name_of "$acct"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
   return 0
 }
 

@@ -359,7 +359,7 @@ pub fn queue(
         let sub = format!(
             "{} - {}",
             i.project.trim(),
-            crate::display::fmt::dur_min(i.timing(at).in_state)
+            agent_core::fmt::dur_min(i.timing(at).in_state)
         );
         row(i.title(), sub, Level::Ok, item_link(i))
     });
@@ -377,7 +377,7 @@ pub fn queue(
             "{} - {} - {}",
             i.priority,
             i.project.trim(),
-            crate::display::fmt::dur_min(i.ready_min)
+            agent_core::fmt::dur_min(i.ready_min)
         );
         let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
         let what = match (i.kind.as_str(), i.area.as_str()) {
@@ -739,11 +739,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     let oldest = g.next.first().map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
-            format!(
-                "oldest queued, {} x{}",
-                crate::display::fmt::age(q.wait),
-                q.n
-            ),
+            format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
             Level::Ok,
             None,
         )
@@ -1172,7 +1168,7 @@ pub fn needs(home: &crate::home::Home, now: i64) -> Card {
         old.into_iter().map(|n| {
             let waited = n
                 .since
-                .map(|t| crate::display::fmt::age(now - t))
+                .map(|t| agent_core::fmt::age(now - t))
                 .unwrap_or_default();
             let sub = [waited.as_str(), n.project.trim_start_matches('.')]
                 .iter()

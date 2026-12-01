@@ -7,8 +7,8 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::display::fmt::usd;
 use crate::session_actions::Runner;
+use agent_core::fmt::usd;
 
 /// Titles one line names before "and N more".
 pub const TITLES_SHOWN: usize = 3;
