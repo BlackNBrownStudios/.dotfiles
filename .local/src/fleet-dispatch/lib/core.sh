@@ -222,9 +222,24 @@ claude_pid_live() {
   live_session_alive "${ids[@]}"
 }
 
-# parked <tmux session> -- a claude-acct park ledger names the session, or one of its windows: its
-# claude exited on purpose, so reap keeps it and it holds no run unit and adds no load.
-parked() { [ -e "$PARKED_DIR/$1" ] || compgen -G "$PARKED_DIR/$1:*" >/dev/null; }
+# park_ledger <tmux session> [<session ids>] -> the claude-acct park ledger that names the session, or one of
+# its windows: its claude exited on purpose. Given the item's Claude session ids, a ledger counts only when
+# its session_id is one of them (or it records none): wt recycles lanes, and a ledger nobody unparked
+# otherwise covers every later item in that lane (dotfiles-agent-52's budget park of ar-5774 on 2026-11-25
+# still covered ar-6522 there on 11-30, ar-7078).
+park_ledger() {
+  local f id
+  for f in "$PARKED_DIR/$1" "$PARKED_DIR/$1":*; do
+    [ -f "$f" ] || continue
+    id=$(sed -n '/^session_id=/{s///p;q;}' "$f")
+    if [ -z "${2:-}" ] || [ -z "$id" ] || [[ " $2 " == *" $id "* ]]; then printf '%s\n' "$f"; return 0; fi
+  done
+  return 1
+}
+
+# parked <tmux session> [<session ids>] -- park_ledger finds one: reap keeps the item, and it holds no
+# run unit and adds no load.
+parked() { park_ledger "$@" >/dev/null; }
 
 # is_red <item json> -- the item carries the red tag.
 is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
@@ -319,6 +334,11 @@ note_add() {
   [[ "$was" != *"; was: "* ]] || was=${was#*; was: }
   agent-queue set "$1" "note=$3${was:+; was: $was}" >/dev/null
 }
+
+# note_head <item json> -> the newest note note_add wrote, without the `was:` it keeps. What the last run's
+# end says is here; a reader that matched the whole note read the run before as this one (ar-6900 parked on
+# its first run after an ask's answer, its was: holding the requeue before the ask, ar-7078).
+note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 
 # item_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
