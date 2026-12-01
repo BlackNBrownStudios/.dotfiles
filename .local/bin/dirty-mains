@@ -7,12 +7,13 @@
 # included) and non-ignored untracked files older than the age limit (younger is someone
 # mid-edit), and stashes older than the stash limit (every worktree of the clone shares them).
 # A checkout a live Unity editor holds (Temp/UnityLockfile plus a running editor on it, the
-# wt_editor_open check worktree gc uses) rewrites assets as it runs, so its tree changes are
-# an info line and no trip; its stashes still count.
+# wt_editor_open check worktree gc uses; the lockfile shows the project is loaded, not only a
+# process started there) rewrites assets as it runs, so its tree changes are an info line and
+# no trip until the editor closes; its stashes still count.
 # The Sentinel watch dirty-mains runs it; main-checkout-branch covers the branch; dirty-park
 # sets what it names aside without deleting it.
 #
-# Usage: dirty-mains [--quiet]    exit 0 clean, 1 something reported, 2 map or a lib unreadable
+# Usage: dirty-mains [--quiet]    exit 0 clean (an info line may print), 1 something tripped, 2 map or a lib unreadable
 # Env:   DIRTY_MAINS_MAP (default ~/.config/shared-hooks/project-map.json),
 #        DIRTY_MAINS_AGE_MIN (60), DIRTY_MAINS_STASH_DAYS (30)
 set -uo pipefail
@@ -83,7 +84,7 @@ while IFS= read -r repo; do
   if [ "${#tree[@]}" -gt 0 ] && [ -e "$top/Temp/UnityLockfile" ] && wt_editor_open "$top"; then
     held="info: a live Unity editor holds it, not counted: ${tree[0]}"
     [ "${#tree[@]}" -gt 1 ] && held="$held; ${tree[1]}"
-  else
+  elif [ "${#tree[@]}" -gt 0 ]; then
     parts+=("${tree[@]}")
   fi
   stashes="$(git -C "$repo" stash list --format='%ct %gd' 2>/dev/null | awk -v c="$cut_stash" '$1 <= c' | grep -c .)"

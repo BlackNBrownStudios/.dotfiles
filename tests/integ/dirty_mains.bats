@@ -130,6 +130,22 @@ unity_on() {
   assert_output --partial '1 stash(es) older than 30d; info: a live Unity editor holds it'
 }
 
+@test "a held checkout names both its old tracked and untracked entries; a clean one prints nothing" {
+  mkdir -p "$REPO/Temp"
+  echo 'Temp/' >> "$REPO/.git/info/exclude"
+  : > "$REPO/Temp/UnityLockfile"
+  unity_on "$(cd -P "$REPO" && pwd -P)"
+  run "$DIRTY"
+  assert_success
+  assert_output ''
+  echo two > "$REPO/a.txt"
+  echo wip > "$REPO/notes.md"
+  touch -d '2 hours ago' "$REPO/a.txt" "$REPO/notes.md"
+  run "$DIRTY"
+  assert_success
+  assert_output '~/src/proj (main): info: a live Unity editor holds it, not counted: tracked changes older than 60m: 1 (a.txt); untracked older than 60m: 1 (notes.md)'
+}
+
 @test "a lockfile no running editor holds, or an editor on another project, still trips" {
   mkdir -p "$REPO/Temp"
   echo 'Temp/' >> "$REPO/.git/info/exclude"
