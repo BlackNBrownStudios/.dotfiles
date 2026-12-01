@@ -475,6 +475,7 @@ mod tests {
                 ],
                 ..ProjectsGroup::default()
             },
+            ..Page::default()
         }
     }
 

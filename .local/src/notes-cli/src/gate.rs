@@ -18,6 +18,8 @@
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
+//! The setting `intake.open` set to `paused` is the same for every board at once (the Settings tab's
+//! Intake group), read before the per-project tag.
 //! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
 //! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
 //! the board, a story row or a plan's phase (`Writer::capped`); every
@@ -258,6 +260,14 @@ fn paused_why(project: &str) -> String {
     )
 }
 
+/// Why every board is closed (`intake.open` is `paused`): the per-project pause for all of them, with
+/// the way back named.
+fn closed_why(project: &str) -> String {
+    format!(
+        "intake is closed for every board (the setting intake.open is paused; reopen it on the Settings tab, Intake, or with `settings end intake.open`): {project} takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+    )
+}
+
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
 /// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row.
@@ -273,7 +283,9 @@ pub(crate) fn cap_refusal(
     }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
-    let why = if crate::projects::intake_paused(p, project) {
+    let why = if !crate::config::intake_open()? {
+        Some(closed_why(project))
+    } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
         let cap = crate::config::intake_daily_cap()? as usize;
