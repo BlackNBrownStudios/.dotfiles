@@ -161,7 +161,7 @@ pub fn local_actor() -> String {
 pub fn past(verb: &str) -> String {
     match verb {
         "done" => "done".into(),
-        "stop" | "drop" => format!("{verb}ped"),
+        "stop" | "drop" | "skip" => format!("{verb}ped"),
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
         "approve-plan" => "plan-approved".into(),
@@ -193,6 +193,9 @@ mod tests {
             ("done", "done"),
             ("start", "started"),
             ("drop", "dropped"),
+            ("skip", "skipped"),
+            ("reload", "reloaded"),
+            ("nudge", "nudged"),
             ("promote", "promoted"),
             ("demote", "demoted"),
             ("edit", "edited"),
