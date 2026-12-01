@@ -588,10 +588,13 @@ ask_stale_skips() {
 # then its text goes to the outbox as `#p:<project> <text> (was <id>)` with no `#agent`, so inbox-triage
 # files it again on whichever lane fits and the judge reads it new. The drop goes first: a row both open and
 # in the outbox would read as a twin, and a failed outbox line reopens the row. Every row moved is a line of
-# `$DIR/drain.tsv` (day, project, lane, id, raw), the manifest `notes ptask <p> reopen <id>` undoes it from.
-# Rows still unjudged, picked, running or queued are left; rerun after the judge's next passes.
+# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest `notes ptask <p> reopen <id>` undoes it from.
+# Its detail lines ride on the outbox line after ` | ` and in the manifest. A text already in the manifest is
+# not drained twice, and a `#requested` row is the person's own want: both stay where they are, so a row
+# triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
+# judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
 cmd_drain() {
-  local dry='' board elig rows prof p lane id raw line dsig dj body moved=0 failed=0
+  local dry='' board elig rows prof p lane id raw line dsig dj body det moved=0 failed=0
   local -a flag
   case "${1:-}" in
     '') ;;
@@ -600,32 +603,34 @@ cmd_drain() {
   esac
   board=$(notes board --json 2>/dev/null) || { say "drain: notes board --json failed"; return 1; }
   elig=$(exits_eligible)
-  rows=$(jq -r --argjson elig "$elig" --argjson n "$DISPATCH_DETAIL_CHARS" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map(select(.verdict == "skip" and .exit == "hold")) | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
+  rows=$(jq -r --argjson elig "$elig" --argjson n "$DISPATCH_DETAIL_CHARS" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+    ($v | map(select(.verdict == "skip" and .exit == "hold" and usable($prules))) | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.state == "open" and .id != null and (.lane == "agent" or .lane == "human") and (.type // "") != "epic"
-        and ($parents[.id] | not) and (plan_tagged | not) and (bench_keyed | not)
+        and ($parents[.id] | not) and (plan_tagged | not) and (bench_keyed | not) and (.requested != true)
         and (.project as $pj | $elig | index($pj)) != null
         and (any((.tags_cased // .tags // [])[]?; startswith("after/") or startswith("pr/") or startswith("ask/")) | not))
     | $by["\(.project)\t\(.lane)\t\(.id)"] as $d | select($d != null)
-    | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\(.raw)"' <<<"$board") || return 1
-  while IFS=$'\t' read -r prof p lane id line dsig dj raw; do
+    | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\(.raw)"' <<<"$board") || return 1
+  while IFS=$'\t' read -r prof p lane id line dsig dj det raw; do
     [ -n "$id" ] || continue
     [ "$line" = - ] || [ "$(row_sig "$raw")" = "$line" ] || continue
     [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
-    if [ -n "$dry" ]; then printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
+    body=$(sheet_body "$body")
+    ! awk -F'\t' -v p="$p" -v b="$body" '$2 == p && $6 == b { f = 1 } END { exit !f }' "$DIR/drain.tsv" 2>/dev/null || continue
+    if [ -n "$dry" ]; then printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
     flag=(); [ "$lane" = human ] || flag=(--agent)
     if ! np "$prof" ptask "$p" "${flag[@]}" drop "$id" --why "moved: inbox" >/dev/null 2>&1; then
       say "drain: could not drop $p $lane row $id; left as it is"; failed=$(( failed + 1 )); continue
     fi
-    if ! np "$prof" outbox add "#p:$p $(sheet_body "$body") (was $id)" >/dev/null 2>&1; then
+    if ! np "$prof" outbox add "#p:$p $body (was $id)$([ "$det" = - ] || printf ' | %s' "$det")" >/dev/null 2>&1; then
       np "$prof" ptask "$p" reopen "$id" >/dev/null 2>&1 ||
         say "drain: $p $id is dropped and not in the outbox, and would not reopen: $raw"
       failed=$(( failed + 1 )); continue
     fi
     mkdir -p "$DIR"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$p" "$lane" "$id" "$raw" >> "$DIR/drain.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$p" "$lane" "$id" "$raw" "$body" "$det" >> "$DIR/drain.tsv"
     moved=$(( moved + 1 ))
   done <<<"$rows"
   if [ -n "$dry" ]; then printf 'drain: %s\n' "$moved"; return 0; fi

@@ -1135,6 +1135,11 @@ exits: sheet 1'
   verdict game agent ga-3 dispatch
   # ga-5's verdict is for other text
   jq -c 'if .key == "ga-5" then .line = "stale" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  row game human gh-6 "- [ ] feat(game): the person asked #requested <!-- id:gh-6 -->"
+  board_row game human gh-6 '["requested"]' '[]'
+  jq -c 'if .id == "gh-6" then .requested = true elif .id == "gh-2" then .details = ["goal: a brief", "second line"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  verdict game human gh-6 skip
+  jq -c 'if .key == "gh-6" then .rule = "unclear" | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_drain --dry-run
   assert_success
@@ -1146,6 +1151,11 @@ exits: sheet 1'
   grep -q 'id:ga-1 dropped: moved: inbox' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-1 not dropped"
   grep -q 'id:ga-2 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-2 (gated) moved"
   assert_equal "$(wc -l < "$NOTES_FIXTURE/outbox.log")" 3
+  grep -qxF '#p:game feat(game): another human row (was gh-2) | goal: a brief | second line' "$NOTES_FIXTURE/outbox.log" || fail "details not carried: $(cat "$NOTES_FIXTURE/outbox.log")"
+  # a text already drained is not drained again (triage filed it back, the judge held it again), and #requested stays
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_drain --dry-run
+  assert_output 'drain: 0'
   grep -qxF '#p:game feat(game): a human row #high (was gh-1)' "$NOTES_FIXTURE/outbox.log" || fail "$(cat "$NOTES_FIXTURE/outbox.log")"
   assert_equal "$(cut -f2-4 "$FLEET_DISPATCH_DIR/drain.tsv" | sort | paste -sd,)" 'game	agent	ga-1,game	human	gh-1,game	human	gh-2'
 }
