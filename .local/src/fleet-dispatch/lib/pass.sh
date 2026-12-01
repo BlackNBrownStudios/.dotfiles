@@ -314,11 +314,26 @@ kick_start() {
   return "$rc"
 }
 
+# run_args [flag...] -- the pass's flags, read before the lease, the lock or any start: sets DRY. rc 0 runs the pass,
+# 1 answered --help (usage on stdout, nothing started), 2 is an unknown flag (usage on stderr). A flag the pass
+# ignored once started a real pass on `run --help` (ar-7189).
+run_args() {
+  DRY=0
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --dry-run) DRY=1 ;;
+      -h | --help) usage; return 1 ;;
+      *) echo "fleet-dispatch run: unknown flag: $a" >&2; usage >&2; return 2 ;;
+    esac
+  done
+}
+
 cmd_run() {
   local why live room gap
+  run_args "$@"; why=$?
+  [ "$why" = 0 ] || return $((why == 2 ? 2 : 0))
   fleet_hosts >/dev/null   # once, so each subshell of the pass inherits the roster
-  DRY=0
-  [ "${1:-}" = --dry-run ] && DRY=1
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).

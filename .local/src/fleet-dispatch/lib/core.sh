@@ -420,7 +420,14 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
+# usage -- the header of the fleet-dispatch script: its verbs, one a line.
+usage() { sed -n '2,48p' "$SPLIT_DIR/fleet-dispatch"; }
+
 main() {
+  # A pass's flags are read before the lease guard: --help answers anywhere, and a bad flag stands nothing down.
+  if [ "${1:-}" = run ]; then
+    run_args "${@:2}" || return $(($? == 2 ? 2 : 0))
+  fi
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
@@ -502,7 +509,7 @@ main() {
     canary-close) shift; cmd_canary_close "$@" ;;
     run-log) shift; cmd_run_log "$@" ;;
     backfill-end) shift; cmd_backfill_end "$@" ;;
-    -h | --help) sed -n '2,48p' "$0" ;;
-    *) sed -n '2,20p' "$0" >&2; return 2 ;;
+    -h | --help) usage ;;
+    *) usage >&2; return 2 ;;
   esac
 }
