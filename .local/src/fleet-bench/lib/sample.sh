@@ -36,9 +36,7 @@ new_estimates() {
     | select(.finished | not) | select(.phases_total != null and .phases_done != null)
     | select($have["\(.session_id)/\(.phases_done)/\(.phases_total)"] | not)
     | ($bys[.session_id] // []) as $s | ($byp[.project] // []) as $j
-    | (if ($s | length) >= $minb then {m: ($s | median), basis: "session-median(\($s | length))"}
-       elif ($j | length) >= $minb then {m: ($j | median), basis: "project-median(\($j | length))"}
-       else {m: $def, basis: "default"} end) as $pp
+    | pace_pick($minb; $def; [["session-median", $s], ["project-median", $j]]) as $pp
     | ($t + (((.phases_total - .phases_done) * $pp.m * 60) | floor)) as $eta
     | ($acc[$pp.basis | kind].factor // null) as $f
     | {made_epoch: $t, made_at: ($t | iso), session_id, target, project, phases_done,
@@ -193,7 +191,7 @@ cmd_eta() {
       eta: (.eta.cal_eta // .eta.eta // null), eta_epoch: (.eta | shown_eta),
       raw_eta_epoch: (.eta.eta_epoch // null), factor: (.eta.factor // null), late_min,
       phase_since_epoch, phase_active_base,
-      phase_min: (if .eta.per_phase_min == null then null else .eta.per_phase_min * (.eta.factor // 1) | floor end),
+      phase_min: (if .eta == null then null else .eta | phase_s / 60 | floor end),
       basis: (.eta | basis_label)}'
     return
   fi
