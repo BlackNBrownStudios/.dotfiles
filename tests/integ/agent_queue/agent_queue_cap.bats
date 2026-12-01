@@ -278,7 +278,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_output "b,u1"
 }
 
-@test "the cap never holds a --running, hand-started board or auto:epics verify or dispatch's canary top-up add; dispatch's own board pull it holds" {
+@test "the cap never holds a --running, hand-started board or auto:epics verify or dispatch's canary top-up add; dispatch's own board pull and a hand-started item's promote it holds" {
   export AGENT_QUEUE_CAP=1
   "$AQ" add --project game --slug one "one" >/dev/null
   run "$AQ" add --project game --slug human "human"
@@ -290,6 +290,9 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_failure 5
   "$AQ" add --project game --running --session s1 --slug mine "mine" >/dev/null
   AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' "$AQ" add --project game --from board:game:gm-3 --slug gm-3 "feat(game): started by hand" >/dev/null
+  # A one-shot the human started (origin hand, kind human) promoting from its own item is held (ar-5767).
+  run env AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch","item":"sweep","claude":true,"origin":"hand"}' "$AQ" add --project game --priority low --from board:game:gm-5 --slug gm-5 "feat(game): a sweep's promote"
+  assert_failure 5
   "$AQ" add --project game --from auto:epics --tags verify --slug verify-e-1 "verify e" >/dev/null
   run "$AQ" add --project game --from board:game:gm-4 --slug gm-4 "feat(game): dispatch's fill"
   assert_failure 5
@@ -300,7 +303,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_output --partial "only the board fills the queue"
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
   assert_output "canary,gm-3,mine,one,verify-e-1"
-  [ "$(wc -l < "$AGENT_QUEUE_DIR/admission.jsonl")" -eq 5 ]
+  [ "$(wc -l < "$AGENT_QUEUE_DIR/admission.jsonl")" -eq 6 ]
 }
 
 # ar-5865: agent-land's after-merge apply, added from a dispatched session as item:<landed>, went board-only to
