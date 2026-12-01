@@ -91,6 +91,67 @@ _ask() {  # _ask <agent> <status>
   assert [ ! -e "$d/held_why" ]
 }
 
+# ar-7123: fleet-liveness pages on a bad streak, so the streak is the contract it reads.
+# _pass <name> - a new pass starts: agentctl's start seed writes PENDING
+_pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_DIR/$1/last-outcome"; }
+
+@test "bad_streak counts FAILED and STALLED passes in a row, and WORKED or NOOP ends it" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner" v
+  for v in WORKED NOOP; do
+    _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+    assert_equal "$(cat "$d/bad_streak")" 1
+    _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
+    assert_equal "$(cat "$d/bad_streak")" 2
+    _pass demo-runner; proof_outcome demo-runner "$v" "pass $v"
+    assert [ ! -e "$d/bad_streak" ]
+  done
+}
+
+# A BLOCKED pass did no work, so FAILED, BLOCKED, FAILED is a fault that stood through the hold.
+@test "a BLOCKED pass leaves the bad streak as it is" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+  _pass demo-runner; proof_outcome demo-runner BLOCKED "budget"
+  assert_equal "$(cat "$d/bad_streak")" 1
+  _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+  assert_equal "$(cat "$d/bad_streak")" 2
+}
+
+# A persistent runner (agentctl-inbox-triage --watch) reports once per sweep inside one unit run,
+# with no PENDING seed between: each sweep is a pass, so a failing loop pages on its second sweep.
+@test "every bad report is a pass: a looping runner's failed sweeps make a streak with no seed between" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  _pass demo-runner
+  proof_outcome demo-runner FAILED "sweep 1"
+  assert_equal "$(cat "$d/bad_streak")" 1
+  proof_outcome demo-runner FAILED "sweep 2"
+  assert_equal "$(cat "$d/bad_streak")" 2
+  # Negative control: a good sweep ends it.
+  proof_outcome demo-runner WORKED "sweep 3"
+  assert [ ! -e "$d/bad_streak" ]
+}
+
+# A runner paging before the count existed has no bad_streak: its next bad pass is its second.
+@test "a bad last-outcome with no bad_streak counts as one bad pass; a good one does not" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  mkdir -p "$d"
+  printf FAILED > "$d/last-outcome"
+  proof_streak_carry demo-runner
+  _pass demo-runner; proof_outcome demo-runner FAILED "still broken"
+  assert_equal "$(cat "$d/bad_streak")" 2
+  # Negative control: a good verdict before it carries nothing.
+  rm -f "$d/bad_streak"
+  printf WORKED > "$d/last-outcome"
+  proof_streak_carry demo-runner
+  assert [ ! -e "$d/bad_streak" ]
+  _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
+  assert_equal "$(cat "$d/bad_streak")" 1
+}
+
 # 2026-11-26/27 (ar-4387): run-floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"

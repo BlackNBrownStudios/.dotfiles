@@ -192,6 +192,24 @@ proof_report() {
   esac
   _AGENT_PROOF_WHY=()
   mkdir -p "$dir" 2>/dev/null || return 0
+  # The bad streak: bad_streak counts the FAILED and STALLED reports in a row, and a WORKED or NOOP
+  # ends it. fleet-liveness pages on a streak, not one pass, because last-outcome changes only on the
+  # runner's next pass: a daily runner whose fix merged stayed red for 12h with the fault already
+  # gone (#3686, ar-7123). Every report is a pass: a persistent runner reports once per sweep inside
+  # one unit run (agentctl-inbox-triage --watch), with no PENDING seed between, and a runner that
+  # reports bad twice in one pass pages on that pass, as before the count. A BLOCKED pass did no work,
+  # so it says nothing about the fault and leaves the count as it is. Written before last-outcome, so
+  # a reader never sees a new bad verdict without its count.
+  case "$verdict" in
+    FAILED|STALLED)
+      local streak
+      proof_streak_carry "$name"
+      streak="$(cat "$dir/bad_streak" 2>/dev/null)" || streak=0
+      [[ "$streak" =~ ^[0-9]+$ ]] || streak=0
+      printf '%s' "$((streak + 1))" > "$dir/bad_streak" 2>/dev/null || true ;;
+    BLOCKED) ;;
+    *) rm -f "$dir/bad_streak" ;;
+  esac
   printf '%s' "$verdict" > "$dir/last-outcome" 2>/dev/null || true
   # The standing hold: held_since is the first BLOCKED pass of an unbroken run, held_why the latest
   # one's reason. A hold says passes are stopped, so a WORKED pass ends the run whatever gate it went
@@ -207,6 +225,21 @@ proof_report() {
     NOOP) [ "${PROOF_HELD_KEEP:-0}" = 1 ] || proof_hold_end "$name" ;;
   esac
   printf '[%s] outcome=%s %s\n' "$(date -Is)" "$verdict" "$detail" >> "$dir/activity.log" 2>/dev/null || true
+}
+
+# proof_streak_carry NAME - a FAILED or STALLED last-outcome with no bad_streak beside it was written
+# before the count existed (or by a writer other than proof_report): it is at least one bad pass, so
+# the carry records 1 and the next bad one makes a streak of 2 (until then fleet-liveness pages the
+# uncounted verdict, failing closed). Callers: proof_report, and every writer of a pass's PENDING seed
+# (agentctl's start, agentctl-steps), the last point that can read the old verdict.
+proof_streak_carry() {
+  local dir
+  dir="$(proof_state_dir)/$1"
+  [ -e "$dir/bad_streak" ] && return 0
+  case "$(cat "$dir/last-outcome" 2>/dev/null)" in
+    FAILED|STALLED) printf '1' > "$dir/bad_streak" 2>/dev/null || true ;;
+  esac
+  return 0
 }
 
 # proof_hold_end NAME - NAME's standing hold is over, whatever its reason: NAME started work, under its
