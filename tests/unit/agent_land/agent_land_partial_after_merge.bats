@@ -430,6 +430,16 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line 'item: ship done with pr:o/r#42'
 }
 
+@test "a GitHub owner with no Forgejo user has no Forgejo PRs, so the split search passes it" {
+  # NEGATIVE CONTROL: before this, Forgejo's 400 "user does not exist" for a GitHub org with no Forgejo
+  # namesake refused every landing of that org (2026-12-01).
+  forgejo
+  touch "$NOTES_FIXTURE/fj.search.noowner"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
+}
+
 @test "a failed split search refuses the full landing with nothing touched" {
   touch "$NOTES_FIXTURE/search.fail"
   run "$LAND" 42 --item ship
