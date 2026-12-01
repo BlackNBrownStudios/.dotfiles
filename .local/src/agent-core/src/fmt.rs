@@ -161,8 +161,15 @@ mod tests {
     /// The reading the web page's `ui.js` is held to by `tests/agent-web/fmt.test.mjs`: one file, two languages.
     #[test]
     fn the_shared_vectors_read_as_the_page_reads_them() {
-        let v: serde_json::Value = serde_json::from_str(include_str!("../fmt-vectors.json")).unwrap();
-        let rows = |k: &str| v[k].as_array().unwrap().iter().map(|r| (r[0].as_f64().unwrap(), r[1].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../fmt-vectors.json")).unwrap();
+        let rows = |k: &str| {
+            v[k].as_array()
+                .unwrap()
+                .iter()
+                .map(|r| (r[0].as_f64().unwrap(), r[1].as_str().unwrap().to_string()))
+                .collect::<Vec<_>>()
+        };
         for (n, want) in rows("usd") {
             assert_eq!(usd(n), want, "usd {n}");
         }
