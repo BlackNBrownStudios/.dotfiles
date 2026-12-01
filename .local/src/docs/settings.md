@@ -38,7 +38,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
 | `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
-| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test); `default` is the value itself |
+| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test; a `path` starting `~/` is a file outside this repo, such as a stowed conf; `prefix` goes before the name on the conf line, so `dispatch.TARGET_PRESENT` reads `DISPATCH_TARGET_PRESENT=`; `json: true` makes the file JSON and the rest of the key a dot path into it, so `kinds.feat.enabled` reads `.feat.enabled`); `default` is the value itself |
 | `label`, `description` | the hub's name and help text for the key |
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
@@ -54,6 +54,21 @@ Every key is settable. A new setting is a registry row by PR to the private repo
 - The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, so a runner that reads its budget or tunable from its environment sees the override too. `settings env GROUP.ID` prints an `export NAME=value` for each key with a live override and nothing for the rest; it exits 1, naming the file, on a malformed row.
 
 A window on `ENABLED` (`settings set runner.dream.ENABLED no --for 4h`) turns a runner off for four hours: the start check refuses from the moment it begins, and `agentctl reload` removes the timer (the verbs and `store-sync` run one). Nothing runs at the window's end, so the timer comes back when `dotfiles-autopull`'s `reload --if-stale` next sees it lag (`timers_lag` lists an armed timer of an off runner and an unarmed one of an on runner alike). `agentctl enable` while a window holds says so and changes nothing.
+
+## Dispatch, kinds, classes, queue and intake
+
+The caps and switches dispatch and intake read are rows too, so the Settings tab and `settings set` change them live. Each reader still lets its environment variable win, for a test or a hand run.
+
+| Group | Default from | Reader |
+| --- | --- | --- |
+| `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load` and every `dispatch_conf_value` caller; a `DISPATCH_*` variable beats both |
+| `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` and `skip_exits` read the file through `settings_json_overlay kinds`, and the hub's Ladder through `settings::read` |
+| `classes.on` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `settings_json_overlay classes` |
+| `queue.cap` | its row | agent-queue's `aq_cap` (admission, make_room); `AGENT_QUEUE_CAP` wins |
+| `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
+| `intake.daily_cap` | its row | `notes` gate (`intake_daily_cap` runs `settings get intake.daily_cap`) |
+
+Four dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PROFILES`, `DISPATCH_ROLLUP_BOARD` and `DISPATCH_ROLLUP_TAGS` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row and every kinds.json kind has its `enabled` row. `settings promote` refuses these groups: the dispatch conf is not in this repo and the JSON confs have no line to write, so a value worth keeping is a PR to the file itself, then `settings end KEY`.
 
 ## CI per machine
 
@@ -90,7 +105,7 @@ The Settings tab, Fleet group (agent-web and the hub) lists every registry key b
 
 agent-web alone sets and ends: a typed editor on each key (a number, a switch, a choice or a list by the key's type) with a for/until picker posts to `/api/settings/set` and `/api/settings/end`, audited as every agent-web write is, so the row's `by` is `agent-web`. `hub_core::settings` checks the key against the registry, the value against its type and bounds, and the times against `@<epoch>` or `YYYY-MM-DDTHH:MM` before building the `settings` argv. The page sends `@<epoch>` from its own clock, so the browser's time zone is the one that counts. On a refusal the page shows the CLI's own words. The hub TUI is read-only, and promote is the CLI's (the page shows its command on a stale row). The page repaints when the overrides file changes; a window that ends with no write shows as ended within the read's cache time.
 
-The Projects group below the registry keys is each project's switches, tags on its page rather than registry keys: intake (`#intake/paused`: the board takes no new agent row), inbox (`#inbox/off`: inbox-triage leaves its lines waiting), dispatch (`#dispatch/off`: dispatch starts none of its rows, the old `DISPATCH_OFF_PROJECTS`) and share (`#dispatch/share/<percent>`: the most of the starts it gets, the old `DISPATCH_PROJECT_SHARE`). agent-web sets them through `POST /api/settings/project` (`hub_core::projects::set_switch`, audited as `settings.project-set`); the hub shows the ones set, and keeps its `I` intake key on the Projects tab. `notes projects --switches` lists every set switch, the one read dispatch and inbox-triage take.
+The Projects group below the registry keys is each project's switches, tags on its page rather than registry keys: intake (`#intake/paused`: the board takes no new agent row), inbox (`#inbox/off`: inbox-triage leaves its lines waiting), dispatch (`#dispatch/off`: dispatch starts none of its rows, the old `DISPATCH_OFF_PROJECTS`) and share (`#dispatch/share/<percent>`: the most of the starts it gets, the old `DISPATCH_PROJECT_SHARE`). The project's priority is a column too: normal, or focus for 2, 8 or 24 hours (`projects::FOCUS_HOURS`), and the page writes it through the existing `POST /api/projects/prio` (`notes projects --prio NAME --set focus|normal [--hours H]`, audited as `project.prio-set`), so the Projects tab and the hub's `P` key are two more doors to the one writer. agent-web sets the other four through `POST /api/settings/project` (`hub_core::projects::set_switch`, audited as `settings.project-set`); the hub shows the ones set, and keeps its `I` intake key on the Projects tab. `notes projects --switches` lists every set switch, the one read dispatch and inbox-triage take.
 
 ### Switches and Watches
 
@@ -101,9 +116,9 @@ The Settings tab's Switches and Watches groups are the live state that has a wri
 | Holds | the hold files (`agent-hold`) | `agent-hold set dispatch --by human --kind resource --until @<epoch>` for 1, 4, 12 or 24 hours; Release is `agent-hold release`. Only `dispatch` can be held from the page, and a claim (one session's) is released only by its holder, so the page lists it with no button |
 | Fleet pause | `$STATE_DIR/PAUSED` | `agentctl pause -- <reason>`, `agentctl resume` |
 | Machine mode | `machine-mode --json` | `machine-mode <mode>` or `machine-mode auto`, never a hold |
-| Watches | `~/.agent/watches/*.yaml[.paused]` and the sentinel state | `watch-companion-loop pause NAME` and `resume NAME` (a watch already in the asked state is refused) |
+| Watches | `~/.agent/watches/*.yaml[.paused]` and the sentinel state | `watch-companion-loop pause NAME` and `resume NAME` (a watch already in the asked state is refused); `quarantine NAME --owner human --until @<epoch> --why <text>` for 4, 24, 72 or 168 hours (`QUARANTINE_HOURS`) on a tripped or erroring watch only, with a reason the form requires, and `unquarantine NAME` to end one early. The quarantine in force is read from `<state>/<name>.quarantine` (`UNTIL OWNER AT WHY`), live only while UNTIL is ahead |
 
-Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode and a watch's Resume go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`, `watch.resumed`) at `/api/settings/{hold,release,pause,resume,mode,watch}`. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
+Pause, Release and a watch's Pause ask twice (`Sure?`, then `Yes`); a hold, Resume, a mode, a watch's Resume, Quarantine (its form is the confirmation) and End quarantine go at once. Each write is audited (`hold.set`, `hold.released`, `fleet.paused`, `fleet.resumed`, `machine.mode`, `watch.paused`, `watch.resumed`, `watch.quarantined`, `watch.unquarantined`) at `/api/settings/{hold,release,pause,resume,mode,watch,quarantine,unquarantine}`. The CLI keeps its own rules (it probes the watch and refuses one that reads OK, and caps the span at `SENTINEL_QUARANTINE_MAX`), and its words reach the page on a refusal. The TUI shows the same read below the registry and writes nothing. Only the machine holding the fleet lease runs Sentinel, so a watch paused on another host changes nothing there.
 
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
@@ -131,6 +146,10 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | The Apps section says "app-flags: no config at ..." | the private overlay is not stowed on this host | stow `~/.dotfiles-private`, or point `APP_FLAGS_CONF` at a copy |
 | `settings stale` exits 1, or the `settings-stale` watch is red | a standing override has stood past `stale_days` | `settings promote KEY` for a value worth keeping, `settings end KEY` for one that is not; `settings stale` names each |
 | `settings promote` says "its row ... lives in the private repo" | the key's default is its registry row; only a conf line can be promoted | change the row's `default` by a PR to `~/.dotfiles-private`, then `settings end KEY` |
+| `settings promote` says the default "is in ...'s own files" or "a json conf" | a dispatch, kinds or classes key: promote writes only a conf line in this repo | change the conf or JSON file by PR (the private repo for fleet-dispatch.conf), then `settings end KEY` |
+| fleet-dispatch exits 78 naming "a dispatch.NAME row in ~/.agent/settings/overrides" | a malformed override row of the dispatch group; dispatch refuses to run on a conf it cannot read whole | `settings end dispatch.NAME` |
+| agent-queue says "admission could not read its cap, so this add goes in unchecked" | `settings get queue.cap` failed (a malformed row, or no registry on this host); admission never blocks work on its own fault | run `settings get queue.cap` and fix what it names |
+| `notes` refuses an agent add with "`settings get intake.daily_cap` failed" | the same, read by the notes gate | run `settings get intake.daily_cap` and fix what it names |
 | `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
 | `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |

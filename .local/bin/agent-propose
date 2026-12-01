@@ -18,11 +18,15 @@ set -uo pipefail
 
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # now_utc
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # settings_get: propose.max
 
 AP_DIR="${AGENT_PROPOSE_DIR:-$HOME/.agent/proposals}"
 AP_TTL_DAYS="${AGENT_PROPOSE_TTL_DAYS:-30}"   # an unread proposal is stale: dream's block expiry
 AP_KEEP_DAYS="${AGENT_PROPOSE_KEEP_DAYS:-90}" # a decided record, long enough to stop a repeat
-AP_MAX="${AGENT_PROPOSE_MAX:-12}"             # open per stream and project, above the largest real backlog (11)
+# Open per stream and project: AGENT_PROPOSE_MAX for a test, else the setting propose.max (its registry row holds
+# the default, above the largest real backlog of 11), read by add, the one verb it caps.
+AP_MAX="${AGENT_PROPOSE_MAX-}"
 # A stream whose evidence goes stale before the TTL, as "stream=days ...": an open proposal of it filed
 # longer ago reads as expired and closes with no ask. A ci-failures proposal cites runs, and past the
 # window ci-failures.py counts (3 days) they no longer say what CI does; a cause still red is filed
@@ -92,6 +96,8 @@ cmd_add() {
   # A past-due one still open is an ask that did not post: the sweep retries it, the cap skips it.
   open_n="$(records | jq -s --arg s "$stream" --arg p "$project" --arg t "$ts" \
     'map(select(.status == "open" and .expires >= $t and .stream == $s and .project == $p)) | length')"
+  [ -n "$AP_MAX" ] || AP_MAX=$(settings_get propose.max)
+  [[ "$AP_MAX" =~ ^[0-9]+$ ]] || die "the open-proposal cap '$AP_MAX' is not a whole number (AGENT_PROPOSE_MAX, else settings get propose.max)"
   [ "$open_n" -lt "$AP_MAX" ] || die "$stream has $open_n open for $project (max $AP_MAX): decide those first"
   id="$(printf '%s' "$key" | sha256sum | cut -c1-12)"
   write "$id" "$(jq -cn --arg id "$id" --arg stream "$stream" --arg project "$project" --arg title "$title" \

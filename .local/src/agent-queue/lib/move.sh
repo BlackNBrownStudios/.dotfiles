@@ -207,10 +207,13 @@ cmd_move() {
 # any other failed close warns unless the board shows the row closed. A row another active item names closes with the
 # last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
 # applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
+# With `linked` (cmd_link gave the done item this row after it closed), an item with a PR closes it too: done ok
+# with a PR means merged (cmd_move), and its landing found no row to close.
 close_row_on_item() {
   local slug=$1 row prof lane pr flag=() out key board other
   IFS=$'\x1f' read -r row prof lane pr < <(item_json "$2" |
     jq -r '[.row // "", .profile // "", .lane // "", .pr // ""] | join("\u001f")')
+  [ "${3-}" != linked ] || pr=""
   [ -n "$row" ] && [ -z "$pr" ] || return 0
   case "$lane" in '' | agent) flag=(--agent) ;; esac
   key="${row#*:}"

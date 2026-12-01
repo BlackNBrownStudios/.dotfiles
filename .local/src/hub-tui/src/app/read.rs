@@ -1071,15 +1071,16 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.gather);
         std::thread::spawn(move || {
-            let snap = gather(runner.as_ref());
-            let r = actions::plan(
-                a,
-                &target,
-                account.as_deref(),
-                &snap.sessions(),
-                &snap.accounts,
-            )
-            .and_then(|steps| actions::execute(&steps, runner.as_ref()));
+            let ctx = action_table::Ctx {
+                runner: runner.as_ref(),
+                gather,
+            };
+            let mut args = action_table::Args::new();
+            args.insert("target".into(), target.clone());
+            args.extend(account.clone().map(|a| ("account".to_string(), a)));
+            let r = action_table::find(a.name())
+                .ok_or_else(|| format!("no action {}", a.name()))
+                .and_then(|def| action_table::run(&def, &args, true, &ctx));
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),

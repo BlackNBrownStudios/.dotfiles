@@ -15,7 +15,16 @@ use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::{at, source_text, text, Row, Setting, Settings};
 
 /// A registry group's heading; a group not listed takes its id with a capital.
-pub const HEADINGS: &[(&str, &str)] = &[("pace", "Pace"), ("ci", "CI machines")];
+pub const HEADINGS: &[(&str, &str)] = &[
+    ("pace", "Pace"),
+    ("ci", "CI machines"),
+    ("dispatch", "Dispatch"),
+    ("classes", "Class mix"),
+    ("kinds", "Row kinds"),
+    ("intake", "Intake"),
+    ("queue", "Queue"),
+    ("propose", "Proposals"),
+];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -116,6 +125,10 @@ pub struct ProjectRow {
     pub dispatch: &'static str,
     /// The most of the starts dispatch gives it, in percent; none with no cap.
     pub share: Option<u32>,
+    /// `focus` while the page carries a live `#prio/focus`, else `normal`.
+    pub prio: &'static str,
+    /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
+    pub focus_until: String,
 }
 
 /// The Projects group: a per-project switch table. Its own `error`, so a failed stats read leaves
@@ -124,6 +137,8 @@ pub struct ProjectRow {
 pub struct ProjectsGroup {
     pub error: Option<String>,
     pub rows: Vec<ProjectRow>,
+    /// The lengths a focus may be set for besides notes' default, in hours.
+    pub focus_hours: Vec<u32>,
 }
 
 /// What the tab draws; `error` says so when `settings` could not be read.
@@ -327,6 +342,13 @@ pub fn page(s: Result<Settings, String>) -> Page {
     }
 }
 
+/// `YYYY-MM-DD HH:MM +ZZZZ` as `MM-DD HH:MM`, the form the Projects tab's Focus strip shows.
+fn focus_end(until: Option<&str>) -> String {
+    until
+        .map(|u| u.get(5..16).unwrap_or(u).to_string())
+        .unwrap_or_default()
+}
+
 /// The Projects group from one read of `notes projects --stats --json`: every project, sorted by
 /// profile then name. A failed read is the group's error, never an empty table.
 pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
@@ -345,17 +367,28 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                 inbox: if s.inbox == "off" { "off" } else { "on" },
                 dispatch: if s.dispatch == "off" { "off" } else { "on" },
                 share: s.share,
+                prio: if s.prio == "focus" { "focus" } else { "normal" },
+                focus_until: if s.prio == "focus" {
+                    focus_end(s.focus_until.as_deref())
+                } else {
+                    String::new()
+                },
             })
             .collect(),
         Err(error) => {
             return ProjectsGroup {
                 error: Some(error),
                 rows: vec![],
+                focus_hours: crate::projects::FOCUS_HOURS.to_vec(),
             }
         }
     };
     rows.sort_by(|a, b| (&a.profile, &a.name).cmp(&(&b.profile, &b.name)));
-    ProjectsGroup { error: None, rows }
+    ProjectsGroup {
+        error: None,
+        rows,
+        focus_hours: crate::projects::FOCUS_HOURS.to_vec(),
+    }
 }
 
 /// Read the registry and the projects, and word the page.
@@ -632,6 +665,22 @@ mod tests {
             (web.intake, web.inbox, web.dispatch, web.share),
             ("open", "on", "on", None)
         );
+        // A focus is a project's prio and its end; a project off focus reads normal with no end.
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"on","prio":"focus","focus_until":"2026-12-01 14:30 +0000"},
+                {"profile":"bnb","name":"off","focus_until":"2026-12-01 14:30 +0000"}]"#,
+        )
+        .unwrap();
+        let g = projects_group(Ok(stats));
+        assert_eq!(
+            (g.rows[0].prio, g.rows[0].focus_until.as_str()),
+            ("normal", "")
+        );
+        assert_eq!(
+            (g.rows[1].prio, g.rows[1].focus_until.as_str()),
+            ("focus", "12-01 14:30")
+        );
+        assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
     }

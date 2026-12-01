@@ -561,18 +561,37 @@ final_item() {
   jq -cn --arg t "red watch cause:$want" --arg q "$before" '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, ask: "Ask123"}' >> "$ITEMS"
   jq -cn --arg t "red watch cause:$want" --arg q "${before%Z}.5Z" '{slug: "ar-2", tags: $t, state: "done", status: "ok", queued: $q}' >> "$ITEMS"
   export ASKSTATUS=answered ASKANSWERED; ASKANSWERED=$(date -d "@$((T0 - 2 * 86400))" +%FT%T%z)
+  # its row closed earlier: the standing ask keeps it closed, so no one starts it by hand (ar-6100)
+  jq -nc '{rows: [], done: [{profile: "personal", project: "agent-runtime", id: "ar-77", closed: "2026-11-14", lane: "agent",
+    text: "check(watch): spend tripped since 2026-11-13, expected: old"}]}' > "$SANDBOX/board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"; chmod +x "$SANDBOX/bin/board-stub"
+  export BENCH_BOARD_CMD=board-stub
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   assert_output --partial "triage: $want (check(watch): spend"
+  assert_output --partial 'stands on ask Ask123: no row'
   assert_output --partial 'stands on ask Ask123: no item'
+  run grep -Ec -- 'reopen ar-77|--agent add check\(watch\): spend' "$NLOG"
+  assert_output 0
   run cat "$ASKLOG"
-  assert_output 'show Ask123'
+  assert_output $'show Ask123\nshow Ask123'
   # a pending ask stands too: the decision is with the human
   ASKSTATUS=pending ASKANSWERED='' run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  # an agent route reads no recorded ask: its red is a fault to fix
+  # NEGATIVE CONTROL: once the answer ages out of TRIAGE_FIX_DAYS, the closed row is reopened
+  ASKANSWERED=$(date -d "@$((T0 - 8 * 86400))" +%FT%T%z) run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen ar-77' "$NLOG"
+  assert_output 1
+  # ... and so is it when the queue cannot be read: no ask is found
+  : > "$NLOG"; TRIAGE_ITEMS_CMD=false run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen ar-77' "$NLOG"
+  assert_output 1
+  # an agent route reads no recorded ask: its red is a fault to fix (with no closed row, so it is filed and queued)
+  export BENCH_BOARD_CMD=false
   : > "$TRIAGE_ROUTES"; route 'watch.: (spend) tripped' agent - 'fix the spend'
   run "$SUBJECT_TRIAGE" triage
   assert_success

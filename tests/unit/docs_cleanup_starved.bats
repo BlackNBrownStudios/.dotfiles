@@ -25,7 +25,7 @@ case "$1" in
        printf '%s\t%s\n' "$7" "${13}" >> "$ADD_LOG.tsv" # its slug and task
        rc="${ADD_RC:-0}"; case "$7" in *-skills) rc="${ADD_RC_SKILLS:-$rc}" ;; esac # ADD_RC_SKILLS: the skills area's own code
        if [ "$rc" = 6 ]; then # notes' refusal: the daily cap unless GATE_REFUSAL says the gate
-         echo "agent-queue: no story row filed on agent-runtime: ${GATE_REFUSAL:-agent-runtime has taken its 10 new agent rows for today (10 so far, intake_daily_cap in the notes config)}" >&2
+         echo "agent-queue: no story row filed on agent-runtime: ${GATE_REFUSAL:-agent-runtime has taken its 10 new agent rows for today (10 so far, the setting intake.daily_cap)}" >&2
        fi
        if [ "$rc" = 5 ]; then
          n=$(cat "$ROW_SEQ" 2>/dev/null || echo 9); echo $((n + 1)) > "$ROW_SEQ"
