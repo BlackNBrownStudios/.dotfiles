@@ -266,7 +266,6 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
-        .route("/api/sessions/timer/{name}/start", post(sessions_start))
         .route("/api/asks", get(asks))
         .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks))
@@ -1406,18 +1405,6 @@ async fn sessions_capacity(State(s): State<Shared>) -> ApiResult<Json<serde_json
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!(&*got)))
-}
-
-async fn sessions_start(
-    State(s): State<Shared>,
-    UrlPath(name): UrlPath<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let said = s
-        .session_table
-        .start(name)
-        .await
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(serde_json::json!({ "said": said })))
 }
 
 #[derive(Deserialize)]

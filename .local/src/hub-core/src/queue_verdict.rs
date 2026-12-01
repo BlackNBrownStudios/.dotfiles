@@ -47,11 +47,20 @@ fn act(key: &str) -> &'static str {
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
-        "blocked" | "starved" => "Run fleet-dispatch run --dry-run",
+        "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
         "flapping" | "failed" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
         "nofeed" => "Run systemctl --user status agent-mqtt-publish.timer",
+        _ => "",
+    }
+}
+
+/// The runner whose Run now (the action table's `runner-run`) is the exception's Do, for the
+/// Queue banner's button; empty for none. Content, like `act`.
+fn run(key: &str) -> &'static str {
+    match key {
+        "blocked" | "starved" => "fleet-dispatch",
         _ => "",
     }
 }
@@ -104,6 +113,8 @@ pub struct Line {
     pub act: String,
     /// The page that shows the cause, a `#tab/section` link; empty for none.
     pub to: String,
+    /// The runner whose Run now answers the line ([`run`]); empty for none.
+    pub run: &'static str,
 }
 
 /// Red over amber over the rest, for picking the worst of some levels.
@@ -123,6 +134,7 @@ impl Line {
             text,
             act: String::new(),
             to: String::new(),
+            run: "",
         }
     }
 
@@ -201,6 +213,7 @@ impl Verdict {
                 text: what,
                 act: act(key).into(),
                 to: to(key).into(),
+                run: run(key),
             })
         };
         let (starved, blocked, held) = (v.starved(), v.blocked(), v.held());
@@ -626,7 +639,10 @@ mod tests {
             l[0].text,
             "Dispatch paused 10m: the last pass left ready work waiting"
         );
-        assert_eq!(l[0].act, "Run fleet-dispatch run --dry-run");
+        assert_eq!(
+            l[0].act,
+            "Run agentctl start fleet-dispatch, then read its verdicts"
+        );
         assert_eq!(
             (l[1].level, l[1].text.as_str()),
             (Level::Red, "High item waiting 2h15m: fix(waybar): art")
@@ -639,7 +655,7 @@ mod tests {
         assert_eq!(
             texts(&v, &Ready::default()),
             [
-                "The last pass started nothing | Run fleet-dispatch run --dry-run",
+                "The last pass started nothing | Run agentctl start fleet-dispatch, then read its verdicts",
                 "Urgent item waiting 12h59m",
             ]
         );

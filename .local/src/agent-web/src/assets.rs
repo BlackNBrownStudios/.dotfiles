@@ -47,6 +47,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
+    ("actbar.js", JS, include_bytes!("../static/actbar.js")),
     ("md.js", JS, include_bytes!("../static/md.js")),
     ("charts.js", JS, include_bytes!("../static/charts.js")),
     ("convo.js", JS, include_bytes!("../static/convo.js")),

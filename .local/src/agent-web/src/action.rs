@@ -1,13 +1,14 @@
 //! `POST /api/action/{name}`: the one route over `hub_core::action_table`. The table owns each
 //! action's params, confirm and command, so this route only names the row, hands it the
 //! request's params and answers with what it printed; an unknown name or a refused param is a 400
-//! and writes nothing.
+//! and writes nothing. `GET /api/action` is the table as the page's buttons read it
+//! (`static/actbar.js`).
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx};
+use hub_core::action_table::{self, Args, Ctx, Shown};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
@@ -22,9 +23,16 @@ pub struct Body {
     params: Args,
 }
 
-/// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
+/// The routes; `main.rs` merges them, and `audit::ROUTES` names the POST.
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/action/{name}", post(run))
+    Router::new()
+        .route("/api/action", get(rows))
+        .route("/api/action/{name}", post(run))
+}
+
+/// Every row's name, words, confirm, record and params: what a button draws.
+async fn rows() -> Json<Vec<Shown>> {
+    Json(action_table::shown())
 }
 
 async fn run(
@@ -40,8 +48,10 @@ async fn run(
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    // An action can change a queue item, and the sidebar joins the Queue cache's items.
+    // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
+    // re-arms a timer the Sessions header reads.
     s.queue.clear();
+    s.session_table.clear_capacity();
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))

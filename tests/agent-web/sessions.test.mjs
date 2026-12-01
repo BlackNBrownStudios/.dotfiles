@@ -29,12 +29,14 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "watch.js", "table.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "watch.js", "table.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
 
 // st, wst and shst are top-level consts of the page's scripts: the vm sees them, ctx does not.
+// The vm's arrays are another realm's: compare their JSON.
+const plain = (v) => JSON.parse(JSON.stringify(v));
 const run = (code, d) => { ctx.__d = d; return vm.runInContext(code, ctx); };
 run(`var __api = api`);
 
@@ -47,14 +49,21 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: "ended today" }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, start: null, confirm: "" },
-  { text: "dispatch on, next 13:01", warn: false, start: null, confirm: "" },
-  { text: "shepherd timer stopped", warn: true, start: "shepherd", confirm: "Start the shepherd timer?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
+  { text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
+  { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+// GET /api/action's rows the tests press (hub-core action_table::shown).
+const ROWS_ACT = [
+  { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
+  { name: "runner-stop", label: "Stop", describe: "stop this runner's pass", danger: true, confirm: "twice", on: "runner", params: [{ name: "target", kind: "word", required: true }] },
+  { name: "shepherd-skip", label: "Skip", describe: "leave this due line", danger: false, confirm: "once", on: "due", params: [{ name: "line", kind: "text", required: true }, { name: "why", kind: "text", required: true }] },
+];
 
 function setup() {
   mq.matches = false;
-  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; sst.confirm = null; api = __api;
+  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {};
     st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap;`, {
+    act: ROWS_ACT,
     table: { rows: ROWS, errors: [], table: TABLE },
     cap: CAP,
     agents: [agent("hub/a:1"), agent("hub/b:1", { parked: true }), agent("hub/shep:1"), agent("hub/c:1")],
@@ -64,20 +73,58 @@ function setup() {
   });
 }
 
-test("the header is hub-core's parts: a stopped timer is amber with a Start, and nothing runs until confirmed", () => {
+test("the header is hub-core's parts: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
   assert.match(html, /38 live: 14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span> \| <span class="">dispatch on, next 13:01/);
-  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <button class="btn sm" data-start="shepherd">Start<\/button>/);
-  assert.equal(html.match(/data-start/g).length, 1, "a running timer has no button");
+  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
-  run(`sst.confirm = "shepherd"`);
-  run("sst.render()");
-  html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /Start the shepherd timer\? <button class="btn sm" data-go="shepherd">Start<\/button>/);
-  assert.doesNotMatch(html, /data-start/);
+  const sent = [];
+  run(`var __sent = __d; api = async (p, o) => { __sent.push([p, o && o.body]); return p.startsWith("/api/action/") ? { output: "" } : __api(p, o); }`, sent);
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`abPress("cap:2", { abn: "runners-reload" })`);
+    run("sst.render()");
+    html = boxes["ov-sessions"].innerHTML;
+    assert.match(html, /Reload the runners\? <button class="btn sm" data-abgo >Yes, reload<\/button>/, "the part's own confirm words");
+    assert.doesNotMatch(html, /data-abn=/);
+    assert.deepEqual(sent.filter(([p]) => p.startsWith("/api/action")), [], "arming runs nothing");
+    await run(`abPress("cap:2", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(plain(sent).filter(([p]) => p.startsWith("/api/action/")), [["/api/action/runners-reload", JSON.stringify({ confirm: true })]]);
+  } finally { delete ctx.CSS; }
+});
+
+test("a dangerous row asks twice, and a bar posts only its row's params with what the reader typed", async () => {
+  setup();
+  const sent = [];
+  run(`var __sent = __d; api = async (p, o) => { __sent.push([p, o && o.body]); return { output: "ok" }; }`, sent);
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`actBar("runner:x", ["runner-stop", "runners-reload"], { target: "x" })`);
+    run(`abPress("runner:x", { abn: "runner-stop" }); abPress("runner:x", { abgo: "" })`);
+    assert.equal(run(`AB.armed["runner:x"].twice`), true, "the first Yes only asks again");
+    assert.match(run(`abInner("runner:x")`), /^<span class="capask">Sure\? Stop\? This will stop this runner&#39;s pass\. <button class="btn sm danger" data-abgo/);
+    assert.equal(sent.length, 0);
+    run(`abPress("runner:x", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    run(`abPress("runner:x", { abn: "runners-reload" }); abPress("runner:x", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    run(`actBar("due:l", ["shepherd-skip"], { line: "stalled: lab/x:1" })`);
+    run(`abPress("due:l", { abn: "shepherd-skip" })`);
+    assert.match(run(`abInner("due:l")`), /<input class="abin" data-abin="why" value="" placeholder="why">/, "a param the record does not give is an input");
+    run(`AB.vals["due:l"] = { why: "waits on CI" }; abPress("due:l", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(plain(sent), [
+      ["/api/action/runner-stop", JSON.stringify({ confirm: true, target: "x" })],
+      ["/api/action/runners-reload", JSON.stringify({ confirm: true })],
+      ["/api/action/shepherd-skip", JSON.stringify({ confirm: true, line: "stalled: lab/x:1", why: "waits on CI" })],
+    ]);
+    assert.match(run(`abInner("due:l")`), /Skip: done\.\nok/);
+  } finally { delete ctx.CSS; }
 });
 
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {

@@ -161,11 +161,9 @@ impl Cache {
         self.capacity.get((), read).await
     }
 
-    /// Start a timer, and drop the header so the next read shows it on.
-    pub async fn start(&self, name: String) -> Result<String, String> {
-        let out = off(move || capacity::start(&System, &name)).await??;
+    /// Drop the header, so the next read shows what an action changed.
+    pub fn clear_capacity(&self) {
         self.capacity.clear();
-        Ok(out)
     }
 }
 
