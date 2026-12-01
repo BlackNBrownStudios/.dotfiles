@@ -403,71 +403,109 @@ promote_edit() {
 #            has a conf exactly when the conf has the line)
 cmd_promote() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
-    local key=$1 dry=0 val cur conf grp reg fix f i top rel slug title body url branch wt base remote fj opened="" r rc n
+    local key=$1 dry=0 val cur plan checked slug branch title top n=0 url
     if [[ $# -eq 2 ]]; then [[ "$2" == --dry-run ]] || usage; dry=1; fi
     known "$key"
     val=$(live_rows | awk -F'|' -v k="$key" '$1 == k && $4 == "" {v = $2} END {print v}')
     [[ -n "$val" ]] || die "$key has no standing override to promote (a window ends by itself; settings set $key <value> lays one)"
     cur=$(settings_default "$key")
     [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
-    # one edit each: E_FILE (the real path), E_OP, E_ARG; files in the fixture's repo first
-    local -a E_FILE=() E_OP=() E_ARG=() REPOS=()
-    conf=${_ST_CONF[$key]} grp=${key%%.*}
-    if [[ -n "$conf" ]]; then
-        f=$(settings_conf_file "$key")
-        if [[ -n "${_SC_JSON[$conf]:-}" ]]; then E_OP+=(json); else E_OP+=(line); fi
-        E_FILE+=("$f") E_ARG+=("$(settings_conf_name "$key")")
-    else
-        reg=$(readlink -f "$SETTINGS_REGISTRY")
-        fix=$SETTINGS_REPO/tests/fixtures/settings/settings.json
-        if [[ -e "$fix" && "$(readlink -f "$fix")" != "$reg" ]]; then
-            cmp -s "$fix" "$reg" || die "$fix is not $reg byte for byte, so a promote would carry their drift: bring them in step first (settings_registry.bats)"
-            E_FILE+=("$fix") E_OP+=(x) E_ARG+=("")
-        fi
-        E_FILE+=("$reg") E_OP+=(x) E_ARG+=("")
-        if [[ -v _SC_PATH[$grp] ]]; then
-            [[ -z "${_SC_JSON[$grp]:-}" ]] || die "$key has no value in the $grp json conf to change: add it there by PR, then settings end $key"
-            for i in "${!E_OP[@]}"; do E_OP[i]=conf E_ARG[i]=$grp; done
-            E_FILE+=("$(settings_conf_path "$grp" "$key")") E_OP+=(line+) E_ARG+=("$(settings_conf_key "$grp" "$key")")
-        else
-            for i in "${!E_OP[@]}"; do E_OP[i]=default; done
-        fi
-    fi
-    # each file's checkout, and a check of each edit on a copy, before anything is cut
-    local -a E_TOP=() E_REL=()
-    PROMOTE_TMP=$(mktemp -d) || die "no scratch directory"
-    trap 'rm -rf "$PROMOTE_TMP"' EXIT
-    for i in "${!E_FILE[@]}"; do
-        f=$(readlink -f "${E_FILE[i]}")
-        [[ -f "$f" ]] || die "$key's default is in ${E_FILE[i]}, which is not there"
-        top=$(git -C "$(dirname "$f")" rev-parse --show-toplevel 2> /dev/null) ||
-            die "${E_FILE[i]} is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end $key"
-        rel=${f#"$top"/}
-        E_TOP+=("$top") E_REL+=("$rel")
-        [[ " ${REPOS[*]} " == *" $top "* ]] || REPOS+=("$top")
-        cp "$f" "$PROMOTE_TMP/$i"
-        r=$(promote_edit "$PROMOTE_TMP/$i" "${E_OP[i]}" "${E_ARG[i]}" "$key" "$val") || die "cannot promote $key in $rel: $r"
-    done
+    plan=$(promote_plan "$key") || exit 1
+    local -a P EDITS REPOS
+    mapfile -t P <<< "$plan"
+    checked=$(promote_check "$key" "$val" "${P[@]}") || exit 1
+    mapfile -t EDITS <<< "$checked"
+    mapfile -t REPOS < <(cut -d'|' -f3 <<< "$checked" | awk '!seen[$0]++')
     slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
     branch="settings-promote-$slug"
     title="feat(settings): $key $val, was $cur (settings promote)"
-    if ((dry)); then
-        for i in "${!E_FILE[@]}"; do
-            case "${E_OP[i]}" in
-                line) echo "${E_REL[i]}: ${E_ARG[i]}=$cur -> ${E_ARG[i]}=$val" ;;
-                line+) echo "${E_REL[i]}: adds ${E_ARG[i]}=$val (the line its readers fell back from, $cur)" ;;
-                json) echo "${E_REL[i]}: .${E_ARG[i]} $cur -> $val" ;;
-                default) echo "${E_REL[i]}: $key default $cur -> $val" ;;
-                conf) echo "${E_REL[i]}: $key default $cur -> conf ${E_ARG[i]}" ;;
-            esac
-        done
-        for top in "${REPOS[@]}"; do echo "PR in $(basename "$top"): $title"; done
-        echo "after it merges: settings end $key"
-        return 0
-    fi
+    if ((dry)); then promote_dry_run; return 0; fi
     # shellcheck source=../lib/session-outcomes.sh
     . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
-    local -A FJ=() REMOTE=() BASE=() WT=()
+    local -A FJ=() REMOTE=() BASE=()
+    promote_forges
+    PROMOTE_OPENED=""
+    for top in "${REPOS[@]}"; do
+        n=$((n + 1))
+        url=$(promote_open "$top" "${REPOS[n]:-}") || exit 1
+        PROMOTE_OPENED+="${PROMOTE_OPENED:+ }$url"
+    done
+    echo "$key: $val is the default in ${#REPOS[@]} PR(s), $PROMOTE_OPENED; settings end $key runs when the last merges (its After deploy line)"
+}
+
+# The steps of cmd_promote. Each reads its key, val, cur, slug, branch, title, EDITS, REPOS, FJ,
+# REMOTE and BASE, the locals cmd_promote sets before it calls the step.
+
+# promote_fail MSG -> die with MSG, naming the PRs this promote already opened, so none is lost
+promote_fail() { die "$1${PROMOTE_OPENED:+ (already open: $PROMOTE_OPENED)}"; }
+
+# promote_plan KEY -> the edits that make KEY's default its standing override, one `op|arg|file` line
+# each (op as cmd_promote lists them), the fixture's file first
+promote_plan() {
+    local key=$1 conf=${_ST_CONF[$1]} grp=${1%%.*} op=default arg="" reg fix
+    if [[ -n "$conf" ]]; then
+        if [[ -n "${_SC_JSON[$conf]:-}" ]]; then op=json; else op=line; fi
+        printf '%s|%s|%s\n' "$op" "$(settings_conf_name "$key")" "$(settings_conf_file "$key")"
+        return
+    fi
+    if [[ -v _SC_PATH[$grp] ]]; then
+        [[ -z "${_SC_JSON[$grp]:-}" ]] || die "$key has no value in the $grp json conf to change: add it there by PR, then settings end $key"
+        op=conf arg=$grp
+    fi
+    reg=$(readlink -f "$SETTINGS_REGISTRY")
+    fix=$SETTINGS_REPO/tests/fixtures/settings/settings.json
+    if [[ -e "$fix" && "$(readlink -f "$fix")" != "$reg" ]]; then
+        cmp -s "$fix" "$reg" || die "$fix is not $reg byte for byte, so a promote would carry their drift: bring them in step first (settings_registry.bats)"
+        printf '%s|%s|%s\n' "$op" "$arg" "$fix"
+    fi
+    printf '%s|%s|%s\n' "$op" "$arg" "$reg"
+    [[ "$op" != conf ]] || printf 'line+|%s|%s\n' "$(settings_conf_key "$grp" "$key")" "$(settings_conf_path "$grp" "$key")"
+}
+
+# promote_check KEY VALUE PLAN-LINE... -> each edit as `op|arg|top|rel`, top the checkout its file is in
+# and rel its path there, once the edit is made on a scratch copy: a refusal stops it before anything is cut
+promote_check() {
+    local key=$1 val=$2 line op arg file f top rel tmp r
+    shift 2
+    for line; do
+        IFS='|' read -r op arg file <<< "$line"
+        f=$(readlink -f "$file")
+        [[ -f "$f" ]] || die "$key's default is in $file, which is not there"
+        top=$(git -C "$(dirname "$f")" rev-parse --show-toplevel 2> /dev/null) ||
+            die "$file is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end $key"
+        rel=${f#"$top"/}
+        tmp=$(mktemp) || die "no scratch file"
+        cp "$f" "$tmp"
+        r=$(promote_edit "$tmp" "$op" "$arg" "$key" "$val") || { rm -f "$tmp"; die "cannot promote $key in $rel: $r"; }
+        rm -f "$tmp"
+        printf '%s|%s|%s|%s\n' "$op" "$arg" "$top" "$rel"
+    done
+}
+
+# promote_dry_run -> each edit and PR cmd_promote would make
+promote_dry_run() {
+    local e op arg etop rel top
+    for e in "${EDITS[@]}"; do
+        IFS='|' read -r op arg etop rel <<< "$e"
+        case "$op" in
+            line) echo "$rel: $arg=$cur -> $arg=$val" ;;
+            line+) echo "$rel: adds $arg=$val (the line its readers fell back from, $cur)" ;;
+            json) echo "$rel: .$arg $cur -> $val" ;;
+            default) echo "$rel: $key default $cur -> $val" ;;
+            conf) echo "$rel: $key default $cur -> conf $arg" ;;
+        esac
+    done
+    for top in "${REPOS[@]}"; do echo "PR in $(basename "$top"): $title"; done
+    echo "after it merges: settings end $key"
+}
+
+# promote_wt TOP -> the worktree the promote's branch of TOP is cut in
+promote_wt() { printf '%s/%s-promote-%s' "${SETTINGS_WORKTREES:-$HOME/.worktrees}" "$(basename "$1" | sed 's/^\.//')" "$slug"; }
+
+# promote_forges -> FJ, REMOTE and BASE of each repo, read before anything is cut: a Forgejo repo
+# (so_forge_remote) is its listed remote, its token read; a GitHub one is origin
+promote_forges() {
+    local top r rc
     for top in "${REPOS[@]}"; do
         rc=0; r=$(so_forge_remote "$top") || rc=$?
         case $rc in
@@ -477,50 +515,57 @@ cmd_promote() {
             *) die "$top is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists" ;;
         esac
         BASE[$top]=$(MERGE_PROOF_REMOTE=${REMOTE[$top]} merge_proof_ref "$top") || die "cannot tell $top's default branch"
-        WT[$top]="${SETTINGS_WORKTREES:-$HOME/.worktrees}/$(basename "$top" | sed 's/^\.//')-promote-$slug"
-        [[ ! -e "${WT[$top]}" ]] || die "${WT[$top]} is already there: an earlier promote of $key is open (merge or reap it)"
+        [[ ! -e "$(promote_wt "$top")" ]] || die "$(promote_wt "$top") is already there: an earlier promote of $key is open (merge or reap it)"
     done
-    n=0
-    for top in "${REPOS[@]}"; do
-        n=$((n + 1)) wt=${WT[$top]} base=${BASE[$top]} remote=${REMOTE[$top]} fj=${FJ[$top]}
-        git -C "$top" fetch -q "$remote" "${base#*/}" || die "cannot fetch $base${opened:+ (already open: $opened)}"
-        git -C "$top" worktree add -q -b "$branch" "$wt" "$base" ||
-            die "cannot cut $branch from $base in $top (a branch of that name is left from an earlier promote: delete it)${opened:+ (already open: $opened)}"
-        # From here a failure takes this repo's branch and worktree with it, so a retry starts clean.
-        promote_undo() { git -C "$top" worktree remove --force "$wt" > /dev/null 2>&1; git -C "$top" branch -D "$branch" > /dev/null 2>&1; die "$1${opened:+ (already open: $opened)}"; }
-        for i in "${!E_FILE[@]}"; do
-            [[ "${E_TOP[i]}" == "$top" ]] || continue
-            r=$(promote_edit "$wt/${E_REL[i]}" "${E_OP[i]}" "${E_ARG[i]}" "$key" "$val") || promote_undo "cannot promote $key in ${E_REL[i]} at $base: $r"
-            git -C "$wt" add -- "${E_REL[i]}"
-        done
-        git -C "$wt" commit -q -m "$title" || promote_undo "nothing to commit: $base already has $key at $val"
-        git -C "$wt" push -q -u "$remote" "$branch" || promote_undo "cannot push $branch to $remote: nothing was opened in $top, run it again"
-        body="settings promote: $key has been $val as a standing override, and its default is $cur. This makes $val the default."
-        if ((n < ${#REPOS[@]})); then
-            body+="
+}
 
-The other half is the branch $branch of $(basename "${REPOS[n]}"), whose PR changes the file its readers read. Land this one first: that repo's CI compares its registry with this repo's main (tests/unit/settings_registry.bats)."
-        else
-            [[ -z "$opened" ]] || body+="
+# promote_body NEXT -> the PR body of one repo; NEXT is the repo whose PR comes after it, empty for the
+# last, which alone ends the override once merged
+promote_body() {
+    printf 'settings promote: %s has been %s as a standing override, and its default is %s. This makes %s the default.' "$key" "$val" "$cur" "$val"
+    if [[ -n "$1" ]]; then
+        printf '\n\nThe other half is the branch %s of %s, whose PR changes the file its readers read. Land this one first: that repo'"'"'s CI compares its registry with this repo'"'"'s main (tests/unit/settings_registry.bats).' "$branch" "$(basename "$1")"
+    else
+        [[ -z "$PROMOTE_OPENED" ]] || printf '\n\nIt lands after %s, the half its CI compares with.' "$PROMOTE_OPENED"
+        printf '\n\nAfter deploy: settings end %s' "$key"
+    fi
+}
 
-It lands after $opened, the half its CI compares with."
-            body+="
+# promote_undo TOP WT MSG -> TOP's promote branch and worktree removed, so a retry starts clean; dies with MSG
+promote_undo() {
+    git -C "$1" worktree remove --force "$2" > /dev/null 2>&1
+    git -C "$1" branch -D "$branch" > /dev/null 2>&1
+    promote_fail "$3"
+}
 
-After deploy: settings end $key"
-        fi
-        if [[ -n "$fj" ]]; then
-            if ! r=$(so_forgejo_get "$fj" pulls -X POST -H 'Content-Type: application/json' --data-binary \
-                "$(jq -nc --arg t "$title" --arg b "$body" --arg h "$branch" --arg base "${base#*/}" '{title: $t, body: $b, head: $h, base: $base}')") ||
-                ! url=$(jq -er .html_url <<< "$r"); then
-                die "cannot open the PR on $fj: $branch is pushed from $wt; open it with the forgejo-ops Pull requests recipe${opened:+ (already open: $opened)}"
-            fi
-        else
-            url=$(cd "$wt" && gh pr create --title "$title" --body "$body") ||
-                die "cannot open the PR: $branch is pushed from $wt; open it by hand with gh pr create there${opened:+ (already open: $opened)}"
-        fi
-        opened+="${opened:+ }$url"
+# promote_open TOP NEXT -> the URL of TOP's PR: a branch cut from its trunk in its own worktree, its
+# edits, a commit, a push, and the PR (the Forgejo API for a Forgejo repo, else gh)
+promote_open() {
+    local top=$1 wt base=${BASE[$1]} remote=${REMOTE[$1]} fj=${FJ[$1]} e op arg etop rel r body url
+    wt=$(promote_wt "$top")
+    git -C "$top" fetch -q "$remote" "${base#*/}" || promote_fail "cannot fetch $base"
+    git -C "$top" worktree add -q -b "$branch" "$wt" "$base" ||
+        promote_fail "cannot cut $branch from $base in $top (a branch of that name is left from an earlier promote: delete it)"
+    for e in "${EDITS[@]}"; do
+        IFS='|' read -r op arg etop rel <<< "$e"
+        [[ "$etop" == "$top" ]] || continue
+        r=$(promote_edit "$wt/$rel" "$op" "$arg" "$key" "$val") || promote_undo "$top" "$wt" "cannot promote $key in $rel at $base: $r"
+        git -C "$wt" add -- "$rel"
     done
-    echo "$key: $val is the default in ${#REPOS[@]} PR(s), $opened; settings end $key runs when the last merges (its After deploy line)"
+    git -C "$wt" commit -q -m "$title" || promote_undo "$top" "$wt" "nothing to commit: $base already has $key at $val"
+    git -C "$wt" push -q -u "$remote" "$branch" || promote_undo "$top" "$wt" "cannot push $branch to $remote: nothing was opened in $top, run it again"
+    body=$(promote_body "$2")
+    if [[ -n "$fj" ]]; then
+        if ! r=$(so_forgejo_get "$fj" pulls -X POST -H 'Content-Type: application/json' --data-binary \
+            "$(jq -nc --arg t "$title" --arg b "$body" --arg h "$branch" --arg base "${base#*/}" '{title: $t, body: $b, head: $h, base: $base}')") ||
+            ! url=$(jq -er .html_url <<< "$r"); then
+            promote_fail "cannot open the PR on $fj: $branch is pushed from $wt; open it with the forgejo-ops Pull requests recipe"
+        fi
+    else
+        url=$(cd "$wt" && gh pr create --title "$title" --body "$body") ||
+            promote_fail "cannot open the PR: $branch is pushed from $wt; open it by hand with gh pr create there"
+    fi
+    printf '%s' "$url"
 }
 
 # cmd_env GROUP.ID -> an export line for each key of GROUP.ID.* that is not on its default, nothing

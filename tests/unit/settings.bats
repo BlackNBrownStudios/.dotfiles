@@ -366,24 +366,30 @@ git_repo() {
   git -C "$1" push -q origin main
 }
 
-# promote_repo -> a git checkout of the pace conf with a local origin (a GitHub one: no Forgejo host is
-# listed), and a gh stub that writes each call's directory and argv to its own file, $SANDBOX/gh/<n>
-promote_repo() {
+# promote_env -> the git identity, a worktree root, no Forgejo host listed (so a repo is GitHub's), and the
+# shared gh stub writing each call's directory and argv to its own file, $SANDBOX/gh/<n>
+promote_env() {
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  export SETTINGS_WORKTREES="$SANDBOX/wts" SO_FORGEJO_HOSTS=""
+  mkdir -p "$SANDBOX/gh" "$SANDBOX/stubbin"
+  gh_script "n=\$((\$(ls '$SANDBOX/gh' | wc -l) + 1)); { pwd; printf '%s\\n' \"\$@\"; } > '$SANDBOX/gh/'\$n; echo https://example.test/pr/\$n"
+}
+
+# promote_repo -> promote_env and a git checkout of the pace conf with a local origin (SETTINGS_REPO)
+promote_repo() {
+  promote_env
   PR="$SANDBOX/repo"
-  mkdir -p "$PR/.config/claude-acct" "$SANDBOX/stubbin" "$SANDBOX/gh"
+  mkdir -p "$PR/.config/claude-acct"
   cp "$CONF" "$PR/.config/claude-acct/pace.conf"
   git_repo "$PR" origin
-  printf '#!/bin/sh\nn=$(($(ls "%s/gh" | wc -l) + 1))\n{ pwd; printf "%%s\\n" "$@"; } > "%s/gh/$n"\necho "https://example.test/pr/$n"\n' "$SANDBOX" "$SANDBOX" > "$SANDBOX/stubbin/gh"
-  chmod +x "$SANDBOX/stubbin/gh"
-  export PATH="$SANDBOX/stubbin:$PATH" SETTINGS_REPO="$PR" SETTINGS_WORKTREES="$SANDBOX/wts" SO_FORGEJO_HOSTS=""
+  export SETTINGS_REPO="$PR"
 }
 
 # promote_split -> the two dotfiles repos in small: $SANDBOX/pub (SETTINGS_REPO) holds the registry's
 # fixture, $SANDBOX/priv the registry (SETTINGS_REGISTRY) and the runner confs (AGENTCTL_CONF_DIR), the
 # registry and fixture byte for byte the same
 promote_split() {
-  promote_repo
+  promote_env
   mkdir -p "$SANDBOX/pub/tests/fixtures/settings" "$SANDBOX/priv/.config/agentctl/agents"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/pub/tests/fixtures/settings/settings.json"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/priv/.config/agentctl/settings.json"
