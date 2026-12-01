@@ -91,6 +91,28 @@ pub fn drain(r: &Recent) -> String {
     format!("6h +{}/-{} {verdict}", r.added_6h, r.done_6h)
 }
 
+/// The steps before the queue: the snapshot fills their counts in `set_pipeline`.
+fn board_chips() -> Vec<Chip> {
+    vec![
+        chip("inbox", "inbox", None, None),
+        // Agent rows no item has picked up yet: a slice of Board, not Board's count, on
+        // its `agents` chip (Board opens on `mine`).
+        chip(
+            "backlog",
+            "agent backlog",
+            None,
+            Some(Target {
+                tab: "projects/all",
+                state: "agents",
+                section: "",
+            }),
+        ),
+        // The arrow from board to queue is promote; admission is the gate it passes, and
+        // the count is the rows it held in the last 24h.
+        chip("admission", "promote", None, None),
+    ]
+}
+
 impl Strip {
     /// The strip from the queue; inbox and agent backlog wait for `set_pipeline`. With no queue read the
     /// queue chips read `-`.
@@ -99,64 +121,50 @@ impl Strip {
         let recent = queue
             .and_then(|q| q.stats.as_ref())
             .and_then(|s| s.recent.as_ref());
+        let mut chips = board_chips();
+        chips.extend([
+            // Every queued item can start: work with a gate is a board row.
+            chip(
+                "queued",
+                "up next",
+                n(State::Queued).map(|c| c.to_string()),
+                queue_to("ready"),
+            ),
+            // Queue to session: the count is what dispatch could start now.
+            chip("dispatch", "dispatch", None, queue_to("")),
+            chip(
+                "running",
+                "running",
+                n(State::Running).map(|c| c.to_string()),
+                queue_to("running"),
+            ),
+            chip(
+                "review",
+                "on a PR",
+                n(State::Review).map(|c| c.to_string()),
+                queue_to("on a PR"),
+            ),
+            chip(
+                "needs",
+                "needs you",
+                n(State::Waiting).map(|c| c.to_string()),
+                queue_to("needs you"),
+            ),
+            chip(
+                "done",
+                "done 24h",
+                recent.map(|r| r.done_24h.to_string()),
+                // Finished work is Log's, not a section of the Queue tab.
+                Some(Target {
+                    tab: "log",
+                    state: "",
+                    section: "",
+                }),
+            ),
+            chip("drain", "drain", recent.map(drain), queue_to("")),
+        ]);
         Strip {
-            chips: vec![
-                chip("inbox", "inbox", None, None),
-                // Agent rows no item has picked up yet: a slice of Board, not Board's count, on
-                // its `agents` chip (Board opens on `mine`).
-                chip(
-                    "backlog",
-                    "agent backlog",
-                    None,
-                    Some(Target {
-                        tab: "projects/all",
-                        state: "agents",
-                        section: "",
-                    }),
-                ),
-                // The arrow from board to queue is promote; admission is the gate it passes, and
-                // the count is the rows it held in the last 24h.
-                chip("admission", "promote", None, None),
-                // Every queued item can start: work with a gate is a board row.
-                chip(
-                    "queued",
-                    "up next",
-                    n(State::Queued).map(|c| c.to_string()),
-                    queue_to("ready"),
-                ),
-                // Queue to session: the count is what dispatch could start now.
-                chip("dispatch", "dispatch", None, queue_to("")),
-                chip(
-                    "running",
-                    "running",
-                    n(State::Running).map(|c| c.to_string()),
-                    queue_to("running"),
-                ),
-                chip(
-                    "review",
-                    "on a PR",
-                    n(State::Review).map(|c| c.to_string()),
-                    queue_to("on a PR"),
-                ),
-                chip(
-                    "needs",
-                    "needs you",
-                    n(State::Waiting).map(|c| c.to_string()),
-                    queue_to("needs you"),
-                ),
-                chip(
-                    "done",
-                    "done 24h",
-                    recent.map(|r| r.done_24h.to_string()),
-                    // Finished work is Log's, not a section of the Queue tab.
-                    Some(Target {
-                        tab: "log",
-                        state: "",
-                        section: "",
-                    }),
-                ),
-                chip("drain", "drain", recent.map(drain), queue_to("")),
-            ],
+            chips,
             ..Strip::default()
         }
     }
@@ -351,17 +359,11 @@ fn measure_fact(key: &str, s: &Step) -> Option<String> {
     }
 }
 
-fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
-    let count = c.value.clone();
-    let score = s.and_then(|s| s.score);
-    let sub = match (c.key, score) {
-        ("done", _) => "24h".to_string(),
-        (_, Some(x)) => format!("{}%", (x * 100.0).round()),
-        _ => "-".to_string(),
-    };
+/// What a step's open node says: the counts line, then the measure, the gate, why and what clears it.
+fn step_facts(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Vec<String> {
     let mut line: Vec<String> = vec![];
     if c.key != "done" {
-        line.extend(count.as_ref().map(|n| format!("{n} items")));
+        line.extend(c.value.as_ref().map(|n| format!("{n} items")));
     }
     if let Some(s) = s {
         line.extend(
@@ -398,6 +400,18 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     if c.key == "queued" {
         facts.extend(drain.map(|d| format!("drain {d}")));
     }
+    facts
+}
+
+fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
+    let count = c.value.clone();
+    let score = s.and_then(|s| s.score);
+    let sub = match (c.key, score) {
+        ("done", _) => "24h".to_string(),
+        (_, Some(x)) => format!("{}%", (x * 100.0).round()),
+        _ => "-".to_string(),
+    };
+    let facts = step_facts(c, s, drain);
     // A stopped step says why, in the whole text the gate gave.
     let stop = s
         .filter(|s| stopped(s))
