@@ -525,13 +525,13 @@ EOF
 # The human merges a workflow PR that can leak a secret or widen what CI may do (capabilities.md
 # workflow-merge): agent-land stops before the checks and parks the item in review for them (ar-6896);
 # any other workflow PR waits on a second agent (ar-7206).
-@test "a workflow PR with a changed line naming secrets. stops before the checks: the item waits in review with pr_owner human, exit 7 (ar-6896)" {
+@test "a workflow PR with a changed line naming secrets stops before the checks: the item waits in review with pr_owner human, exit 7 (ar-6896)" {
   item ship
   printf '%s\n' README.md .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
   printf '%s\n' '+        env: { T: "${{ secrets.TOKEN }}" }' >"$NOTES_FIXTURE/workflow.lines"
   run "$LAND" 42 --item ship
   assert_failure 7
-  assert_output --partial 'agent-land: #42 changes .github/workflows and a changed line names secrets., so the human merges it once its checks are green (capabilities.md workflow-merge) and nothing merged: ship waits in review on it, and reap closes it on the merge'
+  assert_output --partial 'agent-land: #42 changes .github/workflows and a changed line names secrets, so the human merges it once its checks are green (capabilities.md workflow-merge) and nothing merged: ship waits in review on it, and reap closes it on the merge'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
   run agent-queue show ship --json
@@ -595,6 +595,12 @@ EOF
   run "$LAND" 42 --item ship2
   assert_failure 7
   assert_output --partial 'and GitHub sends no patch for .github/workflows/ci.yml, so the human merges it'
+  # A write grant under a permissions: block the hunk does not show is the human's too.
+  item ship3
+  printf '%s\n' '+      contents: write' >"$NOTES_FIXTURE/workflow.lines"
+  run "$LAND" 42 --item ship3
+  assert_failure 7
+  assert_output --partial 'and a changed line names : write, so the human merges it'
 }
 
 @test "a PR that changes no workflow file lands: .github/actions is not .github/workflows (ar-6896)" {

@@ -12,8 +12,9 @@ admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; 
 
 # workflow_gate: a GitHub PR that changes .github/workflows merges only past a second agent's review
 # (workflow_review, which review_why reads), and the human merges one whose change can leak a secret or
-# widen what CI may do (capabilities.md `workflow-merge`): a changed line naming pull_request_target,
-# permissions: or secrets., a workflow file GitHub sends no patch for, or gate-guard.yml itself. Before
+# widen what CI may do (capabilities.md `workflow-merge`): a changed line naming WORKFLOW_HUMAN's words
+# (secrets, permissions, a write grant, the token, a privileged trigger), a workflow file GitHub sends
+# no patch for, or gate-guard.yml itself. The words fail closed: a false hit costs one human merge. Before
 # the checks, so no session waits on them, an open item whose only PR such a PR is records it, takes
 # pr_owner: human (own_parked_pr starts no lander on it while it is green) and parks in review, and the
 # landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A --partial landing, a done
@@ -22,15 +23,18 @@ admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; 
 # human, 2026-12-01: a hold on every workflow PR parked three green PRs in a day after two weeks of 77
 # workflow commits and no revert; a revert does not undo a leaked secret (ar-7206, after ar-6313).
 workflow_review=''
+WORKFLOW_HUMAN='pull_request_target|workflow_run|permissions|secrets|id-token|write-all|: *write\b|GITHUB_TOKEN|github\.token'
 workflow_gate() {
   pr_runs_workflows || return 0
   local files lines why refs out flag=''
   files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")), so whether the human merges it is unknown; re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
-  lines=$(pr_workflow_lines 2>&1) || fail workflow "could not read #$pr's workflow changes ($(lastline "$lines")), so whether the human merges it is unknown; re-run"
+  # stdout only: gh's stderr carries a hint even on success, which the words below would scan.
+  lines=$(pr_workflow_lines 2>/dev/null) || fail workflow "could not read #$pr's workflow changes ($(lastline "$lines")), so whether the human merges it is unknown; re-run"
   # gate: al-workflow-gate
   if grep -qx '\.github/workflows/gate-guard\.yml' <<<"$files"; then why='it changes gate-guard.yml'
-  elif why=$(grep -m1 -oE '^NO-PATCH .*|pull_request_target|permissions:|secrets\.' <<<"$lines"); then
+  elif why=$(grep -m1 -oE "^NO-PATCH .*|$WORKFLOW_HUMAN" <<<"$lines"); then
+    why=${why%%$'\n'*}
     case $why in NO-PATCH*) why="GitHub sends no patch for ${why#NO-PATCH }" ;; *) why="a changed line names $why" ;; esac
   else
     workflow_review='it changes .github/workflows'
