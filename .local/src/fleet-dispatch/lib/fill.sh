@@ -435,6 +435,12 @@ promote() {
   # A #requested row's item carries the tag, which puts it in the requested class (classes.json).
   [[ " $tags " == *" requested "* ]] || [[ ! "${line%%<!--*}" =~ (^|[[:space:]])#requested([[:space:]]|$) ]] ||
     tags="${tags:+$tags }requested"
+  # A row the judge dispatched under the policy's legal-pr rule drafts a site's privacy or terms pages: its item
+  # carries the `legal-pr` tag, which item_brief reads to run it PR-only, the human merging (ask VrW5JU).
+  if [[ " $tags " != *" legal-pr "* ]] && latest_verdicts |
+    jq -e --arg p "$project" --arg l "$lane" --arg k "$key" 'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null; then
+    tags="${tags:+$tags }legal-pr"
+  fi
   # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order and the sprint floor read the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"

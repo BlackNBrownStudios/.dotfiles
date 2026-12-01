@@ -312,6 +312,46 @@ J
   refute_line --partial 'model:'
 }
 
+# ar-7194: a privacy or terms draft the judge dispatched under legal-pr stops at its PR, parked for the human
+@test "legal-pr: promote tags a row the judge dispatched under legal-pr, and only that rule" {
+  echo '- (legal-pr) a privacy draft' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  row game agent 'privacy draft' '- [ ] docs(docs): privacy and terms pages <!-- id:gm-20 -->'
+  verdict game agent gm-20 dispatch
+  jq -c '.rule = "legal-pr"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --raw '- [ ] docs(docs): privacy and terms pages <!-- id:gm-20 -->'
+  assert_success
+  run agent-queue show gm-20
+  assert_line --regexp '^tags: .*legal-pr'
+  # NEGATIVE CONTROL: the same row under `fits` is an ordinary item
+  row game agent 'plain docs' '- [ ] docs(docs): plain <!-- id:gm-21 -->'
+  verdict game agent gm-21 dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --raw '- [ ] docs(docs): plain <!-- id:gm-21 -->'
+  assert_success
+  run agent-queue show gm-21
+  refute_line --partial 'legal-pr'
+}
+
+@test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
+  agent-queue add --project game --slug lp --tags 'legal-pr tier2' "docs(docs): privacy and terms pages" >/dev/null
+  cmd_start --item lp >/dev/null || fail "start lp"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial '/one-shot --pr-only docs(docs): privacy and terms pages'
+  assert_output --partial 'compliance-counsel'
+  assert_output --partial 'pr=<owner>/<repo>#<N> pr_owner=human; agent-queue move lp review'
+  refute_output --partial 'Merge with agent-land'
+  # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
+  : > "$NOTES_FIXTURE/cmds.log"
+  agent-queue add --project game --slug lq --tags 'tier2' "docs(docs): privacy and terms pages" >/dev/null
+  cmd_start --item lq >/dev/null || fail "start lq"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  refute_output --partial '--pr-only'
+  refute_output --partial 'pr_owner=human'
+  assert_output --partial 'Merge with agent-land <N>'
+}
+
 @test "canary: a canary item starts on its task as written: no /one-shot and no PR or landing lines" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
