@@ -11,6 +11,10 @@ path = "src/lib.rs"
 name = "hub-cases"
 path = "src/bin/hub-cases.rs"
 
+[[bin]]
+name = "agent-action"
+path = "src/bin/agent-action.rs"
+
 [dependencies]
 agent-core = { path = "../agent-core" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
