@@ -52,6 +52,7 @@ case "$1" in
 esac
 STUB
   chmod +x "$BIN"/*
+  printf '{"rows":[]}\n' > "$HOME/board.json"
   export AGENTCTL_INBOX="$BATS_TEST_TMPDIR/inbox" DOCS_CLEANUP_LESSONS="$HOME/.agent/lessons" ADD_LOG="$BATS_TEST_TMPDIR/add.log" ROW_SEQ="$BATS_TEST_TMPDIR/row.seq"
 }
 
@@ -206,6 +207,7 @@ STUB
 }
 
 @test "a pass the outbox took (exit 5, inboxed line, no held line) is a WORKED night with no row line, not FAILED (ar-5130)" {
+  printf '{"rows":[]}\n' > "$HOME/board.json"
   OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
   run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
@@ -236,6 +238,22 @@ STUB
   OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
   assert_output --partial 'inbox-triage never filed them'
+}
+
+@test "an outboxed pass's row with a null since is still the open pass (ar-5130)" {
+  printf '{"rows":[{"project":"agent-runtime","id":"ar-9","state":"open","since":null,"text":"feat(x): Docs-cleanup area docs: run it"}]}\n' > "$HOME/board.json"
+  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'is board row ar-9 on agent-runtime, open, not filing another'
+  # negative control: the shifted read made rstate empty and the row was ignored (the pass filed again)
+  refute_output --partial 'sent docs-cleanup-pass-docs'
+}
+
+@test "an outboxed pass's night fails when the board cannot be read, not filing every area again (ar-5130)" {
+  rm -f "$HOME/board.json"
+  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'could not read the board for the rows of outboxed passes'
 }
 
 @test "negative control: any other refusal of the add still fails the night" {

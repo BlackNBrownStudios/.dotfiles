@@ -16,6 +16,9 @@
 # It replaced the weekly propose-only skill-refine runner: six reports (2026-09-28 to 11-02) while
 # skill DEADPATH rose from 25 to 31 showed that a report nobody applies fixes nothing.
 #
+# A pass the outbox took (exit 5, `inboxed <slug> -> inbox`, ar-7103 P5) counts as filed: no row line is
+# kept, and the next night finds its row by title.
+#
 # Verdict: WORKED when it filed a pass, NOOP when there was no drift or every drifted area's pass is
 # still open, FAILED when a count could not be taken, an add failed, or an area's open pass has sat
 # unstarted (on the board, or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
@@ -153,13 +156,13 @@ fi
 
 # A pass the outbox took has no row line: inbox-triage files it later (ar-7103 P5), so its row is found by
 # the area its title leads with, and is the open pass while the board lists it, as a kept row line is.
-# `since` is the day the row was filed, so a row left unstarted past STARVED_DAYS is starved the same way.
+# `since` is the day the row was filed, so a row left unstarted past STARVED_DAYS is starved the same way;
+# a row with no `since` reads "-" (an empty tab field would collapse in the read) and counts as filed now.
 board_rows=''
 for a in $AREAS; do
     [ -n "${said[$a]:-}" ] && [ -z "${open_row[$a]:-}" ] || continue
-    [ -n "$board_rows" ] || board_rows="$(notes board --json 2>/dev/null)" || board_rows=''
-    [ -n "$board_rows" ] || break
-    found="$(jq -r --arg t "docs-cleanup area $a:" 'first(.rows[]? | select((.state == "open" or .state == "doing") and (.text | ascii_downcase | contains($t))) | [.project, .id, .since, .state] | @tsv) // empty' <<<"$board_rows")"
+    [ -n "$board_rows" ] || board_rows="$(notes board --json 2>/dev/null)" && [ -n "$board_rows" ] || fail "could not read the board for the rows of outboxed passes ($summary)"
+    found="$(jq -r --arg t "docs-cleanup area $a:" 'first(.rows[]? | select((.state == "open" or .state == "doing") and (.text | ascii_downcase | contains($t))) | [.project, .id, (.since // "-"), .state] | @tsv) // empty' <<<"$board_rows")"
     [ -n "$found" ] || continue
     IFS=$'\t' read -r rboard rid rsince rstate <<<"$found"
     filed_s="$(date -d "$rsince" +%s 2>/dev/null)" || filed_s="$(date +%s)"
