@@ -30,7 +30,7 @@ impl ProposalsView {
     }
 
     pub fn selected<'a>(&self, rows: &'a [Proposal]) -> Option<&'a Proposal> {
-        rows.get(self.table.sel)
+        self.shown(rows).get(self.table.sel).copied()
     }
 
     /// The view on the left, how many it keeps on the right, and the last decision's answer.
