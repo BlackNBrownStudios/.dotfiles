@@ -55,6 +55,7 @@ pub fn fixture() -> Projects {
         errors: vec![],
         board_open: Some(4),
         board_7d: None,
+        ..Default::default()
     }
 }
 

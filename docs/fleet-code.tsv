@@ -681,6 +681,7 @@ fleet-dispatch	gate_wait	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	gates_reread	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	load_extras	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	load_sprints	.local/src/fleet-dispatch/lib/row-facts.sh
+fleet-dispatch	promote_feed	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	sprint_rows_ready	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_sprint	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_sprint_set	.local/src/fleet-dispatch/lib/row-facts.sh

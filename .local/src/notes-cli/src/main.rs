@@ -190,7 +190,7 @@ enum Cmd {
         #[arg(long, global = true)]
         agent: bool,
         /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `add` (with `--game`, `--pr`), `done` and `drop` only
+        /// Takes `list`, `done` and `drop` only: the lane is retired and nothing adds a row
         #[arg(long, conflicts_with = "agent")]
         playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
@@ -784,12 +784,6 @@ enum PtaskCmd {
         /// Aim it at this release instead (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
         to: Option<String>,
-        /// With --playtest: the `## <game>` heading the check goes under (default General)
-        #[arg(long)]
-        game: Option<String>,
-        /// With --playtest: the PR the check is for, written as `<!-- pr:<n> -->`
-        #[arg(long, value_name = "N")]
-        pr: Option<u64>,
         /// A detail line under the row: evidence, file:line, the original words. Repeatable
         #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
         detail: Vec<String>,
@@ -1453,13 +1447,9 @@ mod tests {
     }
 
     #[test]
-    fn playtest_takes_four_verbs_and_refuses_the_rest() {
+    fn playtest_takes_three_verbs_and_refuses_the_rest() {
         assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
         assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
-        assert!(matches!(
-            ptask(&["add", "--game", "Dodgeball", "--pr", "7", "arena"]),
-            Ok(playtest::Op::Add { pr: Some(7), .. })
-        ));
         assert!(matches!(
             ptask(&["done", "--proof", "pr:7", "arena"]),
             Ok(playtest::Op::Done { .. })
@@ -1474,15 +1464,19 @@ mod tests {
             &["promote", "arena"],
             &["edit", "arena", "--text", "x"],
             &["list", "--all"],
+            &["add", "arena"],
             &["add", "--to", "v1.0.0", "arena"],
             &["add", "--detail", "why", "arena"],
         ] {
             let e = ptask(bad).err().expect("refused").to_string();
             assert!(
-                e.contains("--playtest takes list, add, done and drop only"),
+                e.contains("--playtest takes list, done and drop only"),
                 "{bad:?}: {e}"
             );
         }
+        // the add flags the lane had are gone: clap refuses them
+        let argv = ["notes", "ptask", "demo", "add", "--pr", "7", "x"];
+        assert!(Cli::try_parse_from(argv).is_err());
     }
 
     #[test]
