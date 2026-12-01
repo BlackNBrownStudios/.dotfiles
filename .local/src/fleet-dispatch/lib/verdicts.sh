@@ -609,12 +609,14 @@ latest_verdicts() {
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }
 
-# legal_pr_verdict <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under policy.md's legal-pr
-# rule: the row drafts a site's privacy or terms pages, so promote tags its item `legal-pr` and item_brief runs it PR-only
-# with its PR parked for the human, who approves the text before it merges (ask VrW5JU, ar-7194).
+# legal_pr_verdict <project> <lane> <key> -- rc 0 when the row drafts a site's privacy or terms pages: its latest verdict
+# is a dispatch under policy.md's legal-pr rule, or its earlier item (a restart after a `failed` verdict finds none in
+# force) carries the tag. promote tags its item `legal-pr`, item_brief runs that PR-only and parks the PR for the
+# human, who approves the text before it merges (ask VrW5JU, ar-7194).
 legal_pr_verdict() {
-  latest_verdicts | jq -e --arg p "$1" --arg l "$2" --arg k "$3" \
-    'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null
+  agent-queue show "$3" --json 2>/dev/null | jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' >/dev/null 2>&1 ||
+    latest_verdicts | jq -e --arg p "$1" --arg l "$2" --arg k "$3" \
+      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

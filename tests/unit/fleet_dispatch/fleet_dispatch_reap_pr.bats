@@ -776,6 +776,34 @@ OUT
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
 
+@test "reap: a legal-pr item's PR never gets a lander, green or in conflict, whatever its pr_owner reads; a red one still gets fix-ci (ar-7194)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash tags=legal-pr pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  fix_ended "$h1" PASS CONFLICTING
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
+}
+
+@test "reap: negative control for legal-pr: the same green PR with pr_owner fix and no legal-pr tag gets its lander (ar-7194)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash"
+}
+
 @test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN

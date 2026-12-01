@@ -318,7 +318,7 @@ J
   project game beta "$SANDBOX/repos/game"
   row game agent 'privacy draft' '- [ ] docs(docs): privacy and terms pages <!-- id:gm-20 -->'
   verdict game agent gm-20 dispatch
-  jq -c '.rule = "legal-pr"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "gm-20" then .rule = "legal-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --raw '- [ ] docs(docs): privacy and terms pages <!-- id:gm-20 -->'
   assert_success
   run agent-queue show gm-20
@@ -330,6 +330,15 @@ J
   assert_success
   run agent-queue show gm-21
   refute_line --partial 'legal-pr'
+}
+
+@test "legal-pr: a restart with no verdict in force still reads the row's earlier item's tag" {
+  project game beta "$SANDBOX/repos/game"
+  run legal_pr_verdict game agent gm-22
+  assert_failure
+  agent-queue add --project game --slug gm-22 --tags 'legal-pr' "docs(docs): privacy pages" >/dev/null
+  run legal_pr_verdict game agent gm-22
+  assert_success
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
