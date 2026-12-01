@@ -330,6 +330,7 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
         rows: vec![r("db-1"), r("db-2")],
         ..Default::default()
     };
+    f.rows[1].due = None;
     f.rows[1].held_until = Some("2026-12-08T12:15".into());
     let c = board(&f);
     let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.as_str()).collect();
@@ -341,11 +342,12 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
             .map(|p| p.value.clone())
     };
     assert_eq!(part(&c, "Late").as_deref(), Some("1"));
-    assert_eq!(part(&c, "Requested").as_deref(), Some("1"));
+    assert_eq!(part(&c, "Requested").as_deref(), Some("0"));
     // Negative control: once its date has passed the feed drops `held_until`, and the row is back.
     f.rows[1].held_until = None;
     let c = board(&f);
-    assert_eq!(part(&c, "Late").as_deref(), Some("2"));
+    assert_eq!(part(&c, "Late").as_deref(), Some("1"));
+    assert_eq!(part(&c, "Requested").as_deref(), Some("1"));
     assert_eq!(c.lists[0].rows.len(), 2);
 }
 
