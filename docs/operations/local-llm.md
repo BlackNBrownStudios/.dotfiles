@@ -1,6 +1,6 @@
 # Local models (Qwen3.5-9B and d1-2B on the workstation)
 
-One small model runs at home: Qwen3.5-9B (IQ4_XS GGUF) under llama.cpp's `llama-server`, on the workstation's RTX 4060 Ti. The AMD card keeps the desktop and Sunshine; RustDesk shares the 4060 Ti, so the model is sized to leave at least 1.5 GB of its 8 GB free. Measured 2026-11-13: 5.36 GB used in all while generating (RustDesk 0.3 GB of it), about 48 tokens a second.
+Two small models run at home. The chat model is Qwen3.5-9B (IQ4_XS GGUF) under llama.cpp's `llama-server`, on the workstation's RTX 4060 Ti. The AMD card keeps the desktop and Sunshine; RustDesk shares the 4060 Ti, so the model is sized to leave at least 1.5 GB of its 8 GB free. Measured 2026-11-13: 5.36 GB used in all while generating (RustDesk 0.3 GB of it), about 48 tokens a second.
 
 Everything reaches it through the LiteLLM gateway route `local (qwen3.5-9b)`, never by host and port. That route is priced 0 and has no fallback: when the workstation is off or asleep, a call fails instead of moving to a paid model.
 
