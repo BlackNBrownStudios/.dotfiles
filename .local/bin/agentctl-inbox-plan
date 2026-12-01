@@ -121,13 +121,13 @@ add_splits() {
   return 0
 }
 
-# split_fault <plan size> <row text> <split row>...: sets SPLIT_FAULT and returns 0 when the plan leaves a row at
+# split_fault <plan size> <split row>...: sets SPLIT_FAULT and returns 0 when the plan leaves a row at
 # size l. Dispatch parks an unsplit L row in a hold nothing revisits (ar-7214), so an L plan with
 # fewer than 2 split rows, or any L split row, is refused to the person.
 split_fault() {
-  local size="$1" text="${2,,}" r; shift 2
-  # A plan with no usable size leaves the row's own, so a #size/l row is not planned unsplit on a missing size.
-  [ -n "$size" ] || { [[ "$text" =~ (^|[[:space:]])#size/([sml])([^[:alnum:]_/-]|$) ]] && size="${BASH_REMATCH[2]}"; }
+  local size="$1" r; shift
+  # A plan names its size (the prompt's answer shape has one): none, or one outside s, m, l, could hide an L row.
+  [ -n "$size" ] || { SPLIT_FAULT="the plan names no size of s, m or l"; return 0; }
   if [ "$size" = l ] && [ "$#" -lt 2 ]; then
     SPLIT_FAULT="the plan is size l with no split of 2 to 6 rows of size s or m (split the row by hand, or edit its words to plan it again)"; return 0
   fi
@@ -192,7 +192,7 @@ plan_row() {
   size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
   # The row's words without #plan; its size the plan's, set by the size writer (tag) once edited.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
-  split_fault "$size" "$text" "${rows[@]}" && { refused "$p" "$SPLIT_FAULT" "$text"; return 1; }
+  split_fault "$size" "${rows[@]}" && { refused "$p" "$SPLIT_FAULT" "$text"; return 1; }
   # The epic the plan names goes on with `tag` once the words are in (reparent_args), never in
   # --text: the board's text carries no #of/, and edit refuses one naming another parent.
   epic="$(jq -r '.epic // "" | tostring' <<<"$ans")"
