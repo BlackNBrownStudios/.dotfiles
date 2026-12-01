@@ -58,7 +58,12 @@ check_probe() {
   kit=$(sed -n '/^kit$/{n;p;q}' <<<"$out")
   [[ " $kit " != *" claude "* ]] || claude=yes
   [ "$ready" = "$2" ] || { echo "smoke: $1 node read ready=$ready, want $2" >&2; exit 1; }
-  [ "$claude" = "$3" ] || { echo "smoke: $1 node kit is '$kit', want claude in it: $3" >&2; exit 1; }
+  [ "$claude" = "$3" ] || {
+    # The probe sends kit's stderr to /dev/null, so a kit that died shows only as an empty line: say why.
+    echo "smoke: $1 node kit is '$kit', want claude in it: $3; fleet-dispatch kit says:" >&2
+    on_node fleet-dispatch kit 2>&1 | sed 's/^/  /' >&2 || true
+    exit 1
+  }
 }
 
 check_probe fresh 0 no
@@ -75,7 +80,7 @@ docker exec -u kblack0610 "$run" sh -c '
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv agent-panel agent-web wt fleet-dispatch; do
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv agent-panel agent-web hub wt fleet-dispatch; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version'
 echo "smoke: ok"

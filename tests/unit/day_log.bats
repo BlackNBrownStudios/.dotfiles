@@ -54,7 +54,7 @@ printf "game\\t3\\t10\\t2000000\\t12.5\\t0\\n"
 EOF
   fleet_cost 10 2.5 game:5:1000000 game:5:500000 game:2.5:500000
   printf '#!/usr/bin/env bash\nprintf "unity\\t2026-10-28T15:49:30-0700\\tshepherd\\thot\\n"\n' > "$SANDBOX/bin/hold-stub"
-  local f; for f in headline working need_you stalled ready_to_close; do echo 0 > "$SANDBOX/sessions.$f"; done
+  local f; for f in headline working need_you stalled ready_to_close chat other; do echo 0 > "$SANDBOX/sessions.$f"; done
   for f in shipped checks; do echo 0 > "$SANDBOX/done.$f"; done
   # needs-stub: hub-figure. needs_question serves $SANDBOX/needq (0 when none), "?" and exit 1 when it holds "?";
   # sessions_<part> and done_<part> serve $SANDBOX/sessions.<part> and $SANDBOX/done.<part>, "?" and exit 1 when
@@ -346,10 +346,10 @@ fleet_cost() {
 @test "a live record's session counts are the Sessions figures, not a count of the state document" {
   # the state document lists 3 sessions; hub-core's card counts 5 live (every host, less the fleet's own)
   echo '{"sessions":[{"target":"a/x:1","bucket":"WORKING"},{"target":"a/y:1","bucket":"NEEDS"},{"target":"a/z:1","bucket":"DONE"}],"main":[],"asks":[]}' > "$DAYLOG_STATE"
-  local f; for f in headline:5 working:2 need_you:1 stalled:1 ready_to_close:1; do echo "${f#*:}" > "$SANDBOX/sessions.${f%%:*}"; done
+  local f; for f in headline:5 working:2 need_you:1 stalled:1 ready_to_close:1 chat:0 other:0; do echo "${f#*:}" > "$SANDBOX/sessions.${f%%:*}"; done
   DAYLOG_NOW=1793127600 "$SUBJECT" snapshot --date 2026-10-27
   run rec -c '[.fleet.sessions, .unreadable]' 2026-10-27
-  assert_output '[{"headline":5,"working":2,"need_you":1,"stalled":1,"ready_to_close":1},[]]'
+  assert_output '[{"headline":5,"working":2,"need_you":1,"stalled":1,"ready_to_close":1,"chat":0,"other":0},[]]'
   # Negative control: no figure from hub-core is named as unread, and nothing is counted in its place
   rm "$SANDBOX/sessions.stalled"
   DAYLOG_NOW=1793127600 "$SUBJECT" snapshot --date 2026-10-27
@@ -1082,6 +1082,20 @@ $(date -d '2026-10-28 07:00' +%s)"
   local asks night
   asks=$(grep -n '^- Asks:' <<<"$output" | cut -d: -f1); night=$(grep -n '^- Last night' <<<"$output" | cut -d: -f1)
   [ "$night" -eq $((asks + 1)) ]
+}
+
+@test "agents.runners headline: a night with no bad or waiting verdict says all ok; each flagged class counts in agent-proof.sh's order, a zero left out" {
+  mkdir -p "$DAYLOG_AGENTS_DIR"
+  run_row '2026-10-27 22:00' dream WORKED
+  run_row '2026-10-28 03:00' inbox-triage NOOP
+  "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
+  run "$SUBJECT" show --date 2026-10-28
+  assert_line '- Last night (20:00-07:00): 2 passes, all ok, no call priced'
+  run_row '2026-10-28 04:00' dream BLOCKED
+  run_row '2026-10-28 05:00' dream STALLED
+  "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
+  run "$SUBJECT" show --date 2026-10-28
+  assert_line '- Last night (20:00-07:00): 4 passes, 1 stalled, 1 blocked, no call priced'
 }
 
 @test "agents.runners negative controls: no runs.jsonl is no passes, an unreadable judge-eval is ?, a broken log keeps the last rollup" {

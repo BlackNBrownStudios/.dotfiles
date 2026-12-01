@@ -7,6 +7,9 @@
 // (table.js), so the server filters and sorts them; a firing row opens what the watch checks, where, what to do and its
 // last probe output, and a rule firing in many places opens its alerts. A source that could not
 // be read is an error line, never an empty section.
+// Sentinel's and the pager's controls are rows of hub_core::action_table, posted to /api/action:
+// Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
+// Watches, and on History the pages ntfy has not taken (`agent-notify pending`) with Resend now.
 
 // A watch's state change and a queue change push (main.rs classify); Prometheus does not, so the
 // open tab also re-reads on its rules' cadence, as Infra does.
@@ -25,7 +28,7 @@ const alst = tblTab({
   open: () => alertsOpen,
   lead: () => innerStrip("alerts"),
   params: (p) => { for (const pre of [WATCH_PRE, HIST_PRE, FIX_PRE]) for (const [k, v] of tblParams(st.views.alerts, pre)) p.set(k, v); },
-  head: (t) => alertsHead(t.data), wrap: (html) => innerWrap("alerts", "firing", alertsFold("firing", "Firing", alst.data?.counts?.firing, ALERT_HUE[alst.data?.level], html)),
+  head: (t) => alertsHead(t.data), wrap: (html) => innerWrap("alerts", "firing", alertsFold("firing", "Firing", alst.data?.counts?.firing, toneClass(alst.data?.tone), html)),
   body: (t) => alertsBody(t.data), tail: (t) => alertsFixes(t.data),
   draw: (html) => paint($("alerts"), html + watT.html() + hisT.html(), alertsOpen),
 });
@@ -43,6 +46,8 @@ const hisT = tblTab({
 // and the other two redraw, so a search in one never leaves the others stale (Home's renderHome).
 const alertsPaint = alst.render;
 alst.render = () => {
+  // A PR being typed into Resolve keeps its box: the next read after it loses focus draws.
+  if (document.activeElement?.hasAttribute?.("data-al-pr")) return;
   const all = [alst, watT, hisT], busy = all.find((t) => t.repaint());
   if (!busy) { alertsPaint(); return; }
   for (const t of all) if (t !== busy) t.redraw();
@@ -55,22 +60,21 @@ function alertsFold(k, title, n, level, inner) {
   return fold("sec-d", secHead("", title, n, level), inner, { k, id: `sec-${k}`, open: on });
 }
 
-const ALERT_HUE = { red: "bad", warn: "warn", ok: "ok", nodata: "" };
-const ALERT_LEVEL = { red: "FIRING", warn: "WARN", ok: "NONE FIRING", nodata: NO_DATA.toUpperCase() };
-// A health chip's level as Home's strip words it.
-const HEALTH_WORD = { red: "RED", warn: "WARN", ok: "OK", nodata: NO_DATA.toUpperCase() };
+// The tab's tone as its head words it, and a health chip's as Home's strip words it.
+const ALERT_SAYS = { bad: "FIRING", warn: "WARN", ok: "NONE FIRING", neutral: NO_DATA.toUpperCase() };
+const HEALTH_WORD = { bad: "RED", warn: "WARN", ok: "OK", neutral: NO_DATA.toUpperCase() };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
 // The inner tabs, the tab's level, then each source it could not read. When it was read is a fact
 // in Health's box.
 function alertsHead(d) {
-  const lvl = d.level || "nodata";
-  let html = innerStrip("alerts", [], d.strip) + `<div class="bhead"><span>${cchip(ALERT_HUE[lvl], ALERT_LEVEL[lvl])}</span></div>`;
+  const tone = d.tone || "neutral";
+  let html = innerStrip("alerts", [], d.strip) + `<div class="bhead"><span>${cchip(toneClass(tone), ALERT_SAYS[tone])}</span></div>`;
   if (alst.err) html += `<div class="panel down">${esc(alst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   const chips = d.health || [];
-  const worst = chips.some((c) => c.level === "red") ? "bad" : chips.some((c) => c.level !== "ok") ? "warn" : "";
+  const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
 }
 
@@ -79,8 +83,8 @@ function alertsHead(d) {
 function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
   if (!chips.length) return `<div class="panel muted">No health: Prometheus did not answer.${read}</div>`;
-  const rank = { red: 0, warn: 1, nodata: 2, ok: 3 };
-  const line = [...chips].sort((a, b) => rank[a.level] - rank[b.level]).map((c) => cchip(ALERT_HUE[c.level], `${esc(c.name)} ${HEALTH_WORD[c.level]}`)).join(" ");
+  const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
+  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${HEALTH_WORD[c.tone]}`)).join(" ");
   return `<div class="panel"><div class="cline">${line}</div>${read}</div>`;
 }
 
@@ -105,10 +109,27 @@ function alertCount(a) {
 function alertDetail(a) {
   if ((a.pages || []).length) return alertPages(a);
   const pr = a.pr_url ? `<div class="cline"><a href="${esc(a.pr_url)}" target="_blank" rel="noopener">Open the fix PR</a></div>` : "";
+  const acts = a.source === "sentinel" ? alWatchActs(shownFull(a.what), prRef(a.pr_url)) : "";
   const ev = a.evidence ? `<pre class="joblog">${esc(a.evidence)}</pre>` : "";
   const none = a.about || a.place || a.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("Where", esc(a.place)) +
-    kvLine("What to do", esc(a.action)) + pr + ev + none + `</div></td></tr>`;
+    kvLine("What to do", esc(a.action)) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
+}
+
+// A standing hold's one control (hub_core::action_table `hold-release`): its row's text names it.
+// The row's `what` is "hold <resource>" (hub_core::alerts `hold_rows`).
+const holdOf = (a) => (a.source === "hold" ? shownFull(a.what).replace(/^hold /, "") : "");
+function holdRelease(a) {
+  const r = holdOf(a);
+  if (!r) return "";
+  const said = alst.rel?.key === alertKey(a) && alst.rel.err ? errPanel(alst.rel.err) : "";
+  return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}">Release</button></div>${said}`;
+}
+
+async function releaseHold(btn, key) {
+  const r = btn.dataset.hrel;
+  alst.rel = null;
+  try { if (await actRun("hold-release", { target: r }, `Release the hold on ${r}? Its work is done.`)) await alst.refresh(); } catch (e) { alst.rel = { key, err: e.message }; alst.render(); }
 }
 
 function alertsBody(d) {
@@ -160,7 +181,16 @@ function historyBody(d) {
     : `<div class="panel muted">${t.total ? "No page matches." : "No alert paged this week."}</div>`) + more;
 }
 const alertsHistory = (d, html) => innerWrap("alerts", "history",
-  alertsFold("history", "History", d.counts.history + d.counts.history_older, "", `<div data-tbl="${HIST_PRE}">${html}</div>`));
+  alertsFold("history", "History", d.counts.history + d.counts.history_older, "", alertsPending(d.pending || []) + `<div data-tbl="${HIST_PRE}">${html}</div>`));
+
+// The pages and clears agent-notify spooled because ntfy did not take them, oldest first, which
+// Sentinel's loop resends on each pass; Resend now runs that flush at once.
+function alertsPending(p) {
+  if (!p.length) return alActMsg("flush", "");
+  const rows = p.map((x) => `<tr><td class="n">${esc(x.at)}</td><td class="muted">${esc(x.priority)}</td><td class="wrap">${esc(shownFull(x.title))}</td></tr>`).join("");
+  return `<div class="panel"><div class="set-row"><span class="warn">${p.length} page${p.length === 1 ? "" : "s"} waiting for ntfy</span> ${alActButton("flush", "")}</div>${alActMsg("flush", "")}` +
+    `<table class="tbl"><tr><th class="n" data-role="glance">raised</th><th data-role="glance">priority</th><th data-role="lead">page</th></tr>${rows}</table></div>`;
+}
 
 // Watches: every one, tripped and failing first (the reader's order). The state tiles say how many
 // tripped or failed and filter to them, so the head is its title and count alone.
@@ -168,20 +198,111 @@ const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], 
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
   return rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, WATCH_COLS)}` +
-    rows.map((w) => `<tr><td>${esc(w.name)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
-      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>`).join("") + `</table></div>`
+    rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
+      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)).join("") + `</table></div>`
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }
 function alertsWatches(d, html) {
   const c = d.counts;
-  return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", `<div data-tbl="${WATCH_PRE}">${html}</div>`));
+  return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
 }
 
+// ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
+
+// The one action waiting on its asks ("name:target") and how many it had, the one in flight, each
+// action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
+const alAct = { ask: "", asks: 0, busy: "", msg: {}, open: "", pr: "" };
+const alActKey = (name, target) => `${name}:${target || ""}`;
+// `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), to fill Resolve.
+const prRef = (url) => { const m = /\/([^/]+\/[^/]+)\/pulls?\/(\d+)/.exec(url || ""); return m ? `${m[1]}#${m[2]}` : ""; };
+
+// A row's button, or while it is being asked, the ask with a way out. Nothing until the table is read.
+function alActButton(name, target, label = "") {
+  const d = actionDef(name), key = alActKey(name, target);
+  if (!d) return "";
+  const a = ` data-act="${esc(name)}" data-at="${esc(target || "")}"`;
+  if (alAct.ask === key) {
+    return `<span class="capask">${alAct.asks > 1 ? "Really?" : "Sure?"} <span class="muted">${esc(d.describe)}</span> <button class="btn sm primary"${a}>Yes</button> <button class="btn sm" data-al-keep>Keep it</button></span>`;
+  }
+  const busy = alAct.busy === key;
+  return `<button class="btn sm"${a} title="${esc(d.describe)}"${busy ? " disabled" : ""}>${busy ? "Working..." : esc(label || d.label)}</button>`;
+}
+
+// What the last run of this action said: its refusal, or what the CLI printed.
+function alActMsg(name, target) {
+  const m = alAct.msg[alActKey(name, target)];
+  if (!m) return "";
+  return m.ok ? `<pre class="joblog">${esc(m.text)}</pre>` : errPanel(m.text);
+}
+
+// Recheck and Resolve on one watch; Resolve opens its PR form (alWatchForm, or inline in a firing row).
+// The open form is keyed by where it opened ("f:" a firing row, "w:" Watches), so one form is drawn.
+function alWatchActs(name, pr, inTable = false) {
+  if (!actionDef("recheck")) return "";
+  const at = `${inTable ? "w" : "f"}:${name}`, open = alAct.open === at;
+  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(actionDef("resolve")?.label || "Resolve")}</button>`;
+  const msgs = inTable ? "" : alActMsg("recheck", name) + alActMsg("resolve", name);
+  return ` <span class="set-row">${alActButton("recheck", name)} ${resolve}</span>${msgs}`;
+}
+
+function alResolveForm(name) {
+  return `<span class="set-row"><input type="text" data-al-pr value="${esc(alAct.pr)}" placeholder="owner/repo#N of the merged fix" maxlength="200"> ${alActButton("resolve", name)} <button class="btn sm" data-al-open="">Cancel</button></span>`;
+}
+
+// A watch's row in Watches: the open Resolve form and the last answers, under it.
+function alWatchForm(name) {
+  const body = (alAct.open === `w:${name}` ? alResolveForm(name) : "") + alActMsg("recheck", name) + alActMsg("resolve", name);
+  return body ? `<tr class="wdet"><td colspan="8">${body}</td></tr>` : "";
+}
+
+// Sentinel as a whole, over the Watches table.
+function alertsSentinel() {
+  if (!actionDef("sentinel-run")) return "";
+  return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
+    alActMsg("recheck", "") + alActMsg("sentinel-run", "") +
+    `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel. Quarantine is on Settings, beside each watch's pause.</div></div>`;
+}
+
+async function alActRun(name, target) {
+  const key = alActKey(name, target), params = target ? { target } : {};
+  if (name === "resolve") params.pr = alAct.pr.trim();
+  alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
+  alst.render();
+  try {
+    // The page asked already (alActButton), so a row that asks posts its confirm.
+    const r = await actRun(name, ACTION_ASKS[actionDef(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
+    alAct.msg[key] = { ok: true, text: r?.output || `${actionDef(name)?.label || name}: done.` };
+    if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
+  } catch (e) { alAct.msg[key] = { ok: false, text: e.message }; }
+  alAct.busy = "";
+  alst.render();
+  alst.refresh();
+}
+
+// A click on a control: the asks its row's confirm wants come first, then the run.
+function alActClick(b) {
+  if (b.hasAttribute("data-al-keep")) { alAct.ask = ""; alAct.asks = 0; alst.render(); return; }
+  if (b.hasAttribute("data-al-open")) {
+    alAct.open = b.dataset.alOpen; alAct.pr = b.dataset.pr || ""; alAct.ask = ""; alAct.asks = 0;
+    alst.render();
+    return;
+  }
+  const name = b.dataset.act, target = b.dataset.at || "", key = alActKey(name, target);
+  const want = ACTION_ASKS[actionDef(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
+  if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
+  alActRun(name, target);
+}
+
+$("alerts").addEventListener("input", (e) => { if (e.target?.hasAttribute?.("data-al-pr")) alAct.pr = e.target.value; });
 $("alerts").addEventListener("click", (e) => {
   const t = e.target;
+  const act = t.closest?.("[data-act], [data-al-keep], [data-al-open]");
+  if (act) { if (!act.disabled) alActClick(act); return; }
   // The open fixes' pager: no bar of its own, so its page rides Firing's read.
   const pg = t.closest?.(`[data-tbl="${FIX_PRE}"] [data-tpg]`);
   if (pg) { if (!pg.disabled) { setQuery(tblSet(st.views.alerts, { pg: pg.dataset.tpg }, FIX_PRE)); alst.refresh(); } return; }
+  const rel = t.closest?.("[data-hrel]");
+  if (rel) { releaseHold(rel, alst.sel); return; }
   if (t.closest("a") || t.closest("details:not(.sec-d)") || t.closest("summary")) return;
   const tr = t.closest("tr.jr");
   if (!tr || !alst.data) return;
@@ -192,6 +313,6 @@ $("alerts").addEventListener("click", (e) => {
 const pollAlerts = poll("alerts", alst.refresh, ALERTS_REFRESH_MS);
 const ALERTS_KINDS = ["alerts", "actions", "queue", "resync"];
 TABS.alerts = {
-  show() { alst.render(); pollAlerts(); },
+  show() { alst.render(); pollAlerts(); actionTable().then(() => alst.render(), () => {}); },
   onEvent(ev) { if (ALERTS_KINDS.includes(ev.kind) && st.tab === "alerts") alst.refresh(); },
 };

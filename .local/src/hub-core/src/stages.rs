@@ -6,7 +6,7 @@
 //! |--------------|-------|
 //! | projects     | `stages.json`, written by the private `agentctl-project-index` nightly stage pass |
 //! | requirements | `project-stage-check --requirements --json`, the one stages.md parser |
-//! | kinds        | `~/.config/fleet-dispatch/kinds.json`, `enabled` per row kind |
+//! | kinds        | `~/.config/fleet-dispatch/kinds.json`, each kind's rank, and `settings --json`, its `kinds.<kind>.enabled` in force |
 //!
 //! Every number is the check's own count; this module only orders the rows and words the lines,
 //! so the TUI and the web print the same. A store that could not be read says so in
@@ -364,7 +364,25 @@ struct KindConf {
 /// Reads the three stores and words the tab; never fails as a whole, each part says its own state.
 pub fn read(runner: &dyn Runner, paths: &Paths, now: DateTime<Local>) -> Ladder {
     let snap = std::fs::read_to_string(&paths.stages);
-    build(snap, standard(runner), kinds(&paths.kinds), now)
+    let on = crate::settings::read(runner).map(|s| kinds_on(&s));
+    build(
+        snap,
+        standard(runner),
+        on.and_then(|on| kinds(&paths.kinds, &on)),
+        now,
+    )
+}
+
+/// Each `kinds.<kind>.enabled` setting's value in force: the file's `enabled`, or a live override
+/// over it, as fleet-dispatch's load_kinds reads it (`settings_json_overlay`).
+fn kinds_on(s: &crate::settings::Settings) -> std::collections::BTreeMap<String, bool> {
+    s.settings
+        .iter()
+        .filter_map(|k| {
+            let kind = k.key.strip_prefix("kinds.")?.strip_suffix(".enabled")?;
+            Some((kind.to_string(), k.value.as_bool()?))
+        })
+        .collect()
 }
 
 /// Every Requirements row and Department of stages.md, unworded, from the one parser: what
@@ -382,11 +400,18 @@ pub fn standard(runner: &dyn Runner) -> Result<Reqs, String> {
         })
 }
 
-/// The kinds on and off, lowest rank first, then by name.
-fn kinds(path: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+/// The kinds on and off, lowest rank first, then by name; `on` (kinds_on) wins over the file's
+/// `enabled` for a kind it names.
+fn kinds(
+    path: &Path,
+    on: &std::collections::BTreeMap<String, bool>,
+) -> Result<(Vec<String>, Vec<String>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let map: std::collections::BTreeMap<String, KindConf> =
+    let mut map: std::collections::BTreeMap<String, KindConf> =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    for (k, c) in map.iter_mut() {
+        c.enabled = on.get(k).copied().unwrap_or(c.enabled);
+    }
     let mut all: Vec<(&String, &KindConf)> = map.iter().collect();
     all.sort_by_key(|(k, c)| (c.rank, (*k).clone()));
     let pick = |on: bool| {
@@ -543,7 +568,7 @@ fn gate(from: Option<&str>, today: NaiveDate) -> String {
             let days = (d - today).num_days();
             format!(
                 "report only until {from} (in {}), then a failing row blocks a stage move",
-                crate::display::fmt::counted(days as usize, "day")
+                agent_core::fmt::counted(days as usize, "day")
             )
         }
         Ok(_) => format!("enforced since {from}: a failing row blocks a stage move"),
@@ -744,7 +769,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("kinds.json");
         std::fs::write(&f, r#"{"feat":{"rank":1,"enabled":true},"fix":{"rank":0,"enabled":true},"legal":{"rank":1,"enabled":false},"chore":{"rank":1,"enabled":true},"docs":{"enabled":true}}"#).unwrap();
-        let got = kinds(&f);
+        let got = kinds(&f, &Default::default());
+        // A live setting wins over the file: feat turned off, legal on.
+        let live = [("feat".to_string(), false), ("legal".to_string(), true)].into();
+        let set = kinds(&f, &live);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             got.unwrap(),
@@ -752,6 +780,13 @@ mod tests {
                 // docs has no rank: fleet-dispatch reads it as 1, so it sorts among the 1s.
                 vec!["fix".into(), "chore".into(), "docs".into(), "feat".into()],
                 vec!["legal".into()]
+            )
+        );
+        assert_eq!(
+            set.unwrap(),
+            (
+                vec!["fix".into(), "chore".into(), "docs".into(), "legal".into()],
+                vec!["feat".into()]
             )
         );
     }

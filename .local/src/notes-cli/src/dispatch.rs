@@ -50,8 +50,8 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             archive::run(prof, log, month.as_deref(), dry_run, backfill)?;
             0
         }
-        Cmd::Backlog { name, add } => {
-            backlog::run(prof, log, &name, add)?;
+        Cmd::Backlog { name, add, task } => {
+            backlog::run(prof, log, &name, add, task.as_deref())?;
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
@@ -69,15 +69,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             sub,
             ..
         } => cmd_ptask(prof, log, &name, agent, exact, sub)?,
-        Cmd::Board {
-            json,
-            done_days,
-            agent,
-            version,
-            projects,
-            ids,
-            weigh: _,
-        } => cmd_board(log, json, done_days, agent, version, &projects, &ids)?,
+        cmd @ Cmd::Board { .. } => cmd_board(log, cmd)?,
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
         cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd)?,
         Cmd::Log {
@@ -220,21 +212,26 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
         Some(FocusCmd::Add { text }) => focus::add(prof, log, &text.join(" ")),
         Some(FocusCmd::Done { query }) => focus::done(prof, log, &query.join(" ")),
         Some(FocusCmd::Rm { query }) => focus::rm(prof, log, &query.join(" ")),
-        Some(FocusCmd::Ingest { query }) => focus::ingest(prof, log, &query.join(" ")),
+        Some(FocusCmd::Ingest { query, exact }) => {
+            focus::ingest(prof, log, &focus::pick(prof, &query.join(" "), exact)?)
+        }
         Some(FocusCmd::Mv {
             query,
+            exact,
             to,
             tag,
             untag,
         }) => focus_move::mv(
             prof,
             log,
-            &query.join(" "),
+            &focus::pick(prof, &query.join(" "), exact)?,
             to.as_deref(),
             tag.as_deref(),
             untag,
         ),
-        Some(FocusCmd::Start { query }) => focus_sweep::start(prof, log, &query.join(" ")),
+        Some(FocusCmd::Start { query, exact }) => {
+            focus_sweep::start(prof, log, &focus::pick(prof, &query.join(" "), exact)?)
+        }
         Some(FocusCmd::Sweep) => focus_sweep::sweep(prof, log),
     }
 }
@@ -332,9 +329,22 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         }
         PtaskCmd::Epics => project_tasks::list_epics(prof, name),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
-        PtaskCmd::Move { to, project, query } => {
-            ptask_move(prof, log, name, &pick(&query)?, to, project, lane, writer)
-        }
+        PtaskCmd::Move {
+            to,
+            project,
+            children,
+            query,
+        } => ptask_move(
+            prof,
+            log,
+            name,
+            &pick(&query)?,
+            to,
+            project,
+            lane,
+            writer,
+            children.as_ref(),
+        ),
         cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. }) => {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
@@ -457,23 +467,28 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
 }
 
 /// `notes board`: the board page, or one of its printed views.
-fn cmd_board(
-    log: &Log,
-    json: bool,
-    done_days: Option<i64>,
-    agent: bool,
-    version: Option<String>,
-    projects: &[String],
-    ids: &[String],
-) -> Result<i32> {
+fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
+    let Cmd::Board {
+        json,
+        done_days,
+        agent,
+        version,
+        projects,
+        ids,
+        later,
+        weigh: _,
+    } = cmd
+    else {
+        unreachable!("cmd_board takes Cmd::Board only")
+    };
     if let Some(v) = version {
-        board::print_version(&v, projects, json)
+        board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
-        board::print_ids(ids)
+        board::print_ids(&ids)
     } else if json {
-        board::print_json(done_days)
+        board::print_json(done_days, later)
     } else if agent {
-        board::print_agent(projects)
+        board::print_agent(&projects)
     } else {
         board::run(log)
     }
@@ -630,6 +645,25 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
+    if a.switches {
+        projects::switches()?;
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.inbox {
+        projects::inbox(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.dispatch {
+        projects::dispatch(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.share {
+        projects::share(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
     if let Some(n) = &a.target {
         projects::target(prof, log, n, set)?;
         kick_if(set.is_some());
@@ -686,7 +720,7 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
         }
         (_, _, _, Some(n), ..) => {
             let family = match (&a.checkout, &a.family) {
-                (Some(c), Some(f)) => Some(shipped::Family::load(c, f)?),
+                (Some(c), Some(f)) => Some(shipped::Family::load(c, f, a.merges.as_deref())?),
                 _ => None,
             };
             projects::release(

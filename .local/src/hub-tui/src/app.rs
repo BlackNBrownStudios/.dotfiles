@@ -6,6 +6,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hub_core::action_table;
 use hub_core::alerts::Alert;
 use hub_core::boards::{self, DayRow, Watch};
 use hub_core::builds::{self, Builds, Scope};
@@ -65,6 +66,9 @@ pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
 /// The stack changes by the PR and no one file is watched, so the tick re-reads it this often
 /// while the tab is shown, agent-web's cache age (`stack::CACHE_SECS`); `r` reads it at once.
 pub const STACK_REFRESH: Duration = Duration::from_secs(120);
+/// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
+/// re-reads the registry this often while the tab is shown; `r` reads it at once.
+pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
@@ -96,11 +100,12 @@ pub enum Tab {
     Costs,
     Releases,
     Stack,
+    Settings,
 }
 
 impl Tab {
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 13] = [
+    pub const ALL: [Tab; 14] = [
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
@@ -115,11 +120,12 @@ impl Tab {
         Tab::Schedules,
         Tab::Costs,
         Tab::Stack,
+        Tab::Settings,
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
     /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
-    pub const SHOWN: [Tab; 12] = [
+    pub const SHOWN: [Tab; 13] = [
         Tab::Home,
         Tab::Reports,
         Tab::Log,
@@ -132,6 +138,7 @@ impl Tab {
         Tab::Schedules,
         Tab::Costs,
         Tab::Stack,
+        Tab::Settings,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -148,6 +155,7 @@ impl Tab {
             Tab::Costs => "Costs",
             Tab::Releases => "Releases",
             Tab::Stack => "Stack",
+            Tab::Settings => "Settings",
         }
     }
     /// A tab by its title, or by a name hub-core's layout knows (an id or a retired name such as
@@ -191,7 +199,8 @@ impl Tab {
             | Tab::Log
             | Tab::Schedules
             | Tab::Releases
-            | Tab::Stack => None,
+            | Tab::Stack
+            | Tab::Settings => None,
         }
     }
 }
@@ -199,9 +208,10 @@ impl Tab {
 /// Log's sections after Work, the day and its history, their keys and headings, in the page's
 /// order (hub_core::layout's Log sections; `log_folds_are_the_layout` checks). A key opens the
 /// inner tab holding its section.
-const FOLDS: [(&str, char, &str); 6] = [
+const FOLDS: [(&str, char, &str); 7] = [
     ("actions", 'a', "ACTIONS"),
     ("changes", 'c', "CHANGES"),
+    ("intake", 'i', "INTAKE TRACE"),
     ("rundowns", 's', "RUNDOWNS"),
     ("verdicts", 'v', "JUDGES' VERDICTS"),
     ("ranked", 'w', "RANKED SESSIONS"),
@@ -449,6 +459,8 @@ pub enum Msg {
     Costs(Box<hub_core::costs::Costs>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
+    /// The Settings tab's read: the registry and the live switches (settingstab::read).
+    Settings(Box<crate::settingstab::Read>),
     Fleet(Box<hub_core::fleet::Fleet>),
     /// The shepherd's ledger, for Sessions' Shepherd.
     Shepherd(Box<ShepherdRead>),
@@ -519,6 +531,36 @@ impl Read {
     }
 }
 
+/// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
+/// for the tick's refresh (`Polled::due`).
+pub struct Polled<T> {
+    pub data: Option<T>,
+    read: Read,
+    at: Option<std::time::Instant>,
+}
+
+impl<T> Default for Polled<T> {
+    fn default() -> Self {
+        Self {
+            data: None,
+            read: Read::default(),
+            at: None,
+        }
+    }
+}
+
+impl<T> Polled<T> {
+    /// True when no read is in flight and the last one is `every` old or there is none.
+    fn due(&self, every: Duration) -> bool {
+        !self.read.busy && self.at.is_none_or(|t| t.elapsed() >= every)
+    }
+    /// Keep a finished read and when it finished.
+    fn got(&mut self, v: T) -> &T {
+        self.at = Some(std::time::Instant::now());
+        self.data.insert(v)
+    }
+}
+
 pub struct App {
     pub tab: Tab,
     pub p: Palette,
@@ -570,8 +612,10 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The Stack tab's read; None until the first.
-    pub stack: Option<hub_core::stack::Stack>,
+    /// The Stack tab's read, polled by `STACK_REFRESH`.
+    pub stack: Polled<hub_core::stack::Stack>,
+    /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
+    pub settings: Polled<crate::settingstab::Read>,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
@@ -608,8 +652,8 @@ pub struct App {
     pub outbox_said: Option<Result<String, String>>,
     /// The Reports tab's view; None until the first read.
     pub reports: Option<Result<hub_core::reports::View, String>>,
-    /// The Reports inner tab shown, Today or Archive.
-    pub reports_inner: &'static str,
+    /// The inner tab shown on Reports and on Settings.
+    pub on: InnerOn,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
     /// agent-queue's items and week, for the Queue tab and Home's running list and numbers.
@@ -711,9 +755,6 @@ pub struct App {
     schedules_at: Option<std::time::Instant>,
     costs_read: Read,
     costs_at: Option<std::time::Instant>,
-    stack_read: Read,
-    /// When the last Stack read finished, for `STACK_REFRESH`.
-    stack_at: Option<std::time::Instant>,
     actions_read: Read,
     work_read: Read,
     fleet_read: Read,
@@ -751,6 +792,24 @@ mod keys;
 
 mod draw;
 
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InnerOn {
+    /// Reports: Today or Archive.
+    pub reports: &'static str,
+    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    pub settings: &'static str,
+}
+
+impl Default for InnerOn {
+    fn default() -> Self {
+        InnerOn {
+            reports: "today",
+            settings: "fleet",
+        }
+    }
+}
+
 impl App {
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
@@ -785,7 +844,8 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            stack: None,
+            stack: Polled::default(),
+            settings: Polled::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
@@ -803,7 +863,7 @@ impl App {
             outbox: None,
             outbox_said: None,
             reports: None,
-            reports_inner: "today",
+            on: InnerOn::default(),
             focus_day: None,
             queue: None,
             qv: QueueView::default(),
@@ -864,8 +924,6 @@ impl App {
             schedules_at: None,
             costs_read: Read::default(),
             costs_at: None,
-            stack_read: Read::default(),
-            stack_at: None,
             actions_read: Read::default(),
             work_read: Read::default(),
             fleet_read: Read::default(),

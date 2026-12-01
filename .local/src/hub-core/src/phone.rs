@@ -13,13 +13,13 @@ use std::time::SystemTime;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::display::fmt::{age, plural};
 use crate::home::{Home, Kind, Level};
 use crate::infra::Infra;
 use crate::projects::{Card, Projects};
 use crate::queue::{done_today, DoneToday, Item, Queue};
 use crate::text::cap;
 use crate::vocab::Vocab;
+use agent_core::fmt::{age, plural};
 
 /// How much of an ask the oldest row keeps: "oldest 13h: " plus this fills one line at 4x4.
 const ASK_MAX: usize = 44;

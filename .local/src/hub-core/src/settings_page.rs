@@ -1,0 +1,924 @@
+//! The Settings tab's page: every registry setting, grouped, with the value in force, its default,
+//! where it came from (the schedule row that holds it: who set it, until when), whether a standing
+//! override has outlived `stale_days`, and the bounds a typed editor needs; and a key's history.
+//! Both come from the `settings` CLI (`settings --json`, `settings history KEY --json`), the same
+//! read `settings_get` answers from, so the page shows the value the readers act on. The writers
+//! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
+//! and the hub TUI.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::display::Shown;
+use crate::projects::Stats;
+use crate::session_actions::{argv as argv_of, Runner};
+use crate::settings::{at, source_text, text, Row, Setting, Settings};
+
+/// A registry group's heading; a group not listed takes its id with a capital.
+pub const HEADINGS: &[(&str, &str)] = &[
+    ("pace", "Pace"),
+    ("ci", "CI machines"),
+    ("dispatch", "Dispatch"),
+    ("classes", "Class mix"),
+    ("kinds", "Row kinds"),
+    ("intake", "Intake"),
+    ("queue", "Queue"),
+    ("propose", "Proposals"),
+    ("source", "Capacity sources"),
+    ("model", "Models"),
+    ("locked", "Locked"),
+];
+
+/// The registry groups the Settings Intake inner tab draws (the daily cap and the queue cap); every
+/// other group is Fleet's. agent-web and hub-tui both read it from `Group::inner`.
+pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+
+/// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Schedule {
+    pub value: String,
+    /// `Mon 14:02`, or `-` for the default.
+    pub from: String,
+    /// `Tue 22:00`, or `-` for a standing value and the default.
+    pub until: String,
+    /// `agent-web`, `hand` or `config file`.
+    pub by: String,
+    /// `In force`, `Upcoming`, `Shadowed` (a standing value under a window) or `Default`.
+    pub state: &'static str,
+    /// What `end` takes: the window's start. None for a standing value or the default.
+    pub start: Option<i64>,
+    /// The row can be ended: a window, or a standing override.
+    pub can_end: bool,
+}
+
+/// One setting as the page draws and edits it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Item {
+    pub key: String,
+    /// The registry label, else the key's own name.
+    pub label: String,
+    /// `int`, `float`, `bool`, `enum` or `list`: which editor the page draws; `locked` draws none.
+    pub kind: String,
+    /// The value in force, typed (null when unreadable), for an editor's start value.
+    pub value: Value,
+    pub value_text: String,
+    pub default: Value,
+    pub default_text: String,
+    /// `default`, `override`, `window`, `unreadable` or `locked`.
+    pub source: &'static str,
+    /// `default`, `override` or `window to Tue 22:00`.
+    pub source_text: String,
+    /// When the window in force ends.
+    pub until: Option<i64>,
+    /// Who set the value in force (`agent-web`, `hand`), or `-` for the default.
+    pub by: String,
+    /// When the standing override was set or the window began, `-` for the default.
+    pub since: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub values: Vec<String>,
+    /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
+    pub range: String,
+    pub description: String,
+    pub reader: String,
+    pub scope: String,
+    /// Who may set it: `human` or `any`; empty on a locked row.
+    pub who: String,
+    /// The `rules.jsonl` id behind its `who`, or behind the lock.
+    pub rule: String,
+    /// A locked row's (kind `locked`, a safety switch set by no one): the file a PR changes, and why.
+    pub file: String,
+    pub reason: String,
+    /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
+    pub level: &'static str,
+    /// Why the level is not `ok`, with the command that clears it.
+    pub note: Shown,
+    pub overridden: bool,
+    /// A standing override older than the CLI's `stale_days`.
+    pub stale: bool,
+    /// Every override and window not ended, then the default.
+    pub schedule: Vec<Schedule>,
+}
+
+/// One heading of the page and its settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Group {
+    pub id: String,
+    pub title: Shown,
+    pub items: Vec<Item>,
+    /// The Settings inner tab that draws it: `intake` (`INTAKE_GROUPS`) or `fleet`.
+    pub inner: &'static str,
+}
+
+/// The counts above the table.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Tally {
+    pub total: usize,
+    /// Settings whose value in force is an override or a window.
+    pub overridden: usize,
+    /// Windows not ended (in force or ahead).
+    pub windows: usize,
+    /// The soonest end of a window in force, and its words.
+    pub next_end: Option<i64>,
+    pub next_end_text: String,
+    pub stale: usize,
+    pub unreadable: usize,
+    pub stale_days: Option<u32>,
+    pub window_max_days: Option<u32>,
+}
+
+/// One project's switches, as its page's tags set them (`notes projects --stats --json`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ProjectRow {
+    pub profile: String,
+    pub name: String,
+    pub stage: String,
+    /// `paused` or `open`.
+    pub intake: &'static str,
+    /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
+    pub inbox: &'static str,
+    /// `on` or `off`: dispatch starts none of an off project's rows.
+    pub dispatch: &'static str,
+    /// The most of the starts dispatch gives it, in percent; none with no cap.
+    pub share: Option<u32>,
+    /// `focus` while the page carries a live `#prio/focus`, else `normal`.
+    pub prio: &'static str,
+    /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
+    pub focus_until: String,
+}
+
+impl ProjectRow {
+    /// `profile/name`, as a table names the project.
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.profile, self.name)
+    }
+}
+
+/// The Projects inner tab: a per-project switch table. Its own `error`, so a failed stats read leaves
+/// the registry settings drawn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ProjectsGroup {
+    pub error: Option<String>,
+    pub rows: Vec<ProjectRow>,
+    /// The lengths a focus may be set for besides notes' default, in hours.
+    pub focus_hours: Vec<u32>,
+}
+
+/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct IntakeDay {
+    pub project: String,
+    pub admitted: usize,
+    pub refused: usize,
+}
+
+/// The Intake inner tab's counts for today (`notes ingest cap --days 1 --json`), every board the cap
+/// touched, the most refused first. Its own `error`, so a failed read leaves the switches drawn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct IntakeGroup {
+    pub error: Option<String>,
+    /// The local day the counts are for, `YYYY-MM-DD`.
+    pub date: String,
+    pub admitted: usize,
+    pub refused: usize,
+    pub rows: Vec<IntakeDay>,
+}
+
+/// What the tab draws; `error` says so when `settings` could not be read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Page {
+    pub error: Option<String>,
+    pub tally: Tally,
+    pub groups: Vec<Group>,
+    pub projects: ProjectsGroup,
+    pub intake: IntakeGroup,
+}
+
+fn heading(group: &str) -> String {
+    HEADINGS.iter().find(|(g, _)| *g == group).map_or_else(
+        || {
+            let mut c = group.chars();
+            c.next()
+                .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        },
+        |(_, t)| (*t).to_string(),
+    )
+}
+
+/// The range a set of `k` takes.
+fn range(k: &Setting) -> String {
+    let n = |v: Option<f64>| v.map_or("any".into(), |v| format!("{v}"));
+    match k.kind.as_str() {
+        "int" | "float" if k.min.is_some() || k.max.is_some() => {
+            format!("{} to {}", n(k.min), n(k.max))
+        }
+        "bool" => "true, false".into(),
+        "enum" | "list" => k.values.clone().unwrap_or_default().join(", "),
+        "locked" => format!("PR to {}", k.file.as_deref().unwrap_or("its file")),
+        _ => String::new(),
+    }
+}
+
+fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
+    let mut rows: Vec<Schedule> = s
+        .schedule
+        .iter()
+        .filter(|r| r.key == k.key)
+        .map(|r| Schedule {
+            value: text(&r.value),
+            from: r.from.map_or("-".into(), at),
+            until: r.until.map_or("-".into(), at),
+            by: r.by.clone(),
+            state: match r.state.as_str() {
+                "upcoming" => "Upcoming",
+                "shadowed" => "Shadowed",
+                _ => "In force",
+            },
+            start: r.until.and(r.from),
+            can_end: true,
+        })
+        .collect();
+    rows.push(Schedule {
+        value: text(&k.default),
+        from: "-".into(),
+        until: "-".into(),
+        by: "config file".into(),
+        state: if k.source == "default" {
+            "In force"
+        } else {
+            "Default"
+        },
+        start: None,
+        can_end: false,
+    });
+    rows
+}
+
+/// The row that holds the value in force: the window now running, else the standing override.
+fn holder<'a>(s: &'a Settings, k: &Setting) -> Option<&'a Row> {
+    let mine = || s.schedule.iter().filter(|r| r.key == k.key);
+    match k.source.as_str() {
+        "window" => mine().find(|r| r.until.is_some() && r.state == "in_force"),
+        "override" => mine().find(|r| r.until.is_none()),
+        _ => None,
+    }
+}
+
+/// The row's level and its note: a bad row stops its readers, a standing override long in force is a
+/// second default.
+fn health(s: &Settings, k: &Setting, unreadable: bool, stale: bool) -> (&'static str, String) {
+    if unreadable {
+        (
+            "bad",
+            format!(
+                "unreadable: a bad row stops its readers; settings end {} drops it",
+                k.key
+            ),
+        )
+    } else if stale {
+        let since = s
+            .schedule
+            .iter()
+            .find(|r| r.key == k.key && r.until.is_none())
+            .and_then(|r| r.from)
+            .map_or("-".into(), at);
+        (
+            "warn",
+            format!(
+                "a standing override since {since} is a second default: settings promote {key} makes it the default, settings end {key} drops it",
+                key = k.key
+            ),
+        )
+    } else {
+        ("ok", String::new())
+    }
+}
+
+/// The source the page shows: an unreadable row's is "unreadable" (a locked row is never one).
+fn source_of(k: &Setting, unreadable: bool) -> &'static str {
+    if unreadable {
+        return "unreadable";
+    }
+    match k.source.as_str() {
+        "window" => "window",
+        "override" => "override",
+        "locked" => "locked",
+        _ => "default",
+    }
+}
+
+fn item(s: &Settings, k: &Setting) -> Item {
+    let held = holder(s, k);
+    let locked = k.locked();
+    let unreadable =
+        !locked && (matches!(k.source.as_str(), "" | "malformed") || k.value.is_null());
+    let stale = s.stale_days.is_some_and(|d| {
+        s.schedule.iter().any(|r| {
+            r.key == k.key
+                && r.until.is_none()
+                && r.from.is_some_and(|f| f < s.now - i64::from(d) * 86_400)
+        })
+    });
+    let (level, note) = health(s, k, unreadable, stale);
+    Item {
+        key: k.key.clone(),
+        label: k.label.clone().unwrap_or_else(|| {
+            k.key
+                .split_once('.')
+                .map_or(k.key.clone(), |(_, n)| n.to_string())
+        }),
+        kind: k.kind.clone(),
+        value: k.value.clone(),
+        value_text: text(&k.value),
+        default: k.default.clone(),
+        default_text: text(&k.default),
+        source: source_of(k, unreadable),
+        source_text: source_text(k),
+        until: k.until,
+        by: held.map_or("-".into(), |r| r.by.clone()),
+        since: held.and_then(|r| r.from).map_or("-".into(), at),
+        min: k.min,
+        max: k.max,
+        values: k.values.clone().unwrap_or_default(),
+        range: range(k),
+        description: k.description.clone().unwrap_or_default(),
+        reader: k.reader.clone().unwrap_or_default(),
+        scope: k.scope.clone().unwrap_or_default(),
+        who: k.who.clone().unwrap_or_default(),
+        rule: k.rule.clone().unwrap_or_default(),
+        file: k.file.clone().unwrap_or_default(),
+        reason: k.reason.clone().unwrap_or_default(),
+        level,
+        note: Shown::note(&note),
+        overridden: matches!(k.source.as_str(), "override" | "window"),
+        stale,
+        // a locked row has no value, default or override to list
+        schedule: if locked { vec![] } else { schedule(s, k) },
+    }
+}
+
+/// The page from one read of `settings --json`. A failed read is the page's error, never an empty
+/// all-clear.
+pub fn page(s: Result<Settings, String>) -> Page {
+    let s = match s {
+        Ok(s) => s,
+        Err(error) => {
+            return Page {
+                error: Some(error),
+                ..Page::default()
+            }
+        }
+    };
+    let mut groups: Vec<Group> = vec![];
+    for k in &s.settings {
+        let it = item(&s, k);
+        // the locked rows are one group whatever their key's: the switches no one sets
+        let id = if k.locked() {
+            "locked"
+        } else {
+            k.group.as_str()
+        };
+        match groups.iter_mut().find(|g| g.id == id) {
+            Some(g) => g.items.push(it),
+            None => groups.push(Group {
+                id: id.to_string(),
+                title: Shown::name(&heading(id)),
+                items: vec![it],
+                inner: if INTAKE_GROUPS.contains(&id) {
+                    "intake"
+                } else {
+                    "fleet"
+                },
+            }),
+        }
+    }
+    let items = || groups.iter().flat_map(|g| g.items.iter());
+    let next_end = items()
+        .filter(|i| i.source == "window")
+        .filter_map(|i| i.until)
+        .min();
+    let tally = Tally {
+        // a locked row has no value to set, so it is not one of the settings counted
+        total: items().filter(|i| i.kind != "locked").count(),
+        overridden: items().filter(|i| i.overridden).count(),
+        windows: s.schedule.iter().filter(|r| r.until.is_some()).count(),
+        next_end,
+        next_end_text: next_end.map_or(String::new(), at),
+        stale: items().filter(|i| i.stale).count(),
+        unreadable: items().filter(|i| i.source == "unreadable").count(),
+        stale_days: s.stale_days,
+        window_max_days: s.window_max_days,
+    };
+    Page {
+        error: None,
+        tally,
+        groups,
+        projects: ProjectsGroup::default(),
+        intake: IntakeGroup::default(),
+    }
+}
+
+/// `YYYY-MM-DD HH:MM +ZZZZ` as `MM-DD HH:MM`, the form the Projects tab's Focus strip shows.
+fn focus_end(until: Option<&str>) -> String {
+    until
+        .map(|u| u.get(5..16).unwrap_or(u).to_string())
+        .unwrap_or_default()
+}
+
+/// The Projects inner tab from one read of `notes projects --stats --json`: every project, sorted by
+/// profile then name. A failed read is the group's error, never an empty table.
+pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
+    let mut rows: Vec<ProjectRow> = match stats {
+        Ok(s) => s
+            .into_iter()
+            .map(|s| ProjectRow {
+                profile: s.profile,
+                name: s.name,
+                stage: s.stage,
+                intake: if s.intake == "paused" {
+                    "paused"
+                } else {
+                    "open"
+                },
+                inbox: if s.inbox == "off" { "off" } else { "on" },
+                dispatch: if s.dispatch == "off" { "off" } else { "on" },
+                share: s.share,
+                prio: if s.prio == "focus" { "focus" } else { "normal" },
+                focus_until: if s.prio == "focus" {
+                    focus_end(s.focus_until.as_deref())
+                } else {
+                    String::new()
+                },
+            })
+            .collect(),
+        Err(error) => {
+            return ProjectsGroup {
+                error: Some(error),
+                rows: vec![],
+                focus_hours: crate::projects::FOCUS_HOURS.to_vec(),
+            }
+        }
+    };
+    rows.sort_by(|a, b| (&a.profile, &a.name).cmp(&(&b.profile, &b.name)));
+    ProjectsGroup {
+        error: None,
+        rows,
+        focus_hours: crate::projects::FOCUS_HOURS.to_vec(),
+    }
+}
+
+#[derive(Deserialize)]
+struct CapLine {
+    date: String,
+    project: String,
+    admitted: usize,
+    refused: usize,
+}
+
+/// The Intake group from one read of `notes ingest cap --days 1 --json`, a JSON object a line. A line
+/// that does not parse is the group's error, never a count left out.
+pub fn intake_group(out: Result<String, String>) -> IntakeGroup {
+    let fail = |error: String| IntakeGroup {
+        error: Some(error),
+        ..IntakeGroup::default()
+    };
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => return fail(e),
+    };
+    let mut rows = vec![];
+    let mut date = String::new();
+    for line in out.lines().filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<CapLine>(line) {
+            Ok(c) => {
+                date = c.date;
+                rows.push(IntakeDay {
+                    project: c.project,
+                    admitted: c.admitted,
+                    refused: c.refused,
+                });
+            }
+            Err(e) => return fail(format!("notes ingest cap --days 1 --json: {e}")),
+        }
+    }
+    rows.sort_by(|a, b| {
+        (std::cmp::Reverse(a.refused), &a.project).cmp(&(std::cmp::Reverse(b.refused), &b.project))
+    });
+    IntakeGroup {
+        error: None,
+        date,
+        admitted: rows.iter().map(|r| r.admitted).sum(),
+        refused: rows.iter().map(|r| r.refused).sum(),
+        rows,
+    }
+}
+
+/// Read the registry, the projects and today's intake counts, and word the page.
+pub fn read(runner: &dyn Runner) -> Page {
+    let mut p = page(crate::settings::read(runner));
+    p.projects = projects_group(crate::projects::stats(runner));
+    p.intake = intake_group(runner.run(&argv_of(&[
+        "notes", "ingest", "cap", "--days", "1", "--json",
+    ])));
+    p
+}
+
+/// One set or end in a key's history, worded.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Event {
+    /// When it was made, epoch seconds, for the sort.
+    pub when: i64,
+    pub at: String,
+    /// `set`, `end` or `refused` (a set or end the who or locked rule stopped).
+    pub op: String,
+    pub by: String,
+    /// What happened, in a line: `set 300 until Tue 22:00`, `ended the standing override`.
+    pub what: Shown,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Line {
+    at: i64,
+    op: String,
+    value: Value,
+    from: Option<i64>,
+    until: Option<i64>,
+    by: String,
+}
+
+fn event(l: Line) -> Event {
+    let what = match (l.op.as_str(), l.until, l.from) {
+        ("set", Some(u), Some(f)) => {
+            format!("set {} from {} until {}", text(&l.value), at(f), at(u))
+        }
+        ("set", ..) => format!("set {}, standing", text(&l.value)),
+        ("end", _, Some(f)) => format!("ended the window from {}", at(f)),
+        ("end", ..) => "ended the standing override".into(),
+        ("refused", ..) if l.value.is_null() => "refused an end".into(),
+        ("refused", ..) => format!("refused a set of {}", text(&l.value)),
+        (op, ..) => op.to_string(),
+    };
+    Event {
+        when: l.at,
+        at: at(l.at),
+        op: l.op,
+        by: l.by,
+        what: Shown::note(&what),
+    }
+}
+
+/// A key as `settings history` takes it: `group.NAME`, no leading dash, nothing a shell or an
+/// option would read.
+fn key_ok(key: &str) -> bool {
+    !key.is_empty()
+        && !key.starts_with('-')
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Every set and end of `key`, newest first. The CLI refuses a key the registry lacks and its words
+/// come back as the error.
+pub fn history(runner: &dyn Runner, key: &str) -> Result<Vec<Event>, String> {
+    if !key_ok(key) {
+        return Err(format!("'{key}' is not a setting key"));
+    }
+    let out = runner.run(&argv_of(&["settings", "history", key, "--json"]))?;
+    let lines: Vec<Line> = serde_json::from_str(out.trim())
+        .map_err(|e| format!("settings history {key} --json: {e}"))?;
+    let mut ev: Vec<Event> = lines.into_iter().map(event).collect();
+    ev.sort_by_key(|e| std::cmp::Reverse(e.when));
+    Ok(ev)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    const NOW: i64 = 1_795_516_600;
+
+    fn conf(stale_days: &str) -> Settings {
+        serde_json::from_str(&format!(
+            r#"{{"now":{NOW},"window_max_days":7,{stale_days}
+        "settings":[
+          {{"key":"pace.PACE_SLACK_PCT","group":"pace","label":"Pace slack","type":"int","value":9,"default":5,"source":"override","min":0,"max":50,"description":"d","reader":"claude-acct room"}},
+          {{"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","min":0,"max":1}},
+          {{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
+          {{"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":null,"default":10,"source":"malformed"}},
+          {{"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"}}],
+        "schedule":[
+          {{"key":"pace.PACE_SLACK_PCT","value":9,"from":{OLD},"until":null,"by":"hand","state":"in_force"}},
+          {{"key":"pace.BURN_OVER_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
+          {{"key":"pace.BURN_OVER_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
+            NOW_END = NOW + 70_000,
+            OLD = NOW - 20 * 86_400,
+            FROM = NOW - 600,
+            LATER = NOW + 100_000,
+            LATER_END = NOW + 200_000,
+        ))
+        .unwrap()
+    }
+
+    fn items(p: &Page) -> Vec<&Item> {
+        p.groups.iter().flat_map(|g| g.items.iter()).collect()
+    }
+
+    #[test]
+    fn a_page_groups_by_registry_group_and_carries_what_an_editor_needs() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let ids: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.title.text()))
+            .collect();
+        assert_eq!(ids, [("pace", "Pace"), ("runner", "Runner")]);
+        let it = items(&p);
+        let slack = it[0];
+        assert_eq!(
+            (slack.label.as_str(), slack.kind.as_str()),
+            ("Pace slack", "int")
+        );
+        assert_eq!(
+            (slack.min, slack.max, slack.range.as_str()),
+            (Some(0.0), Some(50.0), "0 to 50")
+        );
+        assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
+        assert_eq!(it[4].range, "true, false");
+        assert_eq!(slack.default_text, "5");
+    }
+
+    #[test]
+    fn the_intake_and_queue_caps_are_the_intake_inner_tab_and_the_rest_fleet() {
+        let s: Settings = serde_json::from_str(
+            r#"{"now":1795516600,"settings":[
+              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
+              {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
+              {"key":"queue.cap","group":"queue","type":"int","value":30,"default":30,"source":"default"}],
+              "schedule":[]}"#,
+        )
+        .unwrap();
+        let p = page(Ok(s));
+        let inner: Vec<_> = p.groups.iter().map(|g| (g.id.as_str(), g.inner)).collect();
+        assert_eq!(
+            inner,
+            [("pace", "fleet"), ("intake", "intake"), ("queue", "intake")]
+        );
+    }
+
+    #[test]
+    fn a_locked_row_is_its_own_group_with_its_reason_file_and_rule_and_nothing_to_edit() {
+        let s: Settings = serde_json::from_str(
+            r#"{"now":1795516600,"settings":[
+              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default","who":"human","rule":"settings-who-human"},
+              {"key":"hook.release-guard.MODE","group":"hook","type":"locked","value":null,"default":null,"source":"locked","rule":"hook-release-guard","file":".claude/hooks/release-guard.py","reason":"A pushed tag cannot be taken back."}],
+              "schedule":[]}"#,
+        )
+        .unwrap();
+        let p = page(Ok(s));
+        let ids: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.title.text()))
+            .collect();
+        assert_eq!(ids, [("pace", "Pace"), ("locked", "Locked")]);
+        let it = items(&p);
+        let lock = it[1];
+        assert_eq!(lock.kind, "locked");
+        assert_eq!(
+            (lock.source, lock.level, lock.range.as_str()),
+            ("locked", "ok", "PR to .claude/hooks/release-guard.py"),
+            "no value is not unreadable on a locked row"
+        );
+        assert_eq!(
+            (lock.rule.as_str(), lock.reason.as_str(), lock.who.as_str()),
+            (
+                "hook-release-guard",
+                "A pushed tag cannot be taken back.",
+                ""
+            )
+        );
+        assert!(lock.schedule.is_empty());
+        assert_eq!(
+            (p.tally.total, p.tally.unreadable),
+            (1, 0),
+            "a locked row is not a setting counted"
+        );
+        // negative control: the settable row keeps its who and its default schedule row
+        assert_ne!(it[0].kind, "locked");
+        assert_eq!(
+            (it[0].who.as_str(), it[0].rule.as_str()),
+            ("human", "settings-who-human")
+        );
+        assert_eq!(it[0].schedule.len(), 1);
+    }
+
+    #[test]
+    fn the_value_in_force_names_who_set_it_and_until_when() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let burn = items(&p)[2];
+        assert_eq!((burn.source, burn.by.as_str()), ("window", "agent-web"));
+        assert_eq!(burn.source_text, format!("window to {}", at(NOW + 70_000)));
+        assert_eq!(burn.until, Some(NOW + 70_000));
+        let states: Vec<_> = burn.schedule.iter().map(|r| r.state).collect();
+        assert_eq!(states, ["In force", "Upcoming", "Default"]);
+        assert_eq!(burn.schedule[0].start, Some(NOW - 600));
+        assert!(burn.schedule[0].can_end && !burn.schedule[2].can_end);
+        let plain = items(&p)[1];
+        assert_eq!(
+            (plain.source, plain.by.as_str(), plain.since.as_str()),
+            ("default", "-", "-")
+        );
+    }
+
+    #[test]
+    fn a_standing_override_past_stale_days_is_amber_and_names_its_two_ways_out() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let slack = items(&p)[0];
+        assert!(slack.stale && slack.overridden);
+        assert_eq!(slack.level, "warn");
+        assert!(
+            slack
+                .note
+                .full()
+                .contains("settings promote pace.PACE_SLACK_PCT"),
+            "{}",
+            slack.note.full()
+        );
+        assert!(
+            slack
+                .note
+                .full()
+                .contains("settings end pace.PACE_SLACK_PCT"),
+            "{}",
+            slack.note.full()
+        );
+        // negative control: a window is never stale, however long ago it began
+        assert!(!items(&p)[2].stale);
+        // and with no stale_days in the read, nothing is called stale
+        let p = page(Ok(conf("")));
+        assert!(!items(&p)[0].stale && items(&p)[0].level == "ok");
+    }
+
+    #[test]
+    fn an_unreadable_row_is_red_and_says_which_command_drops_it() {
+        let p = page(Ok(conf(r#""stale_days":14,"#)));
+        let bad = items(&p)[3];
+        assert_eq!(
+            (bad.source, bad.level, bad.value_text.as_str()),
+            ("unreadable", "bad", "-")
+        );
+        assert!(bad.note.full().contains("settings end pace.RESERVE_PCT"));
+    }
+
+    #[test]
+    fn the_tally_counts_overrides_windows_the_next_end_and_stale() {
+        let t = page(Ok(conf(r#""stale_days":14,"#))).tally;
+        assert_eq!(
+            (t.total, t.overridden, t.windows, t.stale, t.unreadable),
+            (5, 2, 2, 1, 1)
+        );
+        assert_eq!(t.next_end, Some(NOW + 70_000));
+        assert_eq!(t.next_end_text, at(NOW + 70_000));
+        assert_eq!((t.stale_days, t.window_max_days), (Some(14), Some(7)));
+    }
+
+    #[test]
+    fn a_failed_read_is_the_pages_error_and_never_an_empty_all_clear() {
+        let p = page(Err("settings: boom".into()));
+        assert_eq!(p.error.as_deref(), Some("settings: boom"));
+        assert!(p.groups.is_empty() && p.tally.total == 0);
+    }
+
+    struct Fake(RefCell<Vec<String>>, String);
+    impl Runner for Fake {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.borrow_mut().push(argv.join(" "));
+            Ok(self.1.clone())
+        }
+    }
+
+    #[test]
+    fn history_is_newest_first_and_worded() {
+        let r = Fake(
+            RefCell::new(vec![]),
+            r#"[{"at":100,"op":"set","key":"k","value":"9","from":100,"until":null,"by":"hand"},
+                {"at":300,"op":"end","key":"k","value":null,"from":null,"until":null,"by":"agent-web"},
+                {"at":200,"op":"set","key":"k","value":"3","from":200,"until":900,"by":"agent-web"}]"#
+                .into(),
+        );
+        let h = history(&r, "pace.WAKE_BUDGET").unwrap();
+        assert_eq!(r.0.borrow()[0], "settings history pace.WAKE_BUDGET --json");
+        let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
+        assert_eq!(ops, ["end", "set", "set"]);
+        assert_eq!(h[0].what.full(), "ended the standing override");
+        assert_eq!(
+            h[1].what.full(),
+            format!("set 3 from {} until {}", at(200), at(900))
+        );
+        assert_eq!(h[2].what.full(), "set 9, standing");
+    }
+
+    #[test]
+    fn a_refused_set_or_end_says_which_and_what_was_tried() {
+        let r = Fake(
+            RefCell::new(vec![]),
+            r#"[{"at":100,"op":"refused","key":"k","value":"0","from":null,"until":null,"by":"CLAUDECODE=1"},
+                {"at":200,"op":"refused","key":"k","value":null,"from":null,"until":null,"by":"CLAUDECODE=1"}]"#
+                .into(),
+        );
+        let h = history(&r, "pace.RESERVE_PCT").unwrap();
+        let what: Vec<_> = h.iter().map(|e| e.what.full()).collect();
+        assert_eq!(what, ["refused an end", "refused a set of 0"]);
+    }
+
+    #[test]
+    fn a_key_that_could_be_an_option_or_carry_a_shell_never_reaches_argv() {
+        let r = Fake(RefCell::new(vec![]), "[]".into());
+        for bad in ["", "--json", "-x", "a b", "a;b", "a$(b)", "a\nb", "../x"] {
+            assert!(history(&r, bad).is_err(), "{bad:?}");
+        }
+        assert!(r.0.borrow().is_empty(), "no command ran");
+        assert!(history(&r, "pace.WAKE_BUDGET").is_ok());
+    }
+
+    #[test]
+    fn the_projects_group_is_every_project_sorted_with_its_switches_and_a_failed_read_is_its_error()
+    {
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"zed","stage":"live","intake":"open","inbox":"on","dispatch":"on"},
+                {"profile":"bnb","name":"apo","intake":"paused","inbox":"off","dispatch":"off","share":30},
+                {"profile":"acme","name":"web"}]"#,
+        )
+        .unwrap();
+        let g = projects_group(Ok(stats));
+        let names: Vec<_> = g
+            .rows
+            .iter()
+            .map(|r| (r.profile.as_str(), r.name.as_str()))
+            .collect();
+        assert_eq!(names, [("acme", "web"), ("bnb", "apo"), ("bnb", "zed")]);
+        let apo = &g.rows[1];
+        assert_eq!(
+            (apo.intake, apo.inbox, apo.dispatch, apo.share),
+            ("paused", "off", "off", Some(30))
+        );
+        // a notes that sends none of the switches reads every one at its default
+        let web = &g.rows[0];
+        assert_eq!(
+            (web.intake, web.inbox, web.dispatch, web.share),
+            ("open", "on", "on", None)
+        );
+        // A focus is a project's prio and its end; a project off focus reads normal with no end.
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"on","prio":"focus","focus_until":"2026-12-01 14:30 +0000"},
+                {"profile":"bnb","name":"off","focus_until":"2026-12-01 14:30 +0000"}]"#,
+        )
+        .unwrap();
+        let g = projects_group(Ok(stats));
+        assert_eq!(
+            (g.rows[0].prio, g.rows[0].focus_until.as_str()),
+            ("normal", "")
+        );
+        assert_eq!(
+            (g.rows[1].prio, g.rows[1].focus_until.as_str()),
+            ("focus", "12-01 14:30")
+        );
+        assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
+        let bad = projects_group(Err("notes: boom".into()));
+        assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
+    }
+
+    #[test]
+    fn the_intake_counts_total_today_and_list_the_most_refused_first() {
+        let g = intake_group(Ok([
+            r#"{"date":"2026-11-30","project":"zed","cap":10,"admitted":3,"refused":0}"#,
+            r#"{"date":"2026-11-30","project":"home-config","cap":10,"admitted":10,"refused":42}"#,
+            r#"{"date":"2026-11-30","project":"apo","cap":10,"admitted":1,"refused":42}"#,
+            "",
+        ]
+        .join("\n")));
+        assert_eq!(g.error, None);
+        assert_eq!(
+            (g.date.as_str(), g.admitted, g.refused),
+            ("2026-11-30", 14, 84)
+        );
+        let names: Vec<_> = g.rows.iter().map(|r| r.project.as_str()).collect();
+        assert_eq!(names, ["apo", "home-config", "zed"]);
+        // a quiet day with no line is zero, not an error
+        let none = intake_group(Ok(String::new()));
+        assert_eq!((none.error, none.admitted, none.refused), (None, 0, 0));
+    }
+
+    #[test]
+    fn an_intake_read_that_failed_or_cannot_be_parsed_is_the_groups_error_not_zero() {
+        let g = intake_group(Err("notes: boom".into()));
+        assert_eq!(g.error.as_deref(), Some("notes: boom"));
+        let g = intake_group(Ok("not json".into()));
+        assert!(g
+            .error
+            .is_some_and(|e| e.contains("notes ingest cap --days 1 --json")));
+        assert!(g.rows.is_empty());
+    }
+}

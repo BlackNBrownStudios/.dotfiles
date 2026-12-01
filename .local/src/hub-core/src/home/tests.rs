@@ -130,11 +130,11 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
     let text = |k: Kind| h.needs.iter().find(|n| n.kind == k).unwrap().text.clone();
     assert_eq!(
             text(Kind::Budget),
-            "dream stopped at its daily budget: day $10.20 of $10. To go on today: agentctl budget dream raise <usd>."
+            "dream stopped at its daily budget: day $10.20 of $10. To go on today: Raise today on its card in Home (agent-web)."
         );
     assert_eq!(
             text(Kind::Hold),
-            "Hold critical, held 2d by human: lockdown. Release it once its work is done: agent-hold release critical (agent-hold show critical)."
+            "Hold critical, held 2d by human: lockdown. Release it once its work is done: Release on its card in Home or Settings (agent-web)."
         );
     assert_eq!(
         text(Kind::Night),
@@ -971,6 +971,39 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
 }
 
 #[test]
+fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
+    let sheet_ids = |q: &Queue| -> Vec<String> {
+        build_all(Some(&state()), Some(q), Some(&board()), None, NOW)
+            .needs
+            .iter()
+            .filter(|n| n.kind == Kind::Sheet && n.id != "tr-51") // tr-51 is the ask test's
+            .map(|n| n.id.clone())
+            .collect()
+    };
+    // Running with no session, so it is no need itself, and its row was never started: its `row:`
+    // and `takes:` still name open human rows.
+    let mut running = item("works", State::Running, None);
+    running.row = Some("trader:tr-117".into());
+    running.takes = Some("trader:tr-50".into());
+    let mut q = Queue {
+        items: vec![running],
+        ..Default::default()
+    };
+    assert!(sheet_ids(&q).is_empty());
+    // Negative control: with `takes` and `row` gone, every open row is listed again.
+    q.items[0].takes = None;
+    q.items[0].row = None;
+    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+    // A queued item already claims what it takes (agent-queue's `live_owner`); a done one works
+    // nothing.
+    q.items[0].takes = Some("trader:tr-50".into());
+    q.items[0].state = State::Queued;
+    assert_eq!(sheet_ids(&q), ["tr-117"]);
+    q.items[0].state = State::Done;
+    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+}
+
+#[test]
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
     mail.project = Some("agent-runtime".into());
@@ -1268,4 +1301,34 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
     assert!(h.decisions.iter().all(|n| n.rank >= 1));
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
+}
+
+#[test]
+fn the_human_only_kinds_come_from_kinds_json() {
+    for kind in ["run", "decide", "check"] {
+        assert!(human_only(kind), "{kind}");
+    }
+    for kind in ["fix", "feat", "epic", "nope"] {
+        assert!(!human_only(kind), "{kind}");
+    }
+}
+
+/// Each level word sends its tone beside it, the word agent-web colours a chip by.
+#[test]
+fn a_chip_sends_its_level_and_the_tone_of_that_level() {
+    for (level, word, tone) in [
+        (Level::Ok, "ok", "ok"),
+        (Level::Warn, "warn", "warn"),
+        (Level::Red, "red", "bad"),
+        (Level::Nodata, "nodata", "neutral"),
+    ] {
+        let c = Chip {
+            name: "ci".into(),
+            level,
+        };
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            json!({"name": "ci", "level": word, "tone": tone})
+        );
+    }
 }

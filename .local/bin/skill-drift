@@ -50,7 +50,7 @@
 #              skill is called with that many arguments, so awk '{print $1}' or
 #              "costs $0" turn into argument text. It has no escape for `$N`.
 #   ADMIT      an `agent-queue add` example with a concrete --from other than human and
-#              no --running or AGENT_QUEUE_PULL: agent-queue's pull_ok makes it board-only
+#              no --running: agent-queue's pull_ok makes it board-only
 #              (exit 5, nothing queued), so the reader is shown a queue item that never
 #              exists. Also run over the --docs set.
 #
@@ -183,6 +183,8 @@ set -uo pipefail
 SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # settings_kpi_lines: the kpi.* bars under their live settings
 # The functions live in parts by concern; this file keeps the globals, the argument parsing and the modes.
 SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/skill-drift/lib"
 # shellcheck source=../src/skill-drift/lib/static.sh
@@ -508,7 +510,7 @@ if [ "$MODE" = dups ]; then
   dups_max=""
   if [ "$DUPS_CHECK" = 1 ]; then
     thr="${KPI_THRESHOLDS:-$AGENTCTL_DIR/kpi-thresholds}"
-    dups_max=$(sed -n 's/^dup_pairs_max=\([0-9][0-9]*\)$/\1/p' "$thr" 2>/dev/null | tail -1)
+    dups_max=$(settings_kpi_lines "$thr" | sed -n 's/^dup_pairs_max=\([0-9][0-9]*\)$/\1/p' | tail -1)
     [ -n "$dups_max" ] || { echo "skill-drift --dups --check: no dup_pairs_max=<n> in $thr - nothing to hold the count to" >&2; exit 2; }
   fi
   dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")

@@ -471,8 +471,8 @@ MD
 }
 
 @test "end to end: a session whose next phase add --plan filed on its board row behind a gate reads DONE; an ungated row is no phase (ar-3121)" {
-  # The queue holds no gated work: add --plan files a phase that waits on another as its board row,
-  # gated #after/<row>, its brief naming the plan. A plan read through the queue alone read LANDED,
+  # A phase gated on a board row stays a row: add --plan files one that waits on another row's id as its
+  # board row, gated #after/<row>, its brief naming the plan. A plan read through the queue alone read LANDED,
   # next phase, and the shepherd would have asked the session to queue it again.
   landed_fixture
   phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
@@ -948,7 +948,7 @@ MD
   local d="$HOME/.agent/queue/done/$(date +%F)"
   : > "$LEDGER_DIR/prs.tsv"
   mkdir -p "$d"
-  printf 'slug: chore-x\nproject: p\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: sid-9\npr: o/r#2118\nmerged: abc\nstatus: ok\nfinished: %s\n---\nchore\n' \
+  printf 'slug: chore-x\nproject: p\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: sid-9\npr: o/r#2118\nmerged: abc\nstatus: ok\noutcome: landed\nfinished: %s\n---\nchore\n' \
     "$(date -u +%FT%TZ)" > "$d/20261108-025157-chore-x.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success

@@ -11,7 +11,7 @@
 #       what each lane is told and held to, in full: for every runner conf with a SCORE= or PROMPT=
 #       (the default is all of them), the conf's header comment, model, scoring truth, each PROMPT
 #       file with its includes in place and its sha (the prompt boundary a score is cut at), the
-#       SCHEMA, the conf gates the call obeys (its own DELAY_RULES, AUDIT_RATES, PROMOTE_BARS,
+#       SCHEMA, the conf gates the call obeys (its own DELAY_RULES, PROMOTE_BAR_SELF, PROMOTE_BAR_REPO,
 #       PRECEDENTS and the judge's hard stops, the calling runner's conf settings, and the data
 #       files a caller's decisions read) and the lines that call the lane, where its input is built.
 #       A PROMPT file that cannot be read, or a lane with no PROMPT, is an error (exit 1), never a skipped lane.
@@ -30,8 +30,9 @@
 #       is not scored, so silence never counts as agreement.
 #
 #   judge-eval promote [--any-prompt] [--ask] [--json]
-#       each shadow cell of the answer judge against the bar for its level: PROMOTE_BARS in
-#       ask-judge.conf, `<level>=<percent>`, the Wilson 95% lower bound its precision must reach.
+#       each shadow cell of the answer judge against the bar for its level: the setting
+#       runner.ask-judge.PROMOTE_BAR_<LEVEL> (settings.md), the Wilson 95% lower bound, in percent,
+#       its precision must reach.
 #       A level with no bar (fleet) and a hard-stop type are never candidates, and a
 #       cell is held while a narrower cell of its type is shadow with scored answers under its
 #       own bar, since a row's level is a ceiling that opens every level under it. --ask posts
@@ -264,14 +265,15 @@ JQ_EVAL="$JQ_EPOCH"'
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
-   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask or after words (#pts/N from inbox-size,
-   # #why/<x> filled in with the priority by inbox-priority, #plan #go from dispatch, a hold or an ordering) is gating,
+   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at or nightly words (#pts/N from inbox-size,
+   # #why/<x> filled in with the priority by inbox-priority, #plan #go from dispatch, a hold, an ordering, or dispatch
+   # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
    # removing or swapping one changes what the row was filed with.
    # A human re-tag (by human) stays a touch: the triager files a size, and a person changing it corrects it.
    def pass_only: prio_only or (.action == "tagged" and ((.by // "") | IN("", "human") | not)
        and (((.why // "") | split(" ") | map(select(length > 0))) as $w
-       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[sml]|plan|go|hold/[^ ]+|after/[^ ]+|ask/[^ ]+|desk/[^ ]+)$|^\\+#why/[^ ]+$")))));
+       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
    # Priority: each priority the priority pass set (`by` inbox-priority, or inbox-triage on a
@@ -302,8 +304,15 @@ JQ_EVAL="$JQ_EPOCH"'
    # Each settle-window verdict here (and the priority and defer ones) stays pending until its window
    # ends, wrong or right: a miss known early would fill a young window (a fix watermark) with misses
    # alone, since a right answer needs the whole window (runner-score at 21% on an 87% lane, 2026-11-22).
-   | def untouched($src): . as $f
-      | ([($touch[$f.id] // [])[] | select(.e > $f.e and .e <= ($f.e + $settle) and (planner($f.id; .e) | not))] | first) as $t
+   # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
+   # dispatch skip that moves its row to the sheet of a person corrects the lane the writer chose, not the filing; the skip itself
+   # is a call of the dispatch lane, scored by its false defers (ar-5230: 52 of 90 inbox-triage misses in a week).
+   # Only the triager files session lines; skip_move reads the two whys skip_exits writes (fleet-dispatch verdicts.sh).
+   | def session_line: (.text // "") | test("(^|\\s)#agent(\\s|$)") and test("(^|\\s)#from/\\S");
+   def skip_move: .action == "dropped" and (.by // "") == "fleet-dispatch" and ((.why // "") | test("dispatch (skipped|never starts) it"));
+   def untouched($src): . as $f | ($src == "triage-untouched" and ($f | session_line)) as $sl
+      | ([($touch[$f.id] // [])[] | select(.e > $f.e and .e <= ($f.e + $settle) and (planner($f.id; .e) | not)
+           and (($sl and skip_move) | not))] | first) as $t
       | {agent: $by[$src], id: $f.id, project: (if ($f.to // "") == "" then $f.from else $f.to end),
          question: ($f.text // ""), rule: "", kind: "answer", want: "untouched",
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
@@ -592,12 +601,16 @@ cells() {
 }
 
 # promote_json <any-prompt 0|1>: every rated shadow cell of the answer judge with its bar, its
-# status (candidate, below, held) and why. The bars are the conf's; none set promotes nothing.
+# status (candidate, below, held) and why. A level's bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>;
+# a level with no such row (fleet) has none, and a cell with no bar is never a candidate. Exit 1 when a
+# bar's row is there but cannot be read.
 promote_json() {
-  local bars
-  bars="$(jq -cn --arg s "$(judge_conf PROMOTE_BARS "" | tr ',' ' ')" --arg l "$JUDGE_LEVELS" '
-    [$s | splits(" +") | select(test("^[a-z]+=[0-9]+$")) | split("=") | select(.[0] as $x | $l | split(" ") | index($x))
-     | {(.[0]): (.[1] | tonumber)}] | add // {}')"
+  local bars='{}' l v
+  for l in $JUDGE_LEVELS; do
+    settings_has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
+    v="$(settings_require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
+    bars="$(jq -c --arg l "$l" --argjson v "$v" '. + {($l): $v}' <<<"$bars")"
+  done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
   ask_cells "$1" "" | jq -c --argjson bars "$bars" --arg hard "$JUDGE_HARD_STOPS" --argjson levels "$LEVELS_JSON" \
     --arg demoted " $(comm -12 <(cut -f1 "$AGENT_ASK_DEMOTED" 2>/dev/null | sort -u) <(AGENT_ASK_DEMOTED=/dev/null live_rules 2>/dev/null | sort -u) | tr '\n' ' ') " '
@@ -628,7 +641,7 @@ promote_ask() {
   else
     approve="a session sets the $type row in DELAY_RULES to $type@$level by PR, or adds a row at $level above the type's existing one (a new row waits 0 minutes, an existing one keeps its wait)"
   fi
-  ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (PROMOTE_BARS in ask-judge.conf).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, 1 in N of its answers comes back to you as an audit (AUDIT_RATES), and enough overrides demote it again. Every answer it would have given: judge-eval log."
+  ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
     cmd_post --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \
@@ -650,7 +663,7 @@ promote() {
   done
   # An ask quotes the bar's own precision, and --any-prompt mixes in answers the bar never saw.
   [ "$ask" = 1 ] && [ "$any" = 1 ] && { say "--ask reads only the current prompt's answers, not --any-prompt"; return 2; }
-  out="$(promote_json "$any")" || { say "could not read the sources"; return 1; }
+  out="$(promote_json "$any")" || { say "could not read the sources or a bar"; return 1; }
   if [ "$ask" = 1 ]; then
     # The cells already asked: a promotion ask pending, or answered or closed inside the quiet window.
     asked="$(judge_ask_docs "$ASKS_ROOT" | jq -r --argjson since "$(( $(date +%s) - PROMOTE_QUIET_DAYS * 86400 ))" "$JQ_EPOCH"'
@@ -680,6 +693,9 @@ promote() {
 
 # conf_var <lane> <VAR>: one variable of a lane's conf.
 conf_var() { ( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
+# lane_var <id> <NAME>: the setting runner.<id>.<NAME> when it has a registry row (an override or window
+# over its conf line; exit 1 naming it when it cannot be read), else the conf line as the conf sets it.
+lane_var() { if settings_has "runner.$1.$2"; then settings_require "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
 
 # The settings of a conf that are not gates: what makes it a runner (what it is, when it runs, what
 # it costs). Every other setting of a calling runner's conf is a gate its calls obey.
@@ -687,7 +703,7 @@ RUNNER_KEYS=' NAME KIND SCOPE AUTOSTART ENABLED DESCRIPTION SKILL EFFECT LANE DE
   ROLE PRIORITY TIER OVERSEES HARNESS MODEL ROUTE DATA_CLASS CALL_CONTEXT SCORE PROMPT SCHEMA CALLER
   BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR '
 # The settings of a judge's own conf that gate what its verdict does.
-LANE_GATE_VARS='DELAY_RULES AUDIT_RATES PROMOTE_BARS PRECEDENTS'
+LANE_GATE_VARS='DELAY_RULES PROMOTE_BAR_SELF PROMOTE_BAR_REPO PRECEDENTS'
 # The data files a calling runner's decisions read, colon-separated, by caller (JUDGE_EVAL_GATE_FILES_<CALLER>,
 # hyphens to underscores): fleet-dispatch reads its kind and class registries.
 : "${JUDGE_EVAL_GATE_FILES_FLEET_DISPATCH:=${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}:${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}:${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}}"
@@ -731,10 +747,10 @@ prompt_lane() {
     if [ -r "$schema" ]; then printf '\n--- SCHEMA %s ---\n%s\n' "$schema" "$(cat -- "$schema")"
     else say "$a: SCHEMA=$schema is not a readable file"; rc=1; fi
   fi
-  # the values as the conf sets them (a wrapped value is whole), not its first physical line
+  # the values in force (lane_var), a wrapped value whole, not its first physical line
   gates=""
   for k in $LANE_GATE_VARS; do
-    v="$(conf_var "$a" "$k")"; [ -n "$v" ] && gates+="${gates:+$'\n'}$k=\"$v\""
+    v="$(lane_var "$a" "$k")" || rc=1; [ -n "$v" ] && gates+="${gates:+$'\n'}$k=\"$v\""
   done
   [ -n "$(conf_var "$a" DELAY_RULES)" ] && gates+="${gates:+$'\n'}JUDGE_HARD_STOPS=\"$JUDGE_HARD_STOPS\""
   printf '\n--- gates in %s.conf ---\n%s\n' "$a" "${gates:-none}"

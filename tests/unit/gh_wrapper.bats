@@ -10,6 +10,7 @@ setup() {
   load '../vendor/bats-assert/load'
   WRAP="$BATS_TEST_DIRNAME/../../.local/bin/gh"
   GHAPP="$BATS_TEST_DIRNAME/../../.local/bin/gh-app"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" # gh.BUDGET_RESERVE, read when a read could wait
   STUB="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$STUB"
   # The real gh: records the token it was given and its args, reads stdin when told to, exits $REAL_RC.
@@ -329,6 +330,24 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
   run as_caller gate-line.py run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
   assert_equal "$(gh_calls)" 1
+}
+
+@test "budget: the reserve is the gh.BUDGET_RESERVE setting, GH_BUDGET_RESERVE wins, and an unreadable one defers nothing and says so" {
+  echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
+  # the setting (the fixture's 1000) is read when the env names none: 40 calls left is under it
+  run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  assert_output --partial 'under the 1000 kept'
+  # a standing override of 10 puts 40 above the reserve, so the read goes through
+  printf 'gh.BUDGET_RESERVE|10|0||t\n' > "$BATS_TEST_TMPDIR/overrides"
+  SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" run as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  assert_success
+  # the env wins over the setting
+  GH_BUDGET_RESERVE=100 run -75 as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  assert_output --partial 'under the 100 kept'
+  # no registry to read and no env: no read waits, and stderr says why
+  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/none.json" run --separate-stderr as_caller ci-cost.py run download 5 -R other/x --pattern 'phase-times-*'
+  assert_success
+  [[ "$stderr" == *"gh.BUDGET_RESERVE is not a whole number"* ]] || fail "$stderr"
 }
 
 @test "budget: a reserve program anywhere above the read counts, through timeout, bash -c and bash -o" {

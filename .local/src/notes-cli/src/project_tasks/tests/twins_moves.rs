@@ -530,6 +530,126 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
     let _ = fs::remove_dir_all(&root);
 }
 
+// A project whose plan row dm-2 closed into a version note (as ar-7103 sat in v0.1.0.md's place),
+// with open rows dm-6 under the epic and dm-7 unlinked, and a lone closed dm-4.
+fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
+    let root = std::env::temp_dir().join(format!("ptask-closed-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut p = crate::config::test_profile(&root.to_string_lossy());
+    let projects = root.join("lab/projects/current");
+    let dir = projects.join("demo");
+    fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    let index = root.join("lab/projects/index.md");
+    let files = [
+        (index.clone(), "## Current\n- [[lab/projects/current/demo/summary|demo]]\n"),
+        (dir.join("summary.md"), "# demo\n"),
+        (dir.join("README.md"), "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n"),
+        (
+            dir.join("agent/README.md"),
+            "# demo - agent board\n\n## Tasks\n\
+             - [ ] feat(a): an open row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
+             - [ ] feat(b): another open row #size/s <!-- id:dm-7 -->\n\
+             - [x] feat(c): lone and closed #size/m <!-- id:dm-4 done:2026-11-30 pr:x#1 -->\n\
+             - [x] feat(f): closed under dm-7 #size/s #of/dm-7 <!-- id:dm-8 done:2026-11-30 pr:x#3 -->\n",
+        ),
+        (
+            dir.join("agent/versions/v0.1.0.md"),
+            "- [x] feat(a): the plan row #of/dm-1 <!-- id:dm-2 done:2026-11-30 pr:x#2 -->\n",
+        ),
+    ];
+    for (path, text) in files {
+        fs::write(path, text).unwrap();
+    }
+    p.projects = Some(projects);
+    p.project_index = Some(index);
+    (root, p, dir)
+}
+
+// A row added or filed under a parent that already closed goes under the open row above it, or
+// off it when none is open: ar-7162 was added #of/ar-7103 three hours after ar-7103 closed
+// (ar-6522), the third verb to leave an open row under a closed one after reopen and move.
+#[test]
+fn a_new_row_is_never_linked_under_a_closed_parent() {
+    let (root, _p, dir) = closed_parent_fixture("add");
+    let texts: Vec<String> = [
+        "feat(a): P6 of the plan #of/dm-2",
+        "feat(c): under the lone one #of/dm-4",
+        "feat(d): under an open row #of/dm-6",
+        "feat(e): under another project #of/ar-9",
+    ]
+    .map(String::from)
+    .to_vec();
+    let added = new_rows("demo", &dir, &texts, None, None, &[], &[]).unwrap();
+    assert!(
+        added[0].contains("#of/dm-1") && !added[0].contains("#of/dm-2"),
+        "{added:?}"
+    );
+    assert!(
+        !added[1].contains("#of/"),
+        "no open row above dm-4: {added:?}"
+    );
+    assert!(
+        added[2].contains("#of/dm-6"),
+        "an open parent stays: {added:?}"
+    );
+    assert!(
+        added[3].contains("#of/ar-9"),
+        "another project's stays: {added:?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+// `tag --add of/<closed>` re-parents by the same rule, never onto the row itself, and a tag that
+// is left with nothing to write writes nothing.
+#[test]
+fn tag_never_links_a_row_under_a_closed_parent() {
+    let (root, p, dir) = closed_parent_fixture("tag");
+    let log = Logger::new(root.join(".state/log"), false);
+    let tag_row = |id: &str, add: &str| {
+        let pick = Pick::new(id, false).unwrap();
+        let add = [add.to_string()];
+        tag(
+            &p,
+            &log,
+            "demo",
+            &pick,
+            &add,
+            &[],
+            Lane::Agent,
+            &Writer::human(),
+        )
+        .unwrap()
+    };
+    assert_eq!(tag_row("dm-7", "of/dm-2"), 0);
+    let sheet = || fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let before = sheet();
+    assert_eq!(tag_row("dm-6", "of/dm-4"), 1, "nothing to tag");
+    assert_eq!(sheet(), before, "a refused tag writes nothing");
+    assert_eq!(
+        tag_row("dm-7", "of/dm-8"),
+        0,
+        "dm-8's open row above is dm-7 itself"
+    );
+    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let row = |id: &str| {
+        board
+            .lines()
+            .find(|l| l.contains(&format!("id:{id} ")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(
+        row("dm-7").contains("#of/dm-1") && !row("dm-7").contains("#of/dm-2"),
+        "{board}"
+    );
+    assert!(!row("dm-7").contains("#of/dm-7"), "{board}");
+    assert!(
+        row("dm-6").contains("#of/dm-1") && !row("dm-6").contains("#of/dm-4"),
+        "{board}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 // A false close undone: the row opens again with its proof off, in place on the board or
 // moved back from the version note it was archived into, its detail lines with it.
 #[test]

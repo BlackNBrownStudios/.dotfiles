@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic, Phases,
+# plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
 # Chain, Owners), read at the two moments a plan forms:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
@@ -11,6 +11,11 @@
 DOC="$HOME/.local/src/docs/planning.md"
 
 INPUT=$(cat)
+# hook.plan-standard.MODE: off does nothing, report logs the gaps it would have denied on and allows
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
+MODE=$(hook_mode plan-standard)
+[ "$MODE" != off ] || exit 0
 event=$(jq -r '.hook_event_name // empty' <<<"$INPUT" 2>/dev/null)
 case "$event" in
   UserPromptSubmit) [ "$(jq -r '.permission_mode // empty' <<<"$INPUT")" = plan ] || exit 0 ;;
@@ -39,7 +44,9 @@ if [ "$event" = UserPromptSubmit ]; then
   rules=$(grep -E '^(Chain|Phases|Owners): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
-  jq -nc --arg c "Plan standard for $label. ExitPlanMode is denied unless the plan meets these rules:
+  verb="ExitPlanMode is denied unless the plan meets these rules:"
+  [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
+  jq -nc --arg c "Plan standard for $label. $verb
 $rules
 Full text and where to look: $DOC" \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
@@ -81,6 +88,21 @@ if [ "$open" -gt 1 ]; then
     | grep -oiE "[^.]*$re" | grep -viE "(^|[^[:alpha:]])(never|not|no|don't|nothing)[^[:alpha:]]" \
     | grep -m1 -oiE "$re" | sed -nE '1{s/^[^[:alpha:]]//; s/[^[:alpha:]]$//; p;}')
   [ -n "$one" ] && gaps+=("$open open phases run as a chain, a fresh session per phase: file them with agent-queue add --plan and stop, never \"${one:0:200}\"")
+fi
+
+# The doc's Epic: rule, one board per plan: agent-queue add --plan files every phase on the plan's
+# board, so an open phase that names another board's project first ("P1 (independent) binks: ...")
+# would land there as this board's row (2026-11-30: the binks and trader cleanup became ar rows).
+# Only a project name ending in a colon counts, and only one whose board differs from this one.
+own_board=$(project_board "$project")
+if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
+  while IFS= read -r ph; do
+    w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph" | tr "[:upper:]" "[:lower:]")
+    { [ -n "$w" ] && project_known "$w"; } || continue
+    b=$(project_board "$w")
+    [ -z "$b" ] || [ "$b" = "$own_board" ] ||
+      gaps+=("phase \"${ph:0:80}\" changes $w: split it into its own plan on the $b board, under an epic there; a plan files every phase on one board ($own_board)")
+  done < <(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=list "$_PLAN_PHASES_AWK" | sed -n 's/^open\t//p')
 fi
 
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it
@@ -181,6 +203,7 @@ fi
 reason="plan-standard: ${#gaps[@]} gap(s) for $label. Fix the plan file and call ExitPlanMode again."
 for g in "${gaps[@]}"; do reason+=$'\n'"- $g"; done
 reason+=$'\n'"Standard: $DOC"
+[ "$MODE" != report ] || { hook_report plan-standard "$reason"; exit 0; }
 # gate: hook-plan-standard
 jq -nc --arg r "$reason" \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'

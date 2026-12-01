@@ -34,7 +34,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "costs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "costs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const cost = run("cost");
 const tick = () => new Promise((r) => setImmediate(r));
@@ -63,17 +63,14 @@ const burn = (o = {}) => ({
   pace: { on_pace: false, at_burn: [["main", 1794000600]], idle_all_by: 1794003600, idle_rest_after_reset: false },
   legend: [["pts/h", "points of a weekly limit an hour"], ["GONE", "the share of the week gone"]], ...o,
 });
-// hub_core::settings::View as serialized: the allowance at 400% from a window ending Tue 22:00, a
-// standing 300% under it, and the repo default under both.
-const paceRow = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "Shadowed", start: null, can_end: true, ...o });
+// hub_core::settings::View as serialized: the allowance at 400% from a window ending Tue 22:00. The
+// schedule and every other pace key are Settings' (settings_page), not Costs'.
 const pace = (o = {}) => ({
   error: null,
   allowance: {
-    key: "pace.BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, max: 1000, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400, window_max_days: 7,
+    key: "pace.BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
     note: "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.",
-    rows: [paceRow({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", state: "In force", start: 1793990000 }), paceRow({ value: "300" }), paceRow({ value: "200", by: "config file", state: "Default", can_end: false })],
   },
-  keys: [{ key: "pace.BURN_OVER_PCT", value: "400", source: "window to Tue 22:00", default: "200", range: "0 to 1000" }, { key: "pace.RESERVE_PCT", value: "10", source: "default", default: "10", range: "0 to 50" }],
   ...o,
 });
 const board = (o = {}) => ({
@@ -519,7 +516,7 @@ test("a row shows its wall time and the mean per timed call, and a row with none
   Object.assign(t.week.tools[1], { ms: 480, timed: 40 });
   const h = tail(t, "Bash");
   assert.match(h, /<th class="n">time<\/th><th class="n">avg<\/th>/);
-  assert.match(h, /Bash<\/td>.*?<td class="n">2\.5B<\/td><td class="n">2h 30m<\/td><td class="n">3\.0s<\/td><\/tr>/);
+  assert.match(h, /Bash<\/td>.*?<td class="n">2\.5B<\/td><td class="n">2h30m<\/td><td class="n">3\.0s<\/td><\/tr>/);
   assert.match(h, /Other \(22\)<\/td>.*?<td class="n">480ms<\/td><td class="n">12ms<\/td><\/tr>/, "under a second reads in ms, never 0s");
   assert.match(h, />sed -n<\/td>.*?<td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "a snapshot from before the timing");
 });
@@ -919,108 +916,44 @@ test("every Costs section is drawn in the layout's order, so each inner tab's gr
   assert.deepEqual(at, [...at].sort((a, b) => a - b), `DOM order ${drawn} at ${at}`);
 });
 
-test("Allowance draws what is in force, what it lets through, the schedule with its End buttons and the form", () => {
+test("Allowance draws what is in force and what it lets through, and links to Settings for the change", () => {
   run("st.arg = ''; cost.open = {}");
   const h = show(board());
-  assert.ok(h.indexOf("sec-allowance") > h.indexOf("sec-burn") && h.indexOf("sec-allowance") < h.indexOf("sec-pace"), "burn, allowance, pace config");
+  assert.ok(h.indexOf("sec-burn") >= 0 && h.indexOf("sec-allowance") > h.indexOf("sec-burn"), "burn, then allowance");
   assert.match(h, /400% \(window to Tue 22:00\), default 200%/);
   assert.match(h, /<span class="burn warn">4\.52\/h now<\/span> against 1\.37\/h sustainable and 5\.50\/h allowed, 3 spare sessions/, "over sustainable and within the allowance is amber");
   assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, level: "bad" } }) })), /<span class="burn bad">4\.52\/h now/, "the view's verdict hues the figure, as the hub's does");
   assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, lagging: true } }) })), /<span class="warn">claude-acct's figures are for the allowance before this one/, "a figure from before the change says so");
-  show(board());
-  assert.match(h, /claude-acct wrote the figures .*a change shows there on its next run\. Loosens only committed/);
-  assert.match(h, /Times are on this browser's clock/);
-  assert.match(h, /<td class="n">400%<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-pace-end="pace.BURN_OVER_PCT" data-from="1793990000">End<\/button>/, "a window ends by its start");
-  assert.match(h, /<td class="n">300%<\/td>.*?<button class="btn" data-pace-end="pace.BURN_OVER_PCT">End<\/button>/, "the standing override ends with no start");
-  assert.match(h, /<td>config file<\/td><td class="muted">Default<\/td><td><\/td>/, "the default has no End");
-  assert.match(h, /id="pace-value" type="number" min="0" max="1000"/);
-  assert.match(h, /A window is at most 7 days\./);
+  const again = show(board());
+  assert.match(again, /claude-acct wrote the figures .*a change shows there on its next run\. Loosens only committed/);
+  assert.match(again, /<a href="#settings">Settings<\/a>/, "the edit lives on Settings");
 });
 
-test("Pace config lists every setting with its value, source and range", () => {
+test("Costs no longer holds the pace config table, the schedule or the form: those are Settings'", () => {
   const h = show(board());
-  assert.match(h, /<th class="n">default<\/th><th>range<\/th>/);
-  assert.match(h, /<td>pace\.BURN_OVER_PCT<\/td><td class="n">400<\/td><td class="">window to Tue 22:00<\/td><td class="n muted">200<\/td><td class="muted">0 to 1000<\/td>/);
-  assert.match(h, /<td>pace\.RESERVE_PCT<\/td><td class="n">10<\/td><td class="muted">default<\/td><td class="n muted">10<\/td><td class="muted">0 to 50<\/td>/);
-  assert.match(h, /<code>settings set KEY VALUE<\/code> overrides one within its range/);
+  assert.doesNotMatch(h, /sec-pace|Pace config|pace-set|data-pace-end|pace-value|data-sk=/);
+  assert.equal(run("typeof paceAct"), "undefined");
+  assert.deepEqual(JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.find((t) => t[0] === 'limits')[2])")), ["burn", "allowance", "consumers"]);
 });
 
-test("an unreadable pace config says why in both sections, and an old server's board draws neither", () => {
-  const h = show(board({ pace: { error: "settings: cannot read the settings registry", allowance: null, keys: [] } }));
+test("an unreadable pace config says why in the allowance, and an old server's board draws none", () => {
+  const h = show(board({ pace: { error: "settings: cannot read the settings registry", allowance: null } }));
   assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="panel down">settings: cannot read the settings registry/);
-  assert.match(h, /id="sec-pace">Pace config<\/h2><div class="panel down">settings: cannot read the settings registry/);
   const old = show(board({ pace: undefined }));
-  assert.doesNotMatch(old, /sec-allowance|sec-pace/);
+  assert.doesNotMatch(old, /sec-allowance/);
   show(board());
 });
 
-const reply = (url, init, refuse) => {
-  if (refuse) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuse };
-  return url.startsWith("/api/costs") ? { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => board() } : { ok: true, status: 204, headers: { get: () => "" } };
-};
-
-test("Set posts the form's allowance and times for the allowance key, and the draft is cleared", async () => {
-  show(board());
-  const sent = [], f0 = ctx.fetch, get = doc.getElementById;
-  const fields = { "pace-value": { value: "600" }, "pace-from": { value: "2026-11-24T22:00" }, "pace-until": { value: "2026-11-25T06:00" } };
-  doc.getElementById = (id) => fields[id] || get(id);
-  ctx.fetch = async (url, init) => { sent.push([url, init?.body]); return reply(url, init); };
-  fire("click", { type: "click", target: { id: "pace-set", dataset: { key: "pace.BURN_OVER_PCT" }, closest: () => null } });
-  await tick(); await tick(); await tick();
-  // the browser's minutes go as the epochs its own clock makes of them, whatever zone the server is in
-  const epoch = (m) => `@${new Date(m).getTime() / 1000}`;
-  assert.deepEqual(sent[0], ["/api/pace/set", JSON.stringify({ key: "pace.BURN_OVER_PCT", value: "600", from: epoch("2026-11-24T22:00"), until: epoch("2026-11-25T06:00") })]);
-  assert.deepEqual({ ...cost.paceDraft }, { value: "", from: "", until: "" });
-  assert.match(sent.at(-1)[0], /^\/api\/costs/, "the page reads the config again");
-  doc.getElementById = get;
-  ctx.fetch = f0;
-});
-
-test("Set with no allowance asks for it and sends nothing", async () => {
-  show(board());
-  const sent = [], f0 = ctx.fetch, get = doc.getElementById;
-  doc.getElementById = (id) => (id.startsWith("pace-") ? { value: "" } : get(id));
-  ctx.fetch = async (url, init) => { sent.push(url); return reply(url, init); };
-  fire("click", { type: "click", target: { id: "pace-set", closest: () => null } });
-  await tick();
-  assert.deepEqual(sent, []);
-  assert.equal(cost.paceMsg, "Type the allowance in percent.");
-  doc.getElementById = get;
-  ctx.fetch = f0;
-  cost.paceMsg = "";
-});
-
-test("End posts the window's start, or no start for the standing override, and a refusal shows settings' words", async () => {
-  show(board());
-  const sent = [], f0 = ctx.fetch;
-  ctx.fetch = async (url, init) => { sent.push([url, init?.body]); return reply(url, init, init?.body?.includes("1793990001") ? "settings: no window starts at 1793990001" : ""); };
-  const end = (dataset) => ({ id: "", closest: (sel) => (sel === "[data-pace-end]" ? { dataset } : null) });
-  fire("click", { type: "click", target: end({ paceEnd: "pace.BURN_OVER_PCT", from: "1793990000" }) });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(sent[0], ["/api/pace/end", JSON.stringify({ key: "pace.BURN_OVER_PCT", from: 1793990000 })]);
-  sent.length = 0;
-  fire("click", { type: "click", target: end({ paceEnd: "pace.BURN_OVER_PCT" }) });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(sent[0], ["/api/pace/end", JSON.stringify({ key: "pace.BURN_OVER_PCT" })]);
-  sent.length = 0;
-  fire("click", { type: "click", target: end({ paceEnd: "pace.BURN_OVER_PCT", from: "1793990001" }) });
-  await tick(); await tick(); await tick();
-  assert.match(cost.paceMsg, /no window starts at 1793990001/);
-  assert.match(box.innerHTML, /id="pace-msg">Could not send to pace \(HTTP 400\): settings: no window starts at 1793990001/);
-  ctx.fetch = f0;
-  cost.paceMsg = "";
-});
-
-test("a poll while the allowance form has focus repaints the tab and gives the field its focus back", () => {
-  show(board());
-  const get = doc.getElementById;
-  let focused = "";
-  doc.getElementById = (id) => (id === "pace-value" ? { focus: () => { focused = id; } } : get(id));
-  box.innerHTML = "stale tab";
-  doc.activeElement = { id: "pace-value", closest: (sel) => (sel === ".pace-form" ? {} : null) };
-  run("cost.render()");
-  assert.match(box.innerHTML, /id="sec-allowance"/, "the tab is not held at its old data while a field has focus");
-  assert.equal(focused, "pace-value");
-  doc.getElementById = get;
-  doc.activeElement = null;
+test("an overrides change refreshes Costs' allowance line, and another tab's does not", async () => {
+  run("st.tab = 'costs'");
+  asked.length = 0;
+  run("TABS.costs.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.ok(asked.some((u) => u.startsWith("/api/costs")), `asked ${asked}`);
+  asked.length = 0;
+  run("st.tab = 'stack'");
+  run("TABS.costs.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.deepEqual(asked, []);
+  run("st.tab = 'costs'");
 });

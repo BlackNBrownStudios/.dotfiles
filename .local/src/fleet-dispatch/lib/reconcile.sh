@@ -62,7 +62,7 @@ row_done_items() {
   ROW_DONE_READ=1
 }
 
-# unstart_orphans -- a row started with no active queue item naming it (its `row`, on its lane) is an
+# unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in plan-phases.sh) is an
 # orphan: its session never filed an item, or died before reap could see one. If an item landed
 # (outcome landed) in the last DISPATCH_ORPHAN_HOURS plus a day names it, its PR decides first (land_orphan); a PR open
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
@@ -76,30 +76,25 @@ row_done_items() {
 # item runs (unstart and done take it off): the human flips their own `[/]` in nvim with none, and that
 # row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
 unstart_orphans() {
-  local items landed linked board feed chains brief plan prof name key lane first now slug marker tag out flag=() seen=''
+  local items landed board feed owners prof name key lane first now slug marker tag out flag=() seen=''
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
-  # A plan row promote queued as its chain (plan_row_plan) is its plan's while the chain lives: an active
-  # item or a gated board row names that plan (PLAN_ITEMS_JQ). agent-land closes it with the last phase.
-  chains=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || chains='[]'
+  # A row an active item or a gated board row owns (row_owned: its row, its takes, or its plan's live chain) is no orphan.
+  owners=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || return 0
   landed=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || return 0
   landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
     | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$landed")
   mkdir -p "$DIR"
-  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))"' <<<"$items")
   now=$(date +%s)
-  # \x1f, not a tab: tab is IFS whitespace, so an empty marker would take the brief's place.
-  while IFS=$'\x1f' read -r prof lane name key marker brief; do
+  # \x1f, not a tab: tab is IFS whitespace, so an empty field would take the next one's place.
+  while IFS=$'\x1f' read -r prof lane name key marker; do
     [ "$prof" != - ] || prof=''
-    grep -qxF "$lane"$'\t'"$name"$'\t'"$key" <<<"$linked" && continue
     if [ "$lane" = human ]; then
       [[ " $marker " =~ [[:space:]]run:[0-9] ]] || continue
       flag=() tag=$'\thuman'
     else
       flag=(--agent) tag=''
     fi
-    plan=$(plan_row_plan "$brief") || plan=''
-    [ -z "$plan" ] || ! jq -e --arg p "$plan" "$PLAN_ITEMS_JQ"' any(.[]; names_plan($p))' <<<"$chains" >/dev/null || continue
     slug=$(K="$lane"$'\t'"$name"$'\t'"$key" awk -F'\t' '$1"\t"$2"\t"$3 == ENVIRON["K"] { s = $4 } END { print s }' <<<"$landed")
     [ -n "$slug" ] && land_orphan "$slug" && continue
     # An agent row's sighting has four columns (the form before human rows were swept), a human row's a fifth.
@@ -127,10 +122,10 @@ unstart_orphans() {
     logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_HOURS}h with no queue item): $key"
     dispatch_event settled "$name" "orphan row un-started: ${DISPATCH_ORPHAN_HOURS}h with no queue item" --id "$key"
     echo "un-started $name: $key (started with no queue item)"
-  done < <(jq -r '.[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
+  done < <(jq -r --slurpfile own <(printf '%s' "$owners") "$ROW_OWNED_JQ"'$own[0] as $own | .[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
+    | select(row_owned($own) | not)
     | [(if (.profile // "") == "" then "-" else .profile end), .lane, .project, (.id // (.text | ascii_downcase)),
-       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // ""),
-       ((.details // []) | if type == "array" then join(" ") else tostring end)] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$board")
+       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // "")] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$board")
   printf '%s' "$seen" > "$DIR/orphans.tsv.new" && mv "$DIR/orphans.tsv.new" "$DIR/orphans.tsv"
 }
 
@@ -395,48 +390,78 @@ repose_ask() {
   fi
 }
 
+# reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a local day (plans_filed_today), the newest
+# approved plan first; a plan whose open phases would pass that is left for another day, whole, and a smaller one
+# behind it may still fit, and one with more open phases than the whole budget files only by hand. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
+# 2026-11-30 filed the backlog the cap had held, 53 phases from 24 plans, and the human switched it off (ar-7060).
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose today p
-  local -A capped=()
+  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day
+  local max=$DISPATCH_PLAN_RECONCILE_DAY
+  day=$(date +%F)
+  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; return 0; }
   orphans=$(plans_orphaned) || return 0
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
-  today=$(date +%F)
-  while IFS= read -r p; do capped[$p]=1; done < <(plans_capped_today "$today")
+  start=$(plans_filed_today "$day")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    [ -z "${capped[$project]-}" ] || continue
+    used=$(plans_filed_today "$day")
     loose=$(jq -c '.loose[]?' <<<"$c")
-    if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
+    if [ -n "$loose" ]; then
+      # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
+      n=$(grep -c . <<<"$loose")
+      if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
+      plan_file_loose "$plan" "$project" "$loose" "$day"; continue
+    fi
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
     [ -n "$open" ] || continue
+    n=$(awk -F, '{ print NF }' <<<"$open")
+    if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-      mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
+      plan_filed_mark "$plan" "$open" "$n" "$day"
       logline "filed $(basename "$plan") to run its open phases ($open): nothing carries them"
     elif [ "$rc" -eq "$AQ_EX_FINISHED" ]; then
       # every open phase already landed on an item that left its box unticked: nothing to carry, so it is
       # recorded like a filing and not retried each pass; a phase opened later is filed (ar-6523)
-      mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
+      plan_filed_mark "$plan" "$open" 0 "$day"
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
-    elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
-      plan_cap_mark "$project" "$today" "$plan" "$out"
     elif plan_fix_row "$plan" "$project" "$out"; then
-      mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
+      # a fix(plan) row queues no phase, so it spends nothing of the day
+      plan_filed_mark "$plan" "$open" 0 "$day"
     else
       say "could not file the phases of $plan: $out"
     fi
-  done <<<"$orphans"
+  done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
+  # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
+  # which would say the same every 12 minutes.
+  used=$(plans_filed_today "$day")
+  [ "$left" -eq 0 ] && return 0
+  [ "$used" -ne "$start" ] || ! grep -q "^- $day [0-9:]* plans left for another day: " "$LOG" 2>/dev/null || return 0
+  logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
 }
 
-# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
+# plan_filed_mark <plan> <open phases> <phases filed> <YYYY-MM-DD> -- add reconcile_plans' filing record (PLANS_FILED):
+# "<plan><TAB><n,n><TAB><phases filed><TAB><day>", the phases open then and what this filing spent of that day.
+plan_filed_mark() {
+  mkdir -p "$DIR" && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$PLANS_FILED"
+}
+
+# plans_filed_today <YYYY-MM-DD> -> the phases reconcile_plans filed that local day (one pass reads one day, so a
+# pass across midnight does not mix two), summed from the PLANS_FILED records; one from before ar-7060 has no day.
+plans_filed_today() {
+  [ -s "$PLANS_FILED" ] || { echo 0; return 0; }
+  awk -F'\t' -v d="$1" '$4 == d { n += $3 } END { print n + 0 }' "$PLANS_FILED"
+}
+
+# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> <day> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>)` phase to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
@@ -452,26 +477,11 @@ plan_file_loose() {
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-    mkdir -p "$DIR"; printf '%s\t%s\n' "$plan" "$open" >> "$PLANS_FILED"
+    plan_filed_mark "$plan" "$open" "${#rows[@]}" "$4"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
-  elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
-    plan_cap_mark "$project" "$(date +%F)" "$plan" "$out"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"
   fi
-}
-
-# plan_cap_mark <project> <day> <plan> <add output> -- the board's daily cap refused <plan>'s phases (a plan meets
-# no intake gate, so its exit 6 is the cap), so no plan of <project> is tried again before <day> ends: the cap
-# counts the local day and never frees inside it, and a retry each pass was one refused add a plan every 12
-# minutes (ar-4900). PLANS_CAPPED keeps only <day>'s lines. It sets the caller's `local -A capped` (reconcile_plans,
-# the only caller of it and of plan_file_loose), so a later plan of <project> in the same pass is skipped too.
-plan_cap_mark() {
-  capped[$1]=1
-  mkdir -p "$DIR"
-  { [ ! -s "$PLANS_CAPPED" ] || awk -F'\t' -v d="$2" '$2 == d' "$PLANS_CAPPED"; printf '%s\t%s\n' "$1" "$2"; } >"$PLANS_CAPPED.tmp" &&
-    mv "$PLANS_CAPPED.tmp" "$PLANS_CAPPED"
-  logline "left $(basename "$3") and $1's other plans for tomorrow: its board's daily cap is spent (${4##*$'\n'})"
 }
 
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases
@@ -490,9 +500,9 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
-# epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item (reconcile_epics):
-# what the epic promised, proof of it seen live, and the epic closed on that proof. item_brief gives
-# a `verify` item proof_brief's close (its own story row and the item), never a PR.
+# epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item
+# (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
+# item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
 epic_verify_task() {
   local pf=''
   [ -z "$1" ] || pf=" --profile $1"

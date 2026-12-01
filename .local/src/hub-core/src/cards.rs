@@ -15,6 +15,7 @@ pub const SHOWN_FIRST: usize = 3;
 /// One run of the card's bar: how many of the counted things sit at `level`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Seg {
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub n: usize,
 }
@@ -25,6 +26,7 @@ pub struct Seg {
 pub struct Part {
     pub label: String,
     pub value: String,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
@@ -43,6 +45,7 @@ impl Part {
 pub struct First {
     pub text: String,
     pub sub: String,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub link: Option<Link>,
 }
@@ -68,6 +71,7 @@ pub struct Card {
     pub big: String,
     pub unit: String,
     /// The card's worst level: the big number wears it.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub bar: Vec<Seg>,
     pub parts: Vec<Part>,
@@ -225,21 +229,24 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
 
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first.
 pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
-    use crate::session_table::Source;
+    use crate::session_table::{live_bucket, Source};
     // The fleet's own sessions (the shepherd) are no one's task: fleet-sessions' `.counts`, which
     // Home's "need you" header reads, leave them out, so this card does too (one number per fact).
+    // A parked session (held by the budget, or a window fleet-sessions has no row for yet) is in
+    // the table but not at work, so the headline leaves it out like every other `is_live` count.
     let live: Vec<_> = rows
         .iter()
-        .filter(|r| r.source == Source::Live && !r.machine)
+        .filter(|r| r.source == Source::Live && !r.machine && live_bucket(&r.bucket))
         .collect();
-    let n = |b: &str| live.iter().filter(|r| r.bucket == b).count();
+    // The parts split the live rows with no overlap, so they always sum to the big number: a
+    // finished row is Ready to close whatever its bucket, every other row is its bucket's part, and
+    // a bucket no part names is Other, never left out of every part. The parts are disjoint, so
+    // Other is what the rest leave of the ok segment.
+    let n = |b: &str| live.iter().filter(|r| !r.done && r.bucket == b).count();
     let (needs, stalled) = (n("NEEDS"), n("STALLED"));
-    // the ok segment: live rows neither finished nor waiting, counted directly so a finished bucket
-    // that is also NEEDS or STALLED cannot be taken off twice
-    let ok = live
-        .iter()
-        .filter(|r| !r.done && r.bucket != "NEEDS" && r.bucket != "STALLED")
-        .count();
+    let ready = live.iter().filter(|r| r.done).count();
+    // the ok segment: live rows neither finished nor waiting
+    let ok = live.len() - ready - needs - stalled;
     // What got done today is the Done today card's, so this card counts no ended sessions.
     let mut c = Card::new(
         "sessions",
@@ -252,16 +259,15 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     .part("Stalled", stalled, lvl(stalled, Level::Warn))
     // Ready to close: live rows in a finished bucket (DONE, LANDED), the chip's check count. The
     // chip reads it as `sessions_ready_to_close`, so no surface counts the vocabulary itself.
-    .part(
-        "Ready to close",
-        live.iter().filter(|r| r.done).count(),
-        Level::Ok,
-    );
+    .part("Ready to close", ready, Level::Ok)
+    // Chat: the human's own idle conversations (no task, clean tree); a window, not an agent at work.
+    .part("Chat", n("CHAT"), Level::Ok)
+    .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
     let look = ["NEEDS", "STALLED"]
         .into_iter()
-        .flat_map(|b| live.iter().filter(move |r| r.bucket == b));
+        .flat_map(|b| live.iter().filter(move |r| !r.done && r.bucket == b));
     c.first(look.map(|r| {
         let level = if r.bucket == "NEEDS" {
             Level::Red
@@ -357,7 +363,7 @@ pub fn queue(
         let sub = format!(
             "{} - {}",
             i.project.trim(),
-            crate::display::fmt::dur_min(i.timing(at).in_state)
+            agent_core::fmt::dur_min(i.timing(at).in_state)
         );
         row(i.title(), sub, Level::Ok, item_link(i))
     });
@@ -375,7 +381,7 @@ pub fn queue(
             "{} - {} - {}",
             i.priority,
             i.project.trim(),
-            crate::display::fmt::dur_min(i.ready_min)
+            agent_core::fmt::dur_min(i.ready_min)
         );
         let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
         let what = match (i.kind.as_str(), i.area.as_str()) {
@@ -417,18 +423,13 @@ pub fn queue(
         }
     }
     let read = pipeline.map(Result::as_ref);
-    let bottleneck = match read {
-        Some(Ok(Some(p))) => p.bottleneck.as_ref().map(|b| (b, p.bottleneck_age())),
-        _ => None,
-    };
-    if let Some((b, age)) = bottleneck {
-        let step = crate::flow::step_label(&b.step);
-        // Its age is in the text, so every Flow row's sub is a Do, as the chip lays it out.
-        let text = match age {
-            Some(a) => format!("Bottleneck: {step}, {a}"),
-            None => format!("Bottleneck: {step}"),
-        };
-        flow.push(row(text, String::new(), Level::Warn, None));
+    if let Some(Ok(Some(p))) = read {
+        // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
+        if let Some(text) = p.headline_line(crate::flow::step_label) {
+            let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
+            let level = if stopped { Level::Red } else { Level::Warn };
+            flow.push(row(text, String::new(), level, None));
+        }
     }
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
@@ -509,7 +510,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
     let mut c = Card::new(
         "alerts",
         "Alerts",
-        "tripped watches, cc:red_now, the machinery and Alertmanager; a red whose fix item is in hand and not past its due is being fixed",
+        "tripped watches (urgent and high red, normal amber), cc:red_now, the machinery and Alertmanager; a red whose fix item is in hand and not past its due is being fixed",
     )
     .bar(k.being_fixed, warn, red)
     .part("Unfixed", k.unfixed, need)
@@ -742,11 +743,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     let oldest = g.next.first().map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
-            format!(
-                "oldest queued, {} x{}",
-                crate::display::fmt::age(q.wait),
-                q.n
-            ),
+            format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
             Level::Ok,
             None,
         )
@@ -1017,13 +1014,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
-/// count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
+/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
+/// the waybar hover's `all lanes` count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.open_rows(None);
+    let open = f.unheld_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1055,7 +1052,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human, agent and playtest (notes board), never an epic; requested is asked \
+        "open tasks on every sheet, human, agent and playtest (notes board), never an epic or a row held to a later date; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1175,7 +1172,7 @@ pub fn needs(home: &crate::home::Home, now: i64) -> Card {
         old.into_iter().map(|n| {
             let waited = n
                 .since
-                .map(|t| crate::display::fmt::age(now - t))
+                .map(|t| agent_core::fmt::age(now - t))
                 .unwrap_or_default();
             let sub = [waited.as_str(), n.project.trim_start_matches('.')]
                 .iter()

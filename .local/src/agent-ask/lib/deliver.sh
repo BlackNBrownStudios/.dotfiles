@@ -27,7 +27,9 @@ answer_row() {
   file_board_row "$1" "$(field "$1" question) -> answered: $2$how${4:+; $4}" "$want"
 }
 
-# start_resume <id> [<who has it>]: answering IS starting (see header). ask-resume marks before it runs
+# start_resume <id> [<who has it>]: answering IS starting (see header). Only the model resume obeys
+# runner.ask-resume.ENABLED: typing the answer into a live session and waking dispatch for held
+# items are deliveries, not calls, and run with the runner off. ask-resume marks before it runs
 # and detaches the long work, so this returns promptly; its failure must not fail the answer. A prompt
 # resume carries on the asker's work, so when a live session has the answer (<who has it>: typed into it,
 # or read at post) that session carries on and the resume is only marked consumed. Why (ar-5961): ask
@@ -38,11 +40,12 @@ start_resume() {
   local f r
   if [ -n "${2:-}" ] && f="$(find_ask "$1")" && [ -n "$f" ] && r="$(field "$f" resume)" &&
     [ -n "$r" ] && [[ "$r" != run:* ]] && [ -z "$(field "$f" resumed_at)" ]; then
-    [ -n "${AGENT_ASK_NO_RESUME:-}" ] || fm_set "$f" resumed_at "$(now_iso)"
+    fm_set "$f" resumed_at "$(now_iso)"
     echo "agent-ask: $1's resume did not start: $2 has the answer and carries on with it" >&2
     return 0
   fi
-  if [ -z "${AGENT_ASK_NO_RESUME:-}" ] && command -v ask-resume >/dev/null 2>&1; then
+  # ask-resume itself refuses a model resume while the runner is off; a run: resume goes through.
+  if command -v ask-resume >/dev/null 2>&1; then
     ask-resume "$1" >&2 || true
   fi
 }
@@ -104,7 +107,6 @@ requeue_waiting() {
 # now (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 # timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 start_held() {
-  [ -z "${AGENT_ASK_NO_RESUME:-}" ] || return 0
   dispatch_wake "agent-ask answer released held items"
 }
 
@@ -456,7 +458,6 @@ cmd_reopen() {
 # why when the answer did not go in, which deliver_one records as the failed delivery's note.
 deliver_to_session() {
   local f="$1" answer="$2" row="$3" pane host send=(agent-panel) rc=0
-  [ -z "${AGENT_ASK_NO_RESUME:-}" ] || return 0
   in_dialog "$row" && { echo "its session is in a dialog, so the answer was not typed into it"; return 0; }
   # agent-panel send owns typing into a pane: it waits for the paste to be drawn before Enter
   # (Claude Code drops an Enter on the heels of a paste) and says when the Enter was not taken.
@@ -466,7 +467,7 @@ deliver_to_session() {
   "${send[@]}" send --pane "$pane" "Answer to ask $(field "$f" id): $answer" >&2 || rc=$?
   if [ "$rc" = 255 ] && [ -n "$host" ]; then
     echo "$host did not answer, so the answer was not typed into $(field "$f" session)"
-  elif [ "$rc" = 75 ]; then
+  elif [ "$rc" = "$EX_TEMPFAIL" ]; then
     echo "another send held $(field "$f" session)'s pane, so the answer was not typed into it"
   elif [ "$rc" != 0 ]; then
     echo "it did not submit in $(field "$f" session); the answer is in that session's input box"

@@ -27,7 +27,7 @@ canary_brief() {
     "1. Run `fleet-bench canary start \(.id)` here: it puts this worktree at \($k.at).",
     "2. Do this task there, as you would on main: \(.task)",
     (if (.accept // []) | length > 0 then "   \($done)" else empty end),
-    "3. Run `fleet-bench canary score \(.id)` once: it \($k.lays), records the score and puts this worktree back at that commit, keeping your diff beside the score'"'"'s log. Its result is final.",
+    "3. Run `fleet-bench canary score \(.id)`: it \($k.lays), records the score and puts this worktree back at that commit, keeping your diff beside the score'"'"'s log. The first score it records is final; a run that ends without recording one did not score, so run it again.",
     "4. fleet-dispatch canary-close \($slug) (it closes the item by the score: ok when the oracle passed, failed when it did not), then wind down (in Claude Code, the wind-down skill; in any other harness, end the session)."' <<<"$1"
 }
 
@@ -80,9 +80,9 @@ canary_lane_why() {
 
 # canary_queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]]: the CLI. With a lane it queues that lane's
 # missing tasks (at most N when given; only the named ids and sizes when --task or --pts is given); with --max alone it tops up across the claude lane and every lane
-# in BENCH_CANARY_LANES (canary_top_up), one task a lane a round, so a few canaries run across lanes together. --off-claude (fleet-dispatch) names the projects whose share is full: a claude lane leaves out the tasks of those projects only (a Claude canary there would wait at the cap), every other task and lane queues.
+# in BENCH_CANARY_LANES (canary_queue_top_up), one task a lane a round, so a few canaries run across lanes together. --off-claude (fleet-dispatch) names the projects whose share is full: a claude lane leaves out the tasks of those projects only (a Claude canary there would wait at the cap), every other task and lane queues.
 canary_queue() {
-  local why harness="" model="" effort="" max="" only_ids="" only_pts="" off_claude=""   # only_*: read by canary_lane_queue, off_claude by canary_top_up (dynamic scope)
+  local why harness="" model="" effort="" max="" only_ids="" only_pts="" off_claude=""   # only_*: read by canary_lane_queue, off_claude by canary_queue_top_up (dynamic scope)
   while [ $# -gt 0 ]; do
     case "$1" in
       --harness) harness="${2:?canary queue: --harness needs a value}"; shift 2 ;;
@@ -101,7 +101,7 @@ canary_queue() {
   [[ -z "$max" || "$max" =~ ^[1-9][0-9]*$ ]] || { say "canary queue: --max needs a whole number above 0"; return 2; }
   [ -z "$off_claude" ] || { [ -n "$max" ] && [ -z "$harness" ]; } || { say "canary queue: --off-claude goes with --max alone (the top-up)"; return 2; }
   why=$(canary_lane_why "$harness" "$model" "$effort") || { say "canary queue: $why"; return 2; }
-  if [ -n "$max" ] && [ -z "$harness" ]; then canary_top_up "$max"; return; fi
+  if [ -n "$max" ] && [ -z "$harness" ]; then canary_queue_top_up "$max"; return; fi
   canary_lane_queue "$harness" "$model" "$effort" "${max:-0}"
 }
 
@@ -126,7 +126,7 @@ canary_known_load() {
 canary_known() { grep -qxF -e "$1" -e "$2" <<<"$CANARY_KNOWN"; }
 
 # canary_lane_queue <harness> <model> <effort> <max> -> queues the lane's missing tasks, at most <max> (0: all),
-# and leaves the count in CANARY_ADDED. Says its one summary line unless CANARY_QUIET is set (canary_top_up
+# and leaves the count in CANARY_ADDED. Says its one summary line unless CANARY_QUIET is set (canary_queue_top_up
 # says its own).
 canary_lane_queue() {
   local tasks t id tproject slug title week why lane="" label="" harness=$1 model=$2 effort=$3 max=$4 added=0 had=0 off=0
@@ -185,14 +185,14 @@ canary_lane_queue() {
   [ -n "${CANARY_QUIET:-}" ] || say "canary: $added queued, $had already queued$note for $week${label:+ ($label)}"
 }
 
-# canary_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round
+# canary_queue_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round
 # across the claude baseline lane and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, #
 # comments) that has room, so the few queued at once run across lanes together instead of one lane's whole
 # set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
 # BENCH_ROOM_CMD and no provider hold holds it (canary_source_why), as a claude lane does when any Claude account does; a lane with none, no source or a
 # repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
 # weekly retro queues none. Says one line a lane that queued, and returns 1 when a lane could not be queued.
-canary_top_up() {
+canary_queue_top_up() {
   local left=$1 h m e why label lane entry got rc=0 round
   local -A lanes=() queued=() dead=()
   local -a active=("||")

@@ -4,16 +4,9 @@ use super::*;
 use config::Profile;
 use logging::Logger;
 
-/// `--game` and `--pr` belong to the playtest sheet's add; anywhere else they are refused.
-pub(super) fn refuse_playtest_flags(game: Option<&String>, pr: Option<&u64>) -> Result<()> {
-    if game.is_some() || pr.is_some() {
-        bail!("--game and --pr only apply with --playtest");
-    }
-    Ok(())
-}
-
-/// The four verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
-/// does not have, so it is refused rather than run against the sheet.
+/// The three verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
+/// does not have, or adds a row, which nothing does since the lane was retired (2026-12-01), so it
+/// is refused rather than run against the sheet.
 pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest::Op> {
     Ok(match sub {
         None
@@ -21,22 +14,6 @@ pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest
             version: None,
             all: false,
         }) => playtest::Op::List,
-        Some(PtaskCmd::Add {
-            to: None,
-            game,
-            pr,
-            detail,
-            want: None,
-            origin: None,
-            checked,
-            why: None,
-            key: None,
-            text,
-        }) if detail.is_empty() && checked.is_empty() => playtest::Op::Add {
-            game,
-            pr,
-            text: text.join(" "),
-        },
         Some(PtaskCmd::Done {
             children: Some(_), ..
         })
@@ -63,13 +40,12 @@ pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest
             pick: Pick::new(&query.join(" "), exact)?,
         },
         _ => bail!(
-            "--playtest takes list, add, done and drop only (no releases or details: no --to, --version, --all or --detail)"
+            "--playtest takes list, done and drop only (no add, releases or details: no --to, --version, --all or --detail)"
         ),
     })
 }
 
-/// `notes row parse|types`. Parse reads bytes, so one line that is not UTF-8 still gets its
-/// own output line instead of failing the rest.
+/// `notes row parse|types|id` ([`row_cmd`]) is one of them.
 /// The commands that need no profile, run before one is resolved: the row grammar (agent-queue
 /// and the triage prompts call it where none may resolve) and weighing rows from stdin (day-log
 /// runs it over the notes history).
@@ -82,24 +58,35 @@ pub(super) fn profile_free(cmd: &Cmd) -> Option<Result<()>> {
 }
 
 pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
-    use std::io::{BufRead, Write};
+    use std::io::Write;
     let mut out = std::io::stdout().lock();
     match sub {
         RowCmd::Parse => {
-            let mut stdin = std::io::stdin().lock();
-            let mut buf = Vec::new();
-            while stdin.read_until(b'\n', &mut buf)? > 0 {
-                let line = String::from_utf8_lossy(&buf);
-                let line = line.strip_suffix('\n').unwrap_or(&line);
-                writeln!(out, "{}", projects::row_parse_tsv(line))?;
-                buf.clear();
-            }
+            each_stdin_line(|line| writeln!(out, "{}", projects::row_parse_tsv(line)))?
         }
+        RowCmd::Id => each_stdin_line(|line| match md::row_id(line) {
+            Some(id) => writeln!(out, "{id}"),
+            None => Ok(()),
+        })?,
         RowCmd::Types => writeln!(
             out,
             "{}",
             projects::filer_types().collect::<Vec<_>>().join(" ")
         )?,
+    }
+    Ok(())
+}
+
+/// Each stdin line, its newline cut, to `f`: read as bytes, so a line that is not UTF-8 is still
+/// one line, lossily decoded, instead of failing the rest.
+fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()> {
+    use std::io::BufRead;
+    let mut stdin = std::io::stdin().lock();
+    let mut buf = Vec::new();
+    while stdin.read_until(b'\n', &mut buf)? > 0 {
+        let line = String::from_utf8_lossy(&buf);
+        f(line.strip_suffix('\n').unwrap_or(&line))?;
+        buf.clear();
     }
     Ok(())
 }
@@ -279,8 +266,6 @@ pub(super) fn ptask_add(
 ) -> Result<i32> {
     let PtaskCmd::Add {
         to,
-        game,
-        pr,
         detail,
         want,
         origin,
@@ -292,7 +277,6 @@ pub(super) fn ptask_add(
     else {
         unreachable!("ptask_add takes the add verb only");
     };
-    refuse_playtest_flags(game.as_ref(), pr.as_ref())?;
     project_tasks::add(
         prof,
         log,
@@ -306,7 +290,7 @@ pub(super) fn ptask_add(
     )
 }
 
-/// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z])`.
+/// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z] [--children drop|ID])`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ptask_move(
     prof: &config::Profile,
@@ -317,6 +301,7 @@ pub(super) fn ptask_move(
     project: Option<String>,
     lane: Lane,
     writer: &project_tasks::Writer,
+    children: Option<&project_tasks::Children>,
 ) -> Result<i32> {
     match (project, to) {
         (Some(dest), to) => {
@@ -329,6 +314,7 @@ pub(super) fn ptask_move(
                 to.as_deref(),
                 lane,
                 writer,
+                children,
             )?;
             if rc == 0 {
                 lab_refresh::kick();

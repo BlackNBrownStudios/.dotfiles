@@ -413,7 +413,7 @@ SH
 @test "superseded_here: only a done-ok item whose merged commits changed every ahead path (ar-5157)" {
   superseded_fixture
   local q before after
-  q="$(jq -nc --arg m "$MERGED_SHA" '{slug: "s", state: "done", status: "ok", merged: $m}')"
+  q="$(jq -nc --arg m "$MERGED_SHA" '{slug: "s", state: "done", status: "ok", outcome: "landed", merged: $m}')"
   after=$(( $(git -C "$SANDBOX/other" log -1 --format=%ct HEAD) + 60 )); before=$(( after - 120 ))
   run superseded_here "$q" s "$SANDBOX/wt" f "$before"; assert_success
   run superseded_here "$q" s "$SANDBOX/wt" f "$after"; assert_failure
@@ -421,7 +421,7 @@ SH
   run superseded_here "$q" s "$SANDBOX/wt" "$(printf 'f\ng')" "$before"; assert_failure
   run superseded_here "$q" s "$SANDBOX/wt" '' "$before"; assert_failure
   run superseded_here "$q" s - f "$before"; assert_failure
-  run superseded_here "$(jq -c '.status = "failed"' <<<"$q")" s "$SANDBOX/wt" f "$before"; assert_failure
+  run superseded_here "$(jq -c '.status = "failed" | .outcome = "failed"' <<<"$q")" s "$SANDBOX/wt" f "$before"; assert_failure
   run superseded_here "$(jq -c 'del(.merged)' <<<"$q")" s "$SANDBOX/wt" f "$before"; assert_failure
   run superseded_here "$q" other "$SANDBOX/wt" f "$before"; assert_failure
 }

@@ -27,7 +27,7 @@ pub struct Tab {
     pub inner: &'static [Inner],
 }
 
-pub const TABS: [Tab; 13] = [
+pub const TABS: [Tab; 14] = [
     // The landing page: every action that waits on the human, then the summary lines.
     Tab {
         id: "home",
@@ -76,8 +76,8 @@ pub const TABS: [Tab; 13] = [
         title: "Log",
         question: "What happened?",
         sections: &[
-            "work", "day", "history", "actions", "changes", "rundowns", "verdicts", "ranked",
-            "forecast",
+            "work", "day", "history", "actions", "changes", "intake", "rundowns", "verdicts",
+            "ranked", "forecast",
         ],
         // One inner tab per record. The day's history is its day picker, so it rides with Day.
         // The forecast sits with Ranked: both say how the week's sessions ran, and both are
@@ -102,6 +102,11 @@ pub const TABS: [Tab; 13] = [
                 id: "changes",
                 title: "Changes",
                 sections: &["changes"],
+            },
+            Inner {
+                id: "intake",
+                title: "Intake",
+                sections: &["intake"],
             },
             Inner {
                 id: "rundowns",
@@ -350,7 +355,6 @@ pub const TABS: [Tab; 13] = [
             "sections",
             "burn",
             "allowance",
-            "pace",
             "consumers",
             "tokens",
             "langfuse",
@@ -369,7 +373,7 @@ pub const TABS: [Tab; 13] = [
             Inner {
                 id: "limits",
                 title: "Limits",
-                sections: &["burn", "allowance", "pace", "consumers"],
+                sections: &["burn", "allowance", "consumers"],
             },
             Inner {
                 id: "models",
@@ -422,6 +426,63 @@ pub const TABS: [Tab; 13] = [
             },
         ],
     },
+    // Every operator-tunable value the fleet reads at run time, each with the value in force, its
+    // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
+    // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
+    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Past the tenth, so Tab
+    // reaches it. Intake is every gate on new agent rows, Projects each project's dispatch, share
+    // and focus, Apps home-config's app flags (`hub_core::app_flags`, read only on that inner
+    // tab: Forgejo and the cluster are the slowest reads). Switches and Watches are the live state
+    // that has a writer of its own (holds, the pause, the machine mode, a Sentinel watch's pause:
+    // `hub_core::settings_live`), which the page reads and calls. The `set-` sections are named
+    // so because Log has an `intake` section and `projects` is a tab (2026-12-01, P2 of
+    // let-do-a-pass-dapper-forest.md).
+    Tab {
+        id: "settings",
+        group: "System",
+        title: "Settings",
+        question: "What can I change on the fleet, and what is changed from its default?",
+        sections: &[
+            "settings",
+            "set-intake",
+            "set-projects",
+            "set-apps",
+            "switches",
+            "watches",
+        ],
+        inner: &[
+            Inner {
+                id: "fleet",
+                title: "Fleet",
+                sections: &["settings"],
+            },
+            Inner {
+                id: "intake",
+                title: "Intake",
+                sections: &["set-intake"],
+            },
+            Inner {
+                id: "projects",
+                title: "Projects",
+                sections: &["set-projects"],
+            },
+            Inner {
+                id: "apps",
+                title: "Apps",
+                sections: &["set-apps"],
+            },
+            Inner {
+                id: "switches",
+                title: "Switches",
+                sections: &["switches"],
+            },
+            Inner {
+                id: "watches",
+                title: "Watches",
+                sections: &["watches"],
+            },
+        ],
+    },
 ];
 
 /// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and the TUI's
@@ -436,6 +497,8 @@ pub const FOLD_ROWS: usize = 50;
 /// one-line rows with no `+N` key, so it keeps `FOLD_ROWS`. Why each size:
 /// - Work's rows clamp at two lines (54 px at most, so 40 rows and the head stay near 2,550 px);
 ///   Work was 9,365 px at 200 rows (2026-11-12).
+/// - Intake's rows hold the line and a trail of step chips that wraps on a phone: 30 rows drew
+///   3,338 px (2026-12-01), so 20.
 /// - A rundown is a card: Rundowns was 6,362 px unpaged (2026-11-12).
 /// - Judges holds two tables of two-line rows, the answer judge's and the dispatch judge's, each
 ///   paged here: at 20 each the fixture drew 2,707 px (2026-11-18), so 18.
@@ -450,6 +513,7 @@ pub const FOLD_ROWS: usize = 50;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("work", 40),
+    ("intake", 20),
     ("rundowns", 30),
     ("verdicts", 18),
     ("flows", 30),
@@ -548,6 +612,15 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Costs' Sections table moved from Models to Spend, beside the spend it cuts; the old two-part
     // address (`#costs/models/sections`) still opens it there.
     ("costs", "models/sections", "costs", "sections"),
+    // Costs' Pace config table, and the form and schedule of its Allowance: every pace number is a
+    // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
+    // link (2026-11-30, P2 of settings-page.md).
+    ("costs", "pace", "settings", "settings"),
+    // Settings' Intake, Projects and Apps groups, each its own inner tab under the Fleet strip
+    // (2026-12-01, P2 of let-do-a-pass-dapper-forest.md): the old anchors open it.
+    ("settings", "settings-intake", "settings", "set-intake"),
+    ("settings", "settings-projects", "settings", "set-projects"),
+    ("settings", "settings-apps", "settings", "set-apps"),
     // Home's Running list: the Queue tab's Running section holds every running item, with its
     // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
     // abundant-diffie, 2026-11-24).
@@ -592,6 +665,9 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#releases/runs", "#infra/runs?bq=release:*"),
     ("#releases/builds", "#infra/runs"),
     ("#costs/models/sections", "#costs/sections"),
+    ("#settings/settings-intake", "#settings/set-intake"),
+    ("#settings/settings-projects", "#settings/set-projects"),
+    ("#settings/settings-apps", "#settings/set-apps"),
 ];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.

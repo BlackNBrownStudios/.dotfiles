@@ -345,6 +345,33 @@ LIB
   assert_output "$(printf 'v1.18.0\tdemoapp-v1.18.0\nv1.19.0\tdemoapp-v1.19.0')"
 }
 
+@test "--tag hands notes the repo's PR merges, so a row with no commit freezes under the tag holding its PR" {
+  with_frozen
+  with_shipping_project demoapp v1.18.1 demoapp-v1.19.0
+  git -C "$SANDBOX/repos/demoapp" remote add origin https://github.com/Owner/demoapp.git
+  ss_answer prs.out '[{"number":7,"merge_sha":"abc1234","state":"MERGED"},{"number":8,"merge_sha":null}]'
+  run "$NOTES_ROLL" --tag v1.19.0 personal demoapp v1.19.1 carry
+  assert_success
+  run notes_calls
+  assert_output --partial "--family /dev/stdin --merges /dev/fd/3"
+  run cat "$NOTES_FIXTURE/roll.merges"
+  assert_output "$(printf '7\tabc1234')"
+}
+
+@test "a PR store that cannot answer rolls without merges, and says so" {
+  # NEGATIVE CONTROL: the roll is never held on the store; the rows freeze with the tag as before.
+  with_frozen
+  with_shipping_project demoapp v1.18.1 demoapp-v1.19.0
+  git -C "$SANDBOX/repos/demoapp" remote add origin https://github.com/Owner/demoapp.git
+  ss_answer prs.rc 1
+  run "$NOTES_ROLL" --tag v1.19.0 personal demoapp v1.19.1 carry
+  assert_success
+  assert_output --partial 'no PR store answer for demoapp'
+  run notes_calls
+  assert_output --partial '--family /dev/stdin'
+  refute_output --partial '--merges'
+}
+
 @test "a roll with no --tag hands notes no family" {
   # NEGATIVE CONTROL: a cadence or hand roll freezes by the open version, as before.
   with_frozen

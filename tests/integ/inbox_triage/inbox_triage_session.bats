@@ -1,0 +1,667 @@
+#!/usr/bin/env bats
+# agentctl-inbox-triage, answers and session lines: --answer, inbox and session lines, improvement verdicts, the priority rubric and epic proposals.
+# One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 54 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+
+# answer_call <k> <json line>...: what the model replies to its k-th call only.
+answer_call() { local k="$1"; shift; { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out.$k"; }
+
+# ask_about <words>: the id of the ask whose question holds <words>.
+ask_about() { basename "$(grep -l "^question: .*$1" "$HOME"/.agent/asks/*/*.md)" .md; }
+
+# An epic proposal: an unattended writer's `epic(` add reaches the outbox as a session line
+# (`notes ptask add` exits 4), and triage alone decides it, through epic_new and the CLI's checks.
+# propose <epic text>: the add a queue item makes, so the outbox line is the writer's own.
+propose() {
+  run env AGENT_QUEUE_ITEM=fix-x AGENT_CALLER_FAKE='{"kind":"session","item":"fix-x"}' CLAUDE_CODE_SESSION_ID= AGENTCTL_NAME= notes ptask scratch add -- "$1"
+  assert_failure 4
+}
+
+@test "outbox: the answer moves the asked line to its project, and the next sweep files it" {
+  ask_setup
+  sheet '' ''
+  outbox '- [ ] the menu flickers after a match\n'
+  answer '{"n": 1, "action": "ask", "projects": ["other", "scratch"], "why": "a menu is in both"}'
+  run "$TRIAGE"
+  assert_success
+  id="$(basename "$(the_ask)" .md)"
+  run agent-ask answer "$id" scratch
+  assert_success
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  grep -q 'the menu flickers after a match' "$HOME/.notes/outbox.md" && fail "the line is still in the outbox"
+  inbox | grep -q 'the menu flickers after a match' || fail "not in scratch's inbox: $(cat "$SHEET")"
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the menu flickers after a match #size/s"]}'
+  run "$TRIAGE"
+  assert_success
+  grep -qx '1. \[scratch\] the menu flickers after a match' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  tasks | grep -q 'fix(ui): the menu flickers after a match' || fail "$(cat "$SHEET")"
+}
+
+@test "outbox: a drop answer takes the asked line out and files nothing; an answer naming no project leaves it" {
+  ask_setup
+  sheet '' ''
+  outbox '- [ ] the menu flickers after a match\n- [ ] a note about lunch\n'
+  answer '{"n": 1, "action": "ask", "projects": ["other", "scratch"], "why": "a menu is in both"}' \
+    '{"n": 2, "action": "ask", "projects": ["scratch"], "why": "a guess"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'asked you 2'
+  menu="$(ask_about 'menu flickers')" lunch="$(ask_about lunch)"
+  agent-ask answer "$menu" drop
+  run "$TRIAGE" --answer "$menu"
+  assert_success
+  grep -q 'menu flickers' "$HOME/.notes/outbox.md" && fail "a dropped line stayed"
+  jq -e 'select(.action == "dropped" and .text == "the menu flickers after a match")' "$HOME/.local/state/notes/ingest.jsonl" >/dev/null || fail "no dropped record"
+  agent-ask answer "$lunch" nowhere
+  run "$TRIAGE" --answer "$lunch"
+  assert_success
+  grep -q 'a note about lunch' "$HOME/.notes/outbox.md" || fail "a line with no project left the outbox"
+  jq -e 'select(.action == "left" and (.why | test("names no project")))' "$HOME/.local/state/notes/ingest.jsonl" >/dev/null || fail "not left with why"
+  [ "$(grep -c 'id:' "$SHEET" "$PROJ/other/README.md" | awk -F: '{s += $2} END {print s}')" = 0 ] || fail "a row was filed"
+}
+
+@test "outbox: a line with a clear project asks nothing, and a project's inbox line never asks (negative control)" {
+  ask_setup
+  sheet '- the gun sound is off\n' ''
+  outbox '- [ ] other needs a brand kit\n'
+  answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "project": "other"}' \
+    '{"n": 2, "action": "ask", "projects": ["other"], "why": "unsure"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'asked you 0'
+  [ -z "$(the_ask 2>/dev/null)" ] || fail "an ask was posted: $(the_ask)"
+  inbox | grep -q 'the gun sound is off' || fail "the inbox line moved"
+}
+
+@test "outbox: over the per-sweep cap a line is held unrecorded, and the next sweep asks it" {
+  ask_setup
+  sheet '' ''
+  outbox '- [ ] one thing\n- [ ] two thing\n'
+  answer '{"n": 1, "action": "ask", "projects": ["other"], "why": "w"}' '{"n": 2, "action": "ask", "projects": ["scratch"], "why": "w"}'
+  INBOX_ASK_PROJECT_MAX=1 run "$TRIAGE"
+  assert_success
+  assert_output --partial 'asked you 1'
+  [ "$(the_ask | wc -l)" = 1 ] || fail "asks: $(the_ask)"
+  [ "$(grep -c '"text":"two thing"' "$HOME/.local/state/notes/ingest.jsonl")" = 0 ] || fail "the held line was recorded: $(cat "$HOME/.local/state/notes/ingest.jsonl")"
+  answer '{"n": 1, "action": "ask", "projects": ["scratch"], "why": "w"}'
+  INBOX_ASK_PROJECT_MAX=1 run "$TRIAGE"
+  assert_success
+  grep -qx '1. \[outbox\] two thing' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  [ "$(the_ask | wc -l)" = 2 ] || fail "asks: $(the_ask)"
+}
+
+@test "outbox: --answer reads a project through punctuation and case, moves nothing under --dry-run, and needs an id" {
+  ask_setup
+  sheet '' ''
+  outbox '- [ ] the menu flickers after a match\n'
+  answer '{"n": 1, "action": "ask", "projects": ["other", "scratch"], "why": "w"}'
+  run "$TRIAGE"
+  id="$(basename "$(the_ask)" .md)"
+  run "$TRIAGE" --dry-run --answer "$id"
+  assert_failure
+  assert_output --partial 'no answer yet'
+  agent-ask answer "$id" 'Scratch, the menu one'
+  run "$TRIAGE" --dry-run --answer "$id"
+  assert_success
+  assert_output --partial 'would move [outbox -> scratch]'
+  grep -q 'menu flickers' "$HOME/.notes/outbox.md" || fail "a dry run moved the line"
+  run "$TRIAGE" --answer
+  assert_failure 2
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  inbox | grep -q 'the menu flickers after a match' || fail "$(cat "$SHEET")"
+}
+
+# A session's follow-up (`#from/<writer>`) is never filed with no model: the model sees the open
+# rows closest to it, a repeat joins its twin, a skip leaves the line, and a row is not #requested.
+@test "session line: a typed one goes to the model with its closest rows, joins its twin as a dup, and is not #requested" {
+  sheet '- [ ] fix(ui): the pause menu flickers on resume #agent #from/ab12cd34\n' '- [ ] fix(ui): the pause menu flickers when resuming <!-- id:sc-4 -->\n- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-4", "why": "same flicker"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  [ -s "$NOTES_FIXTURE/model.log" ] || fail "a typed session line took the no-model path"
+  grep -qE '^1	sc-4	[0-9]+	human	fix\(ui\): the pause menu flickers when resuming' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  grep -q 'Closest open rows to each inbox line' "$NOTES_FIXTURE/prompt.txt"
+  grep -qF 'adds a refusal, a gate or a human route' "$NOTES_FIXTURE/prompt.txt" || fail "the session rule lost the gate question"
+  run grep -c 'volume slider' "$NOTES_FIXTURE/prompt.txt"
+  assert_output 0   # the unrelated row is not in the model's view
+  run inbox
+  refute_output --partial 'flickers'
+  grep -q '  was: fix(ui): the pause menu flickers on resume #agent #from/ab12cd34' "$SHEET" || fail "$(cat "$SHEET")"
+  [ "$(grep -c 'pause menu' "$SHEET")" = 2 ] || fail "a row was filed: $(cat "$SHEET")"
+}
+
+# The person's own inbox line is shown its closest rows too, never its project's whole board,
+# which on a large board costs more than the sweep's day budget.
+@test "inbox line: an untyped one is shown its closest rows, not every open row of its project" {
+  sheet '- the pause menu flickers on resume\n' '- [ ] fix(ui): the pause menu flickers when resuming <!-- id:sc-4 -->\n- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-4", "why": "same flicker"}'
+  run "$TRIAGE"
+  assert_success
+  grep -qE '^1	sc-4	[0-9]+	human	fix\(ui\): the pause menu flickers when resuming' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  run grep -c 'volume slider' "$NOTES_FIXTURE/prompt.txt"
+  assert_output 0   # the unrelated row is not in the model's view
+  refute grep -q 'A line tagged #from/<writer>' "$NOTES_FIXTURE/prompt.txt"   # the session rule stays off for the person's line
+  refute grep -qF 'adds a refusal, a gate or a human route' "$NOTES_FIXTURE/prompt.txt"   # so does its gate question
+  grep -q '  was: the pause menu flickers on resume' "$SHEET" || fail "$(cat "$SHEET")"
+}
+
+@test "inbox line: beside an outbox line, the outbox still lists the newest rows and the inbox line its closest" {
+  sheet '- the pause menu flickers on resume\n' '- [ ] fix(ui): the pause menu flickers when resuming <!-- id:sc-4 -->\n- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
+  outbox '- [ ] add a credits screen\n'
+  answer '{"n": 1, "action": "skip", "why": "no project named"}' '{"n": 2, "action": "dup", "id": "sc-4", "why": "same flicker"}'
+  run "$TRIAGE"
+  assert_success
+  grep -qx 'sc-5	scratch	human	fix(audio): the volume slider is stuck' "$NOTES_FIXTURE/prompt.txt" || fail "the outbox line lost the newest rows: $(cat "$NOTES_FIXTURE/prompt.txt")"
+  grep -qE '^[0-9]+	sc-4	[0-9]+	human	fix\(ui\): the pause menu flickers when resuming' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+}
+
+# The route call shows the model the closest rows, but the row it writes is checked by the writer: `ptask file --as`
+# runs the twin check `ptask add` runs, so a reworded repeat joins the open row whatever the model said (ar-4182, ar-4992).
+@test "a row the model words afresh that twins an open row joins it as a dup and files nothing; a different row beside it still files" {
+  sheet '- the pause menu flickers on resume\n- the gun sound is off\n- the pause menu still flickers on resume\n' '- [ ] fix(ui): the pause menu flickers when resuming <!-- id:sc-4 -->\n'
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers when resuming #high #size/s"]}' \
+    '{"n": 2, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"]}' \
+    '{"n": 3, "action": "dup", "line": 1}'
+  run "$TRIAGE"
+  assert_success
+  grep -q '  was: the pause menu still flickers on resume' "$SHEET" || fail "a repeat of the joined line was left: $(cat "$SHEET")"
+  refute_output --partial 'filed no row'
+  [ -z "$(inbox | grep -v '^## ' | grep .)" ] || fail "a line stayed in the inbox: $(inbox)"
+  [ "$(tasks | grep -c '<!-- id:')" = 2 ] || fail "the twin was filed as a second row: $(cat "$SHEET")"
+  grep -q '  was: the pause menu flickers on resume' "$SHEET" || fail "$(cat "$SHEET")"
+  grep -q 'gun sound plays late' "$SHEET" || fail "the different row was not filed: $(cat "$SHEET")"
+  [ "$(jq -r 'select(.action == "dup") | .id' "$HOME/.local/state/notes/ingest.jsonl" | uniq -c | tr -s ' ')" = ' 2 sc-4' ] || fail "no dup record: $(cat "$HOME/.local/state/notes/ingest.jsonl")"
+}
+
+@test "session line: with no twin it files on the agent board without #requested, while a human line beside it still gets it" {
+  sheet '- [ ] fix(ui): the pause menu flickers on resume #agent #from/ab12cd34\n- the gun sound is off\n' '- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #low #size/s"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 2'
+  agent="$PROJ/scratch/agent/README.md"
+  grep -E 'pause menu flickers' "$agent" | grep -vq '#requested' || fail "a session row was stamped: $(cat "$agent")"
+  grep -qE 'gun sound plays late .*#requested' "$agent" || fail "the human row lost its stamp: $(cat "$agent")"
+  [ "$(jq -r 'select(.action == "filed" and (.text | test("#from/"))) | .want // "none"' "$HOME/.local/state/notes/ingest.jsonl")" = none ] || fail "a session filing named a channel"
+}
+
+@test "session line: a skip removes it with its reason as dropped; a human line the model skips stays (negative control)" {
+  sheet '- [ ] chore(x): a note to self about nothing #from/ab12cd34\n- maybe the boss is too easy?\n' ''
+  answer '{"n": 1, "action": "skip", "why": "asks for no work"}' '{"n": 2, "action": "skip"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'dropped 1'
+  run inbox
+  refute_output --partial 'note to self'
+  assert_output --partial 'maybe the boss is too easy?'
+  run jq -r 'select(.action == "dropped") | .action + " | " + .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'dropped | model: asks for no work'
+  # a second sweep asks nothing: the dropped line is gone and the human one is recorded left
+  run "$TRIAGE"
+  assert_success
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "the model was asked again"
+}
+
+@test "session line: one in the outbox that the model skips leaves the outbox, recorded dropped" {
+  sheet '' ''
+  outbox '- [ ] chore(x): a note to self about nothing #from/ab12cd34\n- [ ] a human thought\n'
+  answer '{"n": 1, "action": "skip", "why": "no work"}' '{"n": 2, "action": "skip"}'
+  run "$TRIAGE"
+  assert_success
+  run cat "$HOME/.notes/outbox.md"
+  refute_output --partial 'note to self'
+  assert_output --partial 'a human thought'
+  run jq -r 'select(.action == "dropped") | .from + " | " + .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'outbox | model: no work'
+}
+
+@test "session line: --dry-run says what it would drop and file, and writes nothing" {
+  sheet '- [ ] chore(x): a note to self about nothing #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "skip", "why": "no work"}'
+  cp "$SHEET" "$BATS_TEST_TMPDIR/before"
+  run "$TRIAGE" --dry-run
+  assert_success
+  assert_output --partial 'would drop [scratch]'
+  diff "$SHEET" "$BATS_TEST_TMPDIR/before" || fail "a dry run wrote"
+}
+
+@test "session line: a notes with no similar verb asks no model and leaves the line" {
+  sheet '- [ ] fix(ui): the pause menu flickers #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "skip"}'
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\n[ "$3" = similar ] && exit 2\n[ "$4" = similar ] && exit 2\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$TRIAGE"
+  assert_failure
+  assert_output --partial 'notes ptask similar failed'
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked with no candidates"
+  run inbox
+  assert_output --partial 'pause menu flickers'
+}
+
+@test "session line: an improvement verdict keeps it in improvements.md, files no row, and leaves ideas.md byte for byte" {
+  printf '# scratch - ideas\n\nmine, by hand\n' >"$PROJ/scratch/ideas.md"
+  cp "$PROJ/scratch/ideas.md" "$BATS_TEST_TMPDIR/ideas.before"
+  sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
+  outbox '- [ ] chore(x): could also colour the log lines #from/ab12cd34 #p:other\n'
+  # the outbox line is numbered first, then the inbox's
+  answer '{"n": 1, "action": "improvement", "project": "other", "why": "could also"}' \
+    '{"n": 2, "action": "improvement", "project": "scratch", "why": "polish nobody asked for"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 2'
+  assert_output --partial 'filed 0'
+  run inbox
+  refute_output --partial 'empty state'
+  run tasks
+  refute_output --partial 'empty state'
+  run grep -c 'could also' "$HOME/.notes/outbox.md"
+  assert_output 0
+  run cat "$PROJ/scratch/improvements.md"
+  assert_output --partial '# scratch - improvements'
+  assert_output --partial '- chore(ui): a nicer empty state for the lobby ('
+  refute_output --partial '#from/'
+  run cat "$PROJ/other/improvements.md"
+  assert_output --partial '- chore(x): could also colour the log lines ('
+  cmp "$PROJ/scratch/ideas.md" "$BATS_TEST_TMPDIR/ideas.before" || fail "ideas.md changed"
+  [ ! -e "$PROJ/other/ideas.md" ] || fail "an ideas.md was made"
+  run jq -r 'select(.action == "improvement") | .to + " | " + .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'scratch | model: polish nobody asked for'
+  assert_line 'other | model: could also'
+  run jq -r 'select(.action == "dropped") | .from + " | " + .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'scratch | improvement: kept in scratch improvements.md'
+  grep -q 'improvements 2' "$HOME/.local/state/agentctl/inbox-triage/activity.log" || fail "no improvements count in the activity log"
+}
+
+@test "session line: the same line with a file verdict still files a row, and no improvements.md appears (negative control)" {
+  sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #size/s"], "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 0'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "improvements.md was written"
+  grep -q 'empty state' "$PROJ/scratch/agent/README.md" || fail "no row"
+}
+
+@test "session line: on a gated board a file verdict with no evidenced fault is kept as an improvement; a runtime-fault row and the person's line file" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n- [ ] fix(ui): the pause menu drops input on resume #agent #from/ab12cd34\n- the gun sound is off\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(ui): the pause menu drops input on resume #high #why/runtime-fault #size/s"], "lane": "agent"}' \
+    '{"n": 3, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 2'
+  assert_output --partial 'improvements 1'
+  assert_output --partial 'refused 0'
+  agent="$PROJ/scratch/agent/README.md"
+  grep -q 'empty state' "$agent" && fail "the gate let polish onto the board: $(cat "$agent")"
+  grep -q 'drops input on resume' "$agent" || fail "the evidenced fault was not filed: $(cat "$agent")"
+  grep -q 'gun sound plays late' "$agent" || fail "the person's line was gated: $(cat "$agent")"
+  run inbox
+  refute_output --partial 'empty state'
+  run cat "$PROJ/scratch/improvements.md"
+  assert_output --partial '- chore(ui): a nicer empty state for the lobby ('
+  run jq -r 'select(.action == "improvement") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output --partial 'intake gate'
+}
+
+# ar-5824, the 2026-11-25 02:23 sweep: one session (sc-9, a row a plan filed) split its phase into
+# focus passes. The CI pass's title words are all the notes pass's (`CI` is under 3 letters), so the
+# writer's near-twin check folded it into the notes row, and the rest pass's #why/fault is no
+# urgent reason, so the gate kept it as an improvement.
+@test "session lines: each pass a plan phase split into files its own row on a gated board; an exact twin still joins, and polish from the phase or a fault from no plan row is still kept" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  mkdir -p "$HOME/.local/state/notes"
+  printf '%s\n' '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"feat(notes): P3 focus passes","id":"sc-9","by":"agent-queue","stage":"backlog","origin":"plan"}' \
+    '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
+    >"$HOME/.local/state/notes/ingest.jsonl"
+  sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
+    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/fault #size/l"], "lane": "agent"}' \
+    '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
+    '{"n": 5, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \
+    '{"n": 6, "action": "file", "rows": ["fix(ui): the lobby list is slow #normal #why/fault #size/s"], "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 2'
+  agent="$PROJ/scratch/agent/README.md"
+  grep -q 'focus pass over the 65 CI rows' "$agent" || fail "the CI pass was folded into the notes pass: $(cat "$agent")"
+  grep -q 'focus pass over the 43 views rows' "$agent" || fail "the rest pass was gated: $(cat "$agent")"
+  [ "$(grep -c 'focus pass over the 32 notes rows' "$agent")" = 1 ] || fail "$(cat "$agent")"
+  [ "$(grep -c '<!-- id:' "$agent")" = 3 ] || fail "not one row per pass: $(cat "$agent")"
+  # NEGATIVE CONTROLS: the same pass filed twice joins its row; the phase's polish and a fault
+  # from a row no plan filed are gated.
+  grep -q '  was: fix(notes): the notes focus pass once more #agent #from/sc-9' "$agent" || fail "the exact twin did not join: $(cat "$agent")"
+  grep -q 'empty state\|lobby list' "$agent" && fail "the gate let them onto the board: $(cat "$agent")"
+  run cat "$PROJ/scratch/improvements.md"
+  assert_output --partial 'a nicer empty state for the lobby'
+  assert_output --partial 'the lobby list is slow'
+  refute_output --partial 'focus pass'
+  run jq -r 'select(.action == "dup") | .text' "$HOME/.local/state/notes/ingest.jsonl"
+  refute_output --partial 'CI'
+  refute_output --partial 'views'
+  run inbox
+  refute_output --partial 'focus pass'
+}
+
+# The model's own dup verdict between two lines of one item is turned into a filing in code: the
+# prompt's word alone did not hold at 02:23 (ar-5824). The same words from the same item stay a dup.
+@test "session lines: a model dup of a sibling row or line of the same item files the line as its own row; a dup in the same words or from another item still joins" {
+  agent_board '- [ ] fix(notes): focus pass over the 32 notes rows, reds first #high <!-- id:sc-5 -->\n  was: fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n'
+  sheet '- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-1\n' ''
+  answer '{"n": 1, "action": "dup", "id": "sc-5", "why": "same focus pass"}' \
+    '{"n": 2, "action": "dup", "line": 1, "why": "same focus pass"}' \
+    '{"n": 3, "action": "dup", "id": "sc-5", "why": "the same line again"}' \
+    '{"n": 4, "action": "dup", "id": "sc-5", "why": "same focus pass"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'line 1 and sc-5 are two lines of sc-9: filed as its own row, not as a dup'
+  assert_output --partial 'line 2 and line 1 are two lines of sc-9: filed as its own row, not as a dup'
+  agent="$PROJ/scratch/agent/README.md"
+  [ "$(grep -c '<!-- id:' "$agent")" = 3 ] || fail "not one row per pass: $(cat "$agent")"
+  grep -qE '^- \[ \] fix\(ci\): focus pass, CI: 65 rows' "$agent" || fail "the CI line was joined: $(cat "$agent")"
+  grep -qE '^- \[ \] fix\(rest\): focus pass, views: 43 rows' "$agent" || fail "the rest line was joined: $(cat "$agent")"
+  # NEGATIVE CONTROLS: line 3 (sc-5's own words) and line 4 (another item) join sc-5.
+  [ "$(jq -r 'select(.action == "dup") | .id' "$HOME/.local/state/notes/ingest.jsonl" | uniq -c | tr -s ' ')" = ' 2 sc-5' ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
+  grep -q '  was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-1' "$agent" || fail "the other item's line did not join: $(cat "$agent")"
+  run inbox
+  refute_output --partial 'focus pass'
+}
+
+@test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  systems ui
+  sheet '- [ ] feat(ui): a pause menu mid match #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #normal #why/feature #size/m"], "epic": "epic(ui): a pause menu the player can open mid-match", "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 1'
+  run tasks
+  refute_output --partial 'epic(ui)'
+  # A dropped row leaves the sheet at once for the version note.
+  run cat "$PROJ/scratch/agent/versions/v0.1.0.md"
+  assert_output --regexp '- \[x\] epic\(ui\): a pause menu the player can open mid-match .*dropped: intake gate'
+}
+
+@test "improvement verdict: a person's line, and a project not on the board, stay where they are (negative controls)" {
+  sheet '- the lobby could use a nicer empty state\n- [ ] chore(x): another #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "polish"}' \
+    '{"n": 2, "action": "improvement", "project": "nosuch", "why": "polish"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 0'
+  run inbox
+  assert_output --partial 'nicer empty state'
+  assert_output --partial 'another'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "improvements.md was written"
+}
+
+@test "improvement verdict: a failed write leaves the line and records no refusal, so the next sweep retries it" {
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "polish"}'
+  # a directory where improvements.md belongs makes notes improve fail
+  mkdir "$PROJ/scratch/improvements.md"
+  run "$TRIAGE"
+  assert_output --partial 'improvements 0'
+  run inbox
+  assert_output --partial 'nicer empty state'
+  run jq -r 'select(.action == "refused" or .action == "left") | .text' "$HOME/.local/state/notes/ingest.jsonl"
+  refute_output --partial 'empty state'
+  # fixed, the same line goes through on the next sweep
+  rmdir "$PROJ/scratch/improvements.md"
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 1'
+  run inbox
+  refute_output --partial 'empty state'
+  grep -q 'nicer empty state' "$PROJ/scratch/improvements.md" || fail "not kept"
+}
+
+@test "improvement verdict: --dry-run says what it would keep and writes nothing" {
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "polish"}'
+  cp "$SHEET" "$BATS_TEST_TMPDIR/before"
+  run "$TRIAGE" --dry-run
+  assert_success
+  assert_output --partial 'would improve [scratch -> scratch]'
+  diff "$SHEET" "$BATS_TEST_TMPDIR/before" || fail "a dry run wrote"
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "a dry run wrote improvements.md"
+}
+
+@test "--priority writes the reason with the priority; an unknown reason, or one of another level, writes nothing" {
+  export INBOX_PRIORITY_CMD=model-stub
+  sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo is off <!-- id:sc-7 -->\n'
+  answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "upkeep"}' '{"n": 3, "priority": "low", "why": "nope"}' '{"n": 4, "priority": "low"}'
+  run "$TRIAGE" --backlog --priority --project scratch
+  assert_success
+  assert_output --partial 'priority: tagged 1, left 0, refused 0'
+  run tasks
+  assert_output --regexp 'the save is slow .*#why/fault.*#normal.*id:sc-4|the save is slow .*#normal.*#why/fault.*id:sc-4'
+  # NEGATIVE CONTROL: upkeep is a #low reason, so a #high answer with it, an unlisted slug and no reason are all left untagged.
+  assert_output --regexp '\[ \] the menu flickers <!-- id:sc-5 -->'
+  assert_output --regexp '\[ \] the jump is floaty <!-- id:sc-6 -->'
+  assert_output --regexp '\[ \] the logo is off <!-- id:sc-7 -->'
+}
+
+@test "--priority --reasons asks every open row with no #why/, adds the reason and keeps the row's own priority" {
+  export INBOX_PRIORITY_CMD=model-stub
+  sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [ ] the menu flickers #low #why/upkeep <!-- id:sc-5 -->\n- [/] the plan phase in flight #high <!-- id:sc-6 -->\n- [/] the jump is floaty #normal <!-- id:sc-7 -->\n- [/] the logo is off <!-- id:sc-8 -->\n'
+  answer '{"n": 1, "priority": "high", "why": "runtime-fault"}' '{"n": 2, "priority": "low", "why": "upkeep"}' '{"n": 3, "priority": "normal", "why": "fault"}' '{"n": 4, "priority": "low", "why": "upkeep"}'
+  answer_call 2 '{"n": 1, "priority": "low", "why": "upkeep"}'
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  # the reasoned open row is not asked; the started rows are
+  refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.1.txt"
+  grep -qE '\[sc-6\] \(keeps #high: [a-z, -]*requested[a-z, -]*\) the plan phase in flight' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  # a kept priority is named with its reasons, so the model answers a reason of it (ar-6771, ar-6525), and an untagged started row its floor
+  grep -qE '\[sc-4\] \(keeps #high: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  refute grep -qE 'keeps #high: ([a-z-]+, )*(fault|upkeep|feature)[,)]' "$NOTES_FIXTURE/prompt.1.txt"
+  grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said
+  grep -qE '^1\. \[sc-6\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
+  refute grep -q 'save is slow' "$NOTES_FIXTURE/prompt.2.txt"
+  assert_output --partial 'sc-6 would go #high -> #low (#why/upkeep)'
+
+  run tasks
+  assert_output --regexp 'the save is slow .*#why/runtime-fault.*id:sc-4|the save is slow .*#high.*#why/runtime-fault.*id:sc-4'
+  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7).
+  assert_output --regexp '\[/\] the plan phase in flight #high <!-- id:sc-6 -->'
+  assert_output --regexp 'the jump is floaty .*#normal.*#why/fault.*id:sc-7|the jump is floaty .*#why/fault.*#normal.*id:sc-7'
+  assert_output --regexp '\[/\] the logo is off <!-- id:sc-8 -->'
+}
+
+@test "--priority --reasons asks a row answered at another level once more, then says it and writes nothing" {
+  export INBOX_PRIORITY_CMD=model-stub
+  sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
+  answer '{"n": 1, "priority": "normal", "why": "fault"}'
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
+  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority'
+  run tasks
+  assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
+}
+
+@test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
+  export INBOX_PRIORITY_CMD=model-stub
+  sheet '' '- [ ] the menu flickers #normal <!-- id:sc-5 -->\n- [ ] the save is slow #high <!-- id:sc-4 -->\n'
+  # by line: sc-5 is row 1, sc-4 row 2. sc-5's answer says high but its reason is a normal one;
+  # sc-4's says normal, so it is asked again and answers a high reason.
+  answer '{"n": 1, "priority": "high", "why": "fault"}' '{"n": 2, "priority": "normal", "why": "feature"}'
+  answer_call 2 '{"n": 1, "priority": "high", "why": "requested"}'
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  assert_output --partial 'priority: tagged 2,'
+  grep -qE '^1\. \[sc-4\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
+  refute grep -q 'menu flickers' "$NOTES_FIXTURE/prompt.2.txt"
+  run tasks
+  assert_output --regexp 'the menu flickers [^<]*#why/fault[^<]*<!-- id:sc-5'
+  assert_output --regexp 'the menu flickers [^<]*#normal[^<]*<!-- id:sc-5'
+  assert_output --regexp 'the save is slow [^<]*#why/requested[^<]*<!-- id:sc-4'
+  # NEGATIVE CONTROL: neither priority moved.
+  refute_output --regexp 'the menu flickers [^<]*#high'
+  refute_output --regexp 'the save is slow [^<]*#normal'
+}
+
+@test "--priority asks a row with no id and writes it by its line" {
+  export INBOX_PRIORITY_CMD=model-stub
+  # A hand sub-row under a reasoned row, as the person writes them (apociseum, 2026-11-03).
+  # Two rows of the same words cannot be told apart by their line, so neither is asked: the write
+  # would fail every night.
+  sheet '' '- [ ] the fog is thick #normal #why/feature <!-- id:sc-4 -->\n        - [ ] the dust is thin\n- [ ] the wind is loud\n- [ ] the rain is wet\n- [ ] the rain is wet\n'
+  answer '{"n": 1, "priority": "normal", "why": "feature"}' '{"n": 2, "priority": "low", "why": "nope"}'
+  run "$TRIAGE" --backlog --priority --project scratch
+  assert_success
+  grep -qF '[-] the dust is thin' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  ! grep -qF 'the rain is wet' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  run tasks
+  assert_output --regexp '        - \[ \] the dust is thin .*#why/feature'
+  # NEGATIVE CONTROL: an unlisted reason writes nothing on a row with no id either.
+  assert_output --regexp '- \[ \] the wind is loud'
+  refute_output --regexp 'the wind is loud [^<]*#why/'
+}
+
+@test "--priority --reasons --retag high says a human row it would lower and keeps a row of another priority" {
+  export INBOX_PRIORITY_CMD=model-stub
+  sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n- [ ] the save is slow #normal <!-- id:sc-4 -->\n'
+  answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "runtime-fault"}'
+  answer_call 2 '{"n": 1, "priority": "high", "why": "runtime-fault"}'
+  run "$TRIAGE" --backlog --priority --reasons --retag high --project scratch
+  assert_success
+  # the retagged priority is judged again, so only the other row is listed as keeping its own
+  grep -qF '[sc-5] the menu flickers' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  grep -qE '\[sc-4\] \(keeps #normal: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
+  assert_output --partial 'lowering a person'"'"'s row needs the person'
+  run tasks
+  assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
+  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too.
+  assert_output --regexp 'the save is slow #normal <!-- id:sc-4 -->'
+}
+
+@test "--reasons without --priority is refused and asks no model" {
+  run "$TRIAGE" --backlog --reasons
+  assert_failure 2
+  assert_output --partial '--reasons goes with --priority'
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked"
+}
+
+@test "the priority rubric: normal is real work with a named benefit, low is upkeep, a nice-to-have is an improvement, on the route call and the priority pass alike" {
+  sheet '- the gun sound is off\n' ''
+  answer '{"n": 1, "action": "skip"}'
+  run "$TRIAGE"
+  grep -q $'^feature\tnormal\t' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the normal reasons"
+  grep -q $'^upkeep\tlow\t' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the upkeep low"
+  grep -qF 'a missing or client-trusted auth check' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the security reason"
+  grep -qF 'is an improvement, and it is kept in the project' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the improvement rule"
+  grep -qF 'improvement: only for a line tagged #from/' "$NOTES_FIXTURE/prompt.txt" || fail "the improvement action is not offered"
+  ! grep -qF 'including ideas, polish' "$NOTES_FIXTURE/prompt.txt" || fail "the old catch-all low is back"
+}
+
+@test "epic proposal: a file verdict files it #new through epic_new, the line joins it, and #plan/ is on the verdict's event" {
+  systems ui
+  sheet '' '- [ ] fix(ui): the pause menu flickers <!-- id:sc-4 -->\n'
+  propose 'epic(ui): a pause menu the player can open mid-match #plan/pause-menu'
+  grep -q '#p:scratch #from/fix-x epic(ui): a pause menu' "$HOME/.notes/outbox.md" || fail "$(cat "$HOME/.notes/outbox.md")"
+  answer '{"n": 1, "action": "file", "rows": ["epic(ui): a pause menu the player can open mid-match #high"], "why": "new capability"}'
+  run "$TRIAGE"
+  assert_success
+  grep -qF 'is a proposed epic, not a row' "$NOTES_FIXTURE/prompt.txt" || fail "the proposal rule never reached the model"
+  grep -qE 'never asked about\.$' "$NOTES_FIXTURE/prompt.txt" && grep -qE 'always says why\.$' "$NOTES_FIXTURE/prompt.txt" || fail "a session paragraph ends in a stray quote"
+  run tasks
+  assert_output --regexp 'epic\(ui\): a pause menu the player can open mid-match #new.*id:sc-[0-9]+'
+  refute_output --partial '#high'
+  assert_output --partial '  was: #from/fix-x epic(ui): a pause menu the player can open mid-match #plan/pause-menu'
+  [ "$(grep -c 'epic(ui): a pause menu' "$SHEET")" = 2 ] || fail "one epic and its was: line: $(cat "$SHEET")"
+  eid="$(grep -o 'epic(ui): a pause menu the player.*id:sc-[0-9]*' "$SHEET" | grep -o 'sc-[0-9]*$')"
+  run inbox
+  refute_output --partial 'pause menu'
+  run events
+  assert_line --regexp "^dup \| $eid \| epic proposal: filed as new epic $eid; model: new capability \| .*#plan/pause-menu"
+  run notes log --trace '#plan/pause-menu'
+  assert_success
+  assert_output --partial "$eid"
+}
+
+@test "epic proposal: one an open epic already covers joins its twin, and a system that is none of the project's is refused and stays" {
+  systems ui
+  sheet '' '- [ ] epic(ui): a pause menu the player can open mid-match <!-- id:sc-7 -->\n'
+  propose 'epic(ui): stop a running game to rest #plan/again'
+  propose 'epic(audio): a mixer the player can tune #plan/mixer'
+  answer '{"n": 1, "action": "file", "rows": ["epic(ui): a pause menu the player can open mid-match"], "why": "new"}' \
+    '{"n": 2, "action": "file", "rows": ["epic(audio): a mixer the player can tune"], "why": "new"}'
+  AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-triage.service"}' run "$TRIAGE"
+  assert_success
+  assert_output --partial 'refused 1'
+  [ "$(grep -c '^- \[ \] epic(' "$SHEET")" = 1 ] || fail "a second epic was filed: $(cat "$SHEET")"
+  run events
+  assert_line --regexp '^dup \| sc-7 \| epic proposal: twin of open epic sc-7; model: new \| .*#plan/again'
+  assert_line --regexp '^refused \| - \| epic proposal not filed: epic\(audio\) names no system of scratch.* \| .*#plan/mixer'
+  run inbox
+  assert_output --partial 'a mixer the player can tune'
+  refute_output --partial 'pause menu'
+}
+
+@test "epic proposal: dup joins the open epic it names; a dup of a row that is no epic leaves the line (negative control)" {
+  systems ui
+  sheet '' '- [ ] epic(ui): menus the player can open <!-- id:sc-7 -->\n- [ ] fix(ui): the pause menu flickers <!-- id:sc-4 -->\n'
+  propose 'epic(ui): a pause menu mid-match #plan/dup-ok'
+  propose 'epic(ui): a settings menu mid-match #plan/dup-bad'
+  answer '{"n": 1, "action": "dup", "id": "sc-7", "why": "menus covers it"}' '{"n": 2, "action": "dup", "id": "sc-4", "why": "same menu"}'
+  run "$TRIAGE"
+  assert_success
+  run events
+  assert_line --regexp '^dup \| sc-7 \| epic proposal: joins open epic sc-7; model: menus covers it \| .*#plan/dup-ok'
+  assert_line --regexp '^left \| - \| dup of sc-4, which is no open epic \| .*#plan/dup-bad'
+  grep -q '  was: #from/fix-x epic(ui): a pause menu mid-match #plan/dup-ok' "$SHEET" || fail "$(cat "$SHEET")"
+  run inbox
+  assert_output --partial 'a settings menu mid-match'
+  [ "$(grep -c '^- \[ \] epic(' "$SHEET")" = 1 ] || fail "an epic was filed: $(cat "$SHEET")"
+}
+
+@test "epic proposal: skip and improvement drop it with their why and #plan/ on the event; a skip with no why stays" {
+  systems ui
+  sheet '' ''
+  propose 'epic(ui): fix the flicker #plan/skip-me'
+  propose 'epic(ui): a nicer lobby colour #plan/improve-me'
+  propose 'epic(ui): a lobby the player can browse #plan/no-why'
+  answer '{"n": 1, "action": "skip", "why": "a fix, not an outcome"}' \
+    '{"n": 2, "action": "improvement", "project": "scratch", "why": "polish nobody asked for"}' \
+    '{"n": 3, "action": "skip"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'dropped 1'
+  assert_output --partial 'improvements 1'
+  run events
+  assert_line --regexp '^dropped \| - \| model: a fix, not an outcome \| .*#plan/skip-me'
+  assert_line --regexp '^dropped \| - \| improvement: kept in scratch improvements.md \| .*#plan/improve-me'
+  assert_line --regexp '^left \| - \| skip of an epic proposal with no why \| .*#plan/no-why'
+  grep -q 'a nicer lobby colour' "$PROJ/scratch/improvements.md" || fail "not kept"
+  run inbox
+  assert_output --partial 'a lobby the player can browse'
+  refute_output --partial 'flicker'
+  refute grep -q '^- \[ \] epic(' "$SHEET"
+}
+
+@test "epic proposal: --dry-run says it would file the epic and join the line, and writes nothing" {
+  systems ui
+  sheet '' ''
+  outbox '- [ ] #from/fix-x epic(ui): a pause menu mid-match #plan/dry\n'
+  answer '{"n": 1, "action": "file", "project": "scratch", "rows": ["epic(ui): a pause menu mid-match"], "why": "new"}'
+  cp "$HOME/.notes/outbox.md" "$BATS_TEST_TMPDIR/outbox.before"
+  cp "$SHEET" "$BATS_TEST_TMPDIR/before"
+  run "$TRIAGE" --dry-run
+  assert_success
+  assert_output --partial "would run: notes ptask scratch add -- epic\(ui\):\ a\ pause\ menu\ mid-match\ #new"
+  assert_output --regexp 'would file \[scratch\] .*--dup \\<the\\ new\\ epic\\>'
+  diff "$SHEET" "$BATS_TEST_TMPDIR/before" || fail "a dry run wrote"
+  diff "$HOME/.notes/outbox.md" "$BATS_TEST_TMPDIR/outbox.before" || fail "a dry run moved"
+}

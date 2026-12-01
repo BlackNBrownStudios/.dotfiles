@@ -22,7 +22,7 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fleet;
 use crate::fmt::{clock, dash, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// The fleet cells the detail leaves to the page's Worktree, PR and Plan parts.
 const ON_PAGE: [&str; 7] = ["SYNC", "CONFLICTS", "TREE", "PR", "PRS", "CI", "PLAN"];
@@ -66,7 +66,8 @@ pub enum Ask {
     Done,
     /// Run this action now: (target, action, account for a move).
     Run(String, Action, Option<String>),
-    /// Start this timer now (`hub_core::capacity::start`).
+    /// Run this action-table row now, with no params: a stopped timer's Reload
+    /// (`hub_core::capacity`'s part names it).
     Start(String),
 }
 
@@ -95,7 +96,8 @@ pub struct Controls {
     /// What the table reads beyond the state document, and the header.
     pub feed: Feed,
     pub capacity: Option<Capacity>,
-    /// The timer whose Start waits on y or n, and what its confirm says.
+    /// The action-table row a stopped timer's part offers, waiting on y or n, and what its
+    /// confirm says.
     pub starting: Option<(String, String)>,
     /// `session_table::rows` over the sources above, rebuilt when one moves.
     all: Vec<SessionRow>,
@@ -303,7 +305,7 @@ impl Controls {
             return;
         }
         let mut parts = self.capacity.iter().flat_map(|c| &c.parts);
-        match parts.find_map(|p| Some((p.start?.to_string(), p.confirm.clone()))) {
+        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.clone()))) {
             Some(armed) => {
                 self.said = None;
                 self.starting = Some(armed);
@@ -378,8 +380,8 @@ impl Controls {
         let warn = |e: &String| clip_line(Line::styled(e.clone(), p.warn()), w);
         if let Some(c) = &self.capacity {
             let span = |x: &Part| {
-                let hint = if x.start.is_some() {
-                    " (T starts it)"
+                let hint = if x.action.is_some() {
+                    " (T reloads the runners)"
                 } else {
                     ""
                 };
@@ -878,13 +880,8 @@ pub mod tests {
                     }
                     .into(),
                     warn: stopped,
-                    start: stopped.then_some("shepherd"),
-                    confirm: if stopped {
-                        "Start the shepherd timer?"
-                    } else {
-                        ""
-                    }
-                    .into(),
+                    action: stopped.then_some("runners-reload"),
+                    confirm: if stopped { "Reload the runners?" } else { "" }.into(),
                 },
             ],
             live: 2,
@@ -915,10 +912,10 @@ pub mod tests {
         let mut c = Controls::default();
         c.set(fixture());
         c.capacity = Some(capacity(true));
-        assert!(text(&c, 140).contains("shepherd timer stopped (T starts it)"));
+        assert!(text(&c, 140).contains("shepherd timer stopped (T reloads the runners)"));
 
         press(&mut c, KeyCode::Char('T'));
-        assert!(text(&c, 140).contains("Start the shepherd timer?  y/Enter yes"));
+        assert!(text(&c, 140).contains("Reload the runners?  y/Enter yes"));
         assert_eq!(press(&mut c, KeyCode::Char('n')), Ask::Done);
         assert!(c.starting.is_none());
 
@@ -930,7 +927,7 @@ pub mod tests {
         );
         assert_eq!(
             press(&mut c, KeyCode::Char('y')),
-            Ask::Start("shepherd".into())
+            Ask::Start("runners-reload".into())
         );
     }
 

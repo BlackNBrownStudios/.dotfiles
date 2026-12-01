@@ -54,7 +54,7 @@ const qst = tblTab({
     // Focus in the Candidates' bar: both tables repaint around it. Otherwise a redraw keeps a
     // reply half typed into an answer card.
     if (qcd.repaint()) { qst.redraw(); paint($("qc-sum"), qCandSum()); return; }
-    keepTyping("#queue .card", () => { $("q-list").innerHTML = html + qCandidates(); });
+    abKeep(() => keepTyping("#queue .card", () => { $("q-list").innerHTML = html + qCandidates(); }));
   },
 });
 
@@ -338,6 +338,7 @@ function qDetail(i) {
   const prios = Q_PRIORITIES.map((x) => `<option${x === i.priority ? " selected" : ""}>${x}</option>`).join("");
   const acts = active
     ? `<div class="opts">${a && a.question && a.question.kind === "plan" ? "" : approveButtons(a)}${a ? `<button class="btn sm${a.actions && a.actions.includes("approve-plan") ? "" : " primary"}" data-open="${esc(i.slug)}">Open session</button>` : ""}` +
+      (i.state === "queued" ? actBar(`item:${i.slug}`, ["dispatch-start"], { target: i.slug }, refreshQueue) : "") +
       `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select>` +
       `<button class="btn sm quiet" data-cancel="${esc(i.slug)}">${i.state === "queued" ? "Cancel" : "Stop and cancel"}</button></div>`
     : "";
@@ -385,15 +386,17 @@ const qHead = (t) => pageHead("queue", "Queue", t && t.table ? tblCount(t.table)
 
 // The add dialog's fields, from the draft, so a close and reopen keeps what was typed.
 function qFields() {
-  const d = qst.draft || (qst.draft = { project: "", mode: "oneshot", priority: "high", tags: "", task: "" });
+  const d = qst.draft || (qst.draft = { project: "", mode: "oneshot", priority: "high", tags: "", task: "", after: "", row: "" });
   const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
   return `<label>Task<textarea id="q-task" placeholder="The whole task, as you would type it to a session (Ctrl+Enter adds it)" autofocus>${esc(d.task)}</textarea></label>` +
     `<div class="kb-dlg-row">` +
     `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select></label>` +
     `<label>Start<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select></label>` +
-    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
+    `<label>Priority<select id="q-priority"><option value=""${d.priority ? "" : " selected"}>the row's</option>${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
     `<label>Tags<input id="q-tags" placeholder="ui, at:02:30" value="${esc(d.tags)}" autocomplete="off"></label>` +
-    `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time.</div>`;
+    `<div class="kb-dlg-row"><label>After<input id="q-after" placeholder="ar-7149, fix-x" value="${esc(d.after)}" autocomplete="off"></label>` +
+    `<label>Board row<input id="q-row" placeholder="ar-7155" value="${esc(d.row)}" autocomplete="off"></label></div>` +
+    `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time. After holds it until each named item or row closed ok; Board row links the row it works on, which closes when it lands (a priority named here retags that row; "the row's" keeps it, and with no row is high).</div>`;
 }
 
 // Mount the dialog once, and draw its fields again when the project list changes, never while it
@@ -425,16 +428,21 @@ function renderQueue() {
 // line under the strip: what finished since it began, and the typical wait and time to a PR.
 function qFlow() {
   const r = qfl.data?.line, n = r?.nodes[r.worst];
-  const why = n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "";
+  // The snapshot's headline is the worst step and why, in one sentence; the node's own state is the
+  // fallback while the snapshot names none (no snapshot, or the step is only a problem).
+  const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
   const line = qst.stats?.line;
   return pfold("q-flow", secHead("flow", "Pipeline", null, why ? "warn" : null),
-    (why ? `<div class="cline warn">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
+    (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
 }
 // The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar
-// chip carry them), each in its level's hue and one line, with the page that shows its cause.
-const flowClass = (level) => (level === "red" ? "bad" : level === "warn" ? "warn" : "");
+// chip carry them), each in its tone's hue and one line, with the page that shows its cause.
+// A line whose Do is a runner's pass carries that runner (`run`): its Run now sits on the line.
+// Under them, the dispatch verbs that act on every item at once.
 const qBanners = () => qst.flow.map((l) =>
-  `<div class="cline qverdict ${flowClass(l.level)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}</div>`).join("");
+  `<div class="cline qverdict ${toneClass(l.tone)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+  `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`).join("") +
+  `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
 
 // One ranked row: rank, project, key, title, how it would start (hub-core's label) with its
 // Promote, why, and each reason nothing would start it.
@@ -514,7 +522,7 @@ function qSaveDraft() {
   if (!$("q-task")) return;
   qst.draft = {
     project: $("q-project").value, mode: $("q-mode").value, priority: $("q-priority").value,
-    tags: $("q-tags").value, task: $("q-task").value,
+    tags: $("q-tags").value, task: $("q-task").value, after: $("q-after").value, row: $("q-row").value,
   };
 }
 
@@ -532,8 +540,8 @@ async function qAdd() {
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.
     qst.msg = ((r && r.out) || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
     qst.bad = false;
-    qst.draft = Object.assign({}, d, { task: "" });
-    $("q-task").value = "";
+    qst.draft = Object.assign({}, d, { task: "", after: "", row: "" });
+    for (const id of ["q-task", "q-after", "q-row"]) $(id).value = "";
     dialogClose(Q_DLG);
   } catch (e) {
     dialogSay(Q_DLG, e.message);
@@ -584,9 +592,6 @@ $("queue").addEventListener("change", (e) => {
 $("queue").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.k;
   if (k) {
-    // The element's own state, every time: a redraw that lands before this async event re-inserts
-    // the fold as the map last said, so comparing with the map would lose the click.
-    qst.open[k] = e.target.open;
     // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none.
     if (k.startsWith(HIST_K)) {
       const slug = k.slice(HIST_K.length);

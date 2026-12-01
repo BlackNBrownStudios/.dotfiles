@@ -13,11 +13,11 @@
 # the window. Blocks once per turn with the instruction to file it (stop_hook_active guards the
 # loop), the JSON-on-stdout protocol pre-stop-checks.sh documents.
 #
-# Escape hatch: CLAUDE_SKIP_ASK_GATE=1.
+# Off or report: hook.ask-filed.MODE (settings set hook.ask-filed.MODE off --for 2h), read by
+# pre-stop-checks.sh, which runs this script. It replaced the CLAUDE_SKIP_ASK_GATE env variable.
 
 set -uo pipefail
 
-[ "${CLAUDE_SKIP_ASK_GATE:-0}" = 1 ] && exit 0
 # Headless (print-mode) runs post their asks themselves; there is no conversation to ask in.
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ] || exit 0
 command -v jq >/dev/null 2>&1 && command -v agent-panel >/dev/null 2>&1 || exit 0

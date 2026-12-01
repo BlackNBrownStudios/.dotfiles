@@ -49,7 +49,15 @@ impl Home {
             .env("HOME", &self.0)
             .env("NOTES_CONFIG", self.0.join("config.toml"))
             .env("NOTES_PROFILE", "personal")
-            .env_remove("AGENT_QUEUE_ITEM");
+            .env(
+                "AGENT_ADMISSION_FILE",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../tests/fixtures/admission/admission.json"
+                ),
+            )
+            .env_remove("AGENT_QUEUE_ITEM")
+            .env("AGENT_CALLER_FAKE", r#"{"kind":"human"}"#);
         c
     }
 

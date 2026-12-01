@@ -51,7 +51,7 @@ SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
 : "${DAYLOG_FLEET_CMD:=fleet-sessions}"
 : "${DAYLOG_NOTES_DIR:=$HOME/.notes}"
 : "${DAYLOG_NOTES_CMD:=notes}"   # notes board --weigh: each board row's project, state and points
-: "${DAYLOG_RUNS:=${AGENTCTL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl}/runs.jsonl}"
+: "${DAYLOG_RUNS:=$(proof_state_dir)/runs.jsonl}"
 : "${DAYLOG_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"
 : "${DAYLOG_AGENTS_DIR:=$HOME/.config/agentctl/agents}"
 : "${DAYLOG_JUDGE_CMD:=judge-eval}"
@@ -146,7 +146,7 @@ gather() {
     # The Sessions card's figures, every host and less the fleet's own (hub-core); one that cannot be
     # read is left out, never counted from the state document here.
     sessfig='{}'
-    for n in headline working need_you stalled ready_to_close; do
+    for n in headline working need_you stalled ready_to_close chat other; do
       v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$sessfig")"
     done
     echo "$sessfig" > "$tmp/sessions"
@@ -203,7 +203,7 @@ gather() {
                      if $live and $open[0] == null then "PR store open" else empty end,
                      if $live and $st == null then "fleet state" else empty end,
                      if $live and $needq == "?" then "Needs you figure" else empty end,
-                     if $live and (($sessfig[0] // {}) | length) < 5 then "Sessions figure" else empty end,
+                     if $live and (($sessfig[0] // {}) | length) < 7 then "Sessions figure" else empty end,
                      if $live and (($donefig[0] // {}) | length) < 2 then "Done figure" else empty end,
                      if $gates[0] == "FAILED" then "gate register" else empty end]),
        merged: (if $m == null then ($p.merged // [])
@@ -286,8 +286,8 @@ record() {
   printf '%s\n' "$f"
 }
 
-# JQ helpers for the markdown.
-JQ_VIEW='
+# JQ helpers for the markdown; agent-proof.sh's verdict classes first.
+JQ_VIEW="$AGENT_VERDICT_JQ"'
 def hm: if . == null then "-" elif endswith("Z") then fromdateiso8601 | strflocaltime("%H:%M") else .[11:16] end;
 def subject: .title | sub("^[a-z]+(\\([^)]*\\))?!?: *"; "");
 def money: if . == null then "-" else "$\(. * 100 | round / 100)" end;
@@ -303,14 +303,15 @@ def clip($n): if length > $n then .[:$n - 3] + "..." else . end;
 def cap: (.[:1] | ascii_upcase) + .[1:];
 def pad($w): tostring | if length >= $w then . else . + " " * ($w - length) end;
 # The runner passes of the night, one row a runner in the order it first ran: its verdicts, the
-# worst first, then cost, EFFECT and score.
+# worst first, then cost, EFFECT and score. The headline counts each bad and waiting verdict the
+# night had (agent-proof.sh verdicts_flagged), and says all ok when it had none.
 def night: (.passes | map(.verdict)) as $v
   | "- Last night (\(.from | strflocaltime("%H:%M"))-\(.to | strflocaltime("%H:%M"))): \(.passes | length) passes, "
-    + "\($v | map(select(. == "FAILED")) | length) failed, \($v | map(select(. == "BLOCKED")) | length) blocked"
-    + ($v | map(select(. == "STALLED")) | length | if . > 0 then ", \(.) stalled" else "" end)
+    + ([verdicts_flagged[] as $w | ($v | map(select(. == $w)) | length) as $n | select($n > 0) | "\($n) \($w | ascii_downcase)"]
+      | if length > 0 then join(", ") else "all ok" end)
     + (.passes | map(.cost_usd // empty) | if length > 0 then ", \(add | money) in calls" else ", no call priced" end),
     (.passes | group_by(.name) | sort_by(.[0].at)[]
-      | (group_by(.verdict) | sort_by((.[0].verdict | IN("FAILED", "BLOCKED", "STALLED") | not), -length)) as $g
+      | (group_by(.verdict) | sort_by((.[0].verdict | verdict_class | IN("bad", "wait") | not), -length)) as $g
       | (if ($g | length) == 1 then $g[0][0].verdict else $g | map("\(length) \(.[0].verdict)") | join(", ") end) as $said
       | "  - \(.[0].at | strflocaltime("%H:%M")) \(.[0].name + (if length > 1 then " x\(length)" else "" end) | pad(22))"
         + " \($said | pad(9)) \(map(.cost_usd // empty) | if length > 0 then add | money else "-" end | pad(6))"

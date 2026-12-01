@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, gh-login, shared-state,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, gh-login, host-power, shared-state,
 # block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -42,9 +42,9 @@ at() { jq -nc --arg c "$2" --arg d "$1" --arg s "$ME" '{tool_name:"Bash", sessio
 denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --partial "$1:"; }
 
 @test "Claude's settings.json and Codex's hooks.json run the one process on every Bash call, fail-open, and none of the nine" {
-  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.claude/settings.json"
+  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|host-power|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.claude/settings.json"
   assert_output 'python3 ~/.claude/hooks/walker-guards.py || true'
-  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.config/codex/hooks.json"
+  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|host-power|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.config/codex/hooks.json"
   assert_output 'python3 $HOME/.claude/hooks/walker-guards.py || true'
 }
 
@@ -62,6 +62,8 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   denied_by gh-login-guard
   run at "$T/game" 'git stash pop'
   denied_by shared-state-guard
+  run at /tmp 'ssh h sudo reboot'
+  denied_by host-power-guard
   run at /tmp 'pip install x'
   denied_by block-pip
   run at /tmp 'until false; do sleep 5; done'
@@ -108,4 +110,22 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   WALKER="$T/nolib/walker-guards.py" run at "$T/dots" 'gh auth logout'
   assert_failure 1
   refute_output --partial '"deny"'
+}
+
+@test "hook.<guard>.MODE: report logs the denial under the guard's name and allows, off skips the guard, and a locked guard ignores an override" {
+  export SETTINGS_REGISTRY="$ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$T/overrides" SETTINGS_HOOK_REPORT="$T/hook-report.jsonl"
+  printf 'hook.block-pip.MODE|report|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run at /tmp 'pip install x'
+  assert_success; assert_output ''
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = block-pip ]
+  run at "$T/game" 'git tag v0.5.5'
+  denied_by release-guard
+  printf 'hook.block-pip.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  rm -f "$SETTINGS_HOOK_REPORT"
+  run at /tmp 'pip install x'
+  assert_success; assert_output ''
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  rm -f "$SETTINGS_OVERRIDES"
+  run at /tmp 'pip install x'
+  denied_by block-pip
 }

@@ -565,7 +565,6 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     .unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-
     assert_eq!(
         (proj.open, proj.agent_open, proj.playtest_open),
         (2, 1, 1),
@@ -582,6 +581,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
         Totals {
             open: 4,
             doing: 1,
+            queued: 1,
             human: 2,
             agent: 1,
             playtest: 1,
@@ -812,7 +812,7 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
         ],
     ));
     assert_eq!(
-        urgent_findings(&all, today),
+        urgent_findings(&all, today, 5, 3),
         [
             "aged 2 urgent (1 older than 3d)",
             "epic 1 urgent (1 older than 3d)",

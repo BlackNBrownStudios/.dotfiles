@@ -2,21 +2,53 @@
 # agent-queue lib/admission.sh: Intake admission and its guards: make_room and admit with their log (the admission verb), board and cap holds, overflow rows, the work-machine and client guards, and job admission.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# admission_now -> "<runnable> <cap>": the queued items, and the cap. The queue holds only work that
-# can start (a gate waits on its board row, cmd_add), so every queued item counts.
+# aq_cap -> the queue cap: AGENT_QUEUE_CAP (a test's, a hand run's), else the setting queue.cap
+# (.local/src/docs/settings.md); 0 is no cap. Exit 1 when neither is a whole number: settings_get has named
+# the fault, and each caller says what it does without a cap.
+aq_cap() {
+  local cap
+  cap="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"
+  [[ "$cap" =~ ^[0-9]+$ ]] && { printf '%s\n' "$cap"; return 0; }
+  [ -z "$cap" ] || echo "agent-queue: the queue cap '$cap' is not a whole number (AGENT_QUEUE_CAP, else settings get queue.cap)" >&2
+  return 1
+}
+
+# admission_now <cap> [<held slugs JSON>] -> "<runnable> <cap>": the queued items that can start now, and the cap. An item held on its
+# own after: or tags (hold_for) waits in the queue and counts once its hold clears, as dispatch starts it then.
+# Deriving a hold asks gh, rbw and agent-ask for every queued item, which must not run under the exclusive lock
+# (collect_rows, ar-2544, ar-3025): there the count reads headers alone (--rows) and leaves out the items
+# admission_held found held before the lock ([] when not given: every queued item counts). An
+# item queued since then counts, toward the cap; one whose hold clears in that gap stays out until the next add's
+# count, an overshoot bounded by the holds that clear in the moments between the read and the lock.
 admission_now() {
   local runnable
-  runnable="$(snap_json . queued | jq 'length')" || return 1
-  printf '%s %s\n' "$runnable" "$AQ_CAP"
+  if [ "${AQ_HELD-}" = excl ]; then
+    runnable="$(snap_json --rows "[.[] | select(.slug as \$s | ${2:-[]} | index(\$s) | not)] | length" queued)" || return 1
+  else
+    runnable="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || return 1
+  fi
+  printf '%s %s\n' "$runnable" "$1"
+}
+
+# admission_held -> a JSON array of the slugs of the queued items held now, for admission_now under the lock.
+# Called before the lock (add_admit). With admission off it derives nothing, so no hold is probed. A lock
+# timeout exits its subshell with LOCK_BUSY, which add_admit passes on, so a busy queue logs one miss per add;
+# any other failed read prints [], so every queued item counts.
+admission_held() {
+  local cap
+  cap=$(aq_cap 2>/dev/null) && [ "$cap" != 0 ] || { echo '[]'; return 0; }   # admit says when the cap is unreadable
+  snap_json '[.[] | select(.hold != null) | .slug]' queued && return 0
+  echo "agent-queue: admission could not read which queued items are held, so it counts every one" >&2
+  echo '[]'
 }
 
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
-# #after/ an ok close just cleared (AGENT_QUEUE_PULL=after, fleet-dispatch pull-after: held, that row
+# #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
 # waited for a pass, and a pass then never took the backlog tier, retired by ar-4626; 2026-11-20, chain-after-stuck), returns
 # the last-ranked runnable item to its board row (cmd_return: lossless, the row is un-started and dispatch promotes it
 # again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves the count
 # at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
-# runnable against a cap of 50, ar-4026). Never chosen: urgent or red work, the human's (human_work),
+# runnable against a cap of 50, ar-4026). Never chosen: a held item (it takes no room), urgent or red work, the human's (human_work),
 # an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:, salvage:, handoff:;
 # the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item), whatever the add's
 # priority: its phases go in past the cap (a --plan, a phase pull), and a returned one waits on its row behind
@@ -28,20 +60,23 @@ admission_now() {
 # that the same pull-after already queued (AQ_ROOM_KEEP, its slugs), so rows behind one close do not
 # push each other out.
 make_room() {
-  local now r l victim="" cands c f pr=0
-  [ "$AQ_CAP" != 0 ] && { [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || [ "${AGENT_QUEUE_PULL:-}" = after ]; } || return 0
-  [ "$1" = urgent ] || [[ " $2 " == *" red "* ]] || pr="$(prio_rank "$1" || echo 1)"
+  local now r l victim="" cands c f pr=0 top='' cap
+  cap=$(aq_cap) || return 0   # admit, next, says the add goes in unchecked
+  [ "$cap" != 0 ] || return 0
+  { [ "$1" = urgent ] && admission_exempt aq-room-urgent && top=1; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red && top=1; } ||
+    { dispatch_after && admission_exempt aq-room-pull-after; } || return 0
+  [ -n "$top" ] || pr="$(prio_rank "$1" || echo 1)"
   [ -z "$(find_item "$3")" ] || return 0
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0
-  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
-  cands="$(collect queued | jq -r --argjson pr "$pr" --arg keep " ${AQ_ROOM_KEEP:-} " '
+  now="$(admission_now "$cap")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
+  cands="$(collect queued | jq -r --argjson pr "$pr" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " '
     ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
-    | [.[] | select(.priority != "urgent" and (.row // "") != "")
+    | [.[] | select(.hold == null and .priority != "urgent" and (.row // "") != "")
         | select((" " + (.tags // "") + " ") | test(" (red|requested|#requested) ") | not)
         | select(.from != "human")
         | select(((.open_pr // "") + (.pr // "") + (.salvage // "") + (.handoff // "")) == "")
-        | select(({"urgent":0,"high":1,"normal":2,"low":3}[.priority] // 1) >= $pr)
+        | select(($rank[.priority] // 1) >= $pr)
         | select(.slug as $s | $keep | contains(" \($s) ") | not)
         | select(.slug as $s | $heads | index($s) | not)] | reverse[] | "\(.slug)\t\(.file)"')" || return 0
   while IFS=$'\t' read -r c f; do
@@ -56,16 +91,26 @@ make_room() {
   echo "agent-queue: returned $victim to its board row to make room for $1 $3 under the cap of $l" >&2
 }
 
-# admission_since -> the UTC start of the window the log and the held count keep.
-admission_since() { now_utc "$AQ_HELD_DAYS days ago"; }
+# aq_held_days -> the days the admission log and the held count keep: AGENT_QUEUE_HELD_DAYS (a test's), else the
+# setting queue.AQ_HELD_DAYS. Exit 1 when neither is a whole number above 0.
+aq_held_days() {
+  local d="${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"
+  [[ "$d" =~ ^[1-9][0-9]*$ ]] && { printf '%s\n' "$d"; return 0; }
+  [ -z "$d" ] || echo "agent-queue: the held-days window '$d' is not a whole number above 0 (AGENT_QUEUE_HELD_DAYS, else settings get queue.AQ_HELD_DAYS)" >&2
+  return 1
+}
 
-# admit <from> <priority> <tags> <project> <slug> <title> -> 0 when the add may go in; else says
+# admission_since <days> -> the UTC start of the window the log and the held count keep.
+admission_since() { now_utc "$1 days ago"; }
+
+# admit <from> <priority> <tags> <project> <slug> <title> [<held slugs JSON>] -> 0 when the add may go in; else says
 # why on stderr, logs the hold and returns 1. An unreadable queue admits with a warning: the check
 # never blocks work on its own fault. The log keeps the window only, since a filer retries.
 admit() {
-  local from=$1 priority=$2 tags=$3 project=$4 slug=$5 title=$6 now r l
-  [ "$AQ_CAP" != 0 ] || return 0
-  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
+  local from=$1 priority=$2 tags=$3 project=$4 slug=$5 title=$6 now r l cap
+  cap=$(aq_cap) || { echo "agent-queue: admission could not read its cap, so this add goes in unchecked" >&2; return 0; }
+  [ "$cap" != 0 ] || return 0
+  now="$(admission_now "$cap" "${7:-}")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
     { echo "agent-queue: admission could not read the queue, so this add goes in unchecked" >&2; return 0; }
   [ "$r" -ge "$l" ] || return 0
   admission_log "$from" "$project" "$slug" "$title" "$r" "$l" cap
@@ -76,8 +121,10 @@ admit() {
 # admission_log <from> <project> <slug> <title> <runnable> <limit> <why> -> one line in AQ_ADMISSION_LOG,
 # which keeps the window only. Called under the lock: the log is rewritten through a tmp file.
 admission_log() {
+  local days
+  days="$(aq_held_days)" || return 1   # aq_held_days named the fault; the log is left as it is
   mkdir -p "$AQ_DIR"
-  { [ -s "$AQ_ADMISSION_LOG" ] && jq -c --arg s "$(admission_since)" 'select(.at >= $s)' "$AQ_ADMISSION_LOG" 2>/dev/null
+  { [ -s "$AQ_ADMISSION_LOG" ] && jq -c --arg s "$(admission_since "$days")" 'select(.at >= $s)' "$AQ_ADMISSION_LOG" 2>/dev/null
     jq -nc --arg at "$(now_utc)" --arg from "$1" --arg project "$2" --arg slug "$3" --arg title "$4" \
       --argjson runnable "${5:-null}" --argjson limit "${6:-null}" --arg why "$7" \
       '{at: $at, from: $from, project: $project, slug: $slug, title: $title, runnable: $runnable, limit: $limit, why: $why}'
@@ -85,42 +132,64 @@ admission_log() {
 }
 
 # Only the board fills the queue (the human, 2026-11-18, after three filers' 225 `night` items took the
-# runnable count from 205 to 362 when the night window opened): dispatch's pull (AGENT_QUEUE_PULL=dispatch,
-# set by fleet-dispatch on its promote, trainee and epic-verify adds), agent-land's merge-owed steps
-# (AGENT_QUEUE_PULL=land, ar-5865), a session's own --running record,
-# and the human, at a terminal or in a session they started (hand_caller, lib/human-ask.sh). Any other add, a
-# dispatch-run agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD.
+# runnable count from 205 to 362 when the night window opened): dispatch's pull (kind dispatch: fleet-dispatch's
+# promote, trainee and epic-verify adds), agent-land's merge-owed steps (kind land, ar-5865), a session's own
+# --running record, the human, at a terminal or in a session they started (caller_hand), and a plan's phases
+# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given, and its
+# phases chain by item after:, which a board row cannot carry once the row goes through intake. The kind is what
+# `agent-panel caller` derives from the cgroup and the claude ancestor (lib/caller.sh), never a variable the
+# caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
+# agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD.
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
 # the human, 2026-11-19, made their want start at add there (start_at_add).
 # running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
 # work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
 # (a terminal add, --want, the hub's Add) (ar-4154).
 running_from() {
-  if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then echo "item:$AGENT_QUEUE_ITEM"
-  elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then echo session
+  if [ -n "$(caller_item)" ]; then echo "item:$(caller_item)"
+  elif [ -n "$(caller_session)" ]; then echo session
   else echo human; fi
 }
 
+# dispatch_after -> this add is dispatch's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after, fleet-dispatch
+# pull-after): a mode of the board's own pull, so it is honoured for the board's own pull (dispatch, or a hand start) only and a flag set by anyone else is ignored.
+dispatch_after() { [ "${AGENT_QUEUE_PULL:-}" = after ] && { caller_is dispatch || caller_start; }; }
+
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all.
 # gate: aq-pull-ok
-pull_ok() { [ -n "$1" ] || [ -n "${AGENT_QUEUE_PULL:-}" ] || hand_caller "$2" "$3"; }
+pull_ok() {
+  { [ -n "$1" ] && admission_exempt aq-pull-running; } || { [ -n "${AQ_ITEM_PLAN:-}" ] && admission_exempt aq-pull-plan; } ||
+    { caller_is dispatch && admission_exempt aq-pull-dispatch; } ||
+    { caller_land && admission_exempt aq-pull-land; } || { caller_start && admission_exempt aq-pull-start; } ||
+    { caller_hand "$2" "$3" && admission_exempt aq-pull-human; }
+}
 
 # board_only_say -> the one line every add the board takes instead prints first.
 board_only_say() {
   echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
 }
 
-# admission [--json] -> admission_now, the items the cap held and the adds sent to the board (the
-# board-only rule) in the last AQ_HELD_DAYS, each counted once however often its filer retried, and
+# admission_exemptions -> the rows of admission.json, one per line: id, whether it is on, layer, what it skips, who and
+# the trigger. The table is the only list of what skips a check (QUEUE.md "Admission"); this prints it.
+admission_exemptions() {
+  local f; f="$(admission_file)"
+  [ -r "$f" ] || die "no admission table at $f (AGENT_ADMISSION_FILE, else the overlay's .config/agentctl/admission.json)"
+  jq -r '.exemptions[] | [.id, (if .active then "on" else "off" end), .layer, .skips, .who, .trigger] | join("\t")' "$f"
+}
+
+# admission [--json|--exemptions] -> admission_now, the items the cap held and the adds sent to the board (the
+# board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and
 # the items an urgent or red add returned to the board (make_room), so urgent inflation shows.
-# --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
+# --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
-  local json='' now r l since held=0 boarded=0 returned=0 day=''
-  case "${1:-}" in --json) json=1 ;; '') ;; *) die "unknown option: $1" ;; esac
-  now="$(admission_now)" || die "the queue could not be read"
+  local json='' now r l since held=0 boarded=0 returned=0 day='' cap days
+  case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
+  cap=$(aq_cap) || die "the queue cap could not be read"
+  now="$(admission_now "$cap")" || die "the queue could not be read"
   read -r r l <<<"$now"
-  since="$(admission_since)"
+  days="$(aq_held_days)" || die "the held-days window could not be read"
+  since="$(admission_since "$days")"
   if [ -s "$AQ_ADMISSION_LOG" ]; then
     read -r held boarded returned day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
       def items: map([.project, .slug]) | unique | length;
@@ -133,12 +202,12 @@ cmd_admission() {
       "$AQ_ADMISSION_LOG" 2>/dev/null | paste -sd' ')
   fi
   if [ -n "$json" ]; then
-    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson on "$([ "$AQ_CAP" != 0 ] && echo true || echo false)" \
+    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
       --argjson day "${day:-null}" \
       '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
   else
     printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work in %s days\n' \
-      "$([ "$AQ_CAP" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$AQ_HELD_DAYS"
+      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$days"
   fi
 }
 
@@ -188,9 +257,9 @@ work_machine_guard() {
   die "this is a work machine ($PROJECT_MACHINE_PROFILE): no dispatcher runs here and home runners never take work. Put the follow-up in the project's tracker (ticket), or work it in this session"
 }
 
-# add_board_hold -- cmd_add's add that waits on a gate or is not the queue's to pull (pull_ok), under the
-# lock: logged, the lock let go, and its board row filed, gated or left where it is; then exits held.
-# Like the two below, it runs inside cmd_add and reads its locals.
+# add_board_hold -- cmd_add's add that is not the queue's to pull (pull_ok), or that waits on a board row
+# (AFTER_ROWS), under the lock: logged, the lock let go, and its board row filed, gated (GATES, set by add_admit) or left
+# where it is; then exits held. Like the two below, it runs inside cmd_add and reads its locals.
 add_board_hold() {
   local bwhy=board-only
   [ -z "$GATES" ] || bwhy=gated
@@ -301,15 +370,13 @@ job_admit() {
   [ "$1" != job ] || [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || text="job: $2"
 }
 
-# job_keep_gates <mode> <running> <from> <from_given> -- a job item keeps its holds on the item, where the queue reads them
-# (hold_for): a board row cannot carry --run, so filing it as a gated row would turn it into a session, and a caller the
-# queue turns away to the board (board_only_say) would lose its command. Clears the caller's GATES; only a wait on a
-# board row (--after a row) has no form on the item and dies.
+# job_keep_gates <mode> <running> <from> <from_given> -- a job item is never filed as a board row: a row cannot carry
+# --run, so it would turn into a session, and a caller the queue turns away to the board (board_only_say) would lose
+# its command. It waits on its holds in the queue like any add; a wait on a board row (--after a row) dies.
 job_keep_gates() {
   [ "$1" = job ] || return 0
   pull_ok "$2" "$3" "$4" || die "--mode job goes straight into the queue only from the human (a terminal, a session they opened, the hub): a board row cannot carry --run"
-  [[ " $GATES " != *" after/"* ]] || die "--mode job waits on queue items (--after <slug>), not on a board row (${GATES})"
-  GATES=''
+  [ -z "$AFTER_ROWS" ] || die "--mode job waits on queue items (--after <slug>), not on a board row (${AFTER_ROWS})"
 }
 
 # row_guard <row> <epic and want> <from> -- --row links a row already filed, so it shapes no new story and is no board pull.

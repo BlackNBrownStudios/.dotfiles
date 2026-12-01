@@ -3,7 +3,8 @@
 //! coverage words; the file's session rows are the live day of `spend_history`, the one builder of
 //! every per-session cut, so the hub TUI and agent-web only draw them (dashboards rule 8).
 
-use crate::display::{fmt::usd_est, Count};
+use crate::display::Count;
+use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -140,7 +141,7 @@ pub fn build(f: &File, now: i64) -> FleetCost {
             .map(|(m, u)| {
                 format!(
                     "{m}: {} tokens in {} not in the total, {}",
-                    crate::display::fmt::tokens(Some(u.tokens)),
+                    agent_core::fmt::tokens(Some(u.tokens)),
                     Count::of(u.sessions, "session").shown(),
                     u.why
                 )

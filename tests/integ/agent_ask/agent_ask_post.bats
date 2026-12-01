@@ -1,0 +1,326 @@
+#!/usr/bin/env bats
+# agent-ask post: filing an ask, the one-open-question rule per session, the project registry, and the asks refused or routed at post (credentials, rbw, physical actions).
+# One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
+# The setup and helpers are in common.bash beside it.
+# shard-seconds: 13 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
+
+load 'common'
+
+# ── post ─────────────────────────────────────────────────────────────────────
+
+@test "post prints an id and creates exactly one ask file" {
+  run post demo "ship it?"
+  assert_success
+  [ -n "$output" ]
+  local n; n="$(find "$HOME/.agent/asks" -name '*.md' | wc -l)"
+  assert_equal "$n" '1'
+}
+
+@test "post files the ask under its project directory" {
+  local id; id="$(post demo 'ship it?')"
+  assert [ -f "$HOME/.agent/asks/demo/$id.md" ]
+}
+
+@test "post warns of session terms its --context does not define, and still files the ask" {
+  # 2026-11-09 YVyqvq: the question led with a flag name, the why cited a doc, and the context
+  # opened with an item id, so the human could only ask what was going on.
+  local q='Which game should turn scale.net.botsPredicted off next?'
+  local opts='a=keep botsPredicted on until you play one|b=turn it off now'
+  run --separate-stderr "$AGENT_ASK" post --project demo --options "$opts" --recommend a \
+    --why 'scaling-net.md says play first' --context 'ucp-526 phase 3 is in' "$q"
+  assert_success
+  [[ "$stderr" == *"warning: "*"scale.net.botsPredicted, botsPredicted, scaling-net.md"* ]]
+  [[ "$stderr" == *"open --context with one plain-words line"* ]]
+  [ -n "$(ls "$HOME/.agent/asks/demo" 2>/dev/null)" ]
+  # Defined terms warn of nothing (negative control).
+  run --separate-stderr "$AGENT_ASK" post --project demo --options "$opts" --recommend a \
+    --why 'scaling-net.md says play first' \
+    --context 'scale.net.botsPredicted is the switch that runs bots on your machine; scaling-net.md is the netcode doc' "$q"
+  assert_success
+  [[ "$stderr" != *warning* ]]
+  # Plain words and quoted text need no definitions (negative control).
+  run "$AGENT_ASK" post --project demo 'PR #1036 is green, merge it after "fix ar-12 in foo.md", e.g. today in utf-8?'
+  assert_success
+  # A term counts as named only whole: ucp-5260 in the context does not name ucp-526.
+  run --separate-stderr "$AGENT_ASK" post --project demo --context 'ucp-5260 is a row' 'land ucp-526?'
+  assert_success
+  [[ "$stderr" == *"warning: "*"(ucp-526)"* ]]
+}
+
+@test "a new ask starts pending" {
+  local id; id="$(post demo 'ship it?')"
+  run "$AGENT_ASK" show "$id"
+  assert_success
+  assert_output --partial 'status: pending'
+}
+
+@test "post inside tmux records the tmux session unless --session names one" {
+  echo agent-10 > "$NOTES_FIXTURE/tmux.session"
+  local id
+  id="$(TMUX=/tmp/s,1,0 TMUX_PANE=%306 post demo 'merge it?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'session: agent-10'
+  id="$(TMUX=/tmp/s,1,0 "$AGENT_ASK" post --project demo --session other 'merge it?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'session: other'
+  # outside tmux nothing is guessed
+  id="$(post demo 'merge it?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'session: '
+}
+
+@test "post records the asking Claude session, even when --session names a tmux session" {
+  local id
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 post demo 'merge it?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'claude_session: sid-1'
+  # agents pass their own tmux name as --session; the owner is still the poster
+  "$AGENT_ASK" cancel "$id" >/dev/null
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session agent-1 'merge it?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'claude_session: sid-1'
+  assert_line 'session: agent-1'
+}
+
+@test "a session with a pending ask cannot post a second one, and is told how to fold it" {
+  local first; first="$(CLAUDE_CODE_SESSION_ID=sid-1 post demo 'merge it?')"
+  CLAUDE_CODE_SESSION_ID=sid-1 run --separate-stderr post other 'ship it too?'
+  assert_failure 2
+  [[ "$stderr" == *"pending ask $first"* ]]
+  [[ "$stderr" == *'merge it?'* ]]
+  [[ "$stderr" == *"agent-ask cancel $first superseded"* ]]
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
+}
+
+@test "once its ask is answered or cancelled, the session can ask again" {
+  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-1 post demo 'merge it?')"
+  "$AGENT_ASK" answer "$id" yes 2>/dev/null
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 post demo 'ship it?')"
+  [ -n "$id" ]
+  "$AGENT_ASK" cancel "$id" >/dev/null
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'tag it?'
+  assert_success
+}
+
+@test "another session, or a post with no session id, is not held by someone else's ask" {
+  CLAUDE_CODE_SESSION_ID=sid-1 post demo 'merge it?' >/dev/null
+  run env CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship it?'
+  assert_success
+  run post demo 'tag it?'
+  assert_success
+  run post demo 'and this?'
+  assert_success
+}
+
+@test "post refuses an explicit project the registry does not know, or another spelling of one" {
+  registry
+  run "$AGENT_ASK" post --project shpo 'typo?'
+  assert_failure 2
+  run "$AGENT_ASK" post --project monorepo 'alias?'
+  assert_failure 2
+  # negative control: canonical names from every part of the registry are accepted
+  for p in big-platform shop notes-cockpit; do
+    run "$AGENT_ASK" post --project "$p" 'ok?'
+    assert_success
+  done
+}
+
+@test "post: a credential for a service we run is refused with its admin path; an outside account is asked" {
+  sandbox_runner_on ask-judge
+  # The capability gate after this check has its own test below.
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
+  printf '%s\n' '# Credentials' '' '| Service | Admin path | Steps |' '|---|---|---|' \
+    '| mem0 API keys | `POST /api-keys` with the admin JWT | x |' '' '## Other accounts' '| Steam | the human | x |' \
+    > "$BATS_TEST_TMPDIR/credentials.md"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md"
+  touch "$NOTES_FIXTURE/locked"
+  fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project demo 'mint me a MEM0 key for the panel?'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *'a credential for mem0, a service we run'*'(POST /api-keys with the admin JWT)'* ]]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: refused at post: a credential for mem0'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative controls: a gate and a resume ask each need the ask, so a held service does not cancel them
+  run "$AGENT_ASK" post --project demo --kind gate 'mint me a MEM0 key for the panel?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  run "$AGENT_ASK" post --project demo --resume 'echo go' 'mint me a MEM0 key for the panel?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative controls: a service named only past the first table, a word that only contains a
+  # service's name, a service named only in the context, and a missing doc are no match
+  for q in 'log in to Steam on the mini?' 'add mem0x to the panel?'; do
+    run "$AGENT_ASK" post --project demo "$q"
+    assert_success
+    run cat "$(the_ask)"
+    assert_line 'status: pending'
+    rm -rf "$HOME/.agent/asks/demo"
+  done
+  run "$AGENT_ASK" post --project demo --context 'for the mem0 mirror' 'a Steam partner login?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  run "$AGENT_ASK" post --project demo 'mint me a mem0 key?'
+  assert_success
+  # and the same text under another type is not a credential ask
+  rm -rf "$HOME/.agent/asks/demo"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md"
+  fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
+  run "$AGENT_ASK" post --project demo 'mint me a mem0 key?'
+  assert_success
+}
+
+@test "post: a credential held in rbw is refused with its rbw get; a locked vault or a bare word is asked" {
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  printf '%s\n' github github-runner-exporter-pat > "$NOTES_FIXTURE/rbw.list"
+  fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project demo 'can I have the GitHub-Runner-Exporter-PAT?'
+  assert_failure 2
+  [[ "$stderr" == *'a credential we hold in rbw: rbw get github-runner-exporter-pat'* ]]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a bare item name is too broad to match
+  run "$AGENT_ASK" post --project demo 'a github token for the runner?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a locked vault matches nothing
+  touch "$NOTES_FIXTURE/locked"
+  run "$AGENT_ASK" post --project demo 'can I have the github-runner-exporter-pat?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+}
+
+@test "post: a physical action becomes a hold and a sheet row, with no ask; a blocker or resume stays an ask" {
+  sandbox_runner_on ask-judge
+  printf '%s\n' '- [ ] chore(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
+  chmod +x "$BATS_TEST_TMPDIR/hold"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  local f; f="$(the_ask)"
+  local id; id="$(basename "$f" .md)"
+  assert_output ""
+  [[ "$stderr" == *"Filed sheet row sh-9 and hold human-$id"* ]]
+  assert_called 'notes ptask demo add'
+  assert_called "agent-hold release human-$id"
+  run cat "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output "set human-$id --kind resource --by agent-ask the human must: plug in the drive? (agent-ask $id, a row on the demo sheet); release when done"
+  run cat "$f"
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: routed at post: .*sheet row sh-9, hold human-'
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  : > "$NOTES_FIXTURE/calls.log"
+  # negative controls: a resume runs on the answer and a gate is the asker's to read, so each
+  # stays an ask
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in the drive?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  run "$AGENT_ASK" post --project demo --context "$ctx" --kind gate 'plug in the drive?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  assert_line 'kind: gate'
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a row that cannot be added takes the hold back and leaves the ask
+  echo 1 > "$NOTES_FIXTURE/ptask.add.rc"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  run tail -n1 "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output --regexp '^release human-'
+  rm -rf "$HOME/.agent/asks/demo" "$NOTES_FIXTURE/ptask.add.rc"
+  # negative control: a hold that cannot be set adds no row and leaves the ask
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/hold"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: another type is not routed
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold-unused"
+  : > "$NOTES_FIXTURE/calls.log"
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops score knowledge)"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
+  chmod +x "$BATS_TEST_TMPDIR/hold"
+  touch "$NOTES_FIXTURE/locked"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *'no ask filed: an action ask with no capability: line'*'capabilities.md is yours'*'one of: sudo-workstation gate-label '*'security-click.'* ]]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line 'closed_reason: refused at post: an action ask with no capability: line'
+  refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
+  rm -rf "$HOME/.agent/asks/demo"
+  # a word that is no key of the human-only table is refused
+  for key in forgejo none; do
+    run --separate-stderr "$AGENT_ASK" post --project demo --context $'the run is red on a flake\ncapability: '"$key" 're-run forgejo run 65?'
+    assert_failure 2
+    [[ "$stderr" == *"capability $key is no key of the human-only table"* ]]
+    rm -rf "$HOME/.agent/asks/demo"
+  done
+  # a credential ask is held to the same key
+  fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
+  run "$AGENT_ASK" post --project demo 'a Steam partner login?'
+  assert_failure 2
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a human-only key posts
+  run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  # a prose mention of capability: before the key line does not hide the key
+  run "$AGENT_ASK" post --project demo --context $'no capability: sso here, a plain partner login\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: another type needs no key
+  fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
+  run "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
+  assert_success
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a doc that cannot be read refuses nothing and says so; the ask routes as before
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
+  printf '%s\n' '- [ ] chore(demo): re-run forgejo run 65 <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
+  assert_failure 2
+  [[ "$stderr" == *"no human-only keys read from $BATS_TEST_TMPDIR/absent.md"* ]]
+  [[ "$stderr" == *"Filed sheet row sh-9"* ]]
+}

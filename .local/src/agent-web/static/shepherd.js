@@ -34,10 +34,12 @@ function rundownCard(r) {
 // Minutes since an epoch in seconds, as "12m"; "-" when the ledger does not say.
 const shepAge = (t) => (t ? dur((Date.now() / 1e3 - t) / 60) : "-");
 
+// Skip asks why; the shepherd keeps the line out of its passes while it stays due.
 function dueRow(d) {
   const flag = d.unhandled ? `<span class="pill ask">unhandled</span>` : "";
   return `<div class="card"><div class="pills">${flag}<span class="pill">${esc(d.role || "?")}</span>` +
-    `<span class="pill">due ${shepAge(d.first_seen)}</span></div><div class="rd-body">${esc(d.line)}</div></div>`;
+    `<span class="pill">due ${shepAge(d.first_seen)}</span></div><div class="rd-body">${esc(d.line)}</div>` +
+    `<div class="rd-body">${actBar(`due:${d.line}`, ["shepherd-skip"], { line: d.line }, refreshShepherd)}</div></div>`;
 }
 
 // The pass card: hub-core shepherd::Card words `fleet-shepherd stats`, the numbers the Queue chip and Home Assistant show.
@@ -68,7 +70,7 @@ function renderShepherd() {
     : '<span class="muted">No shepherd armed. Its lease is set when fleet-shepherd starts a pass.</span>';
   const pass = shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
     : passHtml(d.pass, d.pass_error) + dueHtml(d.ledger);
-  paint(el, `<div class="ovbar">${chat}</div>${pass}`);
+  abKeep(() => paint(el, `<div class="ovbar">${chat}</div>${pass}`));
 }
 
 // Log's Rundowns section: the shepherd's kept sum-ups, newest first, the page the server sent

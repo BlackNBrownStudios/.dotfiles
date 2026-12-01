@@ -13,9 +13,9 @@
 //! them, and a key for a section on another one switches to it. Budget is the one cash view
 //! (`hub_core::budget`); every other figure here is list price.
 
+use agent_core::fmt::usd_est;
 use hub_core::burn::{self, Account, Burn};
 use hub_core::costs::{self, Board, Costs};
-use hub_core::display::fmt::usd_est;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
@@ -486,7 +486,6 @@ impl CostsView {
             match *sec {
                 "burn" => out.extend(burn(&b.burn, p, w)),
                 "allowance" => out.extend(allowance(&b.pace, &b.burn, p, w)),
-                "pace" => out.extend(pace_config(&b.pace, p, w)),
                 "consumers" => {
                     let open = consumers_open(self.consumers);
                     out.extend(consumers(&b.consumers, open, p, w))
@@ -575,7 +574,7 @@ impl CostsView {
                 if st.is_empty() { "" } else { "    " },
                 b.table.shown,
                 b.table.total,
-                hub_core::display::fmt::usd_opt(b.unpriced.is_none().then_some(b.shown_usd))
+                agent_core::fmt::usd_opt(b.unpriced.is_none().then_some(b.shown_usd))
             ),
             p.dim(),
         ));
@@ -618,8 +617,8 @@ fn consumers_open(set: Option<bool>) -> bool {
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
 
-/// The Allowance section: the burn allowance in force, what it lets through, and its schedule.
-/// Read-only here: a window is set and ended in agent-web or with `settings`.
+/// The Allowance section: the burn allowance in force, and what it lets through.
+/// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
 fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
@@ -674,92 +673,13 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
     for l in wrap(&[format!("{lag}."), a.note.to_string()], " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
-    let rows = a
-        .rows
-        .iter()
-        .map(|r| {
-            let state = match r.state {
-                "In force" => p.good(),
-                _ => p.dim(),
-            };
-            vec![
-                format!("{}%", r.value).into(),
-                r.from.clone().into(),
-                r.until.clone().into(),
-                r.by.clone().into(),
-                cell(r.state, state),
-            ]
-        })
-        .collect();
-    out.extend(
-        Table {
-            header: vec!["ALLOWANCE", "FROM", "UNTIL", "BY", "STATE"],
-            rows,
-            keep: vec![0, 4, 1, 2, 3],
-            right: vec![0],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
     out.push(clip_line(
         Line::styled(
-            "Set or end a window in agent-web (Costs, Limits) or with `settings`.",
+            "Set or end a window in Settings (agent-web or `settings`); its history is there too.",
             p.dim(),
         ),
         w,
     ));
-    out.push(Line::raw(""));
-    out
-}
-
-/// The Pace config section: every `pace.*` setting, its value, where it came from and the range a
-/// set takes.
-fn pace_config(v: &settings::View, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if v.keys.is_empty() {
-        let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
-        return vec![
-            clip_line(
-                Line::from(vec![
-                    Span::styled("PACE CONFIG  ".to_string(), p.dim()),
-                    Span::styled(why, p.bad()),
-                ]),
-                w,
-            ),
-            Line::raw(""),
-        ];
-    }
-    let rows = v
-        .keys
-        .iter()
-        .map(|k| {
-            let source = if k.source == "default" {
-                p.dim()
-            } else {
-                Style::new()
-            };
-            vec![
-                cell(k.key.clone(), p.head()),
-                k.value.clone().into(),
-                cell(k.source.clone(), source),
-                k.default.clone().into(),
-                cell(k.range.clone(), p.dim()),
-            ]
-        })
-        .collect();
-    let mut out = vec![clip_line(
-        Line::styled(format!("PACE CONFIG  {} keys", v.keys.len()), p.dim()),
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["KEY", "VALUE", "SOURCE", "DEFAULT", "RANGE"],
-            rows,
-            keep: vec![0, 1, 2, 3, 4],
-            right: vec![1, 3],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
     out.push(Line::raw(""));
     out
 }
@@ -1185,7 +1105,7 @@ fn tiles(b: &Board, p: Palette) -> Vec<Span<'static>> {
         }
         s.push(Span::raw(format!(
             "{} ",
-            hub_core::display::fmt::usd_opt(Some(t.usd))
+            agent_core::fmt::usd_opt(Some(t.usd))
         )));
         let through = t.through.get(5..).unwrap_or(&t.through);
         s.push(Span::styled(
@@ -1202,7 +1122,7 @@ fn direct(b: &Board, p: Palette) -> Vec<Span<'static>> {
     let d = &b.direct;
     let mut s = vec![
         Span::styled("DIRECT ", p.dim()),
-        Span::raw(hub_core::display::fmt::usd_opt(Some(d.usd))),
+        Span::raw(agent_core::fmt::usd_opt(Some(d.usd))),
     ];
     if d.unpriced > 0 {
         s.push(Span::styled(format!(" +{} unpriced", d.unpriced), p.warn()));
@@ -1239,9 +1159,9 @@ fn text(v: Val) -> String {
 pub fn show(l: &costs::Line, col: &str) -> String {
     use hub_core::table::Row;
     match col {
-        "cost" => hub_core::display::fmt::usd_opt(Some(l.cost)),
-        "per_pr" => hub_core::display::fmt::usd_opt(l.per_pr),
-        "tokens" => hub_core::display::fmt::tokens(l.tokens),
+        "cost" => agent_core::fmt::usd_opt(Some(l.cost)),
+        "per_pr" => agent_core::fmt::usd_opt(l.per_pr),
+        "tokens" => agent_core::fmt::tokens(l.tokens),
         "share" => format!("{:.0}%", l.share * 100.0),
         "landed" => l.landed.map_or("-".into(), |x| format!("{x:.2}")),
         "session" => l

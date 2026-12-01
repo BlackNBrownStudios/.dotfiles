@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::DataTable;
 use crate::fit::{cell, labelled, Cell, Table};
 use crate::fmt::{clock, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// `Schedule::COLUMNS` in capitals, in its order, the sort mark placed by that index. `result`
 /// and `repo` sort and filter without a column: the state and the name say them.

@@ -48,12 +48,30 @@
       "home": [
         ".local/src/fleet-sessions/fleet-sessions",
         ".local/src/agent-core/src/vocab.rs"
+      ],
+      "sets": [
+        {
+          "shell_var": [
+            ".local/src/fleet-sessions/fleet-sessions",
+            "BUCKET_FINISHED"
+          ]
+        },
+        {
+          "shell_var": [
+            ".local/src/fleet-sessions/fleet-sessions",
+            "BUCKET_IN_PROGRESS"
+          ]
+        }
+      ],
+      "readers": [
+        ".local/src/hub-core/src/briefing.rs",
+        ".local/src/hub-core/src/cards.rs",
+        ".local/src/hub-tui/src/fleet.rs"
       ]
     },
     {
       "row": "accounts",
       "name": "account",
-      "tests": true,
       "source": {
         "tsv_col": [
           ".config/claude-acct/accounts",
@@ -61,7 +79,7 @@
         ]
       },
       "home": [
-        ".local/src/claude-acct/lib/park.sh",
+        ".local/lib/accounts.sh",
         ".local/src/agent-core/src/account.rs"
       ]
     }
@@ -70,7 +88,7 @@
     {
       "row": "landed",
       "fields": [
-        "status",
+        "status(?=[^;\\n]*[=!]=)",
         "pr|merged"
       ],
       "writers": [
@@ -78,7 +96,13 @@
         ".local/src/agent-queue/agent-queue",
         ".local/src/hub-core/src/queue.rs"
       ],
-      "window": 10
+      "window": 10,
+      "readers": [
+        ".local/src/fleet-bench/lib/reds.sh",
+        ".local/src/fleet-triage/lib/triage.sh",
+        ".local/src/fleet-dispatch/lib/ladder.sh",
+        ".local/src/fleet-bench/fleet-bench"
+      ]
     }
   ],
   "config_keys": [

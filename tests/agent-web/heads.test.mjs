@@ -42,7 +42,7 @@ test("every tab draws its section heads through secHead", () => {
 // same file is still refused.
 const PRIMARY_IN_PLACE = {
   "app.js": [/ data-go /, "a session action's Yes, the confirm step of the action picked on that session"],
-  "costs.js": [/id="pace-set"/, "the allowance's Set, a setting edited on its own card (ui.md rule 7 covers create forms)"],
+  "settings.js": [/data-set=/, "a setting's Set, edited on its own row (ui.md rule 7 covers create forms)"],
 };
 
 test("no tab draws a create form inline, and only the kit draws a page head or a dialog", () => {

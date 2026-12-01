@@ -18,4 +18,4 @@ harness_supports() {
   return 1
 }
 
-harness_exec() { echo "agentctl-run: binks harness unimplemented" >&2; exit 78; }
+harness_exec() { echo "agentctl-run: binks harness unimplemented" >&2; exit "$EX_CONFIG"; }

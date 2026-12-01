@@ -94,6 +94,11 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 /// DEST resolves through `projects::project_dir` like every other name here, so it may live
 /// in another profile. `--agent` works because both ends go through the same `lane_dir`:
 /// agent sheet to agent sheet.
+///
+/// The row's open children (`#of/<its id>`) stay on SRC, where no row may name a parent on
+/// DEST, so they are settled first as `drop` settles them: refused, unless `children` moves
+/// them under a row of SRC or drops them. Left alone, one closed on DEST (ucp-2590, dup-closed
+/// after its move) strands them under a closed parent no close of DEST can see (ar-6522).
 #[allow(clippy::too_many_arguments)]
 pub fn move_to_project(
     p: &Profile,
@@ -104,6 +109,7 @@ pub fn move_to_project(
     to: Option<&str>,
     lane: Lane,
     writer: &Writer,
+    children: Option<&Children>,
 ) -> Result<i32> {
     let src_dir = lane_dir(p, src, lane)?;
     let dest_dir = lane_dir(p, dest, lane)?;
@@ -133,10 +139,19 @@ pub fn move_to_project(
         crate::window::refuse_queued(&src_proj, &row, writer, &what)?;
     }
     let held = row_ids(&projects::project_dir(p, dest)?);
-    let Some(moved) = transfer(&src_sheet, &dest_sheet, pick, to, &held)? else {
+    // Every refusal of the move itself comes before a child is written.
+    let lifted = || plan_move(&src_sheet, &dest_sheet, pick, to, &held);
+    let mut moved = lifted()?;
+    if moved.is_some() {
+        settle_left_children(p, log, src, dest, pick, lane, children)?;
+        // Read again: settling the children may have rewritten the source sheet.
+        moved = lifted()?;
+    }
+    let Some(moved) = moved else {
         eprintln!("no open task matches '{pick}' in {src}");
         return Ok(1);
     };
+    transfer(&src_sheet, &dest_sheet, &moved)?;
     log.info(
         "ptask",
         &format!(
@@ -164,6 +179,31 @@ pub fn move_to_project(
         println!("  {why}");
     }
     Ok(0)
+}
+
+/// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
+/// (see [`move_to_project`]): with no `children`, any open one refuses the move.
+pub(super) fn settle_left_children(
+    p: &Profile,
+    log: &Logger,
+    src: &str,
+    dest: &str,
+    pick: &Pick,
+    lane: Lane,
+    children: Option<&Children>,
+) -> Result<()> {
+    let stamp = format!("dropped: its parent moved to {dest}");
+    let close = |l: &str| md::add_marker(&closed(l), &stamp);
+    let check = |_: &str| Ok(());
+    settle_children(
+        p,
+        log,
+        src,
+        pick,
+        lane,
+        children,
+        ("dropped", &stamp, &close, &check),
+    )
 }
 
 pub(super) const REHOME_BIN: &str = "agent-queue";
@@ -242,12 +282,9 @@ pub(super) struct Lifted {
     pub(super) unlinked: Option<String>,
 }
 
-/// File half of `move_to_project`: read both sheets, compute both edits, then write.
-///
-/// Every refusal happens before the first write. The DEST is written first and the SRC
-/// second, because if the second write fails the row then exists on BOTH sheets (a
-/// duplicate you can see and `rm`) rather than on NEITHER (a task silently gone).
-pub(super) fn transfer(
+/// Read half of a cross-project move: both sheets read and both edits computed, every refusal and no
+/// write. `None` on no match.
+pub(super) fn plan_move(
     src_sheet: &Path,
     dest_sheet: &Path,
     pick: &Pick,
@@ -266,9 +303,15 @@ pub(super) fn transfer(
     if let Some(v) = to {
         refuse_behind(v, dest_cur)?;
     }
-    let Some(moved) = lift_into(&src, &dest, pick, to, dest_cur, held)? else {
-        return Ok(None);
-    };
+    lift_into(&src, &dest, pick, to, dest_cur, held)
+}
+
+/// Write half of `move_to_project`: both edits [`plan_move`] computed.
+///
+/// The DEST is written first and the SRC second, because if the second write fails the row
+/// then exists on BOTH sheets (a duplicate you can see and `rm`) rather than on NEITHER (a
+/// task silently gone).
+pub(super) fn transfer(src_sheet: &Path, dest_sheet: &Path, moved: &Lifted) -> Result<()> {
     write_sheet(dest_sheet, &moved.dest)?;
     write_sheet(src_sheet, &moved.src).map_err(|e| {
         anyhow::anyhow!(
@@ -277,7 +320,7 @@ pub(super) fn transfer(
             src_sheet.display()
         )
     })?;
-    Ok(Some(moved))
+    Ok(())
 }
 
 /// Pure core of a cross-project move: the first open row matching `query` in `src`, cut from
@@ -628,25 +671,12 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
-    let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
-    let Some(onto) = ix.open_above(&parent) else {
+    let Some(moved) = relink(&dir, &parent) else {
         return Ok(());
     };
-    let from = format!("#of/{parent}");
-    let to = onto.map(|q| format!("#of/{q}"));
-    let why = match &to {
-        Some(t) => format!("-{from} +{t}: {parent} closed while {id} was closed"),
-        None => {
-            format!("-{from}: {parent} closed while {id} was closed, and no open row is above it")
-        }
-    };
+    let why = format!("{} (reopened {id})", moved.why());
     let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str());
-    let moved = |l: &str| {
-        let l = md::drop_tag(l, &from);
-        to.as_deref()
-            .map_or_else(|| l.clone(), |t| md::add_tag(&l, t))
-    };
-    rewrite_rows(p, log, name, "tagged", &why, hit, moved)?;
+    rewrite_rows(p, log, name, "tagged", &why, hit, |l| moved.apply(l))?;
     println!("  {why}");
     Ok(())
 }
@@ -695,7 +725,8 @@ pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
 /// first matching open task, before its marker. A version tag is refused: `move`, `promote`
-/// and `demote` own a row's release.
+/// and `demote` own a row's release. An added `#of/` naming a closed row goes under the open row
+/// above it, or is not added ([`relink`]).
 #[allow(clippy::too_many_arguments)]
 pub fn tag(
     p: &Profile,
@@ -712,19 +743,56 @@ pub fn tag(
     if add.is_empty() && remove.is_empty() {
         bail!("tag needs --add <tag> or --remove <tag>");
     }
-    refuse_rewrite(p, name, pick, lane, writer, |l| retag(l, &add, &remove))?;
+    let dir = projects::project_dir(p, name)?;
+    let mut moves = Vec::new();
+    let add: Vec<String> = add
+        .into_iter()
+        .filter(
+            |t| match t.strip_prefix("#of/").and_then(|q| relink(&dir, q)) {
+                Some(m) => {
+                    moves.push(m);
+                    false
+                }
+                None => true,
+            },
+        )
+        .collect();
+    let say = || moves.iter().for_each(|m| eprintln!("  {}", m.why()));
+    if add.is_empty() && remove.is_empty() && moves.iter().all(|m| m.onto.is_none()) {
+        say();
+        eprintln!("nothing tagged: no open row is above the closed parent");
+        return Ok(1);
+    }
+    let row = |l: &str| relinked(&retag(l, &add, &remove), &moves);
+    refuse_rewrite(p, name, pick, lane, writer, row)?;
     let change = add
         .iter()
         .map(|t| format!("+{t}"))
+        .chain(
+            moves
+                .iter()
+                .filter_map(|m| Some(format!("+#of/{}", m.onto.as_ref()?))),
+        )
         .chain(remove.iter().map(|t| format!("-{t}")))
         .collect::<Vec<_>>()
         .join(" ");
-    Ok(
-        edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
-            Some(retag(l, &add, &remove))
-        })?
-        .0,
-    )
+    let rc = edit(p, log, name, pick, "tagged", Some(&change), lane, |l| {
+        Some(row(l))
+    })?
+    .0;
+    say();
+    Ok(rc)
+}
+
+/// `line` linked under each move's open row, unless that row is `line` itself: a row tagged
+/// under its own closed child would name itself.
+fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
+    moves.iter().fold(line.to_string(), |l, m| match &m.onto {
+        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => {
+            md::add_tag(&l, &format!("#of/{q}"))
+        }
+        _ => l,
+    })
 }
 
 /// `t` as the `#tag` a row carries, or why it is not one. A release tag is refused: moving a

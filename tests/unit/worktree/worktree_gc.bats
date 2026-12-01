@@ -1,0 +1,754 @@
+#!/usr/bin/env bats
+# worktree.sh, when a worktree is safe to delete: merged PRs, pinning processes, gc, holds, husks and reap.
+# One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 90 (estimated by test share of the old worktree.bats; tests/shard.sh reads it until main's table lists this file)
+
+load 'common'
+
+# ── Squash merges, editors, submodule worktrees, and reaping with submodules ─
+
+# A worktree with one local commit and no upstream, its origin renamed to a GitHub URL so
+# wt_merged_pr_heads reads the store under me/repo. Pushes are done before the rename.
+make_squash_candidate() {
+  make_repo
+  git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-1" -b feat/x origin/main
+  printf 'work\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am work
+  git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
+  HEAD_OID=$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)
+  export HEAD_OID
+}
+
+# trunk_moves -- one commit on origin/main that touches other.txt, fetched into $MAIN. The
+# squash candidate's origin is a GitHub URL by then, so it is pointed back for the push.
+trunk_moves() {
+  git -C "$MAIN" remote set-url origin "$ORIGIN"
+  printf 'trunk\n' > "$MAIN/other.txt"
+  git -C "$MAIN" add other.txt
+  git -C "$MAIN" commit --quiet -m trunk
+  git -C "$MAIN" push --quiet origin main
+  git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
+}
+
+# The home-config shape: a Forgejo-canonical checkout (it commits the mirror marker) whose
+# origin is the GitHub mirror and whose `forgejo` remote is the forge, so its PRs are in the
+# store under git.example.test/me/repo.
+make_forgejo_candidate() {
+  make_squash_candidate
+  mkdir -p "$WT_ROOT/repo-agent-1/.forgejo/workflows"
+  : > "$WT_ROOT/repo-agent-1/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$WT_ROOT/repo-agent-1" add .forgejo
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -m marker
+  HEAD_OID=$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)
+  git -C "$MAIN" remote add forgejo https://git.example.test/me/repo.git
+  export SO_FORGEJO_HOSTS=git.example.test HEAD_OID
+}
+
+# queue_item <state> <slug> <session> [body] -- one agent-queue item file in the sandbox store.
+queue_item() {
+  mkdir -p "$HOME/.agent/queue/$1"
+  printf 'slug: %s\nsession: %s\n---\n%s\n' "$2" "$3" "${4:-task}" > "$HOME/.agent/queue/$1/20261117-000000-$2.md"
+}
+
+# -- the hold: a slot cut by `new` is git-locked until `reap` frees it --
+
+held_slot() {
+  make_repo
+  SLOT="$WT_ROOT/repo-agent-1"
+  wt_prepare "$MAIN" "$SLOT" 1 fresh 2>/dev/null
+}
+
+@test "a squash-merged branch whose PR head is this HEAD is reapable" {
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+}
+
+@test "a commit made AFTER the merged PR's head still pins the worktree" {
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "no merged PR for the branch pins the worktree" {
+  make_squash_candidate
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a squash-merged branch that only merged the trunk since its PR is reapable" {
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  trunk_moves
+  git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit origin/main
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+}
+
+@test "an edit made inside a merge after the PR pins the worktree" {
+  # The merge's own change is on this disk only; --cc shows it, a clean merge shows nothing.
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  trunk_moves
+  git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit --no-commit origin/main
+  printf 'resolved by hand\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am 'merge with an edit'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a merge that brings in a local-only commit after the PR pins the worktree" {
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  git -C "$WT_ROOT/repo-agent-1" switch --quiet -c side origin/main
+  printf 'side\n' > "$WT_ROOT/repo-agent-1/side.txt"
+  git -C "$WT_ROOT/repo-agent-1" add side.txt
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -m side
+  git -C "$WT_ROOT/repo-agent-1" switch --quiet feat/x
+  git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit side
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "wt_nothing_only_here reads a diff-tree that fails as not clean" {
+  make_squash_candidate
+  trunk_moves
+  git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit origin/main
+  run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  assert_success
+  # a git whose diff-tree fails is a stub ahead on PATH; rev-list and the rest pass through
+  local real
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/failbin"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = diff-tree ] && exit 128; done\nexec %q "$@"\n' "$real" > "$SANDBOX/failbin/git"
+  chmod +x "$SANDBOX/failbin/git"
+  PATH="$SANDBOX/failbin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  assert_failure
+}
+
+@test "a merged PR whose head is not an oid pins the worktree and reaches git as no rev" {
+  make_squash_candidate
+  merged_in_store --all
+  run wt_merged_pr_heads "$WT_ROOT/repo-agent-1" feat/x
+  assert_output ''
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a Forgejo-canonical branch merged on Forgejo is reapable: the store is read under the forge, not the mirror" {
+  make_forgejo_candidate
+  merged_in_store "$HEAD_OID" git.example.test/me/repo
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 0
+  run grep -c 'pr list' "$GH_FIXTURE/calls.log"
+  assert_output 0
+}
+
+@test "negative control: a merge the store holds only under the GitHub mirror's key pins a Forgejo-canonical tree" {
+  make_forgejo_candidate
+  merged_in_store "$HEAD_OID" me/repo
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a Forgejo PR the store first read after its branch was deleted (no branch) is reapable by its head" {
+  make_forgejo_candidate
+  ss_answer prs.git.example.test_me_repo.out "$(printf '[{"number":7,"branch":null,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # negative control: a branchless merged PR whose head is another commit is not this tree's
+  ss_answer prs.git.example.test_me_repo.out '[{"number":7,"branch":null,"state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a PR the store holds closed unmerged, or none at all, pins the worktree" {
+  make_forgejo_candidate
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  merged_in_store "$HEAD_OID" git.example.test/me/repo CLOSED
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a store that cannot answer (stale or unlisted) pins the worktree, though it holds the merge" {
+  make_squash_candidate
+  merged_in_store "$HEAD_OID"
+  ss_answer prs.rc 1
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.rc 3
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a Unity editor with the worktree open pins it" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  printf '#!/bin/sh\necho "Unity /opt/Unity/Editor/Unity -projectPath %s -logFile x"\n' "$WT_ROOT/repo-agent-1" > "$SANDBOX/bin/ps"
+  chmod +x "$SANDBOX/bin/ps"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'a Unity editor has it open'
+}
+
+@test "a running process inside the worktree pins it" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  export WT_PROC_ROOT="$SANDBOX/proc"
+  mkdir -p "$WT_PROC_ROOT/100" "$WT_PROC_ROOT/200" "$WT_PROC_ROOT/300"
+  ln -s "$SANDBOX" "$WT_PROC_ROOT/100/cwd"
+  ln -s "$WT_ROOT/repo-agent-10" "$WT_PROC_ROOT/200/cwd"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+
+  ln -s "$WT_ROOT/repo-agent-1/Assets/Tests" "$WT_PROC_ROOT/300/cwd"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'a running process is inside it'
+}
+
+@test "an editor on ANOTHER project does not pin the worktree" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  printf '#!/bin/sh\necho "unityhub-unity-editor-6000 x -projectpath %s"\n' "$WT_ROOT/repo-agent-10" > "$SANDBOX/bin/ps"
+  chmod +x "$SANDBOX/bin/ps"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+}
+
+@test "a worktree of its own submodule pins the worktree" {
+  # That worktree's git dir lives in this one's .git/modules; removing this one orphans it.
+  make_drifted_submodule
+  git -C "$WT/sub" worktree add --quiet "$SANDBOX/sub-wt" -b side
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output --partial 'a submodule worktree lives off it'
+}
+
+@test "a pushed submodule worktree whose dir is gone does not pin the worktree" {
+  # git marks it prunable; nothing is left but its HEAD, and that is on origin (ar-232).
+  make_drifted_submodule
+  git -C "$WT/sub" worktree add --quiet "$SANDBOX/sub-wt" -b side
+  rm -rf "$SANDBOX/sub-wt"
+  run wt_submodule_worktrees "$WT"
+  assert_failure
+  run wt_reap_reason "$WT"
+  assert_success
+}
+
+@test "an unpushed submodule worktree whose dir is gone still pins the worktree" {
+  # Its commit lives only in this tree's .git/modules, so removing the tree loses it.
+  make_drifted_submodule
+  git -C "$WT/sub" worktree add --quiet "$SANDBOX/sub-wt" -b side
+  git -C "$SANDBOX/sub-wt" commit --quiet --allow-empty -m local
+  rm -rf "$SANDBOX/sub-wt"
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output --partial "a submodule worktree lives off it: $SANDBOX/sub-wt (its dir is gone"
+}
+
+@test "gc judges a submodule's worktree before the tree its git dir lives in" {
+  # Reaping it first frees the superproject tree in the same pass.
+  mkdir -p "$WT_ROOT/aa-super" "$WT_ROOT/zz-sub"
+  printf 'gitdir: %s/.git/worktrees/x/modules/sub/worktrees/zz-sub\n' "$SANDBOX" > "$WT_ROOT/zz-sub/.git"
+  printf 'apps\n' > "$WT_ROOT/aa-super/keep.txt"
+  run cmd_gc -n
+  assert_line --index 0 --partial 'zz-sub'
+  assert_line --index 1 --partial 'aa-super'
+}
+
+@test "gc judges a dot-prefixed worktree" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/.repo-agent-1" -b dotted
+  run cmd_gc -n
+  assert_success
+  assert_output --partial '.repo-agent-1'
+  assert_output --partial '1 of 1 reapable'
+}
+
+@test "gc keeps a dot-prefixed worktree whose session is live under the dotless name" {
+  # panel_session_name strips the leading dot, so the session is repo-agent-1, not .repo-agent-1.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/.repo-agent-1" -b dotted
+  wt_session_exists() { [ "$1" = repo-agent-1 ]; }
+  run cmd_gc
+  assert_output --partial 'its tmux session is live'
+  [ -d "$WT_ROOT/.repo-agent-1" ]
+}
+
+@test "gc leaves a dot dir that is no worktree alone, even one holding only caches" {
+  # .preview and .xdg-agent18 are tools' dirs; a cache-only one would read as a reapable husk.
+  mkdir -p "$WT_ROOT/.preview/Library" "$WT_ROOT/.xdg-agent18/Logs"
+  run cmd_gc
+  assert_output --partial 'no worktrees to consider'
+  [ -d "$WT_ROOT/.preview/Library" ]
+  [ -d "$WT_ROOT/.xdg-agent18/Logs" ]
+  # Nor one holding a clone: its .git is a directory, a main checkout, not a worktree.
+  mkdir -p "$WT_ROOT/.clone/.git"
+  run cmd_gc
+  assert_output --partial 'no worktrees to consider'
+}
+
+# ── gc state words: README "Worktree states" ─────────────────────────────────
+@test "gc classifies dirty and unpushed trees as held, a symlink as not-a-worktree, and ignores a loose file" {
+  # The negative control: nothing here is reapable, so a real (not dry) pass must remove none.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b dirty
+  printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-2" -b unpushed
+  git -C "$WT_ROOT/repo-agent-2" commit --quiet --allow-empty -m local
+  ln -s "$MAIN" "$WT_ROOT/repo"
+  printf 'notes\n' > "$WT_ROOT/loose.txt"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t[^\t]+\tdirty'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t[^\t]+\tnot merged'
+  assert_line --regexp $'^not-a-worktree\tskipped\trepo\t[^\t]+\ta symlink to '
+  refute_output --partial 'loose.txt'
+  assert_equal "${#lines[@]}" 3
+  [ -d "$WT_ROOT/repo-agent-1" ] && [ -d "$WT_ROOT/repo-agent-2" ] && [ -L "$WT_ROOT/repo" ] && [ -f "$WT_ROOT/loose.txt" ]
+  [ -f "$MAIN/file.txt" ]
+}
+
+@test "gc reaps a tree pushed under its own branch name even when it tracks origin/main" {
+  # `worktree add -b <b> origin/main` sets that upstream and a plain push never moves it, so
+  # "ahead of upstream" read these as unpushed. HEAD on a live remote ref is the real test.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
+  [ ! -e "$WT_ROOT/repo-agent-1" ]
+  # git's -d refuses (not merged into main), so the commit stays reachable from the branch.
+  git -C "$MAIN" rev-parse --verify --quiet refs/heads/feat >/dev/null
+}
+
+@test "gc keeps a tree whose pushed branch was deleted on the server: the prune drops the stale ref" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
+  git -C "$ORIGIN" branch -D feat >/dev/null
+  git -C "$MAIN" rev-parse --verify --quiet refs/remotes/origin/feat >/dev/null # still stale here
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t'
+  [ -d "$WT_ROOT/repo-agent-1" ]
+  run git -C "$MAIN" rev-parse --verify --quiet refs/remotes/origin/feat
+  assert_failure
+}
+
+@test "gc keeps a pushed-branch tree held when the fetch fails, and says why" {
+  # A ref nobody could refresh may be stale, so it never counts as pushed.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-2" -b feat2 origin/main
+  git -C "$WT_ROOT/repo-agent-2" commit --quiet --allow-empty -m work2
+  git -C "$WT_ROOT/repo-agent-2" push --quiet origin feat2
+  git -C "$MAIN" remote set-url origin "$SANDBOX/no-such-origin.git"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t'
+  [ -d "$WT_ROOT/repo-agent-1" ] && [ -d "$WT_ROOT/repo-agent-2" ]
+  # Tried once for the repo, not again for each of its trees.
+  assert_equal "$(grep -c 'fetch --prune failed' <<<"$output")" 1
+}
+
+@test "reap and done judge a pushed-only tree after their own pruned fetch" {
+  # Outside gc nothing fetched first, so the work check fetches when it would otherwise keep it.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/repo-agent-1" push --quiet origin feat
+  run wt_work_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  run wt_work_reason_fetched "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  run cmd_reap "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output --partial 'reaped repo-agent-1'
+  [ ! -e "$WT_ROOT/repo-agent-1" ]
+}
+
+@test "reap of a merged tree never waits on a fetch" {
+  # Landed by the cheap checks, so the fetch is never paid; an unreachable origin proves it.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b merged origin/main
+  git -C "$MAIN" remote set-url origin "$SANDBOX/no-such-origin.git"
+  run cmd_reap "$WT_ROOT/repo-agent-1"
+  assert_success
+  refute_output --partial 'fetch --prune failed'
+}
+
+@test "gc never judges a tree through a symlink, even one pointing at a reapable worktree" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$SANDBOX/elsewhere" -b landed
+  ln -s "$SANDBOX/elsewhere" "$WT_ROOT/repo-agent-3"
+  run cmd_gc
+  assert_line --regexp '^skipped +repo-agent-3 +not-a-worktree'
+  assert_output --partial '0 of 1 reapable, 0 kept, 1 skipped;'
+  [ -d "$SANDBOX/elsewhere" ]
+}
+
+@test "gc calls a tree someone is in claimed, and a cache-only husk husk" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b live
+  mkdir -p "$WT_ROOT/repo-agent-2/Library"
+  wt_session_exists() { [ "$1" = repo-agent-1 ]; }
+  run cmd_gc -n --tsv
+  assert_success
+  assert_line --regexp $'^claimed\tkept\trepo-agent-1\t[^\t]+\tits tmux session is live$'
+  assert_line --regexp $'^husk\twould reap\trepo-agent-2\t[^\t]+\t$'
+}
+
+@test "gc keeps a landed tree another tool git-locked as claimed, and reaps one under wt's own lock" {
+  # A runner that reuses one tree every pass failed when gc reaped it under a starting pass (ar-1830):
+  # its lock is git's own "do not remove this", so reap honors it.
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-train" origin/main
+  git -C "$MAIN" worktree lock --reason 'the train reuses it' "$WT_ROOT/repo-train"
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  wt_hold "$WT_ROOT/repo-agent-1"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^claimed\tkept\trepo-train\t[^\t]+\tgit-locked: the train reuses it$'
+  assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
+  [ -d "$WT_ROOT/repo-train" ]
+  [ ! -e "$WT_ROOT/repo-agent-1" ]
+  run cmd_reap "$WT_ROOT/repo-train"
+  assert_failure
+  assert_output --partial 'git-locked: the train reuses it'
+  [ -f "$WT_ROOT/repo-train/.git" ]
+}
+
+@test "gc keeps a landed tree whose tmux died but whose running queue item names it as claimed" {
+  # 2026-11-17 boot catch-up: the crash took tmux, gc reaped 12 trees of running items as
+  # landed, and fleet-dispatch restore found them gone (ar-2657). The queue owns the tree.
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-3" origin/main
+  queue_item running foliage-p3 lab:repo-agent-1
+  queue_item done old-work lab:repo-agent-2
+  # A session line in the task text is not the item's session.
+  queue_item running other lab:elsewhere $'session: lab:repo-agent-3'
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^claimed\tkept\trepo-agent-1\t[^\t]+\tqueue item foliage-p3 \\(running\\) names its session$'
+  assert_line --regexp $'^landed\treaped\trepo-agent-2\t'
+  assert_line --regexp $'^landed\treaped\trepo-agent-3\t'
+  [ -f "$WT_ROOT/repo-agent-1/.git" ]
+  run cmd_reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'queue item foliage-p3 (running) names its session'
+  # Once the item closes, nothing holds it.
+  mv "$HOME/.agent/queue/running/20261117-000000-foliage-p3.md" "$HOME/.agent/queue/done/"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+}
+
+@test "a waiting or review item claims its tree, a bare or padded session name included" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
+  queue_item waiting parked repo-agent-1
+  queue_item review in-review $'hub:repo-agent-2 \r'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'queue item parked (waiting) names its session'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-2"
+  assert_failure
+  assert_output 'queue item in-review (review) names its session'
+}
+
+@test "a lock with no reason is foreign, and a reworded wt hold is still wt's" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-bare" origin/main
+  git -C "$MAIN" worktree lock "$WT_ROOT/repo-bare"
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  git -C "$MAIN" worktree lock --reason 'held by wt: an older wording' "$WT_ROOT/repo-agent-1"
+  run wt_occupied_reason "$WT_ROOT/repo-bare"
+  assert_failure
+  assert_output 'git-locked: no reason given'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+}
+
+@test "reap leaves another tool's lock on, so git refuses a removal past the policy" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-train" origin/main
+  git -C "$MAIN" worktree lock --reason 'the train reuses it' "$WT_ROOT/repo-train"
+  wt_occupied_reason() { return 0; } # the lock appeared after the policy check
+  run cmd_reap "$WT_ROOT/repo-train"
+  assert_failure
+  [ -f "$WT_ROOT/repo-train/.git" ]
+  grep -qx 'the train reuses it' "$MAIN/.git/worktrees/repo-train/locked"
+}
+
+@test "gc a main checkout and an unresolvable .git are not-a-worktree, not held" {
+  mkdir -p "$WT_ROOT/clone/.git" "$WT_ROOT/broken"
+  git init --quiet "$WT_ROOT/clone"
+  printf 'gitdir: %s/no/such/dir\n' "$SANDBOX" > "$WT_ROOT/broken/.git"
+  run cmd_gc -n
+  assert_success
+  assert_line --regexp '^skipped +broken +not-a-worktree'
+  assert_line --regexp '^skipped +clone +not-a-worktree +a main checkout'
+  assert_output --partial 'held 0, not-a-worktree 2'
+}
+
+@test "gc --tsv over nothing keeps stdout empty" {
+  run --separate-stderr cmd_gc --tsv
+  assert_success
+  assert_output ''
+}
+
+@test "the README states table names exactly the words gc prints" {
+  local readme="$REPO_ROOT/.local/src/tmux/README.md" doc code
+  doc=$(awk '/^\*\*Worktree states\.\*\*/ {on = 1; next} on && /^\| `/ {print} on && /^$/ && seen {exit} on && /^\|/ {seen = 1}' "$readme" |
+    sed -E 's/^\| `([^`]+)`.*/\1/' | sort)
+  code=$(printf '%s\n' $WT_GC_STATES | sort)
+  [ -n "$doc" ] || fail "no states table under **Worktree states.** in the README"
+  assert_equal "$doc" "$code"
+}
+
+@test "reap removes a clean worktree that has an initialised submodule" {
+  # Plain `git worktree remove` refuses every such tree, clean or not.
+  make_drifted_submodule
+  run cmd_reap "$WT"
+  assert_success
+  [ ! -d "$WT" ]
+}
+
+@test "reap keeps a worktree with edits inside its submodule" {
+  make_drifted_submodule
+  printf 'wip\n' > "$WT/sub/wip.txt"
+  run cmd_reap "$WT"
+  assert_failure
+  [ -f "$WT/sub/wip.txt" ]
+}
+
+@test "a raw git worktree remove cannot take a slot, forced or not" {
+  held_slot
+  run git -C "$MAIN" worktree remove "$SLOT"
+  assert_failure
+  assert_output --partial 'wt reap'
+  run git -C "$MAIN" worktree remove --force "$SLOT"
+  assert_failure
+  run git -C "$MAIN" worktree move "$SLOT" "$SANDBOX/moved"
+  assert_failure
+  [ -f "$SLOT/file.txt" ]
+}
+
+@test "a recycled slot is held, whether or not it was before" {
+  held_slot
+  run wt_prepare "$MAIN" "$SLOT" 1 recycle
+  assert_success
+  refute_output --partial 'could not lock'
+  git -C "$MAIN" worktree unlock "$SLOT"
+  wt_prepare "$MAIN" "$SLOT" 1 recycle 2>/dev/null
+  run git -C "$MAIN" worktree remove "$SLOT"
+  assert_failure
+  assert_output --partial 'wt reap'
+}
+
+@test "reap frees a held slot, and takes its branch" {
+  held_slot
+  run cmd_reap "$SLOT"
+  assert_success
+  assert_output --regexp 'reaped repo-agent-1 \(branch agent-1-[0-9-]+ deleted\)'
+  [ ! -d "$SLOT" ]
+}
+
+@test "reap frees a held slot with a submodule through the forced path" {
+  make_drifted_submodule
+  wt_hold "$WT"
+  run cmd_reap "$WT"
+  assert_success
+  [ ! -d "$WT" ]
+}
+
+@test "a reap refused for a live session leaves the hold on" {
+  held_slot
+  rm "$NOTES_FIXTURE/tmux.no-session"
+  run cmd_reap "$SLOT"
+  assert_failure
+  assert_output --partial 'its tmux session is live'
+  run git -C "$MAIN" worktree remove "$SLOT"
+  assert_failure
+  assert_output --partial 'wt reap'
+}
+
+@test "a reap git refuses after the policy passed puts the hold back" {
+  # git's own dirty check is the second door, for a tree that changed since the policy looked.
+  held_slot
+  printf 'late\n' > "$SLOT/late.txt"
+  wt_reap_reason() { return 0; }
+  run cmd_reap "$SLOT"
+  assert_failure
+  assert_output --partial 'git worktree remove refused'
+  [ -f "$SLOT/late.txt" ]
+  run git -C "$MAIN" worktree remove --force "$SLOT"
+  assert_failure
+  assert_output --partial 'wt reap'
+}
+
+@test "a hold that outlived its directory frees the slot for the next new" {
+  held_slot
+  rm -rf "$SLOT"
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "1${PANEL_TAB}fresh"
+  run wt_prepare "$MAIN" "$SLOT" 1 fresh
+  assert_success
+  [ -f "$SLOT/file.txt" ]
+}
+
+@test "an unlocked entry that outlived its directory frees the slot too" {
+  # 2026-11-24: a reap killed inside `git worktree remove`, after its unlock, left platform-agent-3
+  # registered and unlocked with no directory; unlock failing gated the remove, and every
+  # dispatch start on the slot hit "missing but already registered" (ar-5133).
+  held_slot
+  git -C "$MAIN" worktree unlock "$SLOT"
+  rm -rf "$SLOT"
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "1${PANEL_TAB}fresh"
+  run wt_prepare "$MAIN" "$SLOT" 1 fresh
+  assert_success
+  [ -f "$SLOT/file.txt" ]
+}
+
+@test "a live session keeps the hold on a slot whose directory is gone" {
+  held_slot
+  rm -rf "$SLOT"
+  rm "$NOTES_FIXTURE/tmux.no-session"
+  run wt_next_slot repo "$MAIN"
+  git -C "$MAIN" worktree list --porcelain | grep -q '^locked'
+}
+
+# -- husks: a dir with no .git left behind after its worktree went --
+@test "a husk holding only Unity caches is reaped" {
+  mkdir -p "$WT_ROOT/repo-agent-4/Library/mcp-server/linux-x64" "$WT_ROOT/repo-agent-4/Logs"
+  run wt_reap_reason "$WT_ROOT/repo-agent-4"
+  assert_success
+  run cmd_reap "$WT_ROOT/repo-agent-4"
+  assert_success
+  assert_output --partial 'reaped repo-agent-4 (no git'
+  [ ! -e "$WT_ROOT/repo-agent-4" ]
+}
+
+@test "a husk holding only files tools rewrote is reaped" {
+  # Seen live 2026-11-07: Claude Code's local settings, Unity's package manifest and lock,
+  # and a pnpm install, each alone in a dir whose worktree had gone.
+  local h="$WT_ROOT/repo-agent-4"
+  mkdir -p "$h/.claude" "$h/Packages" "$h/node_modules/.pnpm/x" "$h/Library"
+  touch "$h/.claude/settings.local.json" "$h/Packages/manifest.json" "$h/Packages/packages-lock.json" \
+    "$h/pnpm-lock.yaml" "$h/node_modules/.pnpm/x/index.js"
+  run wt_reap_reason "$h"
+  assert_success
+}
+
+@test "a git-less dir holding anything but tool caches is kept" {
+  # A source tree whose .git went missing may be the only copy of its work.
+  mkdir -p "$WT_ROOT/repo-agent-4/Library" "$WT_ROOT/repo-agent-4/apps"
+  touch "$WT_ROOT/repo-agent-4/apps/main.ts"
+  run wt_reap_reason "$WT_ROOT/repo-agent-4"
+  assert_failure
+  assert_output 'no git, and it holds more than tool caches'
+  # The named files pass only at their own path: an embedded package or a skill is work.
+  mkdir -p "$WT_ROOT/repo-agent-5/.claude/skills" "$WT_ROOT/repo-agent-6/Packages/com.x"
+  touch "$WT_ROOT/repo-agent-5/.claude/skills/SKILL.md" "$WT_ROOT/repo-agent-6/Packages/com.x/manifest.json"
+  run wt_reap_reason "$WT_ROOT/repo-agent-5"
+  assert_failure
+  run wt_reap_reason "$WT_ROOT/repo-agent-6"
+  assert_failure
+  mkdir -p "$WT_ROOT/repo-agent-8" && ln -s /nowhere "$WT_ROOT/repo-agent-8/link"
+  run wt_reap_reason "$WT_ROOT/repo-agent-8"
+  assert_failure
+  # An empty skeleton is kept too: only the named files' own dirs are walked.
+  mkdir -p "$WT_ROOT/repo-agent-9/Library" "$WT_ROOT/repo-agent-9/Assets/Scenes"
+  run wt_reap_reason "$WT_ROOT/repo-agent-9"
+  assert_failure
+}
+
+@test "a husk with a process inside it is kept" {
+  mkdir -p "$WT_ROOT/repo-agent-4/Logs"
+  export WT_PROC_ROOT="$SANDBOX/proc"
+  mkdir -p "$WT_PROC_ROOT/100"
+  ln -s "$WT_ROOT/repo-agent-4/Logs" "$WT_PROC_ROOT/100/cwd"
+  run cmd_reap "$WT_ROOT/repo-agent-4"
+  assert_failure
+  [ -d "$WT_ROOT/repo-agent-4/Logs" ]
+}
+
+@test "reap --after-kill ends a server whose binary lives in the tree, then reaps" {
+  # Unity's gamedev-mcp-server runs from Library/ and is reparented to systemd: nothing else
+  # ever ends it, and its cwd pinned the tree for good.
+  command -v waitpid >/dev/null || skip 'needs util-linux waitpid'
+  make_unity_tree
+  mkdir -p "$WT_ROOT/repo-agent-1/Library/mcp-server"
+  cp "$(command -v sleep)" "$WT_ROOT/repo-agent-1/Library/mcp-server/server"
+  (cd "$WT_ROOT/repo-agent-1/Library/mcp-server" && exec ./server 300) &
+  local pid=$!
+  run cmd_reap --after-kill "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output --partial 'reaped repo-agent-1'
+  [ ! -d "$WT_ROOT/repo-agent-1" ]
+  ! kill -0 "$pid" 2>/dev/null || [ "$(ps -o stat= -p "$pid")" = Z ]
+}
+
+@test "reap --after-kill never kills a process that only works inside the tree" {
+  # A gate or a build is somebody's work; it is waited on, never killed.
+  command -v waitpid >/dev/null || skip 'needs util-linux waitpid'
+  make_unity_tree
+  (cd "$WT_ROOT/repo-agent-1" && exec sleep 300) &
+  local pid=$!
+  WT_SETTLE_SECS=1 run cmd_reap --after-kill "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'a running process is inside it'
+  kill -0 "$pid"
+  kill "$pid"
+}
+
+@test "reap --after-kill does nothing to a tree whose session is still live" {
+  make_unity_tree
+  rm -f "$NOTES_FIXTURE/tmux.no-session"
+  printf 'repo-agent-1\n' >> "$NOTES_FIXTURE/tmux.sessions"
+  mkdir -p "$WT_ROOT/repo-agent-1/Library/mcp-server"
+  cp "$(command -v sleep)" "$WT_ROOT/repo-agent-1/Library/mcp-server/server"
+  (cd "$WT_ROOT/repo-agent-1/Library/mcp-server" && exec ./server 300) &
+  local pid=$!
+  run cmd_reap --after-kill "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'its tmux session is live'
+  kill -0 "$pid"
+  kill "$pid"
+}

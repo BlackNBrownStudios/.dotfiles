@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch reap of a partial item parked in review: read again by its final PR (settle_partial,
+# fleet-dispatch reap of a partial item parked in review: its one open final PR gets an owner (settle_partial,
 # partial_final, ar-6980). The other partial cases are in fleet_dispatch_reap_restore_part2.bats.
 # The setup and fixtures are in common.bash beside it.
 # shard-seconds: 30 (estimated: three reap tests; tests/shard.sh reads it until main's table lists this file)
@@ -21,21 +21,15 @@ partial_park() {
   printf '%s\n' "$1" > "$NOTES_FIXTURE/pr.13"
 }
 
-# ar-6980: can-we-update-our-gleaming-axolo-p1 sat in review six days after its final PR .dotfiles#3343
-# merged, since a parked partial was never read again.
-@test "reap: a parked partial whose final PR merged another way closes done ok with both merges recorded" {
+# ar-6980: a final PR still pending gets no owner yet. Its merge re-arms the item by partial_rest_merged
+# (ar-7078), tested in fleet_dispatch_reap_ended.bats.
+@test "reap: a parked partial whose final PR is open with checks pending stays parked and unowned" {
   local h1=1111111111111111111111111111111111111111
   partial_park "OPEN - $h1 PENDING"
-  # NEGATIVE CONTROL: its final PR open with checks pending, it stays parked, unowned for now.
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.13"
-  run cmd_reap
-  assert_success
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .status, .partial // "", .pr, .merged] | join("|")' <<<"$it")" "done|ok||o/game#12 o/game#13|$OID $OID"
-  grep -qF 'queue item fix-crash done: its final landing o/game#12 o/game#13 merged after it parked' "$FLEET_DISPATCH_DIR/log.md" || fail 'close not logged'
+  assert_equal "$(jq -r '[.state, .pr_owner // ""] | join("|")' <<<"$it")" 'review|'
 }
 
 # ar-6980: db-423 and db-519 parked behind open final PRs, and nothing gave those PRs an owner.

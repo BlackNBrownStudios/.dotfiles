@@ -27,8 +27,6 @@ set -uo pipefail
 NAME="${AGENTCTL_NAME:-inbox-plan}"
 TYPES=""   # the row types from `notes row types`, read once a pass
 : "${INBOX_PLAN_CMD:=agentctl-run --agent inbox-plan}"
-: "${INBOX_PLAN_MAX:=3}"
-: "${INBOX_PLAN_REVIEW_MAX:=3}"
 
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 LIB="$HERE/../lib"
@@ -36,12 +34,15 @@ LIB="$HERE/../lib"
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null
 . "$LIB/md-render.sh"
+# shellcheck source=../lib/settings.sh
+. "$LIB/settings.sh"
+# The two caps are settings: the conf line is the default, a live override moves it (settings.md).
+INBOX_PLAN_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
+INBOX_PLAN_REVIEW_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null
 . "$LIB/prompt-render.sh"
-# shellcheck source=/dev/null
-. "$LIB/door-allowance.sh"   # door_load, door_room: the split rows this door may add a day, by its ship rate
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
 # script in its repo, as the conf's PROMPT path resolves to the same file once stowed.
 PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
@@ -88,7 +89,7 @@ refused() {
 
 # add_splits <project> <id> <lane> <split row>...: add each split row under <id>, then write the
 # plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
-# board did not take, as the door's held rows have (ar-6670 and ar-6675 said "split: 5 rows" with
+# board did not take (ar-6670 and ar-6675 said "split: 5 rows" with
 # none under them). Sets SPLIT_WHY, the record's words for it.
 add_splits() {
   local p="$1" id="$2" lane="$3" r rc n=0 capped=0; shift 3
@@ -99,11 +100,11 @@ add_splits() {
     notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
     rc=$?
     if [ "$rc" = 0 ]; then
-      n=$((n + 1)); SPLIT=$((SPLIT + 1)); { [ "$lane" != agent ] || DOOR_TAKEN=$((DOOR_TAKEN + 1)); }
+      n=$((n + 1)); SPLIT=$((SPLIT + 1))
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
     elif [ "$rc" = 6 ]; then
-      # The board's daily cap (intake_daily_cap): the plan's goal stays on the row, and the split row is no fault.
+      # The board's daily cap (intake.daily_cap): the plan's goal stays on the row, and the split row is no fault.
       say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
     else
       say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
@@ -118,6 +119,24 @@ add_splits() {
   [ "$n" -gt 0 ] && SPLIT_WHY=", split into $n rows"
   [ "$capped" -gt 0 ] && { SPLIT_WHY="$SPLIT_WHY, $capped held by the daily cap"; proof_why "$p $id: $capped split rows held by the board's daily cap"; }
   return 0
+}
+
+# split_fault <plan size> <split row>...: sets SPLIT_FAULT and returns 0 when the plan leaves a row at
+# size l. Dispatch parks an unsplit L row in a hold nothing revisits (ar-7214), so an L plan with
+# fewer than 2 split rows, or any L split row, is refused to the person.
+split_fault() {
+  local size="$1" r; shift
+  # A plan names its size (the prompt's answer shape has one): none, or one outside s, m, l, could hide an L row.
+  [ -n "$size" ] || { SPLIT_FAULT="the plan names no size of s, m or l"; return 0; }
+  if [ "$size" = l ] && [ "$#" -lt 2 ]; then
+    SPLIT_FAULT="the plan is size l with no split of 2 to 6 rows of size s or m (split the row by hand, or edit its words to plan it again)"; return 0
+  fi
+  for r; do
+    if [[ "${r,,}" =~ (^|[[:space:]])#size/l([^[:alnum:]_/-]|$) ]]; then
+      SPLIT_FAULT="the plan's split has a size l row: $(clean 80 <<<"$r") (split the row by hand, or edit its words to plan it again)"; return 0
+    fi
+  done
+  return 1
 }
 
 # plan_row <row json> <board json>: one model call and its writes.
@@ -168,26 +187,12 @@ plan_row() {
     < <(jq -r '[.approach[]? | strings] | .[:6][]' <<<"$ans")
   while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && dets+=(--detail "check: $d"); done \
     < <(jq -r '[.checks[]? | strings] | .[:6][]' <<<"$ans")
-  mapfile -t rows < <(jq -r '[.split[]? | strings] | .[:6][]' <<<"$ans")
+  mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
-  # The door's allowance (door-allowance.sh) bounds the split rows a day: those past it stay on the
-  # plan as `held split:` detail lines, so no words are lost and no board row is made.
-  local room="" held=0
-  [ "$lane" = agent ] && room="$(door_room)"   # the allowance counts agent rows only
-  if [ -n "$room" ] && [ "${#rows[@]}" -gt "$room" ]; then
-    for r in "${rows[@]:room}"; do
-      r="$(clean 150 <<<"$r")"; [ -n "$r" ] && dets+=(--detail "held split: $r")
-    done
-    held=$(( ${#rows[@]} - room )); rows=("${rows[@]:0:room}")
-    say "$p $id: $held split rows held on the plan, $(door_reason)"
-    proof_why "$p $id: $held split rows held, $(door_reason)"
-  fi
-  size="$(jq -r '.size // "" | tostring' <<<"$ans")"
-  # The row's words without #plan, its size the plan's.
+  size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
+  # The row's words without #plan; its size the plan's, set by the size writer (tag) once edited.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
-  if [[ "$size" =~ ^[sml]$ ]]; then
-    new="$(sed -E 's/(^| )#size\/[a-z]+( |$)/ /g; s/  +/ /g; s/ $//' <<<"$new") #size/$size"
-  fi
+  split_fault "$size" "${rows[@]}" && { refused "$p" "$SPLIT_FAULT" "$text"; return 1; }
   # The epic the plan names goes on with `tag` once the words are in (reparent_args), never in
   # --text: the board's text carries no #of/, and edit refuses one naming another parent.
   epic="$(jq -r '.epic // "" | tostring' <<<"$ans")"
@@ -197,6 +202,7 @@ plan_row() {
   if [ "$DRY" = 1 ]; then
     printf 'would plan [%s] %s -> %s:' "$p" "$id" "$new"; printf ' %q' "${dets[@]}" "${rows[@]}"
     [ "${#tags[@]}" = 0 ] || { printf ' then tag'; printf ' %q' "${tags[@]}"; }
+    [ -z "$size" ] || printf ' then tag --add size/%s' "$size"
     echo; return 0
   fi
   local err rc
@@ -209,9 +215,11 @@ plan_row() {
   elif [ "${#tags[@]}" = 0 ] && [ -n "$parent" ] && [ -n "$epic" ] && [ "$epic" != "$parent" ]; then
     say "$p $id: stays under $parent, not the plan's $epic"
   fi
+  if [ -n "$size" ] && ! notes ptask "$p" "${lanes[@]}" tag --add "size/$size" -- "$id" >/dev/null; then
+    say "$p $id: planned, but not sized $size"; proof_why "$p $id: tag refused size/$size"; FAILED=$((FAILED + 1))
+  fi
   add_splits "$p" "$id" "$lane" "${rows[@]}"
   why="$why$SPLIT_WHY"
-  [ "$held" -gt 0 ] && why="$why, $held held by the door allowance"
   notes ingest record --action planned --from "$p" --id "$id" --why "$why" -- "$new" >/dev/null 2>&1 \
     || say "$p $id: not recorded as planned"
 }
@@ -278,7 +286,6 @@ main() {
   local dir board rows rc=0 r row summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
-  door_load "$NAME" "$RECORD" || say "the door allowance is unread (no ingest record): the board cap alone holds"
   if ! read_board; then
     [ "$KICK" = 1 ] || [ "$DRY" = 1 ] || proof_report "$NAME" FAILED
     return 1

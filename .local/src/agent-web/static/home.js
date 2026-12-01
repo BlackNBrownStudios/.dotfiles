@@ -15,7 +15,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, "busy", or what Queue a fix answered ({ ok, text }). `kept`: when the Home answer
 // on screen was read and which parts ("home", "cards", "night") are still what this browser
 // kept (`seedHome`); while it is set, Home says so and takes no clicks.
-const hst = { kept: null, data: null, err: null, cards: null, cardsErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, want: null, gone: null, scroll: null };
+const hst = { kept: null, data: null, err: null, cards: null, cardsErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, gone: null, scroll: null };
 
 // A kept part's read answered: it is no longer kept. A kept part whose read failed goes, so the
 // error stands alone rather than over an answer from another visit.
@@ -191,9 +191,51 @@ function needCard(n) {
   const live = n.target && st.agents.find((a) => a.target === n.target);
   const btn = live ? `<div class="opts"><button class="btn sm" data-open="${esc(n.target)}">Open session</button></div>`
     : n.kind === "queue" ? `<div class="opts"><button class="btn sm" data-tab="queue">Open the queue</button></div>`
-    : n.kind === "sheet" ? sheetClose(n) : "";
+    : n.kind === "sheet" ? sheetClose(n)
+    : NEED_ACTS[n.kind] ? needAction(n) : "";
   const close = n.kind === "sheet" && ROW_ID.test(n.id) ? ` data-close="${esc(n.id)}" data-closeproj="${esc(n.project)}"` : "";
   return `<div class="card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${esc(n.text)}</div>${btn}</div>`;
+}
+
+// The control a hold's or a stopped runner's card carries, the one its text names
+// (hub_core::action_table): Release the hold (`hold:<resource>`), Raise today for a runner at its
+// budget (`budget:<runner>`, with the dollars). The first click asks, the second runs it.
+const NEED_ACTS = {
+  hold: { name: "hold-release", label: "Release", ask: (t) => `Release the hold on ${t}?` },
+  budget: { name: "budget-raise", label: "Raise today", ask: (t, a) => `Raise ${t}'s budget by $${a.usd} for the rest of today?`, usd: true },
+};
+const needTarget = (n) => n.id.replace(/^[a-z]+:/, "");
+function needAction(n) {
+  const d = NEED_ACTS[n.kind], key = needKey(n), a = hst.act[key] || {}, t = needTarget(n);
+  const usd = d.usd ? `<input data-free data-nusd value="${esc(a.usd || "")}" placeholder="dollars" inputmode="decimal" size="6">` : "";
+  const go = a.ask
+    ? `<span class="q">${esc(d.ask(t, a))}</span><button class="btn sm primary" data-nyes${a.busy ? " disabled" : ""}>Yes, ${esc(d.label.toLowerCase())}</button><button class="btn sm" data-nno>Cancel</button>`
+    : `<button class="btn sm" data-nask${a.busy ? " disabled" : ""}>${a.busy ? "Working..." : esc(d.label)}</button>`;
+  return `<div class="opts" data-nact="${esc(key)}" data-nkind="${esc(n.kind)}" data-ntarget="${esc(t)}">${a.ask ? "" : usd}${go}</div>${errPanel(a.err)}`;
+}
+
+async function runNeedAction(key, kind, target) {
+  const d = NEED_ACTS[kind], a = hst.act[key] ??= {};
+  if (a.busy) return;
+  a.busy = true; a.err = "";
+  renderHome();
+  try {
+    await actRun(d.name, d.usd ? { target, usd: (a.usd || "").trim() } : { target }, true);
+    hst.act[key] = null;
+    refreshHome();
+  } catch (e) { a.busy = false; a.ask = false; a.err = e.message; renderHome(); }
+}
+
+// Ask first; a budget needs a number the table will take before it asks.
+function needActClick(box, t) {
+  const key = box.dataset.nact, kind = box.dataset.nkind, a = hst.act[key] ??= {};
+  if (a.busy) return;
+  if (t.closest("[data-nyes]")) { runNeedAction(key, kind, box.dataset.ntarget); return; }
+  if (t.closest("[data-nno]")) { a.ask = false; renderHome(); return; }
+  if (!t.closest("[data-nask]")) return;
+  if (NEED_ACTS[kind].usd && !(/^\d+(\.\d+)?$/.test((a.usd || "").trim()) && /[1-9]/.test(a.usd))) { a.err = "Give the dollars to add, such as 5 or 2.50."; renderHome(); return; }
+  a.err = ""; a.ask = true; a.usd = (a.usd || "").trim();
+  renderHome();
 }
 
 // A sheet row closes on its card as on the Board form (CLOSE_HOW), through the board's write. Its
@@ -317,8 +359,8 @@ function drawHome() {
   const v = h.vitals;
   const vitals = v ? secHead("vitals", "Vitals", null, v.all_ok ? null : "warn") +
     `<div class="cline${v.all_ok ? "" : " warn"}">${esc(v.head)}${h.grafana ? ` <a class="glink" href="${esc(h.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : ""}</div>` +
-    (v.all_ok ? "" : v.rows.map((r) =>
-      `<div class="cline vital${r.level === "warn" ? " warn" : r.level === "nodata" ? " muted" : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`).join("")) : "";
+    (v.all_ok ? "" : v.rows.map((r) => { const c = levelClass(r.tone);
+      return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`; }).join("")) : "";
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
   const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red") : "";
@@ -365,6 +407,8 @@ $("home").addEventListener("click", (e) => {
     return;
   }
   if (e.target.dataset.tab) { setTab(e.target.dataset.tab); return; }
+  const nact = t.closest("[data-nact]");
+  if (nact) { needActClick(nact, t); return; }
   const closing = t.closest(".card[data-close]");
   if (closing) {
     if (t.closest("[data-closego]")) closeSheetRow(closing.dataset.close, closing.dataset.closeproj);
@@ -385,6 +429,8 @@ $("home").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.matches("[data-closewhy]")) { e.preventDefault(); closeSheetRow(closing.dataset.close, closing.dataset.closeproj); }
 });
 for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
+  const nact = e.target.closest && e.target.closest("[data-nact]");
+  if (nact && e.target.matches("[data-nusd]")) { (hst.act[nact.dataset.nact] ??= {}).usd = e.target.value; return; }
   const closing = e.target.closest && e.target.closest(".card[data-close]");
   if (!closing) return;
   const c = hst.close[closing.dataset.close] ??= {};
@@ -393,7 +439,6 @@ for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
 });
 $("home").addEventListener("toggle", (e) => {
   askTrace(e, renderHome);
-  if (e.target.dataset && e.target.dataset.k) askst.open[e.target.dataset.k] = e.target.open;
 }, true);
 
 // A page's link, `#home/ask/<id>` (agent-notify's ask: ref): the read show() starts opens that

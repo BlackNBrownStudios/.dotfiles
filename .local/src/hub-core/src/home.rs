@@ -29,16 +29,22 @@ use crate::infra::Infra;
 use crate::proposals::Proposal;
 use crate::queue::{Item, Queue, State};
 use crate::reading::State as Reading;
-use crate::tasks::{self, Feed, Row};
+use crate::tasks::{Feed, Row};
 
 /// The health chips, in the order the strip shows them (the `cc:domain_status` domains).
 pub const DOMAINS: [&str; 12] = [
     "k3s", "machines", "ci", "projects", "prod", "llm", "agents", "spend", "platform", "queue",
     "home", "other",
 ];
-/// The row types only the human can do (notes-cli README, "The task row": `run decide check`).
-/// A human-sheet row of another type is work an agent can take, so it never needs the human.
-pub const HUMAN_TYPES: [&str; 3] = ["run", "decide", "check"];
+/// Is `kind` a row type only the human can do: its `human_only` in fleet-dispatch's kinds.json,
+/// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
+/// is work an agent can take, so it never needs the human.
+pub fn human_only(kind: &str) -> bool {
+    crate::text::kinds()
+        .get(kind)
+        .is_some_and(|v| v["human_only"] == Value::Bool(true))
+}
+
 /// The priorities a human-sheet row needs before it joins NEEDS YOU; a `#normal`, untagged
 /// (notes-cli `md::DEFAULT_PRIORITY`) or `#low` row waits on the sheet. A row that truly blocks
 /// the human is triaged to `#high`. Why: `#normal` is the default for new work, so counting it
@@ -109,7 +115,7 @@ pub enum Kind {
     /// A queue item waiting with no session or ask shown for it.
     Queue,
     /// An open `#urgent` or `#high` row of a project's human sheet that only the human can do
-    /// (`HUMAN_TYPES`), with no ask, session or queue item shown for it.
+    /// ([`human_only`]), with no ask, session or queue item shown for it.
     Sheet,
     /// A hold the human set that has stood a day (`holds::Hold::standing`): it waits on their
     /// release. Alerts shows it red too, beside the holds an agent set.
@@ -431,6 +437,7 @@ impl crate::table::Row for Need {
     }
 }
 
+mod gather_needs;
 mod score;
 pub use score::Score;
 
@@ -606,6 +613,36 @@ impl From<crate::vocab::Level> for Level {
     }
 }
 
+/// A row's tone, the colour word every surface reads (`vocab::Level`): red is bad, no data neutral.
+impl From<Level> for crate::vocab::Level {
+    fn from(l: Level) -> Self {
+        match l {
+            Level::Red => crate::vocab::Level::Bad,
+            Level::Warn => crate::vocab::Level::Warn,
+            Level::Ok => crate::vocab::Level::Ok,
+            Level::Nodata => crate::vocab::Level::Neutral,
+        }
+    }
+}
+
+/// Sends a row's `level` word and, beside it, its `tone` (ok, warn, bad, neutral), the one word
+/// agent-web colours a row by. On a field as `#[serde(flatten, serialize_with = "crate::home::toned")]`;
+/// a field with no level (`None`) sends a null level and no tone.
+pub fn toned<S, L>(level: &L, s: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+    L: Copy + Into<Option<Level>>,
+{
+    use serde::ser::SerializeMap;
+    let level: Option<Level> = (*level).into();
+    let mut m = s.serialize_map(None)?;
+    m.serialize_entry("level", &level)?;
+    if let Some(l) = level {
+        m.serialize_entry("tone", &crate::vocab::Level::from(l))?;
+    }
+    m.end()
+}
+
 impl Level {
     /// A `cc:*_status` value: 0 ok, 1 warn, 2 red, anything else or none is no data.
     pub fn of(v: Option<f64>) -> Level {
@@ -621,6 +658,7 @@ impl Level {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
     pub name: String,
+    #[serde(flatten, serialize_with = "toned")]
     pub level: Level,
 }
 
@@ -738,6 +776,18 @@ fn item_row(i: &Item) -> Option<&str> {
         .or_else(|| i.from.as_deref().and_then(|f| f.strip_prefix("board:")))
 }
 
+/// The board rows (`<project>:<id>`) every live item works: its own row and each row it `takes`,
+/// whatever the row's checkbox says and whether the item is itself a need (a `lane=agent` item can
+/// work a human-sheet row that `mark_row` never started).
+fn worked_rows(items: &[&Item]) -> HashSet<String> {
+    items
+        .iter()
+        .filter(|i| i.state != State::Done)
+        .flat_map(|i| item_row(i).into_iter().chain(i.takes_list()))
+        .map(String::from)
+        .collect()
+}
+
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
 pub(crate) fn day_start(day: &str) -> Option<i64> {
     use chrono::TimeZone;
@@ -758,14 +808,12 @@ fn pr_item_failed(i: &Item) -> bool {
         && i.tag_list().any(|t| t == "tier3")
 }
 
-/// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a `HUMAN_TYPES` type.
+/// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
     r.lane == "human"
         && r.state == "open"
         && SHEET_PRIORITIES.contains(&r.priority.as_str())
-        && r.r#type
-            .as_deref()
-            .is_some_and(|t| HUMAN_TYPES.contains(&t))
+        && r.r#type.as_deref().is_some_and(human_only)
 }
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -982,289 +1030,26 @@ pub fn needs(
     board: Option<&Feed>,
     infra: Option<&Infra>,
 ) -> Vec<Need> {
-    let now = state["generated_epoch"].as_i64();
-    let age_min = |since: Option<i64>| now.zip(since).map_or(0, |(n, s)| (n - s).max(0) / 60);
-    let sessions: Vec<&Value> = state["sessions"]
-        .as_array()
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
-    let phases = boards::phases(state);
-    let left = |target: Option<&String>| {
-        target
-            .and_then(|t| phases.get(t))
-            .map_or(0, |p| p.total.saturating_sub(p.done))
-    };
-    let target_of = |name: &str| target_in(&sessions, name);
     let items: Vec<&Item> = queue.map(|q| q.items.iter().collect()).unwrap_or_default();
-    let item_of = |name: &str| {
-        items.iter().copied().find(|i| {
-            matches!(i.state, State::Waiting | State::Running | State::Review)
-                && i.session.as_deref().is_some_and(|s| tmux_name(s) == name)
-        })
-    };
-    // Queued items whose `after:` names this one, whether or not another slug there holds them too:
-    // what this item holds up (`agent-queue dependents` lists only the ones its close releases).
-    let dependents = |slug: Option<&str>| {
-        slug.map_or(0, |slug| {
-            items
-                .iter()
-                .filter(|i| {
-                    i.state == State::Queued
-                        && i.after
-                            .as_deref()
-                            .is_some_and(|a| a.split_whitespace().any(|s| s == slug))
-                })
-                .count() as u64
-        })
-    };
+    let ctx = gather_needs::Ctx::new(state, items);
+    let mut claimed = gather_needs::Claimed::new(state, ctx.items());
     let mut out = hold_needs(state); // the first conditions: the sort keeps their push order
-    let mut shown: HashSet<String> = HashSet::new();
-    // The slugs of the queue items an ask already stands for: an answered one (`decided`), or a
-    // pending one by its live owner, its `task` or its hold (`held_item`).
-    let mut asked: HashSet<String> = decided(state, &items);
-    // The board rows (`<project>:<id>`) an ask, session or queue row above already stands for.
-    let mut worked: HashSet<String> = HashSet::new();
-    fn work(worked: &mut HashSet<String>, i: Option<&Item>) {
-        worked.extend(i.and_then(item_row).map(String::from));
-    }
+    out.extend(gather_needs::stopped_needs(state));
+    out.extend(gather_needs::ask_needs(&ctx, state, &mut claimed));
+    out.extend(gather_needs::session_needs(&ctx, &mut claimed));
+    out.extend(gather_needs::queue_needs(&ctx, &claimed));
+    out.extend(gather_needs::sheet_needs(&ctx, board, &claimed));
+    out.extend(gather_needs::budget_needs(state));
+    out.extend(gather_needs::night_needs(&ctx));
+    out.extend(gather_needs::janitor_needs(state));
+    out.extend(gather_needs::main_needs(state));
+    out.extend(gather_needs::red_needs(infra));
+    rank_needs(out)
+}
 
-    for st in state["stopped"].as_array().into_iter().flatten() {
-        out.push(Need {
-            kind: Kind::Stopped,
-            need: NeedKind::Stopped,
-            rank: 0,
-            ask: None,
-            project: String::new(),
-            text: short(str_of(st, "line")),
-            id: format!("stopped:{}", str_of(st, "runner")),
-            target: None,
-            since: st["since"].as_i64(),
-            recommend: None,
-            score: None,
-        });
-    }
-
-    for a in state["asks"].as_array().into_iter().flatten() {
-        // Only the asking session owns an ask: its row is the one whose session_id is the ask's
-        // claude_session. The tmux name is no fallback, since a name outlives its session (a
-        // reboot) and a later session reuses it; an ask with no live owner blocks no session.
-        let owner = str_of(a, "claude_session");
-        let row = sessions
-            .iter()
-            .find(|s| !owner.is_empty() && str_of(s, "session_id") == owner);
-        let target = row.map(|s| str_of(s, "target").to_string());
-        let session = row.map_or("", |s| tmux_name(str_of(s, "target")));
-        if !session.is_empty() {
-            shown.insert(session.to_string());
-        }
-        let since = a["created"].as_i64();
-        // An ask's `task` is its queue item's slug, which for an item promoted from the board
-        // is the row's id.
-        let task = str_of(a, "task");
-        if !task.is_empty() {
-            worked.insert(format!("{}:{task}", str_of(a, "project")));
-        }
-        // Its queue item: the live owner's, else the one its `task` names, else the waiting one it
-        // holds (`held_item`), so an ask whose owner died still stands for it: one decision, one row.
-        let by_task = items.iter().copied().find(|i| i.slug == task);
-        work(&mut worked, by_task);
-        let item = item_of(session)
-            .or(by_task)
-            .or_else(|| held_item(&items, a, &asked));
-        work(&mut worked, item);
-        asked.extend(item.map(|i| i.slug.clone()));
-        let score = Score::new(
-            !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
-            target.is_some(),
-            left(target.as_ref()),
-            dependents(item.map(|i| i.slug.as_str())),
-            age_min(since),
-        );
-        out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
-    }
-    for s in &sessions {
-        let target = str_of(s, "target");
-        let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || shown.contains(name) {
-            continue;
-        }
-        shown.insert(name.to_string());
-        let item = item_of(name);
-        work(&mut worked, item);
-        let since = now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
-        out.push(Need {
-            kind: Kind::Session,
-            need: NeedKind::of_dialog(str_of(s, "dialog")),
-            rank: 0,
-            ask: None,
-            project: item.map_or_else(|| str_of(s, "project").to_string(), |i| i.project.clone()),
-            text: short(&item.map_or_else(|| str_of(s, "reason").to_string(), |i| i.title())),
-            id: target.into(),
-            target: Some(target.into()),
-            since,
-            recommend: None,
-            score: Some(Score::new(
-                true,
-                true,
-                left(Some(&target.to_string())),
-                dependents(item.map(|i| i.slug.as_str())),
-                age_min(since),
-            )),
-        });
-    }
-    for i in items.iter().filter(|i| waits_alone(i, &asked, &shown)) {
-        work(&mut worked, Some(i));
-        let waited = i.waiting.as_deref();
-        let target = i.session.as_deref().and_then(|s| target_of(tmux_name(s)));
-        let since = waited.or(i.started.as_deref()).and_then(ts);
-        out.push(Need {
-            kind: Kind::Queue,
-            need: NeedKind::Blocked,
-            rank: 0,
-            ask: None,
-            project: i.project.clone(),
-            text: short(&i.title()),
-            id: i.slug.clone(),
-            score: Some(Score::new(
-                true,
-                target.is_some(),
-                left(target.as_ref()),
-                dependents(Some(&i.slug)),
-                age_min(since),
-            )),
-            target,
-            since,
-            recommend: None,
-        });
-    }
-    let rows = board.map_or(&[][..], |f| f.rows.as_slice());
-    for r in rows.iter().filter(|r| needs_the_human(r)) {
-        let project = r.project.clone().unwrap_or_default();
-        if r.id
-            .as_ref()
-            .is_some_and(|id| worked.contains(&format!("{project}:{id}")))
-        {
-            continue;
-        }
-        let since = r.since.as_deref().and_then(day_start);
-        let mut score = Score::new(true, false, 0, 0, age_min(since));
-        score.priority = Some(r.priority.clone());
-        out.push(Need {
-            kind: Kind::Sheet,
-            need: NeedKind::Todo,
-            rank: 0,
-            ask: None,
-            project,
-            text: short(&r.text),
-            id: r.id.clone().unwrap_or_else(|| short(&r.text)),
-            target: None,
-            since,
-            recommend: None,
-            score: Some(score),
-        });
-    }
-    let condition = |kind, id: String, text: String, since| Need {
-        kind,
-        need: NeedKind::of_condition(kind),
-        rank: 0,
-        ask: None,
-        project: String::new(),
-        text: short(&text),
-        id,
-        target: None,
-        since,
-        recommend: None,
-        score: None,
-    };
-    for b in state["budget"].as_array().into_iter().flatten() {
-        let runner = str_of(b, "runner");
-        out.push(condition(
-            Kind::Budget,
-            format!("budget:{runner}"),
-            format!(
-                "{runner} stopped at its daily budget: {}. To go on today: agentctl budget {runner} raise <usd>.",
-                str_of(b, "detail").trim_end_matches('.')
-            ),
-            b["at"].as_i64(),
-        ));
-    }
-    let recent = |i: &Item| {
-        let done = i.finished.as_deref().and_then(ts);
-        now.zip(done)
-            .is_none_or(|(n, d)| n - d <= NIGHT_WINDOW_SECS)
-    };
-    for i in items.iter().filter(|i| pr_item_failed(i) && recent(i)) {
-        out.push(Need {
-            project: i.project.clone(),
-            ..condition(
-                Kind::Night,
-                i.slug.clone(),
-                format!(
-                    "Tier-3 task {} failed: {}. Run agent-queue show {}.",
-                    i.slug,
-                    i.title(),
-                    i.slug
-                ),
-                i.finished.as_deref().and_then(ts),
-            )
-        });
-    }
-    for j in state["janitor"].as_array().into_iter().flatten() {
-        let what = str_of(j, "what");
-        out.push(condition(
-            Kind::Janitor,
-            format!("janitor:{}", j["key"].as_str().unwrap_or(what)),
-            format!(
-                "Home cluster needs you: {} ({}, {}).",
-                what.trim_end_matches('.'),
-                str_of(j, "who"),
-                str_of(j, "when")
-            ),
-            None,
-        ));
-    }
-    for m in state["main"].as_array().into_iter().flatten() {
-        out.push(Need {
-            kind: Kind::Nightly,
-            need: NeedKind::Red,
-            rank: 0,
-            ask: None,
-            project: str_of(m, "repo").into(),
-            text: short(str_of(m, "reason")),
-            id: str_of(m, "repo").into(),
-            target: None,
-            since: None,
-            recommend: None,
-            score: None,
-        });
-    }
-    if let Some(inf) = infra.filter(|i| i.ok) {
-        let mut red: Vec<&str> = inf
-            .get("red")
-            .iter()
-            .map(|s| s.label("item"))
-            .filter(|i| !i.is_empty())
-            .collect();
-        red.sort();
-        red.dedup();
-        for r in red {
-            out.push(Need {
-                kind: Kind::Red,
-                need: NeedKind::Red,
-                rank: 0,
-                ask: None,
-                project: String::new(),
-                text: r.into(),
-                id: r.into(),
-                target: None,
-                since: None,
-                recommend: None,
-                score: None,
-            });
-        }
-    }
-    // Stable: equal waits keep their read order (asks, sessions, queue items, sheet rows);
-    // conditions last, but a Stopped row first.
+/// `needs`' rows in their final order, each ranked from 1. Stable: equal waits keep their read
+/// order (asks, sessions, queue items, sheet rows); conditions last, but a Stopped row first.
+fn rank_needs(mut out: Vec<Need>) -> Vec<Need> {
     out.sort_by_key(|n| {
         (
             n.kind != Kind::Stopped,
@@ -1354,7 +1139,7 @@ fn hold_needs(state: &Value) -> Vec<Need> {
             ask: None,
             project: String::new(),
             text: short(&format!(
-                "Hold {resource}, {}: {}. Release it once its work is done: agent-hold release {resource} (agent-hold show {resource}).",
+                "Hold {resource}, {}: {}. Release it once its work is done: Release on its card in Home or Settings (agent-web).",
                 str_of(h, "held"),
                 str_of(h, "reason").trim_end_matches('.')
             )),

@@ -371,7 +371,7 @@ fn overlays(s: &Sandbox) -> Overlays {
         requires: requires.iter().map(|r| r.to_string()).collect(),
     };
     let types = HashMap::from([
-        ("game".to_string(), t(&["playtest.md"], &["repo"])),
+        ("game".to_string(), t(&["levels.md"], &["repo"])),
         ("app".to_string(), t(&[], &["repo"])),
         ("infra".to_string(), t(&[], &["repos"])),
     ]);
@@ -407,20 +407,20 @@ fn new_refuses_an_unregistered_name_and_writes_nothing() {
 }
 
 #[test]
-fn new_scaffolds_playtest_for_a_game_and_not_for_an_app() {
+fn new_scaffolds_a_type_file_for_its_type_and_not_for_another() {
     let s = sandbox("overlay");
     let o = overlays(&s);
     let root = s.p.projects.as_ref().unwrap();
     new_project(&s.p, &s.log, "beta", &o).unwrap();
     let game = root.join("beta");
-    let playtest = fs::read_to_string(game.join("playtest.md")).unwrap();
-    assert_eq!(playtest, crate::playtest::header("beta"));
+    let levels = fs::read_to_string(game.join("levels.md")).unwrap();
+    assert_eq!(levels, "# beta - levels\n");
     assert!(shape_findings(&game, "beta", &o).is_empty());
 
     new_project(&s.p, &s.log, "gamma", &o).unwrap();
     let app = root.join("gamma");
     assert!(app.join("summary.md").is_file());
-    assert!(!app.join("playtest.md").exists());
+    assert!(!app.join("levels.md").exists());
     assert!(shape_findings(&app, "gamma", &o).is_empty());
 }
 
@@ -430,10 +430,10 @@ fn a_missing_overlay_file_is_reported() {
     let o = overlays(&s);
     new_project(&s.p, &s.log, "beta", &o).unwrap();
     let dir = s.p.projects.as_ref().unwrap().join("beta");
-    fs::remove_file(dir.join("playtest.md")).unwrap();
+    fs::remove_file(dir.join("levels.md")).unwrap();
     assert_eq!(
         shape_findings(&dir, "beta", &o),
-        vec!["missing playtest.md (notes projects --new beta)".to_string()]
+        vec!["missing levels.md (notes projects --new beta)".to_string()]
     );
 }
 
@@ -466,12 +466,12 @@ fn an_untyped_project_may_hold_any_types_root_files() {
     let s = sandbox("untyped");
     let o = overlays(&s);
     let root = s.p.projects.as_ref().unwrap();
-    let loose = "loose playtest.md (move it to docs/)".to_string();
+    let loose = "loose levels.md (move it to docs/)".to_string();
     for name in ["epsilon", "gamma"] {
         new_project(&s.p, &s.log, name, &o).unwrap();
-        fs::write(root.join(name).join("playtest.md"), "# Playtest\n").unwrap();
+        fs::write(root.join(name).join("levels.md"), "# Levels\n").unwrap();
     }
-    // no type in the registry: playtest.md may be there
+    // no type in the registry: levels.md may be there
     assert!(!shape_findings(&root.join("epsilon"), "epsilon", &o).contains(&loose));
     // and with no registry at all, a game's file is not loose either
     let no_reg = Overlays {
@@ -479,7 +479,7 @@ fn an_untyped_project_may_hold_any_types_root_files() {
         ..overlays(&s)
     };
     assert!(!shape_findings(&root.join("gamma"), "gamma", &no_reg).contains(&loose));
-    // NEGATIVE CONTROL: an app is typed, and an app carries no playtest.md
+    // NEGATIVE CONTROL: an app is typed, and an app carries no levels.md
     assert!(shape_findings(&root.join("gamma"), "gamma", &o).contains(&loose));
 }
 
@@ -512,6 +512,11 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
     }
     // The release itself: #alpha is not refused, and no level takes the derived minor.
     fs::write(dir.join("README.md"), sheet(feature)).unwrap();
+    // The closed feature that derived the minor comes back for `release` to name.
+    let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
+    let (next, why) = next_version_of((0, 3, 0), &ix, None, None, false).unwrap();
+    assert_eq!(next, (0, 4, 0));
+    assert!(why.is_some_and(|t| t.contains("school days")));
     release(
         &s.p, &s.log, "demo", None, false, false, None, false, None, None,
     )

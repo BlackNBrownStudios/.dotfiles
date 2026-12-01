@@ -84,7 +84,7 @@ wt_orphans_inside() {
 
 # wt_await_exit <pid>... -- wait for pids to exit. The timeout is a guard: the caller looks
 # at what is still there afterwards.
-WT_SETTLE_SECS="${WT_SETTLE_SECS:-30}"
+WT_SETTLE_SECS="${WT_SETTLE_SECS:-30}" # mechanism: a guard on an exit wait
 wt_await_exit() {
   waitpid --exited --timeout "$WT_SETTLE_SECS" "$@" >/dev/null 2>&1 || :
 }
@@ -284,7 +284,7 @@ wt_foreign_lock() {
 }
 
 # The one state word gc prints per tree, derived each pass and never stored. The states table
-# in .local/src/tmux/README.md names the same words; tests/unit/worktree.bats pins the two.
+# in .local/src/tmux/README.md names the same words; tests/unit/worktree/*.bats pins the two.
 # shellcheck disable=SC2034 # read by cmd_gc in done.sh
 WT_GC_STATES='landed husk claimed held not-a-worktree'
 

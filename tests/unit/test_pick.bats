@@ -11,7 +11,7 @@ setup() {
 
 @test "picker: a script change picks the tests that name it, and only those" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_bench.bats <"$REPO_ROOT/tests/unit/fleet_bench.bats"
+  run test_picked .local/bin/fleet-bench tests/unit/fleet_bench/fleet_bench_sample.bats <"$REPO_ROOT/tests/unit/fleet_bench/fleet_bench_sample.bats"
   assert_success
   run test_picked .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
   assert_failure
@@ -75,9 +75,9 @@ setup() {
   assert_failure
   run test_picked rootcmd tests/x.bats <<<'bash "$REPO_ROOT/rootcmd"'
   assert_success
-  # The real file: a fleet-bench change leaves fleet_dispatch_reap.bats out, which only loads
+  # The real file: a fleet-bench change leaves fleet_dispatch_reap_settle.bats out, which only loads
   # common.bash and so names fleet-bench in a stub, a comment and a config directory.
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch/fleet_dispatch_reap.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap.bats"
+  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats"
   assert_failure
   # The real files: an agentctl change leaves the fleet_dispatch*.bats files out; a fleet-dispatch
   # change, sourced only in the fleet_dispatch/common.bash they load, picks every one.
@@ -143,15 +143,15 @@ setup() {
   # A changed file with no extension and no bin/ directory is data: read by name, never text.
   run test_picked .config/claude-acct/accounts tests/x.bats <<<'  run cat accounts'
   assert_success
-  # The real files: agent_land_part2.bats writes a fleet-dispatch fake for every test, and
-  # fleet_sessions_bucket.bats asserts one sentence that names it, so neither is picked; agent_land.bats
+  # The real files: agent_land_item.bats gets a fleet-dispatch fake from common.bash for every test, and
+  # fleet_sessions_bucket.bats asserts one sentence that names it, so neither is picked; agent_land_plan_rows.bats
   # runs `fleet-dispatch promote` once for real, so it stays.
   local f
-  for f in unit/agent_land/agent_land_part2 unit/fleet_sessions/fleet_sessions_bucket; do
+  for f in unit/agent_land/agent_land_item unit/fleet_sessions/fleet_sessions_bucket; do
     run test_picked .local/bin/fleet-dispatch "tests/$f.bats" <"$REPO_ROOT/tests/$f.bats"
     assert_failure
   done
-  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land/agent_land.bats <"$REPO_ROOT/tests/unit/agent_land/agent_land.bats"
+  run test_picked .local/bin/fleet-dispatch tests/unit/agent_land/agent_land_plan_rows.bats <"$REPO_ROOT/tests/unit/agent_land/agent_land_plan_rows.bats"
   assert_success
   # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
   # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.
@@ -164,7 +164,7 @@ setup() {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local lib f
   for lib in ask route backlog sizelink held priority; do
-    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage.bats <"$REPO_ROOT/tests/integ/inbox_triage.bats"
+    run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage/inbox_triage_sweep.bats <"$REPO_ROOT/tests/integ/inbox_triage/inbox_triage_sweep.bats"
     assert_success
   done
   # Every part in the folder is sourced by name from the entry, or the list above and the entry drift apart.
@@ -195,8 +195,8 @@ setup() {
   # A passthrough fake runs the real script by path, so it is a use.
   run test_picked .local/bin/agent-hold tests/x.bats <<<'  stub agent-hold "exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""'
   assert_success
-  # The real file: fleet_dispatch.bats only fakes store-sync (fleet_dispatch/common.bash).
-  run test_picked .local/bin/store-sync tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
+  # The real file: fleet_dispatch_judge.bats only fakes store-sync (fleet_dispatch/common.bash).
+  run test_picked .local/bin/store-sync tests/unit/fleet_dispatch/fleet_dispatch_judge.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_judge.bats"
   assert_failure
 }
 
@@ -216,11 +216,11 @@ setup() {
   # sandbox_init seeds every sandbox from basic by default, so it still picks every file.
   run test_picked tests/fixtures/basic/notes.md tests/x.bats <<<'run true'
   assert_success
-  # The real files, through tests/pick.sh: comms_lint.bats in, fleet_dispatch.bats out, and no full run.
+  # The real files, through tests/pick.sh: comms_lint.bats in, fleet_dispatch_candidates.bats out, and no full run.
   run env PICK_CHANGED="$ch" "$REPO_ROOT/tests/pick.sh" unit HEAD
   assert_success
   assert_line unit/comms_lint.bats
-  refute_line unit/fleet_dispatch/fleet_dispatch.bats
+  refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
   refute_output --partial 'full:'
 }
 
@@ -237,9 +237,9 @@ setup() {
     run test_picked "$ch" tests/x.bats <<<"$t"
     assert_success
   done
-  run test_picked "$ch" tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
+  run test_picked "$ch" tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats"
   assert_failure
-  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch/fleet_dispatch.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch.bats"
+  run test_picked .local/src/notes-cli/src/projects/shape.rs tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_candidates.bats"
   assert_success
 }
 
@@ -391,4 +391,128 @@ EOF
   # Built at runtime: written out literally, this file would name it and pick itself.
   run test_picked "docs/$(printf 'unnamed%s' -doc).md" tests/unit/test_pick.bats <"$BATS_TEST_FILENAME"
   assert_failure
+}
+
+# A temp repo with a changed lib: l.sh defines l_one and l_two; alpha-tool calls l_one, beta-tool
+# l_two, gamma-tool calls m_wrap from m.sh (which sources l.sh and calls l_two), delta-tool sources
+# l.sh and calls neither. The base commit is BASE; each case commits one change on top.
+_lib_repo() {
+  R="$BATS_TEST_TMPDIR/r"
+  mkdir -p "$R/.local/lib" "$R/.local/bin"
+  git -C "$R" init -q
+  printf '%s\n' '# l.sh: two functions' 'l_one() {' '  cat <<EOF' 'one' '# data' 'EOF' '}' 'l_two() {' '  echo two' '}' >"$R/.local/lib/l.sh"
+  printf '%s\n' '. "$D/l.sh"' 'm_wrap() {' '  l_two' '}' >"$R/.local/lib/m.sh"
+  printf '%s\n' '. "$D/../lib/l.sh"' 'l_one' >"$R/.local/bin/alpha-tool"
+  printf '%s\n' '. "$D/../lib/l.sh"' 'l_two' >"$R/.local/bin/beta-tool"
+  printf '%s\n' '. "$D/../lib/m.sh"' 'm_wrap' >"$R/.local/bin/gamma-tool"
+  printf '%s\n' '. "$D/../lib/l.sh"' 'echo plain' >"$R/.local/bin/delta-tool"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm base
+  BASE=$(git -C "$R" rev-parse HEAD)
+}
+
+# _lib_change <sed script>: applies it to l.sh and commits.
+_lib_change() {
+  sed -i "$1" "$R/.local/lib/l.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam change
+}
+
+# _lib_add <path> <line>...: writes the file (lines appended to an existing one) and makes it the base.
+_lib_add() {
+  local f=$1
+  shift
+  mkdir -p "$(dirname "$R/$f")"
+  printf '%s\n' "$@" >>"$R/$f"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm add
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+}
+
+# _lib_picks [tool]...: the tools (default the four of _lib_repo) whose run picks a test, for a
+# change to l.sh, one a line.
+_lib_picks() {
+  local t
+  [ "$#" -gt 0 ] || set -- alpha-tool beta-tool gamma-tool delta-tool
+  for t in "$@"; do
+    test_picked .local/lib/l.sh tests/x.bats <<<"run $t" && echo "$t"
+  done
+  return 0
+}
+
+@test "picker: a lib change picks the scripts that call a function it touched, through other libs too (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks
+  assert_output $'beta-tool\ngamma-tool'
+  # delta-tool sources l.sh: a test that runs it picks only when it calls l_two itself.
+  run test_picked .local/lib/l.sh tests/x.bats <<<$'run delta-tool\nl_two'
+  assert_success
+  run test_picked .local/lib/l.sh tests/x.bats <<<$'run delta-tool\nl_one'
+  assert_failure
+}
+
+@test "picker: a call through a default, a built name, a top-level line or a file two sources away is a call (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/bin/eps-tool '. "$D/../lib/l.sh"' '"${FN:-l_two}"'
+  _lib_add .local/lib/k.sh 'k_wrap() {' '  l_two' '}' 'cmd_go() {' '  l_two' '}'
+  _lib_add .local/bin/zeta-tool '. "$D/../lib/l.sh"' '. "$D/../lib/k.sh"' '"cmd_$1"'
+  _lib_add .local/lib/n.sh '. "$D/k.sh"'
+  _lib_add .local/bin/eta-tool '. "$D/../lib/l.sh"' '. "$D/../lib/n.sh"' 'k_wrap'
+  _lib_add .local/lib/p.sh '. "$D/l.sh"' 'P_X=$(l_two)'
+  _lib_add .local/bin/theta-tool '. "$D/../lib/p.sh"' 'echo plain'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks eps-tool zeta-tool eta-tool theta-tool delta-tool
+  assert_output $'eps-tool\nzeta-tool\neta-tool\ntheta-tool'
+}
+
+@test "picker: a comment-only lib change picks no script; a top-level change or no base picks every one (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/two functions/both functions/'
+  run _lib_picks
+  assert_output ''
+  _lib_change '1a L_X=1'
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+  unset TEST_PICK_BASE
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+}
+
+@test "picker: a '#' line inside a heredoc is data, so changing it touches its function (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/^# data/# other data/'
+  run _lib_picks
+  assert_output 'alpha-tool'
+}
+
+@test "picker: a '#' or blank line inside a quote is data; a quote left open or two heredocs on a line read as the whole lib (ar-7129)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/l.sh 'l_three() {' "  echo \"it's" '# title' '' "\" | sed 's/x/y/'" '}'
+  _lib_add .local/bin/eps-tool '. "$D/../lib/l.sh"' 'l_three'
+  _lib_change 's/^# title/# heading/'
+  run _lib_picks eps-tool beta-tool
+  assert_output 'eps-tool'
+  _lib_change '/^# heading/{n;s/^$/x/}'
+  run _lib_picks eps-tool beta-tool
+  assert_output 'eps-tool'
+  _lib_add .local/lib/l.sh 'l_open() {' '  echo "open' '}'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/l.sh 'l_cat() {' '  cat <<A <<B' 'a' 'A' 'b' 'B' '}'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks
+  assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
 }

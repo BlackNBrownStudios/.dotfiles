@@ -90,11 +90,11 @@ cmd_sessions() {
   session_rows "$(now)"
 }
 
-# cmd_stats --json [--since E] -> one JSON object per session sampled or merging a PR since E
+# bench_stats --json [--since E] -> one JSON object per session sampled or merging a PR since E
 # (default: all of it): its whole life from this bench's two stores, the progress samples and
 # pr-ci. merged is null on a session with no merged PR in pr-ci, and sampled is false on one
 # the sampler never saw. session-outcomes keeps each row as its own row's delivery.
-cmd_stats() {
+bench_stats() {
   local json=0 since=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -334,7 +334,7 @@ bottleneck_section() {
 # bottleneck_bound <name>: that bound in KPI_THRESHOLDS, nothing when it is unset or not a number.
 bottleneck_bound() {
   local v
-  v=$(sed -n "s/^$1=//p" "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
+  v=$(kpi_lines | sed -n "s/^$1=//p" | tail -1)
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"
 }
 

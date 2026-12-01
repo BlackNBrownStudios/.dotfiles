@@ -4,7 +4,7 @@ use tokio::sync::{oneshot, Notify};
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 22] = [
+const WARMED: [&str; 25] = [
     "actions",
     "agents",
     "alerts",
@@ -14,6 +14,7 @@ const WARMED: [&str; 22] = [
     "epics",
     "home",
     "infra",
+    "intake",
     "judge-eval",
     "projects",
     "queue",
@@ -22,6 +23,8 @@ const WARMED: [&str; 22] = [
     "releases-card",
     "schedules",
     "session-table",
+    "settings",
+    "settings-live",
     "shepherd-stats",
     "stack",
     "suites-newest",
@@ -31,7 +34,7 @@ const WARMED: [&str; 22] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 13] = [
+const ON_OPEN: [(&str, &str); 14] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -55,6 +58,10 @@ const ON_OPEN: [(&str, &str); 13] = [
         (
             "project-checks",
             "a project page's checks line, one app's groups; the same two calls, kept 30 s",
+        ),
+        (
+            "settings-apps",
+            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
         ),
         ("session-capacity", "Sessions' header, read with the table"),
         ("session-page", "one per session, keyed by the one opened"),
@@ -460,10 +467,10 @@ fn a_retry_drops_gone_projects_and_a_late_start_adds_new_ones() {
 }
 
 #[test]
-fn settings_overrides_is_costs_and_its_temp_file_is_nothing() {
+fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
     assert_eq!(
         classify(&settings_overrides()).as_deref(),
-        Some(COSTS_EVENT)
+        Some(SETTINGS_EVENT)
     );
     assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }

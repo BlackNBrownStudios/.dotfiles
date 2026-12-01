@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -940,12 +941,36 @@ pub fn parse_activity(line: &str) -> Option<Outcome> {
     })
 }
 
-/// agent-proof's verdicts: FAILED and STALLED fail, BLOCKED waits, the rest pass.
-fn word_ok(word: &str) -> Option<bool> {
-    match word {
-        "FAILED" | "STALLED" => Some(false),
-        "BLOCKED" => None,
-        _ => Some(true),
+/// The lib that owns a runner's verdict words and their classes (fleet-states `agent-verdicts`).
+const AGENT_PROOF: &str = include_str!("../../../lib/agent-proof.sh");
+
+/// agent-proof.sh's two class lines, `AGENT_VERDICTS_BAD` and `AGENT_VERDICTS_WAIT`, read once.
+fn verdict_classes() -> &'static HashMap<String, String> {
+    static CLASSES: OnceLock<HashMap<String, String>> = OnceLock::new();
+    CLASSES.get_or_init(|| {
+        kv(
+            AGENT_PROOF,
+            &["AGENT_VERDICTS_BAD", "AGENT_VERDICTS_WAIT"],
+            "",
+        )
+    })
+}
+
+/// A verdict word's class from agent-proof.sh: `AGENT_VERDICTS_BAD` fails, `AGENT_VERDICTS_WAIT`
+/// waits, the rest pass. The hub's one reading of a verdict word; `jobs::systemd` reads a ledger
+/// outcome through it.
+pub(crate) fn word_ok(word: &str) -> Option<bool> {
+    let has = |class: &str| {
+        verdict_classes()
+            .get(class)
+            .is_some_and(|words| words.split_whitespace().any(|w| w == word))
+    };
+    if has("AGENT_VERDICTS_BAD") {
+        Some(false)
+    } else if has("AGENT_VERDICTS_WAIT") {
+        None
+    } else {
+        Some(true)
     }
 }
 

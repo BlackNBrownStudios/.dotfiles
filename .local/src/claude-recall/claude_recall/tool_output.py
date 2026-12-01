@@ -7,6 +7,8 @@ import argparse
 import json
 import re
 from datetime import datetime
+from functools import partial
+from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, iter_files, parse_line, project_of, result_text, window_bound
 from .commands import bash_head, read_target, USAGE_FIELDS
@@ -255,172 +257,172 @@ def tool_output_by(v):
                                      f"or two of {', '.join(RESULT_BY)} joined by a comma")
 
 
-def cmd_tool_output(a):
-    """Token use as a whole (API usage per response) and the tool output behind it."""
-    since, since_epoch = window_bound(a.since or days_ago(a.days))
-    until = window_bound(a.until)[0] if a.until else "9999"
-    # One scan fills every --by cut: a snapshot that wants three cuts reads the transcripts once.
+def _new_tally(by_list):
+    """The accumulators one scan fills: a row map per --by cut (one scan serves every cut), and the totals."""
     cuts = []
-    for by in dict.fromkeys(a.by or ["tool"]):
+    for by in dict.fromkeys(by_list or ["tool"]):
         keys = by.split(",")
         cuts.append({"by": by, "keys": keys, "rows": {},
                      "fns": [] if by in SKILL_BY else [{**RESULT_BY, **TURN_BY}[k] for k in keys]})
-    skills = any(cut["by"] in SKILL_BY for cut in cuts)
-    # Responses by (paying session, skill or an unresolved subagent ref), subagents by (session,
-    # agent id) -> the span that started them, and spans opened by (session, skill).
-    span_turns, spawns, spans = {}, {}, {}
-
-    def bucket_of(cut, r):
-        """Two keys (`session,tool`) make a row per pair, its key a list of both. A result with
-        no value for a cut (filetype of a non-file tool) has no row, as with one key."""
-        k = tuple(f(r) for f in cut["fns"])
-        return None if None in k else k if len(k) > 1 else k[0]
     totals = {f: 0 for f in USAGE_FIELDS}
     totals.update(turns=0, calls=0, chars=0, carried=0, bash_calls=0, bash_chars=0)
-    cw_by_cause = {k: 0 for k in CW_CAUSES}
-    split = {"start": 0, "tool": 0, "conversation": 0}
-    hooks = {"stop_feedback": 0, "tool_denied": 0}
-    segments, session_turns = [], []
+    return SimpleNamespace(
+        cuts=cuts, skills=any(cut["by"] in SKILL_BY for cut in cuts), totals=totals,
+        # Responses by (paying session, skill or an unresolved subagent ref), subagents by (session,
+        # agent id) -> the span that started them, and spans opened by (session, skill).
+        span_turns={}, spawns={}, spans={},
+        cw_by_cause={k: 0 for k in CW_CAUSES}, split={"start": 0, "tool": 0, "conversation": 0},
+        hooks={"stop_feedback": 0, "tool_denied": 0}, segments=[], session_turns=[])
 
-    def row(cut, k):
-        return cut["rows"].setdefault(k, {"key": k, "turns": 0, **{f: 0 for f in USAGE_FIELDS},
-                                   "calls": 0, "chars": 0, "carried": 0,
-                                   "bash_calls": 0, "bash_chars": 0})
 
-    def emit(kind, r):
-        if a.project and a.project not in r["project"]:
-            return
-        if kind == "segment":
-            segments.append(r)
-            return
-        if kind == "session":
-            session_turns.append(r["turns"])
-            return
-        if kind == "hook":
-            hooks[r["what"]] += 1
-            return
-        if kind == "spawn":
-            spawns[(r["session"], r["id"])] = r["skill"]
-            return
-        if kind == "span":
-            spans[(r["session"], r["skill"])] = spans.get((r["session"], r["skill"]), 0) + r.get("n", 1)
-            return
-        if kind == "turn":
-            if skills:
-                x = span_turns.setdefault((r["session"], r["skill"]), {"turns": 0, **{f: 0 for f in USAGE_FIELDS}})
-                x["turns"] += 1
-                for f in USAGE_FIELDS:
-                    x[f] += r[f]
-            totals["turns"] += 1
+def _cut_bucket(cut, r):
+    """Two keys (`session,tool`) make a row per pair, its key a list of both. A result with
+    no value for a cut (filetype of a non-file tool) has no row, as with one key."""
+    k = tuple(f(r) for f in cut["fns"])
+    return None if None in k else k if len(k) > 1 else k[0]
+
+
+def _cut_row(cut, k):
+    """The row of a cut for key k, made empty on first use."""
+    return cut["rows"].setdefault(k, {"key": k, "turns": 0, **{f: 0 for f in USAGE_FIELDS},
+                                      "calls": 0, "chars": 0, "carried": 0,
+                                      "bash_calls": 0, "bash_chars": 0})
+
+
+def _tally_turn(st, r):
+    """Add one API response to the totals, the cause and context splits and every response cut."""
+    if st.skills:
+        x = st.span_turns.setdefault((r["session"], r["skill"]), {"turns": 0, **{f: 0 for f in USAGE_FIELDS}})
+        x["turns"] += 1
+        for f in USAGE_FIELDS:
+            x[f] += r[f]
+    st.totals["turns"] += 1
+    for f in USAGE_FIELDS:
+        st.totals[f] += r[f]
+    st.cw_by_cause[r["cw_cause"]] += r["cache_creation_input_tokens"]
+    for k, v in zip(st.split, r["split"]):
+        st.split[k] += v
+    for cut in st.cuts:
+        if cut["by"] in TURN_BY:
+            x = _cut_row(cut, _cut_bucket(cut, r))
+            x["turns"] += 1
             for f in USAGE_FIELDS:
-                totals[f] += r[f]
-            cw_by_cause[r["cw_cause"]] += r["cache_creation_input_tokens"]
-            for k, v in zip(split, r["split"]):
-                split[k] += v
-            for cut in cuts:
-                if cut["by"] in TURN_BY:
-                    x = row(cut, bucket_of(cut, r))
-                    x["turns"] += 1
-                    for f in USAGE_FIELDS:
-                        x[f] += r[f]
-            return
-        carried = r["chars"] * max(r["carried_turns"], 0)
-        totals["calls"] += 1
-        totals["chars"] += r["chars"]
-        totals["carried"] += carried
-        if r["tool"] == "Bash":
-            totals["bash_calls"] += 1
-            totals["bash_chars"] += r["chars"]
-        for cut in cuts:
-            if cut["by"] in SKILL_BY:
-                continue
-            key = None if "command" in cut["keys"] and r["tool"] != "Bash" else bucket_of(cut, r)
-            if key is None:
-                continue
-            x = row(cut, key)
-            x["calls"] += 1
-            x["chars"] += r["chars"]
-            x["carried"] += carried
-            if r["ms"] is not None:
-                times = x.setdefault("times", {})
-                b = ms_bucket(r["ms"])
-                times[b] = times.get(b, 0) + 1
-                x["ms_total"] = x.get("ms_total", 0) + r["ms"]
-            if r["tool"] == "Bash":
-                x["bash_calls"] += 1
-                x["bash_chars"] += r["chars"]
+                x[f] += r[f]
 
-    seen, files = set(), 0
-    for f in iter_files():
-        try:
-            real = f.resolve()
-            if real in seen or real.stat().st_mtime < since_epoch:
-                continue
-        except OSError:
+
+def _tally_result(st, r):
+    """Add one tool result to the totals and to every tool-result cut it has a key in."""
+    carried = r["chars"] * max(r["carried_turns"], 0)
+    totals = st.totals
+    totals["calls"] += 1
+    totals["chars"] += r["chars"]
+    totals["carried"] += carried
+    if r["tool"] == "Bash":
+        totals["bash_calls"] += 1
+        totals["bash_chars"] += r["chars"]
+    for cut in st.cuts:
+        if cut["by"] in SKILL_BY:
             continue
-        seen.add(real)
-        files += 1
-        tool_output_file(real, since, until, emit, skills)
+        key = None if "command" in cut["keys"] and r["tool"] != "Bash" else _cut_bucket(cut, r)
+        if key is None:
+            continue
+        x = _cut_row(cut, key)
+        x["calls"] += 1
+        x["chars"] += r["chars"]
+        x["carried"] += carried
+        if r["ms"] is not None:
+            times = x.setdefault("times", {})
+            b = ms_bucket(r["ms"])
+            times[b] = times.get(b, 0) + 1
+            x["ms_total"] = x.get("ms_total", 0) + r["ms"]
+        if r["tool"] == "Bash":
+            x["bash_calls"] += 1
+            x["bash_chars"] += r["chars"]
 
-    def resolve(ref):
-        """A subagent's ("inherit", session, id) -> the skill of the call that started it; a nested
-        subagent follows its parent's ref. A thread with no recorded call is in no skill."""
-        for _ in range(8):
-            if not isinstance(ref, tuple):
-                return ref
-            ref = spawns.get(ref[1:])
-        return None
-    for (sess, ref), u in span_turns.items():
-        skill = resolve(ref) or SKILL_NONE
-        for cut in cuts:
+
+def _tally(st, project, kind, r):
+    """The emit callback of one scan: route a record of tool_output_file into the tally st."""
+    if project and project not in r["project"]:
+        return
+    if kind == "segment":
+        st.segments.append(r)
+    elif kind == "session":
+        st.session_turns.append(r["turns"])
+    elif kind == "hook":
+        st.hooks[r["what"]] += 1
+    elif kind == "spawn":
+        st.spawns[(r["session"], r["id"])] = r["skill"]
+    elif kind == "span":
+        st.spans[(r["session"], r["skill"])] = st.spans.get((r["session"], r["skill"]), 0) + r.get("n", 1)
+    elif kind == "turn":
+        _tally_turn(st, r)
+    else:
+        _tally_result(st, r)
+
+
+def _resolve_skill(spawns, ref):
+    """A subagent's ("inherit", session, id) -> the skill of the call that started it; a nested
+    subagent follows its parent's ref. A thread with no recorded call is in no skill."""
+    for _ in range(8):
+        if not isinstance(ref, tuple):
+            return ref
+        ref = spawns.get(ref[1:])
+    return None
+
+
+def _fold_skill_rows(st):
+    """After the scan: fold the skill spans and their responses into the skill cuts' rows, finish every row."""
+    for (sess, ref), u in st.span_turns.items():
+        skill = _resolve_skill(st.spawns, ref) or SKILL_NONE
+        for cut in st.cuts:
             if cut["by"] not in SKILL_BY:
                 continue
-            x = row(cut, skill if cut["by"] == "skill" else (sess, skill))
+            x = _cut_row(cut, skill if cut["by"] == "skill" else (sess, skill))
             x.setdefault("spans", 0)
             x.setdefault("session_set", set()).add(sess)
             x["turns"] += u["turns"]
             for f in USAGE_FIELDS:
                 x[f] += u[f]
-    for (sess, skill), n in spans.items():
-        for cut in cuts if n else ():
+    for (sess, skill), n in st.spans.items():
+        for cut in st.cuts if n else ():
             if cut["by"] in SKILL_BY:
-                x = row(cut, skill if cut["by"] == "skill" else (sess, skill))
+                x = _cut_row(cut, skill if cut["by"] == "skill" else (sess, skill))
                 x["spans"] = x.get("spans", 0) + n
                 x.setdefault("session_set", set()).add(sess)
-    for cut in cuts:
+    for cut in st.cuts:
         for x in cut["rows"].values() if cut["by"] in SKILL_BY else ():
             x["sessions"] = len(x.pop("session_set", ()))
             x.setdefault("spans", 0)
         for x in cut["rows"].values() if cut["by"] not in SKILL_BY else ():
             timed(x)
 
-    def ordered(cut):
-        by = cut["by"]
-        order = sorted(cut["rows"].values(), key=lambda r: r["key"]) if by in ("day", "week") \
-            else sorted(cut["rows"].values(), key=lambda r: -response_tokens(r)) if by in SKILL_BY \
-            else sorted(cut["rows"].values(), key=lambda r: -r["chars"])
-        return order[:a.top] if a.top and by not in ("day", "week", "kind") else order
-    orders = {cut["by"]: ordered(cut) for cut in cuts}
+
+def _order_cut(cut, top):
+    """A cut's rows in print order, cut to the top --top unless it is a time or kind cut."""
+    by = cut["by"]
+    order = sorted(cut["rows"].values(), key=lambda r: r["key"]) if by in ("day", "week") \
+        else sorted(cut["rows"].values(), key=lambda r: -response_tokens(r)) if by in SKILL_BY \
+        else sorted(cut["rows"].values(), key=lambda r: -r["chars"])
+    return order[:top] if top and by not in ("day", "week", "kind") else order
+
+
+def _cadence(st, long_turns):
+    """The compaction cadence and the session lengths -> (long_runs, long stretches, sessions)."""
     # Compaction cadence: the stretches that ran longest without one, by what they re-read.
-    long = sorted((x for x in segments if x["turns"] >= a.long_turns), key=lambda x: -x["carried"])
-    long_runs = {"turns_over": a.long_turns, "stretches": len(segments), "long": len(long),
+    long = sorted((x for x in st.segments if x["turns"] >= long_turns), key=lambda x: -x["carried"])
+    long_runs = {"turns_over": long_turns, "stretches": len(st.segments), "long": len(long),
                  "rows": long[:10]}
     # A one-response transcript is a print call (a lane, a judge), not a working session.
-    st = sorted(t for t in session_turns if t > 1)
-    sessions = {"count": len(st), "single": len(session_turns) - len(st),
-                "p50": st[len(st) // 2] if st else None,
-                "p90": st[min(len(st) - 1, len(st) * 9 // 10)] if st else None}
-    if a.json:
-        # One cut keeps the flat shape; several make `by` a list and `rows` a map from each cut.
-        one = len(cuts) == 1
-        print(json.dumps({"since": since, "until": a.until and until,
-                          "by": cuts[0]["by"] if one else list(orders),
-                          "transcripts": files, "totals": totals,
-                          "rows": orders[cuts[0]["by"]] if one else orders,
-                          "long_runs": long_runs, "cache_write_by_cause": cw_by_cause,
-                          "context_split": split, "sessions": sessions, "hook_turns": hooks}, indent=1))
-        return 0
-    t = totals
+    ts = sorted(t for t in st.session_turns if t > 1)
+    sessions = {"count": len(ts), "single": len(st.session_turns) - len(ts),
+                "p50": ts[len(ts) // 2] if ts else None,
+                "p90": ts[min(len(ts) - 1, len(ts) * 9 // 10)] if ts else None}
+    return long_runs, long, sessions
+
+
+def _print_tool_output_head(st, since, files, sessions, long, long_turns):
+    """Print the totals block above the tables: tokens, tool results, carried output, causes, compaction."""
+    t, cw_by_cause, split, hooks = st.totals, st.cw_by_cause, st.split, st.hooks
     billed_in = t["input_tokens"] + t["cache_creation_input_tokens"] + t["cache_read_input_tokens"]
     print(c(BOLD, f"since {since}: {files} transcripts, {t['turns']:,} API responses"))
     print(f"  input {t['input_tokens']:,}  cache write {t['cache_creation_input_tokens']:,}  "
@@ -438,35 +440,73 @@ def cmd_tool_output(a):
     print(f"  main sessions: {sessions['count']:,} (and {sessions['single']:,} one-response calls), "
           f"responses p50 {sessions['p50']}, p90 {sessions['p90']}; "
           f"hook-forced turns: {hooks['stop_feedback']:,} Stop feedback, {hooks['tool_denied']:,} denied calls")
-    print(f"  compaction: {len(long)} of {len(segments)} stretches ran {a.long_turns}+ responses without one"
+    print(f"  compaction: {len(long)} of {len(st.segments)} stretches ran {long_turns}+ responses without one"
           + "".join(f"\n    {x['session'][:8]} {x['project']}: {x['turns']:,} responses, carried "
                     f"{x['carried'] // 4:,} tokens' worth ({x['carried'] // max(x['chars'], 1)}x)"
                     for x in long[:3]) + "\n")
+
+
+def _print_cut_table(by, order, t):
+    """Print one cut's table: skill spans, tool results (calls, chars, times) or responses."""
+    if by in SKILL_BY:
+        print(c(DIM, f"  {'spans':>6} {'sessions':>8} {'responses':>9} {'in+write':>13} {'cache read':>14} "
+                     f"{'output':>11}  {by}"))
+        for r in order:
+            key = " ".join(r["key"]) if isinstance(r["key"], tuple) else r["key"]
+            print(f"  {r['spans']:>6,} {r['sessions']:>8,} {r['turns']:>9,} "
+                  f"{r['input_tokens'] + r['cache_creation_input_tokens']:>13,} "
+                  f"{r['cache_read_input_tokens']:>14,} {r['output_tokens']:>11,}  {key}")
+    elif by not in TURN_BY:
+        print(c(DIM, f"  {'calls':>8} {'chars':>13} {'avg':>7} {'share':>6} {'carried~tok':>13} "
+                     f"{'p50':>7} {'p95':>7} {'time':>7}  {by}"))
+        for r in order:
+            key = " ".join(r["key"]) if isinstance(r["key"], tuple) else r["key"]
+            print(f"  {r['calls']:>8,} {r['chars']:>13,} {r['chars'] // max(r['calls'], 1):>7,} "
+                  f"{100 * r['chars'] / max(t['chars'], 1):>5.1f}% {r['carried'] // 4:>13,} "
+                  f"{fmt_ms(r['p50_ms']):>7} {fmt_ms(r['p95_ms']):>7} {fmt_ms(r['ms_total']):>7}  {key}")
+    else:
+        print(c(DIM, f"  {'responses':>9} {'in+write':>13} {'cache read':>14} {'output':>11} "
+                     f"{'bash calls':>10} {'chars/call':>10} {'carried~tok':>13}  {by}"))
+        for r in order:
+            print(f"  {r['turns']:>9,} {r['input_tokens'] + r['cache_creation_input_tokens']:>13,} "
+                  f"{r['cache_read_input_tokens']:>14,} {r['output_tokens']:>11,} {r['bash_calls']:>10,} "
+                  f"{r['bash_chars'] // max(r['bash_calls'], 1):>10,} "
+                  f"{r['carried'] // 4:>13,}  {r['key']}")
+
+
+def cmd_tool_output(a):
+    """Token use as a whole (API usage per response) and the tool output behind it."""
+    since, since_epoch = window_bound(a.since or days_ago(a.days))
+    until = window_bound(a.until)[0] if a.until else "9999"
+    # One scan fills every --by cut: a snapshot that wants three cuts reads the transcripts once.
+    st = _new_tally(a.by)
+    seen, files = set(), 0
+    for f in iter_files():
+        try:
+            real = f.resolve()
+            if real in seen or real.stat().st_mtime < since_epoch:
+                continue
+        except OSError:
+            continue
+        seen.add(real)
+        files += 1
+        tool_output_file(real, since, until, partial(_tally, st, a.project), st.skills)
+    _fold_skill_rows(st)
+    orders = {cut["by"]: _order_cut(cut, a.top) for cut in st.cuts}
+    long_runs, long, sessions = _cadence(st, a.long_turns)
+    if a.json:
+        # One cut keeps the flat shape; several make `by` a list and `rows` a map from each cut.
+        one = len(st.cuts) == 1
+        print(json.dumps({"since": since, "until": a.until and until,
+                          "by": st.cuts[0]["by"] if one else list(orders),
+                          "transcripts": files, "totals": st.totals,
+                          "rows": orders[st.cuts[0]["by"]] if one else orders,
+                          "long_runs": long_runs, "cache_write_by_cause": st.cw_by_cause,
+                          "context_split": st.split, "sessions": sessions, "hook_turns": st.hooks}, indent=1))
+        return 0
+    _print_tool_output_head(st, since, files, sessions, long, a.long_turns)
     for i, (by, order) in enumerate(orders.items()):
         if i:
             print()
-        if by in SKILL_BY:
-            print(c(DIM, f"  {'spans':>6} {'sessions':>8} {'responses':>9} {'in+write':>13} {'cache read':>14} "
-                         f"{'output':>11}  {by}"))
-            for r in order:
-                key = " ".join(r["key"]) if isinstance(r["key"], tuple) else r["key"]
-                print(f"  {r['spans']:>6,} {r['sessions']:>8,} {r['turns']:>9,} "
-                      f"{r['input_tokens'] + r['cache_creation_input_tokens']:>13,} "
-                      f"{r['cache_read_input_tokens']:>14,} {r['output_tokens']:>11,}  {key}")
-        elif by not in TURN_BY:
-            print(c(DIM, f"  {'calls':>8} {'chars':>13} {'avg':>7} {'share':>6} {'carried~tok':>13} "
-                         f"{'p50':>7} {'p95':>7} {'time':>7}  {by}"))
-            for r in order:
-                key = " ".join(r["key"]) if isinstance(r["key"], tuple) else r["key"]
-                print(f"  {r['calls']:>8,} {r['chars']:>13,} {r['chars'] // max(r['calls'], 1):>7,} "
-                      f"{100 * r['chars'] / max(t['chars'], 1):>5.1f}% {r['carried'] // 4:>13,} "
-                      f"{fmt_ms(r['p50_ms']):>7} {fmt_ms(r['p95_ms']):>7} {fmt_ms(r['ms_total']):>7}  {key}")
-        else:
-            print(c(DIM, f"  {'responses':>9} {'in+write':>13} {'cache read':>14} {'output':>11} "
-                         f"{'bash calls':>10} {'chars/call':>10} {'carried~tok':>13}  {by}"))
-            for r in order:
-                print(f"  {r['turns']:>9,} {r['input_tokens'] + r['cache_creation_input_tokens']:>13,} "
-                      f"{r['cache_read_input_tokens']:>14,} {r['output_tokens']:>11,} {r['bash_calls']:>10,} "
-                      f"{r['bash_chars'] // max(r['bash_calls'], 1):>10,} "
-                      f"{r['carried'] // 4:>13,}  {r['key']}")
+        _print_cut_table(by, order, st.totals)
     return 0

@@ -60,9 +60,10 @@ epic_new() {
   text="$(untagged "$2")"
   [[ "$text" =~ ^epic\(([a-z][a-z0-9-]*)\):\ .+ ]] || { EPIC_WHY="not epic(<system>): <outcome>"; return 1; }
   if [ "${DRY:-0}" = 1 ]; then printf 'would run: notes ptask %q add -- %q\n' "$p" "$text #new" >&2; return 2; fi
-  # The add runs as inbox-triage (a direct filer) whatever pass or session started it, so `notes`
-  # checks the system against `project-stage-check <p> --list` and files the epic directly.
-  out="$(AGENTCTL_NAME=inbox-triage AGENT_QUEUE_ITEM='' CLAUDE_CODE_SESSION_ID='' notes ptask "$p" add -- "$text #new" 2>&1)" || rc=$?
+  # The add names inbox-triage, so from an ingest runner's unit (inbox-triage or inbox-plan) `notes`
+  # checks the system against `project-stage-check <p> --list` and files the epic directly; from
+  # any other caller it goes to the outbox (exit 4), and the rows file without it.
+  out="$(AGENTCTL_NAME=inbox-triage notes ptask "$p" add -- "$text #new" 2>&1)" || rc=$?
   if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
     EPIC_WHY="$(grep . <<<"$out" | tail -n 1 | sed 's/^Error: //' | cut -c1-160)"
     EPIC_WHY="${EPIC_WHY:-notes exited $rc}"
@@ -70,7 +71,7 @@ epic_new() {
   fi
   [ "$rc" = 3 ] && EPIC_TWIN=1
   # A new epic prints its row; a twin is named on the refusal line. Either carries the id.
-  sed -nE 's/.*epic\(.*<!--(.*[^a-z])?id:([a-z0-9]+-[0-9]+).*/\2/p' <<<"$out" | tail -n 1 | grep . \
+  sed -nE 's/.*epic\(.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/\2/p' <<<"$out" | tail -n 1 | grep . \
     || { EPIC_WHY="notes printed no epic id"; return 1; }
 }
 
@@ -150,16 +151,17 @@ unparented() {
   return 1
 }
 
-# read_board: `notes board --json` into BOARD, which holds the board only when it returns 0. A
-# failed read puts notes' own first error line and exit code in the log (the caller's say) and the
-# pass's reason (proof_why), so the red it raises names its cause.
+# read_board [flag...]: `notes board --json [flag...]` into BOARD (the priority pass adds --later),
+# which holds the board only when it returns 0. A failed read puts notes' own first error line and
+# exit code in the log (the caller's say) and the pass's reason (proof_why), so the red it raises
+# names its cause.
 read_board() {
   local err rc why
   err="$(mktemp)"
-  BOARD="$(notes board --json 2>"$err")"; rc=$?
+  BOARD="$(notes board --json "$@" 2>"$err")"; rc=$?
   if [ "$rc" != 0 ]; then
     why="$(grep -m1 '[^[:space:]]' "$err" | clean 120)"
-    why="notes board --json failed (exit $rc)${why:+: $why}"
+    why="notes board --json${*:+ $*} failed (exit $rc)${why:+: $why}"
     say "$why"; proof_why "$why"
   fi
   rm -f -- "$err"
