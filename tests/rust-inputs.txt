@@ -22,6 +22,7 @@
 .local/src/notes-cli   .local/lib/plan-phases.sh
 .local/src/notes-cli   tests/fixtures/at-gates.tsv
 .local/src/notes-cli   tests/fixtures/admission/admission.json
+.local/src/notes-cli   tests/fixtures/stages/stages.json
 .local/src/notes-cli   tests/fixtures/settings/settings.json
 .local/src/notes-cli   .local/bin/settings
 .local/src/notes-cli   .local/lib/settings.sh
