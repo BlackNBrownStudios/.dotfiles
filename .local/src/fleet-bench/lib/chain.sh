@@ -392,7 +392,7 @@ ingest_flow() {
 # be read leaves its numbers null. doors_24h and out_24h are ingest_flow's doors and out. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
   local t=$1 items fin board rec inbox stop hr ing adm acts verdicts lim='{}' ev=null prof=''
-  stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects | select(.stage == null)' 2>/dev/null) || stop=null
+  stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)" 2>/dev/null | jq -sc .) || fin=null
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce '.rows | arrays') || board=null

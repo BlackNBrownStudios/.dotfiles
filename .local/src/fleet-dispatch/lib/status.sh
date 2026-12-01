@@ -28,35 +28,25 @@ held_clears() {
   esac
 }
 
-# stopped [--json] -- the pass's Stopped line (stopped_line, its rc), then one line for each held stage of the
-# registry (stage_stopped): what the dispatcher stops, in one place. A reader that wants the pass alone keeps the
-# object with no stage (fleet-sessions' Stopped row, fleet-bench pipeline_json), since Home shows each hold already.
+# stopped [--json] -- the pass's Stopped line (stopped_line, its rc), then, for a person, one line for each held
+# stage of the registry (stage_stopped): what the dispatcher stops, in one place. --json is the pass alone, since
+# Home shows each hold already.
 cmd_stopped() {
   local rc=0
   stopped_line "$@" || rc=$?
-  stage_stopped "$@"
+  [ "${1:-}" = --json ] || stage_stopped
   return "$rc"
 }
 
-# stage_stopped [--json] -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by
-# <who>: <reason>. Clears with agent-hold release promote."; --json is {runner, stage, since, line, why, clears},
-# since in epoch seconds (null when the hold names none). A registry that names no stage reads as one held line.
+# stage_stopped -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by <who>:
+# <reason>. Clears with agent-hold release promote." A registry that names no stage reads as one held line.
 stage_stopped() {
-  local ids s out res since epoch why line
+  local ids s out res since why
   ids=$(stage_ids); [ -n "$ids" ] || ids=registry
   while IFS= read -r s; do
     out=$(stage_held "$s") || continue
-    res=$(stage_hold "$s" 2>/dev/null) || res=$s
-    since=$(sed -nE '1s/^held: [^ ]+ since ([^ ]+) .*/\1/p' <<<"$out")
-    why=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$out")
-    epoch=$(date -d "$since" +%s 2>/dev/null) || epoch=null
-    line="${s^} held since ${since:--} ${why:-by nobody named}. Clears with agent-hold release $res."
-    if [ "${1:-}" = --json ]; then
-      jq -nc --arg stage "$s" --argjson since "$epoch" --arg line "$line" --arg why "$why" --arg clears "Clears with agent-hold release $res" \
-        '{runner: "fleet-dispatch", stage: $stage, since: $since, line: $line, why: $why, clears: $clears}'
-    else
-      echo "$line"
-    fi
+    read -r _ res _ since why <<<"$out"
+    echo "${s^} held since $since ${why:-by nobody named}. Clears with agent-hold release $res."
   done <<<"$ids"
 }
 

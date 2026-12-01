@@ -773,7 +773,7 @@ write_state() {
                   | if ($c[32] // "") != "" then . + {audit_of: $c[32]} else . end
                   # judge_level is the answer judge level (self, repo, fleet, critical): the briefing batches an ask below critical
                   | if ($c[33] // "") != "" then . + {judge_level: $c[33]} else . end],
-         stopped: [$stopped | split("\n")[] | fromjson? | objects | select(.stage == null)]}
+         stopped: [$stopped | split("\n")[] | fromjson? | objects]}
       # Every bucket with its count, zeros included: a reader that keys on the buckets present
       # would keep the last non-zero count of a bucket after it empties (agent-mqtt-publish did).
       # The shepherd pass (label shepherd) is listed but not counted: it is not an agent session.

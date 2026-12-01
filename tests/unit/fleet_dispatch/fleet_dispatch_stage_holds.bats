@@ -77,17 +77,17 @@ setup_rows() {
   assert_equal "$(queued_slugs)" ''
 }
 
-@test "stopped: each held stage is one line naming who, why and how it clears; --json objects carry stage; none held prints none" {
+@test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
   run cmd_stopped
   assert_success
   assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
   assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
   refute_line --partial 'Intake held'
+  # --json is the pass's line alone: Home shows each hold already.
   run cmd_stopped --json
   assert_success
-  assert_equal "$(jq -sc 'map(.stage)' <<<"$output")" '["promote","land"]'
-  assert_equal "$(jq -sr '.[0] | "\(.runner) \(.since) \(.clears)"' <<<"$output")" "fleet-dispatch $(date -d 2026-12-01T09:00:00Z +%s) Clears with agent-hold release promote"
+  refute_output --partial 'Promote held'
   # A registry that cannot be read holds every stage, and says why.
   AGENT_STAGES_FILE="$SANDBOX/missing.json" run cmd_stopped
   assert_output --partial 'names no hold for it, so its switch cannot be read'
