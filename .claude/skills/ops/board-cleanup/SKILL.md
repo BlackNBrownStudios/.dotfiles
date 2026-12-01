@@ -44,7 +44,7 @@ Not for a raw pile of new wants (`process-requests`), which rows dispatch runs n
 
 ## Do NOT
 
-- Hand-edit a board file: every write goes through `notes ptask`, so the ingest record and git history stay true.
+- Hand-edit a board file: every write goes through `notes ptask`, so the chain event log and git history stay true.
 - Drop a row for being old or unclear. The human decides stale; the pass lists it.
 - Close a `doing` row: it is a live queue item. A parent's open children are settled by `--children` (step 5), never left behind.
 - Queue quick wins by hand while `fleet-bench room` reads full.
