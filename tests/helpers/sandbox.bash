@@ -118,6 +118,9 @@ sandbox_tool_files() {
   # default of its own: every suite runs on the fixture conf, and a test changes a key with dispatch_conf.
   export DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
   cp "$TESTS_DIR/fixtures/fleet-dispatch.conf" "$DISPATCH_CONF"
+  # The off list and the project shares are the project pages' tags (`notes projects --switches`): no tag in a sandbox,
+  # and a test of the read sets its own DISPATCH_SWITCHES_CMD.
+  export DISPATCH_SWITCHES_CMD=true
   # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
   # tier3 section alone, so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"

@@ -1,13 +1,15 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
 //! (`hub_core::settings_page`, the one read agent-web draws too), the value in force, where it came
-//! from and its default, one table per group. Read-only here: a value is set, ended and its
-//! history read in agent-web's Settings or with the `settings` CLI (the one writer). Below the
-//! registry, the live switches (`hub_core::settings_live`): the fleet pause, the machine mode, the
-//! holds and the Sentinel watches, each read here and changed in agent-web or by its own CLI.
+//! from and its default, one table per group, then the Projects group: each project's switches
+//! (intake, inbox, dispatch, share). Read-only here: a value is set, ended and its history read in
+//! agent-web's Settings or with the `settings` CLI (the one writer); a project's intake key stays
+//! on the Projects tab (`I`), its other switches are set in agent-web or with `notes projects`.
+//! Below the registry, the live switches (`hub_core::settings_live`): the fleet pause, the machine
+//! mode, the holds and the Sentinel watches, each read here and changed in agent-web or by its own CLI.
 
 use hub_core::layout::{self, Tab};
 use hub_core::settings_live::Live;
-use hub_core::settings_page::{Item, Page};
+use hub_core::settings_page::{Item, Page, ProjectRow, ProjectsGroup};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{cell, clip_line, wrap, Table};
@@ -82,6 +84,54 @@ fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
     ]
 }
 
+/// The Projects group: one row per project with a switch off its default, so a quiet fleet is a
+/// short table; the count says how many projects there are.
+fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if let Some(why) = &g.error {
+        return vec![clip_line(
+            Line::styled(format!("Projects: {why}"), p.bad()),
+            w,
+        )];
+    }
+    let set = |r: &&ProjectRow| {
+        r.intake == "paused" || r.inbox == "off" || r.dispatch == "off" || r.share.is_some()
+    };
+    let rows: Vec<_> = g.rows.iter().filter(set).collect();
+    let mut out = vec![clip_line(
+        Line::styled(
+            format!(
+                "PROJECTS  {} projects, {} with a switch set",
+                g.rows.len(),
+                rows.len()
+            ),
+            p.dim(),
+        ),
+        w,
+    )];
+    out.extend(
+        Table {
+            header: vec!["PROJECT", "INTAKE", "INBOX", "DISPATCH", "SHARE"],
+            rows: rows
+                .iter()
+                .map(|r| {
+                    vec![
+                        cell(format!("{}/{}", r.profile, r.name), p.head()),
+                        r.intake.to_string().into(),
+                        r.inbox.to_string().into(),
+                        r.dispatch.to_string().into(),
+                        r.share.map_or("-".into(), |n| format!("{n}%")).into(),
+                    ]
+                })
+                .collect(),
+            keep: vec![0, 1, 2, 3, 4],
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
+    out.push(Line::raw(""));
+    out
+}
+
 /// The body: the strip, the tally, then each group's heading, table and the notes of the settings
 /// that carry one (a stale override, an unreadable value).
 pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
@@ -135,6 +185,7 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         }
         out.push(Line::raw(""));
     }
+    out.extend(projects(&page.projects, p, w));
     out.push(clip_line(
         Line::styled(
             "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`.",
@@ -373,6 +424,28 @@ mod tests {
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
                 ],
             }],
+            projects: ProjectsGroup {
+                error: None,
+                rows: vec![
+                    ProjectRow {
+                        profile: "bnb".into(),
+                        name: "shape-city".into(),
+                        intake: "paused",
+                        inbox: "on",
+                        dispatch: "off",
+                        share: Some(30),
+                        ..ProjectRow::default()
+                    },
+                    ProjectRow {
+                        profile: "bnb".into(),
+                        name: "demo".into(),
+                        intake: "open",
+                        inbox: "on",
+                        dispatch: "on",
+                        ..ProjectRow::default()
+                    },
+                ],
+            },
         }
     }
 
@@ -406,6 +479,10 @@ mod tests {
         assert!(s.contains("settings promote pace.BURN_OVER_PCT"), "{s}");
         // the control: a setting with no note adds no note line
         assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
+        // Projects: only a project with a switch set is a row; the count says how many there are.
+        assert!(s.contains("2 projects, 1 with a switch set"), "{s}");
+        assert!(s.contains("bnb/shape-city") && s.contains("30%"), "{s}");
+        assert!(!s.contains("bnb/demo"), "{s}");
     }
 
     #[test]
