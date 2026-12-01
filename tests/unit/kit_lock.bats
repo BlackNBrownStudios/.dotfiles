@@ -117,7 +117,7 @@ serve() {
   run "$SUBJECT" status
   assert_failure 1
   assert_line --partial 'nowhere                  no readable lock at'
-  assert_line 'unreadable: the kit lock of nowhere'
+  assert_line 'unreadable: the kit pin of nowhere (no lock)'
 
   "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1" >/dev/null
   echo 'contract v2' > "$KIT/README.md" && kit_commit two

@@ -88,22 +88,19 @@ lock_bump() {
   fi
 }
 
-# site_lock <repo dir> <lock path in it> -> the lock as the site ships it: the file on its
-# origin/HEAD, fetched first, else (a repo with no remote default) its working tree.
-site_lock() {
+# site_ref <repo dir> -> its origin/HEAD (e.g. origin/main), fetched first; empty for a repo with
+# no remote default. Exit 1 when the fetch fails, since an old ref may read a lagging pin as same.
+# No prompt and a bound: the watch runs it unattended.
+site_ref() {
   local ref
-  if ref=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null); then
-    git -C "$1" fetch -q origin "${ref#origin/}" 2>/dev/null \
-      || echo "kit-lock: could not fetch $ref in $1; using the local copy" >&2
-    git -C "$1" show "$ref:$2" 2>/dev/null
-  else
-    cat "$1/$2" 2>/dev/null
-  fi
+  ref=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || return 0
+  GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" fetch -q origin "${ref#origin/}" 2>/dev/null || return 1
+  echo "$ref"
 }
 
 sites_status() {
   [ -f "$KIT_SITES" ] || die "no sites file at $KIT_SITES (one '<repo dir> <lock path in it>' a line)"
-  local tip line dir lock site json pin path behind contract
+  local tip line dir lock site ref json from pin path behind contract
   local -a lagged=() unread=()
   tip=$(tip_of "$KIT_REF")
   printf '%-24s %-10s %-7s %s\n' site pinned behind contract
@@ -111,26 +108,34 @@ sites_status() {
     line=${line%"${line##*[![:space:]]}"}
     case $line in ''|'#'*) continue ;; esac
     # The lock path is the last field, so a repo dir may hold a space.
-    case $line in *[[:space:]]*) ;; *) printf '%-24s %s\n' "$line" "sites line has no lock path"; unread+=("$line"); continue ;; esac
+    case $line in *[[:space:]]*) ;; *) printf '%-24s %s\n' "$line" "sites line has no lock path"; unread+=("$line (no lock path)"); continue ;; esac
     dir=${line%[[:space:]]*} lock=${line##*[[:space:]]}
     dir=${dir%"${dir##*[![:space:]]}"} dir=${dir/#\~/$HOME}
     site=$(basename "$dir")
-    if ! json=$(site_lock "$dir" "$lock") || ! pin=$(jq -er .commit <<<"$json" 2>/dev/null) \
-      || ! path=$(jq -er .path <<<"$json" 2>/dev/null); then
-      printf '%-24s %s\n' "$site" "no readable lock at $dir/$lock"; unread+=("$site"); continue
+    if ! ref=$(site_ref "$dir"); then
+      printf '%-24s %s\n' "$site" "could not fetch origin in $dir"; unread+=("$site (fetch failed)"); continue
+    fi
+    # `./` keeps the lock path relative to the sites dir when that is below its repo root.
+    if [ -n "$ref" ]; then json=$(git -C "$dir" show "$ref:./$lock" 2>/dev/null) || json=""; from="$ref:$lock in $dir"
+    else json=$(cat "$dir/$lock" 2>/dev/null) || json=""; from="$dir/$lock"; fi
+    if ! pin=$(jq -er .commit <<<"$json" 2>/dev/null) || ! path=$(jq -er .path <<<"$json" 2>/dev/null); then
+      printf '%-24s %s\n' "$site" "no readable lock at $from"; unread+=("$site (no lock)"); continue
     fi
     if ! kit cat-file -e "$pin^{commit}" 2>/dev/null; then
-      printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO (fetch it?)"; unread+=("$site"); continue
+      printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO"; unread+=("$site (pin not in the kit repo)"); continue
     fi
     behind=$(kit rev-list --count "$pin..$tip" -- "$path")
     if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; lagged+=("$site"); fi
     printf '%-24s %-10s %-7s %s\n' "$site" "${pin:0:9}" "$behind" "$contract"
   done < "$KIT_SITES"
   # A lagging pin is the finding even when another site could not be read, so `reason:` wins.
+  local list
   if [ ${#lagged[@]} -gt 0 ]; then
-    echo "reason: ${lagged[*]} pinned before a kit README change; run kit-lock bump on each"
+    printf -v list '%s, ' "${lagged[@]}"
+    echo "reason: ${list%, } pinned before a kit README change; run kit-lock bump on each"
   elif [ ${#unread[@]} -gt 0 ]; then
-    echo "unreadable: the kit lock of ${unread[*]}"
+    printf -v list '%s, ' "${unread[@]}"
+    echo "unreadable: the kit pin of ${list%, }"
   fi
   [ ${#lagged[@]} -eq 0 ] && [ ${#unread[@]} -eq 0 ]
 }
