@@ -675,7 +675,7 @@ source_attr() {
     def dirkey: if (.dir // "") == "" then "claude" else .dir | sub("/+$"; "") | split("/") | last | ltrimstr(".") end;
     ($rows // []) as $R
     | ([$R[] | select(.kind == "claude") | {key: dirkey, value: .name}, {key: .name, value: .name}] | from_entries) as $acct
-    | def acct: $acct[(. // "") | ltrimstr(".")];
+    | def acct: (. // "") as $a | $acct[if $a == "default" then "claude" else ($a | sub("/+$"; "") | split("/") | last) // "" | ltrimstr(".") end];
       def on: (.harness // "claude") as $h | if $h == "claude" then .account | acct else $hs[$h] // (.account | acct) end;
       ($o | INDEX(.session_id)) as $os
     | ($o | map(select((.updated_epoch // 0) > $since and .updated_epoch <= $t)

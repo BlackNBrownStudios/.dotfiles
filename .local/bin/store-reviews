@@ -17,6 +17,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc; JQ_EPOCH reads createdDate ("2026-11-14T09:30:00-08:00")
+# A createdDate JQ_EPOCH cannot read fails the count, so the row says so instead of dropping the review.
+ASC_AT=' def at: epoch // error("createdDate is no time");'
 # shellcheck source=../lib/store-auth.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/prom-textfile.sh
@@ -144,13 +146,13 @@ app_store() {
     [ "$code" = 200 ] || { row "$a" "$(http_why "$code" "$f")"; return; }
     [ "$n" -gt 1 ] || jq -e '.meta.paging.total | type == "number"' "$f" >/dev/null 2>&1 \
       || { row "$a" "review answer has no paging total"; return; }
-    url="$(jq -r --argjson since "$SINCE" "$JQ_EPOCH"'
-      select((.data | length) > 0 and (.data[-1].attributes.createdDate | epoch) >= $since) | .links.next // empty' "$f" 2>/dev/null)" \
+    url="$(jq -r --argjson since "$SINCE" "$JQ_EPOCH$ASC_AT"'
+      select((.data | length) > 0 and (.data[-1].attributes.createdDate | at) >= $since) | .links.next // empty' "$f" 2>/dev/null)" \
       || { row "$a" "review answer could not be counted"; return; }
     [ -n "$url" ] || break
   done
-  row "$a" "" "$(jq -sc --argjson since "$SINCE" "$JQ_EPOCH"'
-    .[0].meta.paging.total as $t | [.[].data[]?.attributes | select((.createdDate | epoch) >= $since)] as $r
+  row "$a" "" "$(jq -sc --argjson since "$SINCE" "$JQ_EPOCH$ASC_AT"'
+    .[0].meta.paging.total as $t | [.[].data[]?.attributes | select((.createdDate | at) >= $since)] as $r
     | {listed: true, total: $t, recent: ($r | length), recent_positive: ($r | map(select(.rating >= 4)) | length)}' "$TMP"/asc."$2".* 2>/dev/null)"
 }
 
