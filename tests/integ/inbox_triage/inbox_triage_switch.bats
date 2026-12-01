@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # agentctl-inbox-triage: a project switched #inbox/off (Settings > Projects) keeps its inbox lines
-# waiting (ar-6946). The real notes against a sandbox vault, as inbox_triage.bats; without NOTES_BIN
+# waiting (ar-6946). The real notes against a sandbox vault, as the other tests/integ/inbox_triage/*.bats files; without NOTES_BIN
 # every case skips.
 
-load inbox_triage_lib
+load 'common'
 
 @test "a project switched #inbox/off keeps its lines waiting, a failed switches read stops the pass, and the other inbox is still swept" {
   sheet '- [ ] chore(build): one #low\n' ''

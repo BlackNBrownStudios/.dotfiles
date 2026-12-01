@@ -4,9 +4,9 @@
 # dir stand in for the real ones, so no test reads the live fleet.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
   SM="$REPO_ROOT/.local/bin/sentinel-manifest"

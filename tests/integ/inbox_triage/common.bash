@@ -1,13 +1,17 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034 # TRIAGE, PROJ and SHEET are read by the suite that loads this file
-# The fixture of inbox_triage.bats: its setup, the model and tool stubs, and the sheet helpers.
-# A file of its own so the suite stays under the 1,500-line test cap (shape-grow, #4230) until
-# ar-6969 splits it.
+# shellcheck disable=SC2034 # TRIAGE, PROJ and SHEET are read by the suites that load this file
+# agentctl-inbox-triage: outbox and inbox lines become typed rows, through `notes outbox move`
+# and `notes ptask file` only.
+#
+# The real notes against a sandbox vault: the triager's whole job is the CLI's refusals and
+# writes, which a stub would only echo back. The CI rust job builds notes and sets NOTES_BIN;
+# without it every case skips, so a stale binary in target/ never fails the Stop tier.
+# One file of the setup and fixtures every tests/integ/inbox_triage/*.bats file loads; the old tests/integ/inbox_triage.bats is split by concern so CI shards can spread it.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
@@ -65,10 +69,27 @@ STUB
 
 # sheet <inbox lines> <task lines>: scratch's sheet.
 sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"; }
+
 # answer <json line>...: what the model replies.
 answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
-# answer_call <k> <json line>...: what the model replies to its k-th call only.
-answer_call() { local k="$1"; shift; { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out.$k"; }
+
 outbox() { printf '# Outbox\n\n## Outbox\n%b' "$1" >"$HOME/.notes/outbox.md"; }
+
 inbox() { sed -n '/^## Inbox/,/^## Tasks/p' "$SHEET"; }
+
 tasks() { sed -n '/^## Tasks/,$p' "$SHEET"; }
+
+# agent_board <task lines>: scratch's agent board.
+agent_board() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
+
+# ask_setup: the real agent-ask against the sandbox's ask store, its judge and resume off, so a
+# test reads the posted ask and answers it by hand.
+ask_setup() {
+  ln -sf "$AGENT_ASK" "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK_NO_JUDGE=1 AGENT_ASK_NO_RESUME=1
+}
+
+# the_ask: the one posted ask's file.
+the_ask() { find "$HOME/.agent/asks" -name '*.md' -type f; }
+
+events() { jq -r 'select(.action == "dup" or .action == "filed" or .action == "dropped" or .action == "refused" or .action == "left") | .action + " | " + (.id // "-") + " | " + (.why // "") + " | " + .text' "$HOME/.local/state/notes/ingest.jsonl"; }

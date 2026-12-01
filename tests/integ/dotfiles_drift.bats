@@ -28,7 +28,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  # No global git config under the sandbox HOME (same reason as worktree.bats).
+  # No global git config under the sandbox HOME (same reason as tests/unit/worktree/*.bats).
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
   export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
