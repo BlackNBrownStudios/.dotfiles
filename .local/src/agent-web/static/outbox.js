@@ -7,7 +7,8 @@
 // current doc, which is merged line by line (mergeLines) before saving again.
 //
 // The line under the cursor is held back (outgoing) until Enter, Send or leaving the box, so a
-// sweep never files half a sentence. Reads and writes run one at a time through `sync`.
+// sweep never files half a sentence. Reads and writes run one at a time through `sync`. Under the
+// box, triage.js (TRIAGE) draws the Intake panel: each waiting line with triage's kept answer.
 
 // The idle wait before a save: a UI debounce, not a poll. Each save restarts the sweep's 30s.
 const OUTBOX_SAVE_IDLE_MS = 1500;
@@ -178,7 +179,7 @@ function build() {
     pageHead("outbox", "Outbox", null, `<button type="button" class="btn primary" id="o-send">Send</button>`) +
     `<div class="cline muted" id="o-said"></div>` +
     `<textarea id="o-doc" spellcheck="true" placeholder="One ask per line, tags anywhere on it."></textarea>` +
-    `<div id="o-tags"></div><div id="o-handled"></div>`;
+    `<div id="o-tags"></div><div id="o-intake"></div><div id="o-handled"></div>`;
   const b = box();
   b.addEventListener("input", soon);
   b.addEventListener("keydown", (e) => {
@@ -191,10 +192,10 @@ function build() {
 // Not a tab of its own: Daily calls these, and sets `changed` to redraw its nav's waiting count.
 const OUTBOX = {
   changed() {},
-  show() { build(); obx.wantRead = true; sync(); },
+  show() { build(); obx.wantRead = true; sync(); TRIAGE.show(); },
   onEvent(ev) {
     if (ev.kind !== "outbox" && ev.kind !== "resync") return;
     obx.wantRead = true;
-    if (st.tab === "daily" && st.arg === "outbox") sync();
+    if (st.tab === "daily" && st.arg === "outbox") { sync(); TRIAGE.onEvent(ev); }
   },
 };
