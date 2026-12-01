@@ -546,44 +546,76 @@ rules_scenarios() {
 # removed: repo, PR number, PR title, file, + or -, the line. A rule written from one session's own
 # review of its own answer landed with no review and reached no human for two weeks ("never explain
 # how a piece of the system works unless asked", 2026-11-06), so the briefing lists each one the
-# next morning. Read from GitHub, never a local log: the private clone is shallow, and its oldest
-# commit looks like it adds every file. The repos are the config repos (BENCH_CANARY_CONFIG_REPOS).
+# next morning. The config repos are BENCH_CANARY_CONFIG_REPOS. Which PRs merged is the PR store's,
+# under the forge each repo lands on (so_checkout_store_key: the private repo lands on Forgejo, and its
+# GitHub mirror has no PRs); their files and diffs are that forge's, never a local log: the private
+# clone is shallow, and its oldest commit looks like it adds every file.
 rules_changed() {
-  local since iso dirs dir slug name prs rows count n title
+  local since iso dirs dir key name prs rows n title diff
   since="$1"; [[ "$since" =~ ^[0-9]+$ ]] && since="@$since"
   iso=$(date -u -d "$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { say "rules --changed: not a time: $1"; return 2; }
+  declare -F so_checkout_store_key >/dev/null || . "$BENCH_SO_LIB" || { say "rules --changed: $BENCH_SO_LIB unreadable"; return 1; }
   IFS=: read -ra dirs <<<"$BENCH_CANARY_CONFIG_REPOS"
   for dir in "${dirs[@]}"; do
-    slug=$(origin_repo "$dir" github.com)
-    [ -n "$slug" ] || { say "rules --changed: no GitHub origin in $dir"; return 1; }
-    name="${slug##*/}"; name="${name#.}"
-    prs=$(timeout "$RULES_CHANGED_GH_TIMEOUT" gh pr list -R "$slug" --state merged --search "merged:>=$iso" \
-      --limit "$RULES_CHANGED_MAX_PRS" --json number,title,mergedAt,files) ||
-      { say "rules --changed: gh pr list failed for $slug"; return 1; }
-    count=$(jq length <<<"$prs" 2>/dev/null) || { say "rules --changed: gh pr list for $slug did not return JSON"; return 1; }
-    [ "$count" -lt "$RULES_CHANGED_MAX_PRS" ] ||
-      { say "rules --changed: $count PRs merged in $slug since $iso, the most one list reads; give a later time"; return 1; }
-    # gh lists only a PR's first 100 files, so a PR with 100 or more is read whole.
-    rows=$(jq -r --arg iso "$iso" --arg ere "$RULES_CHANGED_ERE" --arg skip "$RULES_CHANGED_SKIP_ERE" '
-      sort_by(.mergedAt) | .[] | select(.mergedAt >= $iso)
-      | select((.files | length) >= 100 or any(.files[]?.path; test($ere) and (test($skip) | not)))
+    key=$(so_checkout_store_key "$dir") || { say "rules --changed: $dir lands on no repo the PR store keys"; return 1; }
+    name="${key##*/}"; name="${name#.}"
+    # Refreshed first, as fleet-bench review does: a merge since the last pass (a human's on the forge) is
+    # in the window, and a store a boot catch-up finds stale answers. A failed refresh leaves pr_store to decide.
+    "$SCHEDULES_SYNC" sync-prs --wait "$key" >&2 || true
+    prs=$(pr_store "$key" --state merged --since "$iso") || { say "rules --changed: the PR store cannot answer for $key (rc $?)"; return 1; }
+    rows=$(jq -r --arg iso "$iso" 'sort_by(.merged_at) | .[] | select((.merged_at // "") >= $iso)
       | [.number, (.title | gsub("\t"; " "))] | @tsv' <<<"$prs") ||
-      { say "rules --changed: could not read the PR list for $slug"; return 1; }
+      { say "rules --changed: the PR store's answer for $key is not a PR list"; return 1; }
+    rows=$(rc_rule_prs "$key" "$rows") || return 1
+    # Authed in this shell, so each diff read below (a subshell) carries the one token.
+    [ -z "$rows" ] || [[ "$key" != */*/* ]] || forgejo_ready "$key" || return 1
     while IFS=$'\t' read -r n title; do
       [ -n "$n" ] || continue
+      diff=$(rc_diff "$key" "$n") || { say "rules --changed: the diff of $key#$n could not be read"; return 1; }
       # The patterns go through ENVIRON: awk -v would read their backslashes as escapes. A file is
       # named by its new path (the last " b/"), so a rename into a rule file is read.
-      timeout "$RULES_CHANGED_GH_TIMEOUT" gh pr diff "$n" -R "$slug" | RC_PRE="$name"$'\t'"$n"$'\t'"$title" awk '
+      RC_PRE="$name"$'\t'"$n"$'\t'"$title" awk '
         BEGIN { ere = ENVIRON["RULES_CHANGED_ERE"]; skip = ENVIRON["RULES_CHANGED_SKIP_ERE"]
                 noise = ENVIRON["RULES_CHANGED_NOISE_ERE"]; pre = ENVIRON["RC_PRE"] }
         /^diff --git / { f = $0; sub(/^.* b\//, "", f)
                          keep = (f ~ ere) && !(f ~ skip); hunk = 0; next }
         /^@@/ { hunk = 1; next }
         keep && hunk && /^[-+]/ { t = substr($0, 2); gsub(/^[ \t]+|[ \t]+$/, "", t)
-                                  if (length(t) >= 3 && t !~ noise) print pre "\t" f "\t" substr($0, 1, 1) "\t" t }' ||
-        { say "rules --changed: gh pr diff $n failed for $slug"; return 1; }
+                                  if (length(t) >= 3 && t !~ noise) print pre "\t" f "\t" substr($0, 1, 1) "\t" t }' <<<"$diff"
     done <<<"$rows"
   done
+}
+
+# rc_rule_prs <store key> <rows> -> the rows ("number \t title") whose PR changed a rule file
+# (RULES_CHANGED_ERE and not RULES_CHANGED_SKIP_ERE), or 100 files or more, since GitHub lists only a PR's
+# first 100 and so its diff is read whole. On GitHub one GraphQL read per RULES_CHANGED_BATCH PRs, as a
+# day can merge 300; a Forgejo repo keeps every row, and its diffs (read on the LAN) decide.
+rc_rule_prs() {
+  [ -n "$2" ] || return 0
+  [[ "$1" != */*/* ]] || { printf '%s\n' "$2"; return 0; }
+  local nums=() q n out keep='' i
+  mapfile -t nums < <(cut -f1 <<<"$2")
+  for ((i = 0; i < ${#nums[@]}; i += RULES_CHANGED_BATCH)); do
+    q=''
+    for n in "${nums[@]:i:RULES_CHANGED_BATCH}"; do q+=" p$n: pullRequest(number: $n) { number files(first: 100) { totalCount nodes { path } } }"; done
+    out=$(timeout "$RULES_CHANGED_GH_TIMEOUT" gh api graphql -f owner="${1%%/*}" -f name="${1#*/}" \
+      -f query="query(\$owner: String!, \$name: String!) { repository(owner: \$owner, name: \$name) {$q } }") ||
+      { say "rules --changed: reading the files of $1's merged PRs failed"; return 1; }
+    # A PR GitHub answers null (a partial error) fails the read: it would drop out of the list unseen.
+    keep+=$(jq -r --arg ere "$RULES_CHANGED_ERE" --arg skip "$RULES_CHANGED_SKIP_ERE" '.data.repository
+      | if . == null or any(.[]; . == null) then error("a PR is missing") else . end | .[]
+      | select(.files.totalCount >= 100 or any(.files.nodes[]?.path; test($ere) and (test($skip) | not))) | .number' <<<"$out") ||
+      { say "rules --changed: the files of $1's merged PRs are not JSON, or GitHub left one out"; return 1; }
+    keep+=$'\n'
+  done
+  awk -F'\t' 'NR == FNR { k[$1]; next } $1 in k' <(printf '%s\n' "$keep") <(printf '%s\n' "$2")
+}
+
+# rc_diff <store key> <number> -> the PR's diff from its forge: Forgejo's API (rules_changed authed it), else gh.
+rc_diff() {
+  if [[ "$1" == */*/* ]]; then so_forgejo_get "$1" "pulls/$2.diff"
+  else timeout "$RULES_CHANGED_GH_TIMEOUT" gh pr diff "$2" -R "$1"
+  fi
 }
 
 # rules_gates [<base>] -> one line per problem the code has against the register, 1 when any: a marker
