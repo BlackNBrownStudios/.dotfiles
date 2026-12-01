@@ -133,7 +133,7 @@ queue() {
   return 1
 }
 
-# add <board> <text>: file one row. The exit of notes: 0 filed, 3 an open twin, else failed.
+# add <board> <text>: file one row. The exit of notes: 0 filed, 3 an open twin, 4 sent to the outbox, else failed.
 add() {
   if [ "$DRY" = 1 ]; then printf 'would file [%s] %s\n' "$1" "$2"; return 0; fi
   notes ptask "$1" --agent add "$2" --origin research-pick >/dev/null 2>&1
@@ -225,6 +225,7 @@ cmd_run() {
   case $rc in
     0) if [ "$DRY" = 1 ]; then say "coverage: would file a roster row for $name"; else say "coverage: filed a roster row for $name"; fi ;;
     3) say "coverage: $name uncovered, a roster row is already open" ;;
+    4) say "coverage: $name uncovered, a roster row went to the outbox for inbox-triage" ;;
     *) say "coverage: $name uncovered, notes ptask add failed (exit $rc)" ;;
   esac
   return 0
