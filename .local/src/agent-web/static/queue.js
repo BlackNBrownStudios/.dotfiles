@@ -427,10 +427,12 @@ function renderQueue() {
 // line under the strip: what finished since it began, and the typical wait and time to a PR.
 function qFlow() {
   const r = qfl.data?.line, n = r?.nodes[r.worst];
-  const why = n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "";
+  // The snapshot's headline is the worst step and why, in one sentence; the node's own state is the
+  // fallback while the snapshot names none (no snapshot, or the step is only a problem).
+  const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
   const line = qst.stats?.line;
   return pfold("q-flow", secHead("flow", "Pipeline", null, why ? "warn" : null),
-    (why ? `<div class="cline warn">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
+    (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
 }
 // The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar
 // chip carry them), each in its level's hue and one line, with the page that shows its cause.

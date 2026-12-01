@@ -547,6 +547,28 @@ stock_repo() {
   assert_line 'demo_constants=0'
 }
 
+@test "stock: <repo>_fn_over_cap counts the functions over their cap, which --check leaves to the KPI; --long lists them longest first" {
+  size 'functions 5 bin/*'; mkdir -p "$R/bin"
+  shf bin/a.sh long_a 8; shf bin/b.sh short_b 2; py c.py long_c 151; py d.py short_d 6; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_fn_over_cap=2'
+  # no baseline line for it is no `over`: its bar is fn_over_cap_max in kpi-thresholds
+  printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
+  run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+  refute_output --partial 'over demo_fn_over_cap'
+  run --separate-stderr "$SG" --long "$R"
+  assert_success
+  assert_output "$(printf '152 c.py:1 long_c\n10 bin/a.sh:2 long_a')"
+  # negative control: split under the cap, nothing is left to list
+  shf bin/a.sh long_a 3; py c.py long_c 4; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_fn_over_cap=0'
+  run --separate-stderr "$SG" --long "$R"
+  assert_output ''
+}
+
 # real -> the repo's coupling.conf in the fixture, so the cases check the table that ships
 real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
 # fn <path> <name> <line>... -> a bash file of one function with those lines

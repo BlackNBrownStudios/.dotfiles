@@ -156,6 +156,87 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
     };
     let mut out: Vec<Line<'static>> = vec![];
     let mut sections = vec![];
+    out.push(today_head(rec, p, now, w));
+    out.extend(
+        wrap(&today_summary(rec, now), "  ", w)
+            .into_iter()
+            .map(|l| clip_line(Line::raw(l), w)),
+    );
+
+    out.extend(waiting_line(rec, p, w));
+
+    // SESSIONS: the bench for the day
+    if let Some(b) = rec["bench"].as_object() {
+        let ss = b
+            .get("sessions")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        day_section(
+            &mut out,
+            &mut sections,
+            format!("SESSIONS ({})", ss.len()),
+            p,
+        );
+        out.extend(bench_body(b, ss, p, w));
+    }
+
+    let grid = hub_core::boards::merges_by_hour(rec, &Local);
+    out.extend(hour_grid(&grid, p, w));
+
+    // TIMELINE, newest first, the date dropped
+    let tl = timeline(rec);
+    day_section(
+        &mut out,
+        &mut sections,
+        format!("TIMELINE ({})", tl.len()),
+        p,
+    );
+    out.extend(
+        tl.iter()
+            .rev()
+            .map(|l| clip_line(Line::raw(format!("  {}", l.get(11..).unwrap_or(l))), w)),
+    );
+    Page {
+        lines: out,
+        sections,
+    }
+}
+
+/// What waits on you is Home's to list and answer; the day says how much, under the headline.
+fn waiting_line(rec: &Value, p: Palette, w: usize) -> Option<Line<'static>> {
+    let n = hub_core::boards::waiting_total(rec);
+    (n > 0).then(|| {
+        clip_line(
+            Line::from(vec![
+                Span::styled(format!("{n} waiting on you"), p.warn()),
+                Span::styled(
+                    format!("  {} answers them", hub_core::layout::bar_label("home")),
+                    p.dim(),
+                ),
+            ]),
+            w,
+        )
+    })
+}
+
+/// The day's timeline entries, oldest first; the caller reverses them and drops the date.
+fn timeline(rec: &Value) -> Vec<&str> {
+    rec["timeline"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// A blank line, then a section's title, noting where the title sits in `sections`.
+fn day_section(out: &mut Vec<Line<'static>>, sections: &mut Vec<usize>, title: String, p: Palette) {
+    out.push(Line::raw(""));
+    sections.push(out.len());
+    out.push(Line::styled(title, p.head()));
+}
+
+/// The day's headline: its date, whether it is live and when it was gathered, what was unreadable.
+fn today_head(rec: &Value, p: Palette, now: i64, w: usize) -> Line<'static> {
     let date = s(rec, "date");
     let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map_or(date.to_string(), |d| d.format("%a %Y-%m-%d").to_string());
@@ -184,8 +265,11 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
             p.warn(),
         ));
     }
-    out.push(clip_line(Line::from(head), w));
+    clip_line(Line::from(head), w)
+}
 
+/// The figures under the headline, one item each: merged, open, sessions, spend, the fleet and its holds.
+fn today_summary(rec: &Value, now: i64) -> Vec<String> {
     let n = hub_core::boards::day_counts(rec);
     let open = rec["open"].as_array();
     let mut items = vec![format!("merged {} in {} repos", n.merged, n.repos)];
@@ -219,105 +303,59 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
             ));
         }
     }
-    out.extend(
-        wrap(&items, "  ", w)
-            .into_iter()
-            .map(|l| clip_line(Line::raw(l), w)),
-    );
+    items
+}
 
-    let mut section = |out: &mut Vec<Line<'static>>, title: String| {
-        out.push(Line::raw(""));
-        sections.push(out.len());
-        out.push(Line::styled(title, p.head()));
+/// The bench under its SESSIONS title: the headline wrapped, then one row per session `ss`.
+fn bench_body(
+    b: &serde_json::Map<String, Value>,
+    ss: &[Value],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let words: Vec<&str> = b
+        .get("headline")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    let mut out: Vec<Line<'static>> = wrap(&words, " ", w.saturating_sub(2))
+        .into_iter()
+        .map(|l| Line::styled(format!("  {l}"), p.dim()))
+        .collect();
+    let num = |v: &Value| match v {
+        Value::Null => "-".to_string(),
+        v => v.to_string(),
     };
-
-    // What waits on you is Home's to list and answer; the day says how much, under the headline.
-    let n = hub_core::boards::waiting_total(rec);
-    if n > 0 {
-        out.push(clip_line(
-            Line::from(vec![
-                Span::styled(format!("{n} waiting on you"), p.warn()),
-                Span::styled(
-                    format!("  {} answers them", hub_core::layout::bar_label("home")),
-                    p.dim(),
-                ),
-            ]),
-            w,
-        ));
-    }
-
-    // SESSIONS: the bench for the day
-    if let Some(b) = rec["bench"].as_object() {
-        let ss = b
-            .get("sessions")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        section(&mut out, format!("SESSIONS ({})", ss.len()));
-        let words: Vec<&str> = b
-            .get("headline")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .split_whitespace()
-            .collect();
-        out.extend(
-            wrap(&words, " ", w.saturating_sub(2))
-                .into_iter()
-                .map(|l| Line::styled(format!("  {l}"), p.dim())),
-        );
-        let num = |v: &Value| match v {
-            Value::Null => "-".to_string(),
-            v => v.to_string(),
-        };
-        out.extend(
-            Table {
-                header: vec![
-                    "SESSION", "PLAN", "PHASE", "WORK h", "WAIT h", "PRS", "REDS",
-                ],
-                rows: ss
-                    .iter()
-                    .map(|x| {
-                        let t = s(x, "target");
-                        let t = t.split_once('/').map_or(t, |(_, r)| r);
-                        vec![
-                            t.strip_suffix(":1").unwrap_or(t).to_string().into(),
-                            dash(plan_name(s(x, "plan"))).into(),
-                            dash(s(x, "phase")).into(),
-                            num(&x["working_h"]).into(),
-                            num(&x["waiting_h"]).into(),
-                            num(&x["prs_merged"]).into(),
-                            num(&x["ci_reds"]).into(),
-                        ]
-                    })
-                    .collect(),
-                keep: vec![0, 2, 3, 4, 5, 6, 1],
-                right: vec![3, 4, 5, 6],
-                cap: vec![(0, 32), (1, 28)],
-                ..Default::default()
-            }
-            .fit(w, p.head()),
-        );
-    }
-
-    let grid = hub_core::boards::merges_by_hour(rec, &Local);
-    out.extend(hour_grid(&grid, p, w));
-
-    // TIMELINE, newest first, the date dropped
-    let tl: Vec<&str> = rec["timeline"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    section(&mut out, format!("TIMELINE ({})", tl.len()));
-    for l in tl.iter().rev() {
-        out.push(clip_line(
-            Line::raw(format!("  {}", l.get(11..).unwrap_or(l))),
-            w,
-        ));
-    }
-    Page {
-        lines: out,
-        sections,
-    }
+    out.extend(
+        Table {
+            header: vec![
+                "SESSION", "PLAN", "PHASE", "WORK h", "WAIT h", "PRS", "REDS",
+            ],
+            rows: ss
+                .iter()
+                .map(|x| {
+                    let t = s(x, "target");
+                    let t = t.split_once('/').map_or(t, |(_, r)| r);
+                    vec![
+                        t.strip_suffix(":1").unwrap_or(t).to_string().into(),
+                        dash(plan_name(s(x, "plan"))).into(),
+                        dash(s(x, "phase")).into(),
+                        num(&x["working_h"]).into(),
+                        num(&x["waiting_h"]).into(),
+                        num(&x["prs_merged"]).into(),
+                        num(&x["ci_reds"]).into(),
+                    ]
+                })
+                .collect(),
+            keep: vec![0, 2, 3, 4, 5, 6, 1],
+            right: vec![3, 4, 5, 6],
+            cap: vec![(0, 32), (1, 28)],
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
+    out
 }
 
 /// Log's history list: one row per recorded day, newest first, `sel` highlighted.

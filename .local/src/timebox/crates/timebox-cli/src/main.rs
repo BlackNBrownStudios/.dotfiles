@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Local};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 use timebox_core::dur::{self, fmt_hms, fmt_short};
 use timebox_core::state::{RunState, Snapshot};
 use timebox_core::{stats, store, EventKind};
@@ -213,6 +214,236 @@ fn main() -> Result<()> {
     std::process::exit(code);
 }
 
+/// A stopwatch state change: `Snapshot::pause`, `stop` and the like.
+type Apply = fn(&mut Snapshot, DateTime<Local>, &str) -> Vec<timebox_core::Event>;
+
+/// What one command run shares: config, log, the clock and the state-dirty flag.
+struct Cx<'a> {
+    cfg: &'a config::Config,
+    log: &'a logging::Logger,
+    now: DateTime<Local>,
+    dirty: &'a mut bool,
+}
+
+/// `Some(true)` when the flag or the config turns the lap sound on.
+fn sound_opt(cfg: &config::Config, flag: bool) -> Option<bool> {
+    if flag || cfg.sound {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// The lap interval in seconds: the parsed `--lap`, else the config default.
+fn lap_opt(cfg: &config::Config, lap: &Option<String>) -> Result<Option<u64>> {
+    match lap {
+        Some(s) => Ok(Some(dur::parse_duration(s).map_err(anyhow::Error::msg)?)),
+        None => Ok(cfg.default_lap_s),
+    }
+}
+
+impl Cx<'_> {
+    /// Record a start or switch of `op`, log it as `verb` and print `said` then `op`.
+    fn begin_op(
+        &mut self,
+        snap: &Snapshot,
+        op: &str,
+        evs: &[timebox_core::Event],
+        verb: &str,
+        said: &str,
+    ) {
+        persist(self.cfg, snap, evs, self.dirty);
+        self.log.info(verb, op);
+        println!("{said} {op}");
+        print_one(snap, op, self.now);
+    }
+
+    /// Stop or reset each target (`--all`, the named op or the active one): `apply` it, log
+    /// `verb` and print `past`. Exit 1 when there is nothing to act on.
+    fn stop_or_reset(
+        &mut self,
+        snap: &mut Snapshot,
+        (op, all): (Option<&str>, bool),
+        (verb, past): (&str, &str),
+        apply: Apply,
+    ) -> Result<i32> {
+        let targets = targets(snap, op, all, verb)?;
+        if targets.is_empty() {
+            return Ok(1);
+        }
+        for t in &targets {
+            let evs = apply(snap, self.now, t);
+            persist(self.cfg, snap, &evs, self.dirty);
+            self.log.info(verb, t);
+            println!("{past} {t}");
+        }
+        Ok(0)
+    }
+
+    /// Pause, resume or lap (by `cmd`) the named or active stopwatch.
+    fn pause_resume_lap(&mut self, cmd: &Cmd, snap: &mut Snapshot, op: &Option<String>) -> i32 {
+        let (verb, apply): (&str, Apply) = match cmd {
+            Cmd::Pause { .. } => ("pause", Snapshot::pause),
+            Cmd::Resume { .. } => ("resume", Snapshot::resume),
+            _ => ("lap", Snapshot::lap),
+        };
+        let Some(t) = snap.resolve(op.as_deref()) else {
+            match op {
+                Some(o) => eprintln!("no stopwatch '{o}' to {verb}"),
+                None => eprintln!("no active stopwatch to {verb}"),
+            }
+            return 1;
+        };
+        let evs = apply(snap, self.now, &t);
+        if evs.is_empty() {
+            eprintln!("{verb}: {t} not in a state to {verb}");
+            return 1;
+        }
+        persist(self.cfg, snap, &evs, self.dirty);
+        self.log.info(verb, &t);
+        println!("{verb} {t}");
+        print_one(snap, &t, self.now);
+        0
+    }
+
+    /// `status`: the Waybar object with `json`, else the table and the alert switches.
+    fn status_cmd(&self, snap: &Snapshot, json: bool) {
+        if json {
+            println!("{}", waybar_json(snap, self.cfg, self.now));
+        } else {
+            print_status(snap, self.now);
+            println!(
+                "alerts: sound {}, flash {}",
+                on_off(sound_on(self.cfg, snap)),
+                on_off(flash_on(self.cfg, snap))
+            );
+        }
+    }
+
+    /// `queue`: list it with no action, else apply the action and report the new queue.
+    fn queue_command(
+        &mut self,
+        snap: &mut Snapshot,
+        action: &Option<QueueCmd>,
+        json: bool,
+    ) -> Result<i32> {
+        let evs = match self.queue_events(snap, action, json)? {
+            ControlFlow::Break(code) => return Ok(code),
+            ControlFlow::Continue(evs) => evs,
+        };
+        if evs.is_empty() {
+            eprintln!("queue: nothing to do");
+            return Ok(1);
+        }
+        persist(self.cfg, snap, &evs, self.dirty);
+        self.log.info(
+            "queue",
+            &evs.iter()
+                .map(|e| format!("{:?} {}", e.kind, e.op))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        print_queue(snap, self.now);
+        Ok(0)
+    }
+
+    /// The events `action` makes, or `Break(exit code)` when the action only prints or fails.
+    fn queue_events(
+        &self,
+        snap: &mut Snapshot,
+        action: &Option<QueueCmd>,
+        json: bool,
+    ) -> Result<ControlFlow<i32, Vec<timebox_core::Event>>> {
+        let (now, snd) = (self.now, sound_on(self.cfg, snap));
+        let evs = match action {
+            None => {
+                if json {
+                    println!("{}", queue_json(snap, now));
+                } else {
+                    print_queue(snap, now);
+                }
+                return Ok(ControlFlow::Break(0));
+            }
+            Some(QueueCmd::Add { task }) => {
+                let t = config::parse_task(&task.join(" ")).map_err(anyhow::Error::msg)?;
+                snap.queue_add(now, t)
+            }
+            Some(QueueCmd::Rm { n }) => snap.queue_rm(now, pos(*n)?, snd),
+            Some(QueueCmd::Mv { n, to }) => snap.queue_mv(now, pos(*n)?, pos(*to)?, snd),
+            Some(QueueCmd::Go) => snap.queue_go(now, snd),
+            Some(QueueCmd::Clear) => snap.queue_clear(now),
+            Some(QueueCmd::Load { name }) => return Ok(self.load_preset(snap, name.as_ref())),
+        };
+        Ok(ControlFlow::Continue(evs))
+    }
+
+    /// `queue load [name]`: list the presets with no name, else load that one into the queue.
+    fn load_preset(
+        &self,
+        snap: &mut Snapshot,
+        name: Option<&String>,
+    ) -> ControlFlow<i32, Vec<timebox_core::Event>> {
+        let cfg = self.cfg;
+        let Some(name) = name else {
+            if cfg.presets.is_empty() {
+                eprintln!(
+                    "no presets configured (add a [presets] table to {})",
+                    cfg.source
+                );
+                return ControlFlow::Break(1);
+            }
+            for (n, tasks) in &cfg.presets {
+                println!("{n}: {}", config::fmt_tasks(tasks));
+            }
+            return ControlFlow::Break(0);
+        };
+        let Some(tasks) = cfg.presets.get(name) else {
+            eprintln!(
+                "no preset '{name}' (configured: {})",
+                cfg.presets.keys().cloned().collect::<Vec<_>>().join(", ")
+            );
+            return ControlFlow::Break(1);
+        };
+        ControlFlow::Continue(snap.queue_load(self.now, name, tasks.clone()))
+    }
+
+    /// `done`: finish the head task and show the queue. Exit 1 on an empty queue.
+    fn done_head(&mut self, snap: &mut Snapshot) -> i32 {
+        let evs = snap.done(self.now, sound_on(self.cfg, snap));
+        if evs.is_empty() {
+            eprintln!("done: the queue is empty");
+            return 1;
+        }
+        persist(self.cfg, snap, &evs, self.dirty);
+        self.log.info("done", &evs[0].op);
+        println!("done {}", evs[0].op);
+        print_queue(snap, self.now);
+        0
+    }
+
+    /// `toggle`: set `alert` to `state`, or flip it when no state is given.
+    fn toggle_alert(&mut self, snap: &mut Snapshot, alert: &Alert, state: &Option<OnOff>) {
+        let (cur, slot) = match alert {
+            Alert::Sound => (sound_on(self.cfg, snap), &mut snap.alerts.sound),
+            Alert::Flash => (flash_on(self.cfg, snap), &mut snap.alerts.flash),
+        };
+        let next = match state {
+            Some(OnOff::On) => true,
+            Some(OnOff::Off) => false,
+            None => !cur,
+        };
+        *slot = Some(next);
+        *self.dirty = true;
+        let label = match alert {
+            Alert::Sound => "sound",
+            Alert::Flash => "flash",
+        };
+        self.log
+            .info("toggle", &format!("{label} {}", on_off(next)));
+        println!("{label} {}", on_off(next));
+    }
+}
+
 fn run(
     cmd: &Cmd,
     cfg: &config::Config,
@@ -221,80 +452,32 @@ fn run(
     now: DateTime<Local>,
     dirty: &mut bool,
 ) -> Result<i32> {
-    let sound_opt = |flag: bool| if flag || cfg.sound { Some(true) } else { None };
-    let lap_opt = |lap: &Option<String>| -> Result<Option<u64>> {
-        match lap {
-            Some(s) => Ok(Some(dur::parse_duration(s).map_err(anyhow::Error::msg)?)),
-            None => Ok(cfg.default_lap_s),
-        }
+    let mut cx = Cx {
+        cfg,
+        log,
+        now,
+        dirty,
     };
-
     match cmd {
         Cmd::Start { op, lap, sound } => {
-            let evs = snap.start(now, op, lap_opt(lap)?, sound_opt(*sound));
-            persist(cfg, snap, &evs, dirty);
-            log.info("start", op);
-            println!("started {op}");
-            print_one(snap, op, now);
+            let evs = snap.start(now, op, lap_opt(cfg, lap)?, sound_opt(cfg, *sound));
+            cx.begin_op(snap, op, &evs, "start", "started");
             Ok(0)
         }
         Cmd::Stop { op, all } => {
-            let targets = targets(snap, op.as_deref(), *all, "stop")?;
-            if targets.is_empty() {
-                return Ok(1);
-            }
-            for t in &targets {
-                let evs = snap.stop(now, t);
-                persist(cfg, snap, &evs, dirty);
-                log.info("stop", t);
-                println!("stopped {t}");
-            }
-            Ok(0)
+            let target = (op.as_deref(), *all);
+            cx.stop_or_reset(snap, target, ("stop", "stopped"), Snapshot::stop)
         }
         Cmd::Pause { op } | Cmd::Resume { op } | Cmd::Lap { op } => {
-            type Transition = fn(&mut Snapshot, DateTime<Local>, &str) -> Vec<timebox_core::Event>;
-            let (verb, apply): (&str, Transition) = match cmd {
-                Cmd::Pause { .. } => ("pause", Snapshot::pause),
-                Cmd::Resume { .. } => ("resume", Snapshot::resume),
-                _ => ("lap", Snapshot::lap),
-            };
-            let Some(t) = snap.resolve(op.as_deref()) else {
-                match op {
-                    Some(o) => eprintln!("no stopwatch '{o}' to {verb}"),
-                    None => eprintln!("no active stopwatch to {verb}"),
-                }
-                return Ok(1);
-            };
-            let evs = apply(snap, now, &t);
-            if evs.is_empty() {
-                eprintln!("{verb}: {t} not in a state to {verb}");
-                return Ok(1);
-            }
-            persist(cfg, snap, &evs, dirty);
-            log.info(verb, &t);
-            println!("{verb} {t}");
-            print_one(snap, &t, now);
-            Ok(0)
+            Ok(cx.pause_resume_lap(cmd, snap, op))
         }
         Cmd::Switch { op, lap, sound } => {
-            let evs = snap.switch(now, op, lap_opt(lap)?, sound_opt(*sound));
-            persist(cfg, snap, &evs, dirty);
-            log.info("switch", op);
-            println!("switched to {op}");
-            print_one(snap, op, now);
+            let evs = snap.switch(now, op, lap_opt(cfg, lap)?, sound_opt(cfg, *sound));
+            cx.begin_op(snap, op, &evs, "switch", "switched to");
             Ok(0)
         }
         Cmd::Status { json } => {
-            if *json {
-                println!("{}", waybar_json(snap, cfg, now));
-            } else {
-                print_status(snap, now);
-                println!(
-                    "alerts: sound {}, flash {}",
-                    on_off(sound_on(cfg, snap)),
-                    on_off(flash_on(cfg, snap))
-                );
-            }
+            cx.status_cmd(snap, *json);
             Ok(0)
         }
         Cmd::Stats { op, today: _, json } => {
@@ -302,106 +485,13 @@ fn run(
             Ok(0)
         }
         Cmd::Reset { op, all } => {
-            let targets = targets(snap, op.as_deref(), *all, "reset")?;
-            if targets.is_empty() {
-                return Ok(1);
-            }
-            for t in &targets {
-                let evs = snap.reset(now, t);
-                persist(cfg, snap, &evs, dirty);
-                log.info("reset", t);
-                println!("reset {t}");
-            }
-            Ok(0)
+            let target = (op.as_deref(), *all);
+            cx.stop_or_reset(snap, target, ("reset", "reset"), Snapshot::reset)
         }
-        Cmd::Queue { action, json } => {
-            let snd = sound_on(cfg, snap);
-            let evs = match action {
-                None => {
-                    if *json {
-                        println!("{}", queue_json(snap, now));
-                    } else {
-                        print_queue(snap, now);
-                    }
-                    return Ok(0);
-                }
-                Some(QueueCmd::Add { task }) => {
-                    let t = config::parse_task(&task.join(" ")).map_err(anyhow::Error::msg)?;
-                    snap.queue_add(now, t)
-                }
-                Some(QueueCmd::Rm { n }) => snap.queue_rm(now, pos(*n)?, snd),
-                Some(QueueCmd::Mv { n, to }) => snap.queue_mv(now, pos(*n)?, pos(*to)?, snd),
-                Some(QueueCmd::Go) => snap.queue_go(now, snd),
-                Some(QueueCmd::Clear) => snap.queue_clear(now),
-                Some(QueueCmd::Load { name: None }) => {
-                    if cfg.presets.is_empty() {
-                        eprintln!(
-                            "no presets configured (add a [presets] table to {})",
-                            cfg.source
-                        );
-                        return Ok(1);
-                    }
-                    for (n, tasks) in &cfg.presets {
-                        println!("{n}: {}", config::fmt_tasks(tasks));
-                    }
-                    return Ok(0);
-                }
-                Some(QueueCmd::Load { name: Some(name) }) => {
-                    let Some(tasks) = cfg.presets.get(name) else {
-                        eprintln!(
-                            "no preset '{name}' (configured: {})",
-                            cfg.presets.keys().cloned().collect::<Vec<_>>().join(", ")
-                        );
-                        return Ok(1);
-                    };
-                    snap.queue_load(now, name, tasks.clone())
-                }
-            };
-            if evs.is_empty() {
-                eprintln!("queue: nothing to do");
-                return Ok(1);
-            }
-            persist(cfg, snap, &evs, dirty);
-            log.info(
-                "queue",
-                &evs.iter()
-                    .map(|e| format!("{:?} {}", e.kind, e.op))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
-            print_queue(snap, now);
-            Ok(0)
-        }
-        Cmd::Done => {
-            let evs = snap.done(now, sound_on(cfg, snap));
-            if evs.is_empty() {
-                eprintln!("done: the queue is empty");
-                return Ok(1);
-            }
-            persist(cfg, snap, &evs, dirty);
-            log.info("done", &evs[0].op);
-            println!("done {}", evs[0].op);
-            print_queue(snap, now);
-            Ok(0)
-        }
+        Cmd::Queue { action, json } => cx.queue_command(snap, action, *json),
+        Cmd::Done => Ok(cx.done_head(snap)),
         Cmd::Toggle { alert, state } => {
-            let (cur, slot) = match alert {
-                Alert::Sound => (sound_on(cfg, snap), &mut snap.alerts.sound),
-                Alert::Flash => (flash_on(cfg, snap), &mut snap.alerts.flash),
-            };
-            let next = match state {
-                Some(OnOff::On) => true,
-                Some(OnOff::Off) => false,
-                None => !cur,
-            };
-            *slot = Some(next);
-            *dirty = true;
-            let label = match alert {
-                Alert::Sound => "sound",
-                Alert::Flash => "flash",
-            };
-            log.info("toggle", &format!("{label} {}", on_off(next)));
-            println!("{label} {}", on_off(next));
+            cx.toggle_alert(snap, alert, state);
             Ok(0)
         }
         Cmd::Config => {

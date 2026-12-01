@@ -665,7 +665,9 @@ add_admit() {
     auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
   esac
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
-  ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
+  # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
+  # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
+  ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
   [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
   [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''

@@ -524,7 +524,8 @@ promote() {
 # by its id: the door `agent-queue add --row` names when it refuses an add that is not --running (ar-7240). No load
 # gate: the item starts like any board item (a row gate not yet clear refuses it, promote). Who runs it
 # decides how agent-queue treats the add (agent-panel caller: a machine or a session under fleet-dispatch is a
-# capped pull like dispatch's own, fleet-triage triage's reds; the human is a hand start past the cap).
+# capped pull like dispatch's own, fleet-triage triage's reds, and so is a one-shot the human started, on its item;
+# the human with no item is a hand start past the cap).
 # --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.

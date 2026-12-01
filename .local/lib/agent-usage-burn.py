@@ -50,6 +50,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
@@ -1144,7 +1145,8 @@ def print_fleet_cost(d):
         print(f"  unpriced {m}: {u['tokens']:,} tokens in {u['sessions']} sessions ({u['why']})")
 
 
-def main():
+def burn_parser():
+    """The argument parser of `agent-usage burn`."""
     ap = argparse.ArgumentParser(prog="agent-usage burn")
     ap.add_argument("--days", type=float, default=7)
     ap.add_argument("--since", help="start of the window (YYYY-MM-DD, an ISO time, or 90m/12h/2d ago); overrides --days")
@@ -1154,7 +1156,11 @@ def main():
                     help="order of the by-session table and its --json: fleet cost (default), turns, or context tokens")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--fleet-cost", action="store_true", help="the whole fleet's dollars: API cash and subscription burn, each measured or estimated")
-    a = ap.parse_args()
+    return ap
+
+
+def burn_window(ap, a):
+    """The (start, end) epoch seconds the arguments ask for; a bad --before or --since ends in ap.error."""
     end = ts(a.before) if a.before else dt.datetime.now().timestamp()
     if end is None:
         ap.error(f"bad --before {a.before!r} (use YYYY-MM-DD or an ISO time)")
@@ -1165,15 +1171,14 @@ def main():
                  if rel else ts(a.since))
         if start is None or start >= end:
             ap.error(f"bad --since {a.since!r} (use YYYY-MM-DD, an ISO time, or 90m/12h/2d, before the end)")
-    env = os.environ
-    home = os.path.expanduser("~")
-    proj_root = env.get("PROJECTS_ROOT", f"{home}/.claude/projects")
+    return start, end
 
-    def tok():
-        return Counter()
-    acc = {"kind": defaultdict(tok), "model": defaultdict(tok), "cw_cause": defaultdict(tok),
-           "trigger": defaultdict(tok), "idle_wakes": defaultdict(tok), "first_ctx": [],
-           "mix": defaultdict(tok), "session": defaultdict(tok), "meta": {},
+
+def scan_burn(proj_root, start, end):
+    """Scan every transcript under proj_root touched in the window -> the accumulator."""
+    acc = {"kind": defaultdict(Counter), "model": defaultdict(Counter), "cw_cause": defaultdict(Counter),
+           "trigger": defaultdict(Counter), "idle_wakes": defaultdict(Counter), "first_ctx": [],
+           "mix": defaultdict(Counter), "session": defaultdict(Counter), "meta": {},
            "first_parts": Parts(), "every_parts": Parts(), "every_kind": Counter(), "every_unrecorded": 0,
            "wait_calls": 0, "wait_ctx": 0, "compactions": 0, "kind_files": defaultdict(set), "h2c": defaultdict(ToCompact),
            "tok": defaultdict(Counter), "time_use": time_use_patterns()}
@@ -1184,89 +1189,109 @@ def main():
         except OSError:
             continue
         scan(p, start, end, acc)
+    return acc
 
+
+def load_sources(start, end, env, home):
+    """The registry's billed sessions and the merged PRs of the window, each from its root (env or home default)."""
     n, cost, by_acct, by_proj, reg_last = registry(start, end, env.get("SESS_ROOT", f"{home}/.agent/sessions"))
     prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT", f"{home}/.agent/outcomes"))
-    ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
-    fc = sorted(acc["first_ctx"])
+    return SimpleNamespace(n=n, cost=cost, by_acct=by_acct, by_proj=by_proj, reg_last=reg_last,
+                           prs=prs, prs_by_sess=prs_by_sess)
+
+
+def queue_index(root):
+    """The queue's items by session id and by tmux session name -> (by_sid, by_tmux)."""
     by_sid, by_tmux = {}, defaultdict(list)
-    for it in queue_items(env.get("AGENT_QUEUE_DIR", f"{home}/.agent/queue")):
+    for it in queue_items(root):
         for x in it["sessions"]:
             by_sid[x] = it
         if it["tmux"]:
             by_tmux[it["tmux"]].append(it)
-    passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR", f"{home}/.agent/shepherd"))
-    try:
-        d, cost_error = fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home), None
-    except PromError as e:
-        d, cost_error = None, str(e)
-    if a.fleet_cost:
-        if cost_error:
-            sys.exit(f"agent-usage fleet-cost: {cost_error}")
-        print(json.dumps(d, default=float) if a.json else "", end="\n" if a.json else "")
-        if not a.json:
-            print_fleet_cost(d)
-        return
-    # A session with no fleet-cost row has no price of its own: its model had no fit (named in
-    # fleet_cost.unpriced) or it ran on the gateway (the other_harness.gateway line), so its cost is
-    # unknown, never $0, and its origin counts it in sessions_unpriced. Per merged PR divides the
-    # whole fleet total, gateway and helper lines included: what the fleet spent per PR it merged.
-    usd_by_sid = {r["sid"]: r["usd"] for r in d["by_session"]} if d else {}
+    return by_sid, by_tmux
+
+
+def session_models(v):
+    """A session's models by turns, from its "m:" and "s:" counters, most used first."""
+    models = Counter()
+    for k, turns in v.items():
+        if k[:2] in ("m:", "s:"):
+            models[k[2:]] += turns
+    return dict(models.most_common())
+
+
+def opus_turns(v, pre):
+    """The turns of a session's counters that start with pre and name an opus model."""
+    return sum(n for k, n in v.items() if k.startswith(pre) and "opus" in k)
+
+
+def tally_origin(by_origin, first_by_origin, origin, v, c, sp):
+    """Add one session's turns, context and cost to its origin's row, and its subagent threads to theirs."""
+    # A session's cost is the whole session's, subagents included, so it stays with the
+    # session's origin; the subagent row is subagent threads' turns and context only.
+    o = by_origin[origin]
+    o["sessions"] += 1
+    o["cost_usd"] += c or 0
+    o["sessions_unpriced"] += c is None
+    o["turns"] += v["turns"] - v["subagent_turns"]
+    o["context"] += v["context"] - v["subagent_context"]
+    o["opus_turns"] += opus_turns(v, "m:")
+    if not sp:
+        o["zero_merge_context"] += v["context"] - v["subagent_context"]
+    if v.get("first_turn_context"):
+        first_by_origin[origin].append(v["first_turn_context"])
+    if v["subagent_turns"]:
+        by_origin["subagent"]["sessions"] += 1
+        by_origin["subagent"]["turns"] += v["subagent_turns"]
+        by_origin["subagent"]["context"] += v["subagent_context"]
+        by_origin["subagent"]["opus_turns"] += opus_turns(v, "s:")
+
+
+def session_entry(v, r, c, sp, origin, it, meta_kind, models):
+    """One session's row of the by_session table."""
+    return {
+        "project": r.get("project") or "?", "cost_usd": round(c, 2) if c is not None else None,
+        "origin": origin, "kind": meta_kind, "item": it["slug"] if it else None, "size": it["size"] if it else None,
+        "models": models, "subagent_turns": v["subagent_turns"],
+        "turns": v["turns"], "context": v["context"],
+        "mix": {k: v[k] for k in MIX},
+        "wait_share": round(v["wait_context"] / v["context"], 3) if v["context"] else None,
+        "compactions": v["compactions"], "first_turn_context": v.get("first_turn_context"),
+        "merged_prs": sp, "cost_per_merged_pr": round(c / len(sp), 2) if sp and c is not None else None}
+
+
+def rollup_sessions(acc, src, usd_by_sid, by_sid, by_tmux, passes):
+    """Per-session rows and per-origin sums -> SimpleNamespace(sessions, by_origin, first_by_origin, zero_ctx, sess_ctx)."""
     sessions, by_origin, first_by_origin = {}, defaultdict(Counter), defaultdict(list)
     zero_ctx = sess_ctx = 0
     for sid, v in acc["session"].items():
         if not v["turns"] and not v["compactions"]:
             continue
-        r = reg_last.get(sid) or {}
-        sp = sorted(prs_by_sess.get(sid, ()))
+        r = src.reg_last.get(sid) or {}
+        sp = sorted(src.prs_by_sess.get(sid, ()))
         c = usd_by_sid.get(sid)
         origin, it = origin_of(sid, acc["meta"], by_sid, by_tmux, passes)
-        models = Counter()
-        for k, turns in v.items():
-            if k[:2] in ("m:", "s:"):
-                models[k[2:]] += turns
-        models = dict(models.most_common())
-        opus = lambda pre: sum(n for k, n in v.items() if k.startswith(pre) and "opus" in k)  # noqa: E731
-        # A session's cost is the whole session's, subagents included, so it stays with the
-        # session's origin; the subagent row is subagent threads' turns and context only.
-        o = by_origin[origin]
-        o["sessions"] += 1
-        o["cost_usd"] += c or 0
-        o["sessions_unpriced"] += c is None
-        o["turns"] += v["turns"] - v["subagent_turns"]
-        o["context"] += v["context"] - v["subagent_context"]
-        o["opus_turns"] += opus("m:")
+        tally_origin(by_origin, first_by_origin, origin, v, c, sp)
         sess_ctx += v["context"]
         if not sp:
             zero_ctx += v["context"]
-            o["zero_merge_context"] += v["context"] - v["subagent_context"]
-        if v.get("first_turn_context"):
-            first_by_origin[origin].append(v["first_turn_context"])
-        if v["subagent_turns"]:
-            by_origin["subagent"]["sessions"] += 1
-            by_origin["subagent"]["turns"] += v["subagent_turns"]
-            by_origin["subagent"]["context"] += v["subagent_context"]
-            by_origin["subagent"]["opus_turns"] += opus("s:")
-        sessions[sid] = {
-            "project": r.get("project") or "?", "cost_usd": round(c, 2) if c is not None else None,
-            "origin": origin, "kind": acc["meta"].get(sid, ("subagent",))[0], "item": it["slug"] if it else None, "size": it["size"] if it else None,
-            "models": models, "subagent_turns": v["subagent_turns"],
-            "turns": v["turns"], "context": v["context"],
-            "mix": {k: v[k] for k in MIX},
-            "wait_share": round(v["wait_context"] / v["context"], 3) if v["context"] else None,
-            "compactions": v["compactions"], "first_turn_context": v.get("first_turn_context"),
-            "merged_prs": sp, "cost_per_merged_pr": round(c / len(sp), 2) if sp and c is not None else None}
+        sessions[sid] = session_entry(v, r, c, sp, origin, it, acc["meta"].get(sid, ("subagent",))[0], session_models(v))
+    return SimpleNamespace(sessions=sessions, by_origin=by_origin, first_by_origin=first_by_origin,
+                           zero_ctx=zero_ctx, sess_ctx=sess_ctx)
+
+
+def sort_sessions(sessions, sort):
+    """The by-session rows ordered by cost, turns or context, the other two breaking ties."""
     by_field = {"cost": lambda x: (-(x[1]["cost_usd"] or 0), -x[1]["context"]),
                 "turns": lambda x: (-x[1]["turns"], -x[1]["context"]),
                 "context": lambda x: (-x[1]["context"], -x[1]["turns"])}
-    sessions = dict(sorted(sessions.items(), key=by_field[a.sort]))
-    turns_all = sum(v["turns"] for v in acc["mix"].values())
+    return dict(sorted(sessions.items(), key=by_field[sort]))
 
-    def q(p):
-        return fc[min(len(fc) - 1, int(len(fc) * p))] if fc else None
-    first = acc["first_parts"]
+
+def burn_report_head(start, end, acc, d, cost_error, src, ctx_all):
+    """The first keys of the burn report: window, cost, registry, account, project, kind, model, PR totals."""
     t = d["total"] if d else None
-    out = {
+    return {
         "window": {"start": dt.datetime.fromtimestamp(start).isoformat(timespec="minutes"),
                    "end": dt.datetime.fromtimestamp(end).isoformat(timespec="minutes"),
                    "transcripts": len(set().union(*acc["kind_files"].values()))},
@@ -1275,21 +1300,36 @@ def main():
         "cost_error": cost_error,
         "fleet_cost": d,
         # billed sessions only: a cross-check on the fitted cost, never the headline
-        "registry": {"sessions": n, "cost_usd": round(cost, 2)},
-        "by_account": fleet_cut(by_acct, (d or {}).get("by_account") or {}, d is not None),
-        "by_project": fleet_cut(by_proj, (d or {}).get("by_project") or {}, d is not None),
+        "registry": {"sessions": src.n, "cost_usd": round(src.cost, 2)},
+        "by_account": fleet_cut(src.by_acct, (d or {}).get("by_account") or {}, d is not None),
+        "by_project": fleet_cut(src.by_proj, (d or {}).get("by_project") or {}, d is not None),
         "by_kind": {k: {**v, "sessions": len(acc["kind_files"][k])}
                     for k, v in sorted(acc["kind"].items(), key=lambda x: -x[1]["cache_read"])},
         "by_model": {k: dict(v) for k, v in sorted(acc["model"].items(), key=lambda x: -x[1]["turns"])},
         "context_tokens": ctx_all,
-        "merged_prs": prs,
-        "per_merged_pr": {"context": ctx_all // prs if prs else None,
-                          "cost_usd": round(t["usd"] / prs, 2) if prs and t else None},
-        "zero_merge_context_share": round(zero_ctx / sess_ctx, 3) if sess_ctx else None,
-        "first_turn_context": {"sessions": len(fc), "p10": q(0.1),
-                               "median": int(statistics.median(fc)) if fc else None, "p90": q(0.9),
-                               "by_origin": {k: {"sessions": len(v), "median": int(statistics.median(v))}
-                                             for k, v in sorted(first_by_origin.items(), key=lambda x: -len(x[1]))}},
+        "merged_prs": src.prs,
+        "per_merged_pr": {"context": ctx_all // src.prs if src.prs else None,
+                          "cost_usd": round(t["usd"] / src.prs, 2) if src.prs and t else None},
+    }
+
+
+def first_turn_summary(fc, first_by_origin):
+    """The first-turn context block: sessions, p10, median and p90 of fc (sorted), and the median by origin."""
+    def q(p):
+        return fc[min(len(fc) - 1, int(len(fc) * p))] if fc else None
+    return {"sessions": len(fc), "p10": q(0.1),
+            "median": int(statistics.median(fc)) if fc else None, "p90": q(0.9),
+            "by_origin": {k: {"sessions": len(v), "median": int(statistics.median(v))}
+                          for k, v in sorted(first_by_origin.items(), key=lambda x: -len(x[1]))}}
+
+
+def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
+    """The last keys of the burn report: first-turn context, request parts, waits, mix, origins, sessions, causes."""
+    turns_all = sum(v["turns"] for v in acc["mix"].values())
+    first = acc["first_parts"]
+    return {
+        "zero_merge_context_share": round(roll.zero_ctx / roll.sess_ctx, 3) if roll.sess_ctx else None,
+        "first_turn_context": first_turn_summary(sorted(acc["first_ctx"]), roll.first_by_origin),
         "first_request_parts": first.summary(),
         "every_request_parts": {**acc["every_parts"].summary(first.cpt()),
                                 "by_kind": dict(acc["every_kind"].most_common()),
@@ -1300,41 +1340,52 @@ def main():
                          "share": round(acc["mix"][k]["turns"] / turns_all, 3) if turns_all else None}
                      for k in MIX},
         "by_origin": {k: {**v, "cost_usd": round(v["cost_usd"], 2) if d else None} if k != "subagent" else dict(v)
-                      for k, v in sorted(by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"]))},
-        "by_session": sessions,
+                      for k, v in sorted(roll.by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"]))},
+        "by_session": roll.sessions,
         "cache_write_by_cause": {k: dict(v) for k, v in sorted(acc["cw_cause"].items(), key=lambda x: -x[1]["cache_write"])},
         "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: -x[1]["wakes"])},
         "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: -x[1]["context"])},
         "compactions": acc["compactions"], "hand_to_compact": hand_to_compact(acc["h2c"], acc["meta"], start, end),
         "dream_runs_by_night": dream_runs(start, end, env.get("DREAM_LOG", f"{home}/.local/log/dream.log")),
     }
-    if a.json:
-        json.dump(out, sys.stdout, indent=1)
-        print()
-        return
-    m = lambda x: f"{x / 1e6:,.1f}M" if x is not None else "-"  # noqa: E731
+
+
+def mega(x):
+    """A token count in millions to one decimal, or "-" for none."""
+    return f"{x / 1e6:,.1f}M" if x is not None else "-"
+
+
+def burn_table(title, rows, cols):
+    """Print a titled tab-separated table of rows (name -> counters) over cols."""
+    print(title)
+    print("  " + "\t".join(["name"] + cols))
+    for k, v in rows.items():
+        print("  " + "\t".join([k] + [f"{v.get(c, 0):,.0f}" if isinstance(v.get(c, 0), (int, float)) else str(v.get(c)) for c in cols]))
+    print()
+
+
+def print_burn_head(out, d, cost_error, src):
+    """Print the burn's opening lines: window, cost, registry, context, and the five by-tables."""
+    t = d["total"] if d else None
     w = out["window"]
     print(f"burn {w['start']} -> {w['end']}  ({w['transcripts']} transcripts with turns in the window)\n")
     pr_usd = out["per_merged_pr"]["cost_usd"]
     print(f"cost: about ${t['usd']:,.0f} (measured ${t['measured']:,.0f}, estimated ${t['estimated']:,.0f}, "
           f"{d['coverage']['estimated_token_share'] or 0:.0%} of tokens estimated)" if t else f"cost: unknown ({cost_error})")
-    print(f"registry (billed sessions only): {n} sessions, ${cost:,.0f}")
-    print(f"context read {m(ctx_all)}; {prs} merged PRs, {m(out['per_merged_pr']['context'])} context and "
+    print(f"registry (billed sessions only): {src.n} sessions, ${src.cost:,.0f}")
+    print(f"context read {mega(out['context_tokens'])}; {src.prs} merged PRs, {mega(out['per_merged_pr']['context'])} context and "
           + (f"${pr_usd:,.2f}" if pr_usd is not None else "$?") + " per merged PR; "
           f"sessions that merged nothing hold {out['zero_merge_context_share']} of session context\n")
+    burn_table("by account (fleet cost; billed_usd is the registry)", out["by_account"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
+    burn_table("by project (fleet cost; billed_usd is the registry)", out["by_project"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
+    burn_table("by kind (transcripts)", out["by_kind"], ["sessions", "turns", "input", "output", "cache_write", "cache_read"])
+    burn_table("by model (transcripts)", out["by_model"], ["turns", "input", "output", "cache_write", "cache_read"])
+    burn_table("by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
+               out["by_origin"], ["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"])
 
-    def table(title, rows, cols):
-        print(title)
-        print("  " + "\t".join(["name"] + cols))
-        for k, v in rows.items():
-            print("  " + "\t".join([k] + [f"{v.get(c, 0):,.0f}" if isinstance(v.get(c, 0), (int, float)) else str(v.get(c)) for c in cols]))
-        print()
-    table("by account (fleet cost; billed_usd is the registry)", out["by_account"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
-    table("by project (fleet cost; billed_usd is the registry)", out["by_project"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
-    table("by kind (transcripts)", out["by_kind"], ["sessions", "turns", "input", "output", "cache_write", "cache_read"])
-    table("by model (transcripts)", out["by_model"], ["turns", "input", "output", "cache_write", "cache_read"])
-    table("by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
-          out["by_origin"], ["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"])
+
+def print_burn_parts(out):
+    """Print the first-turn context, request-part, wait, turn-mix and compaction lines."""
     f = out["first_turn_context"]
     print(f"first-turn context (main threads): median {f['median']}, p10 {f['p10']}, p90 {f['p90']} over {f['sessions']} sessions; "
           "by origin: " + ", ".join(f"{k} {v['median']:,} ({v['sessions']})" for k, v in f["by_origin"].items()))
@@ -1351,23 +1402,68 @@ def main():
               + ", ".join(f"{k} {v['context_share']:.1%}" for k, v in r["parts"].items()
                           if v.get("context_share") is not None and v["context_share"] >= 0.001))
     wt = out["waits"]
-    print(f"wait-style calls: {wt['calls']:,}, context {m(wt['context'])} ({wt['share']} of all)")
+    print(f"wait-style calls: {wt['calls']:,}, context {mega(wt['context'])} ({wt['share']} of all)")
     print("turn mix: " + ", ".join(f"{k} {v['turns']:,} ({v['share']})" for k, v in out["turn_mix"].items()))
     print(f"compactions: {out['compactions']}\n{hand_line(out['hand_to_compact'])}\n")
-    print(f"by session (top {a.top} of {len(sessions)} by {a.sort}; cost is the session's in the window, billed or priced from its tokens)")
+
+
+def print_burn_sessions(out, top, sort):
+    """Print the by-session table (the top rows), the cache-write, wake and trigger tables, the dream runs."""
+    sessions = out["by_session"]
+    print(f"by session (top {top} of {len(sessions)} by {sort}; cost is the session's in the window, billed or priced from its tokens)")
     print("  " + "\t".join(["session", "project", "origin", "model", "cost_usd", "turns", "context", "inv/wait/write/reply",
                             "wait_share", "compactions", "first_turn", "merged_prs", "per_pr"]))
-    for sid, v in list(sessions.items())[:a.top]:
+    for sid, v in list(sessions.items())[:top]:
         print("  " + "\t".join(str(x) for x in (
             sid[:8], v["project"], v["origin"], next(iter(v["models"]), "-"), "-" if v["cost_usd"] is None else f"{v['cost_usd']:,.2f}", v["turns"],
-            m(v["context"]), "/".join(str(v["mix"][k]) for k in MIX), v["wait_share"], v["compactions"],
+            mega(v["context"]), "/".join(str(v["mix"][k]) for k in MIX), v["wait_share"], v["compactions"],
             v["first_turn_context"] or "-", len(v["merged_prs"]),
             "-" if v["cost_per_merged_pr"] is None else f"{v['cost_per_merged_pr']:,.2f}")))
     print()
-    table("cache write by cause", out["cache_write_by_cause"], ["turns", "cache_write"])
-    table("wakes after an idle gap over 1h, by trigger", out["idle_wakes_by_trigger"], ["wakes", "cache_write"])
-    table("turns by trigger", out["turns_by_trigger"], ["turns", "context"])
+    burn_table("cache write by cause", out["cache_write_by_cause"], ["turns", "cache_write"])
+    burn_table("wakes after an idle gap over 1h, by trigger", out["idle_wakes_by_trigger"], ["wakes", "cache_write"])
+    burn_table("turns by trigger", out["turns_by_trigger"], ["turns", "context"])
     print("dream runs by night: " + (", ".join(f"{k} {v}" for k, v in out["dream_runs_by_night"].items()) or "none"))
+
+
+def main():
+    ap = burn_parser()
+    a = ap.parse_args()
+    start, end = burn_window(ap, a)
+    env = os.environ
+    home = os.path.expanduser("~")
+    acc = scan_burn(env.get("PROJECTS_ROOT", f"{home}/.claude/projects"), start, end)
+    src = load_sources(start, end, env, home)
+    ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
+    by_sid, by_tmux = queue_index(env.get("AGENT_QUEUE_DIR", f"{home}/.agent/queue"))
+    passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR", f"{home}/.agent/shepherd"))
+    try:
+        d, cost_error = fleet_cost(start, end, acc, src.reg_last, by_sid, by_tmux, passes, env, home), None
+    except PromError as e:
+        d, cost_error = None, str(e)
+    if a.fleet_cost:
+        if cost_error:
+            sys.exit(f"agent-usage fleet-cost: {cost_error}")
+        print(json.dumps(d, default=float) if a.json else "", end="\n" if a.json else "")
+        if not a.json:
+            print_fleet_cost(d)
+        return
+    # A session with no fleet-cost row has no price of its own: its model had no fit (named in
+    # fleet_cost.unpriced) or it ran on the gateway (the other_harness.gateway line), so its cost is
+    # unknown, never $0, and its origin counts it in sessions_unpriced. Per merged PR divides the
+    # whole fleet total, gateway and helper lines included: what the fleet spent per PR it merged.
+    usd_by_sid = {r["sid"]: r["usd"] for r in d["by_session"]} if d else {}
+    roll = rollup_sessions(acc, src, usd_by_sid, by_sid, by_tmux, passes)
+    roll.sessions = sort_sessions(roll.sessions, a.sort)
+    out = {**burn_report_head(start, end, acc, d, cost_error, src, ctx_all),
+           **burn_report_tail(start, end, acc, d, roll, ctx_all, env, home)}
+    if a.json:
+        json.dump(out, sys.stdout, indent=1)
+        print()
+        return
+    print_burn_head(out, d, cost_error, src)
+    print_burn_parts(out)
+    print_burn_sessions(out, a.top, a.sort)
 
 
 if __name__ == "__main__":
