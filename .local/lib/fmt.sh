@@ -20,8 +20,9 @@ now_utc() {
 }
 
 # JQ_EPOCH: a jq def, an ISO time with its offset (Z, +HH:MM, or now_iso's +HHMM; fractional seconds too)
-# to epoch seconds, null on anything else. jq's own date parsers ignore the offset. The `iso-time` row in
-# fleet-states.md Owners fails a hand-built offset sum anywhere else.
+# to epoch seconds. A time with no offset reads as UTC; null when its first 19 characters are not a date and
+# time. jq's own date parsers ignore the offset. The `iso-time` row in fleet-states.md Owners fails a hand-built
+# offset sum anywhere else.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 JQ_EPOCH='def epoch: if . == null or . == "" then null else
     (.[0:19] + "Z" | fromdateiso8601? // null) as $u | if $u == null then null else
