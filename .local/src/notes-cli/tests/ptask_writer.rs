@@ -1219,7 +1219,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         args.extend_from_slice(flags);
         args.push(text);
         let mut c = h.cmd(&args);
-        c.env(sess.0, sess.1);
+        as_writer(&mut c, &[sess]);
         c.output().unwrap()
     };
     let before = h.sheet();
@@ -1303,6 +1303,7 @@ fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() 
     let o = add_as(
         &h,
         &[
+            ("AGENT_QUEUE_ITEM", "abcdef01"),
             ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"),
             ("AGENTCTL_NAME", "ask-sweep"),
         ],
