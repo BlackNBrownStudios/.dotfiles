@@ -194,9 +194,12 @@ strict='' required='' required_names='[]'
 # instead of landing behind. Near: a file only counts when a hunk of the base and a hunk of the head sit
 # within HUNK_NEAR lines of each other (hunks_near), since a hot file (fleet-dispatch, agent-queue) that
 # every PR edits somewhere put each head in the re-check loop for a move far from its own lines
-# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups).
-HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-40}
-case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=40 ;; esac
+# (ar-6682: #3812 went green on 9 heads over 8h, #3775 took 28 merge-ups). Five lines, not 40: from
+# 2026-11-27 to 12-01 every merged-up re-check of a green head that went red had the base's hunk 0 or 1
+# lines from the head's (5 of 212 within 5 lines), and the 185 at 6 to 40 lines caught none while they
+# cost about 84 runner-hours a day (ar-7178).
+HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-5}
+case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 
 # catch_up: a base the head is behind is merged in and pushed, before the gate and again after it if
 # the base moved on during the checks. A merge of <base> does not keep the checks green: a pushed head
@@ -220,7 +223,7 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=40 ;; esac
 # the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
 # to its own files (dotfiles #2962 landed 25s after #2963, both on agent-land and agent_land.bats, and
 # main went red until #2965). A clean merge of the same file is no proof, which is why the test is by file; but a
-# hunk HUNK_NEAR lines or more from every hunk of the head's is code the head's run saw as it will be (ar-6682).
+# hunk more than HUNK_NEAR lines from every hunk of the head's is code the head's run saw as it will be (ar-6682).
 # That loop is bounded: past CATCHUP_OVERLAP_WAITS checks runs, a base that still changes the head's files
 # exits 3 instead of landing behind it, so a hot file cannot hold the session forever. A strict base has no bound, since it refuses a head
 # that is behind (2026-11-05: unity-core-playground #1837 was refused twice). A conflict is aborted
