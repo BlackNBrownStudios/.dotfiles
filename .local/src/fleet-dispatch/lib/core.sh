@@ -58,7 +58,7 @@ stage_of() {
 }
 
 # dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
-# dispatches, draft_scope), and no stage is a question for the human, so it gets no session.
+# dispatch, draft_scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
@@ -72,12 +72,13 @@ stage_scope() {
 # draft_scope <board: "<id>\t<row text>" lines> -> the ids a draft project's board dispatches, one a line: its stage rollup rows
 # and every row under one by `#of/`. A rollup is `chore(<area>): meet the <target> stage standard` (project-stage-check files it
 # `chore(stage)`; an older reconcile wrote the first gap's area, mkt-32). It is a parent once a child is filed under it, and
-# dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18).
+# dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18). Agent lane only: the
+# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing.
 draft_scope() {
   awk -F'\t' '
     { t = $2; sub(/^- \[.\] /, "", t)
-      if (t ~ /^chore\([^)]*\): meet the .* stage standard/) in_scope[$1] = 1
-      if (match(t, /#of\/[a-z]+-[0-9]+/)) up[$1] = substr(t, RSTART + 4, RLENGTH - 4) }
+      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) in_scope[$1] = 1
+      if (match(tolower(t), /#of\/[a-z]+-[0-9]+/)) up[$1] = tolower(substr(t, RSTART + 4, RLENGTH - 4)) }
     END { do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
           for (k in in_scope) print k }' <<<"$1"
 }

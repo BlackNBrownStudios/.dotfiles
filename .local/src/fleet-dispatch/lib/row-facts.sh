@@ -665,7 +665,7 @@ floor_row() {
 all_open() { VERDICTS=/dev/null cmd_candidates; }
 
 # cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
-# DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no other draft row for a worker), with a repo, and not off (off_project); none
+# DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no new draft row for a worker), with a repo, and not off (off_project); none
 # when no untagged worker reads the agent lane. inbox-triage's lane rule reads it, so a line for one
 # of them is filed where the worker reads.
 cmd_covered() {
