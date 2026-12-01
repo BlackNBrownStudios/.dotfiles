@@ -757,11 +757,9 @@ so_forgejo_git_env() {
 # an HTTP error it fails and still prints the body, which carries Forgejo's reason (.message).
 # A plain-text "Forbidden" is not Forgejo's (its API errors are JSON): the proxy in front refused the
 # request before Forgejo saw it, so even a write is sent again, SO_FORGEJO_GATE_TRIES in all, waits
-# doubling from SO_FORGEJO_GATE_WAIT seconds. On the home cluster that proxy is the CrowdSec bouncer (home-config
-# apps/crowdsec, a Traefik forwardAuth). Until hc-440 (home-config #1666, 2026-11-28) it asked LAPI on
-# every request and answered 403 when that took over 5 s: 239 such 403s on 2026-11-12/13, in bursts of
-# 0 to 31 s (Loki). It now refuses only a banned IP, or every request once its decision sync is stale (apps/crowdsec README). The retry stays for a
-# lone refusal such as 2026-11-30 08:31, whose cause is unproven.
+# doubling from SO_FORGEJO_GATE_WAIT seconds. On the home cluster that proxy is the CrowdSec bouncer
+# (home-config apps/crowdsec, a Traefik forwardAuth). It refuses a banned IP, and every request while
+# its decision sync is stale (its README); the retry covers a refusal that ends within the waits.
 # A refused try's curl line is dropped; still refused, it prints nothing and stderr names the proxy.
 # Seams: SO_CURL SO_FORGEJO_GATE_WAIT.
 SO_FORGEJO_GATE_TRIES=4

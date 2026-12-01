@@ -208,6 +208,7 @@ load 'common'
   SO_FORGEJO_GATE_WAIT=0 run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'item-line failed: Forgejo pr edit: forgejo.example: the proxy in front of Forgejo refused pulls/42 4 times with a plain-text 403 "Forbidden", not Forgejo'"'"'s'
+  assert_output --partial '(the CrowdSec bouncer in home-config apps/crowdsec: a banned IP, or a stale decision sync)'
   refute_output --partial 'curl: (22)'
   refute_output --partial 'Forgejo: Forbidden'
   run grep -c '^curl PATCH pulls/42 ' "$LOG"
