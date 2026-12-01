@@ -690,7 +690,8 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 }
 
 # The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these
-# two stop the caps it holds from being loosened and the tree from sitting over them unseen.
+# two stop the caps it holds from being loosened and the tree from sitting over them unseen (the kinds of file
+# shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin).
 @test "the repo's size.conf caps code files at 1,500 lines and functions at 60" {
   run grep -E '^(files|functions) ' "$ROOT/.config/shape-grow/size.conf"
   assert_line --index 0 --regexp '^files 1500 .*\.local/src/\*'
@@ -702,7 +703,7 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   cd "$ROOT"
   local f over=''
   while IFS= read -r f; do
-    case $f in *.png|*.lock|*.json|*.jsonl|*.tsv|*.md|*.toml|*.svg|*.txt|*.csv) continue ;; esac
+    case $f in .local/bin/*/*|*.rs|*.sh|*.py|*.bats|*.bash|.local/bin/*) ;; *) continue ;; esac
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     [ "$(wc -l <"$f")" -gt 1500 ] && over+="$f"$'\n'
   done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
