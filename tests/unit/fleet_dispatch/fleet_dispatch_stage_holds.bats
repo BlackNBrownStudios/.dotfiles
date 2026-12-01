@@ -29,7 +29,7 @@ setup_rows() {
   GATES_LOADED=''; load_gates
 }
 
-@test "promote held: a pass's fill, a hand fill and a session's promote move no row; each row is one promote held event; the human's own promote passes and says so" {
+@test "promote held: a pass's fill, a hand fill and a session's promote move no row; each refusal is one promote held event; the human's own promote passes and says so" {
   setup_rows
   hold_stages promote
   DRY=0 JUDGE_RC='' fill_day 2
@@ -40,7 +40,7 @@ setup_rows() {
   assert_equal "$(queued_slugs)" ''
   run cmd_fill --dry-run
   assert_output --partial 'fill: promote is held, so a fill would promote none of these'
-  # Anyone else promoting by hand (a session, a runner) is held as a pass is, and its refusal is on the ledger once.
+  # Anyone else promoting by hand (a session, a runner) is held as a pass is, and its refusal is one promote held event on the ledger.
   run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys ga-1 $T #rbw/infra/x <!-- id:ga-1 -->"
   assert_failure
   assert_output --partial 'skip game: promote is held, so ga-1 stays on the board (promote since 2026-12-01T09:00:00Z by human: board audit)'
