@@ -289,6 +289,8 @@ repo() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
+  # The real notes runs `agent-hold check intake` by name, and fleet-dispatch's stage_held too: the real one, on the sandbox HOME.
+  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP" AGENT_QUEUE_START=0
   unset AGENT_CALLER_FAKE NOTES_PROFILE
   dir="$HOME/.notes/lab/projects/current/hot"
