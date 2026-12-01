@@ -119,6 +119,13 @@ resolve_enabled() {
     esac
 }
 
+# _enum_ok <KEY> <value> <allowed...>: 0 when value is one of them, else the invalid-conf line and 1.
+_enum_ok() {
+    local k=$1 v=$2 IFS='|'; shift 2
+    case "|$*|" in *"|$v|"*) return 0 ;; esac
+    printf 'invalid %s=%s (%s)\n' "$k" "$v" "$*" >&2; return 1
+}
+
 # Source a config in a subshell, validate, emit normalized KEY=VALUE lines.
 load_agent() {
     local name="$1"
@@ -218,20 +225,10 @@ load_agent() {
             [[ "$MAX_RUNTIME" =~ ^([1-9][0-9]*(s|sec|m|min|h|hr|d)?|infinity)$ ]] \
                 || { printf 'invalid MAX_RUNTIME=%s (a span like 15min or 4h, or infinity)\n' "$MAX_RUNTIME" >&2; exit 1; }
         fi
-        # Where it runs: singleton on the one machine that holds the fleet lease, every-node on
-        # each machine (agentctl@.service's fleet-lease ExecCondition reads it from the conf).
-        : "${SCOPE:=singleton}"
-        case "$SCOPE" in
-            singleton|every-node) ;;
-            *) printf 'invalid SCOPE=%s (singleton|every-node)\n' "$SCOPE" >&2; exit 1 ;;
-        esac
-        # Which singleton lease the lane runs under (fleet-lease): fleet, or tools for a lane that
-        # needs rbw, codex, the sops age key or the admin cluster contexts.
-        : "${LEASE:=fleet}"
-        case "$LEASE" in
-            fleet|tools) ;;
-            *) printf 'invalid LEASE=%s (fleet|tools)\n' "$LEASE" >&2; exit 1 ;;
-        esac
+        # Where it runs: singleton on the one machine that holds its lease (fleet, or tools for a lane that
+        # needs rbw, codex, the age key or the admin contexts), every-node on each (fleet-lease reads both).
+        : "${SCOPE:=singleton}"; _enum_ok SCOPE "$SCOPE" singleton every-node || exit 1
+        : "${LEASE:=fleet}"; _enum_ok LEASE "$LEASE" fleet tools || exit 1
         # SKILL is optional: the skill or command that owns the runner's job (its procedure,
         # or the docs describing it). Blank on purpose for a runner with no owner. It is an
         # owner link, not a prompt: a runner script reads it (`agentctl skill`) to name the skill
@@ -995,6 +992,21 @@ timer_seed() {
     printf '%s\n' "$born"
 }
 
+# _leases_held: fill the caller's held[] with 1 or 0 per lease (0 where another machine holds it), say
+# each lease nobody holds, and fail then. A lease no conf names has no lane waiting on it.
+_leases_held() {
+    local l lease lrc rc=0
+    for l in "${!held[@]}"; do
+        [ "$l" = fleet ] || grep -qsE "^LEASE=[\"']?$l" "$CONFIG_DIR"/*.conf || continue
+        lease=$(fleet-lease held --lease "$l" 2>&1) && lrc=0 || lrc=$?
+        case $lrc in
+            1) held[$l]=0 ;;
+            2) held[$l]=0; printf '%s: %s\n' "$l" "${lease#fleet-lease: }"; rc=1 ;;
+        esac
+    done
+    return $rc
+}
+
 # liveness - the fleet-liveness watch's probe: exit 1 with one line per fault when scheduled
 # work is not running at its times. The roster is every enabled runner the clock fires (a
 # SCHEDULE, or AUTOSTART), plus one another runner starts once it has reported; a conf with
@@ -1036,16 +1048,7 @@ cmd_liveness() {
     # skipped fires and stopped units are the lease working. With no holder known, no machine may be
     # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
     local -A held=([fleet]=1 [tools]=1)
-    local l lease lrc
-    for l in "${!held[@]}"; do
-        # A lease no conf names has no lane to wait on it, so no holder is no fault.
-        [ "$l" = fleet ] || grep -qsE "^LEASE=[\"']?$l" "$CONFIG_DIR"/*.conf || continue
-        lease=$(fleet-lease held --lease "$l" 2>&1) && lrc=0 || lrc=$?
-        case $lrc in
-            1) held[$l]=0 ;;
-            2) held[$l]=0; printf '%s: %s\n' "$l" "${lease#fleet-lease: }"; rc=1 ;;
-        esac
-    done
+    _leases_held || rc=1
     for n in $(list_agent_names); do
         # Read raw first: a switched-off conf is out of scope even when it would not load.
         [ "$(settings_runner_enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
