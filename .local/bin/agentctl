@@ -1379,6 +1379,7 @@ Usage:
   agentctl resume                Undo pause
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
+  agentctl <action> [k=v ...]    Any other word is a row of the action table the hub and agent-web run (agent-action; rows below; a row named like a subcommand above, stop, runs as agent-action stop)
 
 Configs live at ~/.config/agentctl/agents/<name>.conf.
 See ~/.config/agentctl/README.md for the schema.
@@ -1397,6 +1398,7 @@ The status contract (what a headless runner publishes, and readers consume):
   already reported for you by agentctl@.service — a runner only adds the
   semantics systemd cannot know.
 EOF
+    if command -v agent-action >/dev/null; then echo; agent-action list || true; fi
 }
 
 # budget [<name> raise <usd> [calls]]: spend against each runner's caps (lib/budget.sh), or
@@ -1457,5 +1459,6 @@ case "${1:-}" in
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;
     help|--help|-h|"") cmd_help ;;
-    *)                 die "unknown subcommand: $1 (see 'agentctl help')" ;;
+    *)  command -v agent-action >/dev/null || die "unknown subcommand: $1 (see 'agentctl help'; agent-action, which runs the action table's rows, is not on PATH: build_local_rust_tools agent-action)"
+        exec agent-action "$@" ;;
 esac
