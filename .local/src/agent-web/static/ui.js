@@ -202,10 +202,16 @@ function stamp(t) {
 // Minutes as an age: dur, and past two days "2.8d". Every number below reads as agent_core::fmt
 // does (`age_min`, `dur_min`, `dur_secs`, `tokens`, `usd`): tests/agent-web/fmt.test.mjs holds each
 // to agent-core's fmt-vectors.json, the file fmt.rs is tested against.
+// n to d decimals as Rust's `{:.d}` writes it: an exact tie goes to the even digit (2500 -> "2k"), where toFixed and Math.round go up.
+function fixed(n, d) {
+  const full = n.toFixed(d + 30);
+  const cut = full.slice(0, -30).replace(/\.$/, "");
+  return /^50*$/.test(full.slice(-30)) && Number(cut.slice(-1)) % 2 === 0 ? cut : n.toFixed(d);
+}
 function ageMin(min) {
   if (min == null || isNaN(min)) return "";
   min = Math.max(0, min);
-  return min >= 2880 ? `${(min / 1440).toFixed(1)}d` : dur(min);
+  return min >= 2880 ? `${fixed(min / 1440, 1)}d` : dur(min);
 }
 // How long ago a time was, as ageMin words.
 const ago = (t) => ageMin((Date.now() - tms(t)) / 60000);
@@ -229,9 +235,9 @@ function dur(min) {
 
 const pct = (v) => (v == null ? "-" : Math.round(v * 100) + "%");
 // A token or call count in words: "950", "12k", "3.4M", "61M", "1.2B".
-const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e7 ? Math.round(n / 1e6) + "M" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n)));
+const kfmt = (n) => (n == null ? "-" : n >= 1e9 ? fixed(n / 1e9, 1) + "B" : n >= 1e7 ? fixed(n / 1e6, 0) + "M" : n >= 1e6 ? fixed(n / 1e6, 1) + "M" : n >= 1e3 ? fixed(n / 1e3, 0) + "k" : fixed(n, 0));
 // Dollars: cents under $100, whole dollars above; a missing figure is "-".
-const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? n.toFixed(0) : n.toFixed(2)));
+const usd = (n) => (n == null ? "-" : "$" + (n >= 100 ? fixed(n, 0) : fixed(n, 2)));
 const secs = (s) => (s == null || !(s > 0) ? "-" : durSecs(s));
 // One labelled line of a detail card: `<b>key</b> value`, the value as HTML; an empty one draws nothing.
 const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
