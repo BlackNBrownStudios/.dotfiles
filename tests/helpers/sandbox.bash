@@ -362,6 +362,27 @@ sandbox_deployed() {
   mkdir -p "$AGENTCTL_CONF_DIR" "$AGENTCTL_STATE_DIR" "$WATCH_DIR" "$WATCH_STATE_DIR"
 }
 
+# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
+# settings_get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# conf dir is a runner to agentctl, so sandbox_init writes none.
+agent_conf_seed() {
+  local a k v
+  while read -r a k v; do
+    grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf" 2>/dev/null || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
+  done <<'SEED'
+inbox-plan INBOX_PLAN_MAX 3
+inbox-plan INBOX_PLAN_REVIEW_MAX 3
+inbox-triage INBOX_SWEEP_QUIET 30
+shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
+SEED
+}
+
+# agent_conf_set AGENT KEY VALUE -> KEY=VALUE in the sandbox's conf for AGENT, replacing its line
+agent_conf_set() {
+  local f="$AGENTCTL_CONF_DIR/$1.conf"
+  { grep -v "^$2=" "$f" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } > "$f.new" && mv "$f.new" "$f"
+}
+
 # sandbox_terminal -> deterministic terminal env
 sandbox_terminal() {
   # Deterministic terminal env. fzf's own suite pins glyphs the same way so that
