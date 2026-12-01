@@ -189,11 +189,17 @@ load 'main'
   pr_lane_verdict sk-3 ci true S sketch
   pr_lane_verdict sk-4 ci true S sketch
   run t3_rows ''
+  assert_success
   assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | paste -sd,)" 'sketch/sk-1,sketch/sk-3'
   # Negative control: at dev the plain row dispatches too (sk-3 and sk-4 hold verdicts).
   printf 'Version: v1.0.0 #dev\n' > "$SANDBOX/sheets/sketch/README.md"
   run cmd_candidates
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-1,sk-2'
+  run t3_rows ''
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'sk-1,sk-2,sk-3,sk-4'
+  # The fixture's title is the one project-stage-check files, so a reword there fails here.
+  grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
 }
 
 @test "candidates: a worker with no projects or only_tag is unlimited by them" {
