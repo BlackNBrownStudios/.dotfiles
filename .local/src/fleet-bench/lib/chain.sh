@@ -62,11 +62,12 @@ lead_time_json() {
 # request_to_live_h reads its value only then (a lead time over a ledger that misses half the
 # merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge.
 lead_untrusted() {
-  local kv=$1 k v min
+  local kv=$1 k v min bars
+  bars=$(kpi_lines)
   for k in $BENCH_LEAD_TRUST; do
     v=$(sed -n "s/^$k=//p" <<<"$kv" | tail -1)
     [ "$v" != - ] || continue
-    min=$(kpi_lines | sed -n "s/^${k}_min=//p" | tail -1)
+    min=$(sed -n "s/^${k}_min=//p" <<<"$bars" | tail -1)
     if [ -z "$min" ]; then echo "$k ${v:-?} (no min)"
     elif ! awk -v v="$v" -v m="$min" 'BEGIN { exit !(v ~ /^[0-9.]+$/ && v + 0 >= m + 0) }'; then echo "$k ${v:-?} (min $min)"; fi
   done
