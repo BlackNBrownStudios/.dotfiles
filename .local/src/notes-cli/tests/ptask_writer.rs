@@ -13,8 +13,8 @@ mod epics;
 mod gate;
 #[path = "ptask_writer/hand.rs"]
 mod hand;
-#[path = "ptask_writer/judged.rs"]
-mod judged;
+#[path = "ptask_writer/ingest.rs"]
+mod ingest;
 use caller::{as_writer, fake_caller};
 
 struct Home(PathBuf);
@@ -1092,7 +1092,7 @@ fn add_from(
     flags: &[&str],
     text: &str,
 ) -> Output {
-    let dir = h.0.join("filers");
+    let dir = h.0.join("scripts");
     let stub = dir.join(script);
     if !stub.exists() {
         fs::create_dir_all(&dir).unwrap();
@@ -1132,7 +1132,7 @@ fn add_from(
 }
 
 #[test]
-fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
+fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
     let h = Home::new("direct");
     let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
     let code = |o: Output| o.status.code();
@@ -1148,54 +1148,46 @@ fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
     for (flags, text) in &typed {
         assert_eq!(code(add_as(&h, &[sess], flags, text)), Some(4), "{text}");
     }
-    assert!(ids(&h.board()).is_empty(), "{}", h.board());
     let ob = outbox(&h);
     assert!(
         ob.contains("#agent #p:demo #from/abcdef01 #want/voice feat(ui): the human asked"),
         "{ob}"
     );
-    // The same calls from the named script file: agent-ask, and agent-queue filing a plan's row.
-    ok(&add_from(
-        &h,
-        "agent-ask",
-        &[sess],
-        &["--agent"],
-        &["--origin", "agent-ask"],
-        "chore(ask): a session's tool #size/s",
-    ));
-    ok(&add_from(
-        &h,
-        "agent-queue",
-        &[sess, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
-        &["--agent"],
-        &["--origin", "plan"],
-        "feat(ui): phase two #size/s",
-    ));
-    // NEGATIVE CONTROL: agent-queue with no plan in its environment is not a plan's phases.
+    // The same calls from the named script, which vouches for the name, still wait: a queue
+    // item's row goes through ingest whatever tool writes it.
+    assert_eq!(
+        code(add_from(
+            &h,
+            "agent-ask",
+            &[sess],
+            &["--agent"],
+            &["--origin", "agent-ask"],
+            "chore(ask): a session's tool #size/s",
+        )),
+        Some(4)
+    );
     assert_eq!(
         code(add_from(
             &h,
             "agent-queue",
-            &[sess],
+            &[sess, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
             &["--agent"],
             &["--origin", "plan"],
-            "feat(ui): phase three #size/s",
+            "feat(ui): phase two #size/s",
         )),
         Some(4)
     );
-    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass.
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &[],
-        "chore(ask): a filed ask #size/s",
-    ));
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &["--origin", "ask-sweep"],
-        "chore(ask): a second ask #size/s",
-    ));
+    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass; its row waits too.
+    for flags in [vec![], vec!["--origin", "ask-sweep"]] {
+        let o = add_as(
+            &h,
+            &[("AGENTCTL_NAME", "ask-sweep")],
+            &flags,
+            "chore(ask): a filed ask #size/s",
+        );
+        assert_eq!(code(o), Some(4));
+    }
+    assert!(ids(&h.board()).is_empty(), "{}", h.board());
     // A person's shell has no session, item or runner in its environment; its want files.
     ok(&add_as(&h, &[], &[], "fix(menu): typed by hand #size/s"));
     ok(&add_as(
@@ -1204,7 +1196,7 @@ fn a_flag_names_no_writer_the_process_does_not_vouch_for() {
         &["--want", "voice"],
         "fix(menu): said aloud #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 6, "{}", h.board());
+    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
     assert!(
         h.board()
             .lines()
@@ -1262,39 +1254,41 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
             && !ob.contains("#agent #p:demo #from/abcdef01 epic(ui)"),
         "{ob}"
     );
-    // A session's raw words still wait in the sheet's own inbox, and a direct filer's epic files.
+    // A session's raw words still wait in the sheet's own inbox, and a script's epic is a proposal.
     ok(&human(&[], "the menu flickers"));
     assert!(
         h.sheet().contains("## Inbox\n- [ ] the menu flickers"),
         "{}",
         h.sheet()
     );
-    ok(&add_from(
+    let o = add_from(
         &h,
         "project-stage-check",
         &[sess],
         &[],
         &["--origin", "project-stage-check"],
         "epic(stage): beta to standard",
-    ));
+    );
+    assert_eq!(o.status.code(), Some(4));
+    assert!(!h.sheet().contains("epic(stage)"), "{}", h.sheet());
+    // The ingest runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
+    let plan = [("AGENTCTL_NAME", "inbox-plan")];
+    ok(&add_human(&h, &plan, "epic(stage): beta to standard"));
     assert!(
         h.sheet().contains("epic(stage): beta to standard"),
         "{}",
         h.sheet()
     );
-    // NEGATIVE CONTROL: a direct filer's epic on the board is still refused.
-    assert!(!add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &[],
-        "epic(ui): a direct board epic"
-    )
-    .status
-    .success());
+    assert_eq!(
+        add_as(&h, &plan, &[], "epic(ui): a direct board epic")
+            .status
+            .code(),
+        Some(1)
+    );
 }
 
 #[test]
-fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() {
+fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
     let h = Home::new("not-listed");
     let o = add_as(
         &h,
@@ -1321,28 +1315,6 @@ fn a_runner_off_the_list_or_a_session_that_inherited_a_runner_name_is_inboxed() 
         ob.contains("#from/some-runner fix(a)") && ob.contains("#from/abcdef01 fix(b)"),
         "{ob}"
     );
-}
-
-#[test]
-fn agent_direct_filers_in_the_config_replaces_the_default_list() {
-    let h = Home::new("filers-config");
-    let cfg = h.0.join("config.toml");
-    let body = fs::read_to_string(&cfg).unwrap();
-    fs::write(&cfg, format!("agent_direct_filers = [\"only-me\"]\n{body}")).unwrap();
-    let o = add_as(
-        &h,
-        &[("AGENTCTL_NAME", "ask-sweep")],
-        &[],
-        "fix(a): dropped from the list #size/s",
-    );
-    assert_eq!(o.status.code(), Some(4));
-    ok(&add_as(
-        &h,
-        &[("AGENTCTL_NAME", "only-me")],
-        &[],
-        "fix(b): on the list #size/s",
-    ));
-    assert_eq!(ids(&h.board()).len(), 1, "{}", h.board());
 }
 
 /// A session the human opened: `CLAUDE_CODE_SESSION_ID` with no queue item or runner.

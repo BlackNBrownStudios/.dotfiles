@@ -781,10 +781,10 @@ enum PtaskCmd {
         /// human): the row gets `#requested` and the ingest event names the channel
         #[arg(long, value_name = "CHANNEL")]
         want: Option<String>,
-        /// The writer this add is for: `plan` (a plan's phases) or a name on `agent_direct_filers`
-        /// files its row now, when the process vouches for it. Otherwise a queue item's or
-        /// runner's add goes to the outbox for inbox-triage (exit 4), and a hand session's runs
-        /// triage's checks first
+        /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
+        /// counted only when the process vouches for it: it labels the row's origin and spares a
+        /// hand session's tool triage's checks. It files nothing directly: an automated add other
+        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4)
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// The shortlist ids a hand session read and found to be other work (comma-separated or

@@ -12,12 +12,11 @@
 
 default_profile = "personal"
 
-# Writers that put an agent-board row on the sheet themselves (`notes ptask <p> --agent add`).
-# Any other automated writer (a session, or a runner not listed) sends its row to the outbox for
-# inbox-triage; a plan (`--origin plan`) and the human (`--want`) always write directly. Optional:
-# absent, the default is DIRECT_FILERS in .local/src/notes-cli/src/config.rs. A list here replaces
-# it whole, so start from every name in DIRECT_FILERS and add to it; a shorter list sends the
-# dropped writers' rows to the outbox.
+# The watches whose red says ingest itself is broken: a `check(watch): <w>` row from a runner's
+# own shell files directly, since the outbox it would wait in is what is stuck. Every other
+# automated row goes to the outbox for inbox-triage. Optional: absent, the default is
+# INGEST_BYPASS in .local/src/notes-cli/src/config.rs; a list here replaces it whole.
+# ingest_bypass = ["intake-stuck", "chain-chain_inbox_drift"]
 
 # --- Board layout -------------------------------------------------------------
 # How `notes board` lays out the one cross-org board. Both keys are optional; with

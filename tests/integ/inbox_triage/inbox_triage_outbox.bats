@@ -481,7 +481,7 @@ ask_stub() {
   sheet '- a pause menu i can open mid match\n- make the credits roll\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #size/m"], "epic": "epic(ui): a pause menu the player can open mid-match"}' \
     '{"n": 2, "action": "file", "rows": ["feat(credits): roll the credits #size/s"], "epic": "epic(credits): credits that roll"}'
-  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-triage.service"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
   grep -q '"epic": "epic(<system>)' "$NOTES_FIXTURE/prompt.txt" || fail "the new-epic rule never reached the model"

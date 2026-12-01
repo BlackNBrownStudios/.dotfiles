@@ -353,8 +353,8 @@ rollup_events() {
 # title, whichever pair it names. A trainee or runs row's title ends in its cause, so a cause that spreads to
 # a second pair joins the row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv
 # (cause TAB UTC time; a stamp older than the window is dropped), so the next night counts only newer events.
-# fleet-dispatch is a direct filer, so the row goes on the board; it goes through the queue and review like
-# any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
+# fleet-dispatch is a runner, so the row waits in the outbox (exit 4, said as filed) until inbox-triage files
+# it; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
 # outcome (rollup_done): WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.

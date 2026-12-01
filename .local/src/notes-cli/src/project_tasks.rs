@@ -418,11 +418,12 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 /// A typed leaf with no `#of/` whose area is one of the project's systems goes under that
 /// system's standing epic ([`link_standing`]), filed after every refusal and before the row.
 ///
-/// A typed add by a queue item or a runner is no row, on either lane and an epic too: it goes to
-/// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
-/// exits [`EXIT_INBOXED`], unless `writer` ([`Writer`]) is a plan's phases or on
-/// `agent_direct_filers`, both vouched for by the process, not the flags. A hand session files only
-/// after [`self_check`], exiting [`EXIT_SHORTLIST`] until it names every similar row it is shown.
+/// A typed add by any automated writer but a hand session, an ingest runner (inbox-triage,
+/// inbox-plan) or a runner's ingest-bypass red ([`Writer`]) is no row, on either lane and an epic
+/// too: it goes to the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the
+/// command exits [`EXIT_INBOXED`], whatever `--origin` it passes. A hand session files only after
+/// [`self_check`], exiting [`EXIT_SHORTLIST`] until it names every similar row it is shown, unless it
+/// runs a tool the process vouches for (`agent-queue add`, a plan's phases).
 /// Twin refusals (exit 3) come first; a hand session's or triage's epic names a system.
 #[allow(clippy::too_many_arguments)]
 pub fn add(
@@ -486,7 +487,7 @@ pub(crate) fn add_via(
     }
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
-    let inbox = writer.inboxes() || writer.judged(lane, text, want.is_some(), to.is_some());
+    let inbox = writer.inboxes();
     if !inbox {
         refuse_epic_on_board(lane, &[text])?;
     }
@@ -588,10 +589,8 @@ pub(crate) fn add_via(
     let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), &block[0]);
     ev.want = want.map(str::to_string);
     ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
-    if writer.self_checks() {
-        ev.why = Some(SELF_CHECK.into());
-        ev.checked = checked;
-    }
+    ev.why = writer.added_why();
+    ev.checked = checked;
     crate::ingest::record(p, &ev);
     for l in &block {
         println!("{l}");

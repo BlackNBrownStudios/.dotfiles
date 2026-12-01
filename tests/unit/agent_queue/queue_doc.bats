@@ -203,7 +203,8 @@ intake_files() {
   grep -rqF 'agent_core::caller::current' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer derives the caller"; return 1; }
   grep -qF '`AGENTCTL_NAME`' <<<"$body" || { echo "Intake channels does not name AGENTCTL_NAME"; return 1; }
   grep -rqF '"AGENTCTL_NAME"' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer reads AGENTCTL_NAME"; return 1; }
-  grep -qF 'agent_direct_filers' <<<"$body" || { echo "Intake channels does not name agent_direct_filers"; return 1; }
+  grep -qF 'ingest_bypass' <<<"$body" || { echo "Intake channels does not name ingest_bypass"; return 1; }
+  grep -qF 'fn ingest_bypass' "$PUB/.local/src/notes-cli/src/config.rs" || { echo "notes-cli no longer reads ingest_bypass"; return 1; }
 }
 
 @test "Flows: every ARCHITECTURE.md row defined in QUEUE.md names a heading that exists" {

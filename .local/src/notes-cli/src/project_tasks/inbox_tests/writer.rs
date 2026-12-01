@@ -1,0 +1,235 @@
+//! Who files directly (the person, a hand session, the ingest runners, an ingest-bypass red) and
+//! who waits in the outbox (every other automated writer), and the keyed outbox dedupe.
+
+use super::*;
+use agent_core::caller::{Caller, Kind};
+
+/// A derived caller of `kind`, with a claude ancestor when `session` is set.
+fn caller(kind: Kind, item: &str, session: &str, unit: &str) -> Caller {
+    Caller {
+        kind,
+        item: item.into(),
+        session: session.into(),
+        claude: !session.is_empty(),
+        headless: false,
+        tool: String::new(),
+        unit: unit.into(),
+        origin: String::new(),
+    }
+}
+
+/// The writer `Writer::from_env` builds for `c` with `AGENTCTL_NAME` set to `name`, and no
+/// `--origin`.
+fn derived(c: &Caller, name: Option<&str>) -> Writer {
+    let (item, session, runner) = Writer::parts(c, name.map(str::to_string));
+    Writer {
+        ingest: Writer::ingest_unit(c),
+        ..Writer::of(item, session, runner, None, &[], false)
+    }
+}
+
+#[test]
+fn every_runner_but_the_ingest_units_sends_its_row_to_the_outbox() {
+    // The old direct filers, and any other runner: each named by its own unit or AGENTCTL_NAME.
+    for name in [
+        "fleet-bench",
+        "ask-sweep",
+        "hub-cases",
+        "comms",
+        "agent-ask",
+        "docs-cleanup",
+        "project-stage-check",
+        "some-runner",
+    ] {
+        let unit = format!("agentctl@{name}.service");
+        let w = derived(&caller(Kind::Machine, "", "", &unit), Some(name));
+        assert!(w.inboxes() && !w.hand && !w.ingest, "{name}");
+        assert_eq!(w.name.as_deref(), Some(name));
+    }
+    for name in ["inbox-triage", "inbox-plan"] {
+        let unit = format!("agentctl@{name}.service");
+        let w = derived(&caller(Kind::Machine, "", "", &unit), Some(name));
+        assert!(w.ingest && !w.inboxes() && w.capped(), "{name}");
+    }
+}
+
+#[test]
+fn an_ingest_runner_is_its_unit_and_its_name_alone_is_no_ingest() {
+    let triage = caller(Kind::Machine, "", "", "agentctl@inbox-triage.service");
+    assert!(Writer::ingest_unit(&triage));
+    assert!(!derived(&triage, None).checks_epic_system());
+    assert!(derived(&triage, Some(TRIAGE)).checks_epic_system());
+    // NEGATIVE CONTROL: the same name from another unit, a claude under the unit, a queue item, or
+    // a session kind is no ingest runner, so its row waits.
+    let other = caller(Kind::Machine, "", "", "agentctl@fleet-bench.service");
+    let named = derived(&other, Some(TRIAGE));
+    assert!(!named.ingest && named.inboxes());
+    assert_eq!(named.name.as_deref(), Some(TRIAGE));
+    let mut headless = triage.clone();
+    headless.claude = true;
+    let mut item = triage.clone();
+    item.item = "q1".into();
+    let mut kind = triage.clone();
+    kind.kind = Kind::Session;
+    for c in [headless, item, kind] {
+        assert!(!Writer::ingest_unit(&c), "{c:?}");
+        assert!(derived(&c, Some(TRIAGE)).inboxes(), "{c:?}");
+    }
+}
+
+#[test]
+fn a_dispatched_or_headless_claude_with_no_item_is_a_runner_and_inboxes() {
+    for kind in [
+        Kind::Dispatch,
+        Kind::Land,
+        Kind::Machine,
+        Kind::Unknown,
+        Kind::Session,
+    ] {
+        let c = caller(kind, "", "s1", "");
+        let (item, session, runner) = Writer::parts(&c, None);
+        assert_eq!(
+            (item, session.as_deref(), runner.as_deref()),
+            (None, Some("s1"), Some(kind.as_str())),
+            "{kind:?}"
+        );
+        let w = derived(&c, None);
+        assert!(w.inboxes() && !w.hand && !w.self_checks(), "{kind:?}");
+    }
+    // A queue item names the writer, not a runner; it inboxes too.
+    let item = caller(Kind::Dispatch, "q1", "s1", "");
+    assert_eq!(
+        Writer::parts(&item, None),
+        (Some("q1".into()), Some("s1".into()), None)
+    );
+    assert!(derived(&item, None).inboxes());
+    // NEGATIVE CONTROL: the human's claude is a hand session and their shell a person, even on an
+    // item they started.
+    let hand = derived(&caller(Kind::Human, "ar-1", "s1", ""), Some("fleet-bench"));
+    assert!(hand.hand && !hand.inboxes() && hand.self_checks());
+    let person = derived(&caller(Kind::Human, "", "", ""), Some("fleet-bench"));
+    assert!(person.person && !person.inboxes() && !person.capped());
+}
+
+#[test]
+fn a_hand_sessions_plan_phase_files_past_the_gate_and_a_queue_items_waits() {
+    let s = |v: &str| Some(v.to_string());
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let plan =
+        |item: Option<String>| Writer::of(item, s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
+    // `intake_refusal` reaches `gate::refusal` only for a writer that self-checks.
+    let hand = plan(None);
+    assert!(!hand.self_checks() && !hand.inboxes() && !hand.capped());
+    assert!(plan(s("q1")).inboxes());
+}
+
+#[test]
+fn a_watch_red_from_a_runners_own_shell_bypasses_ingest_and_nothing_else_does() {
+    let s = |v: &str| Some(v.to_string());
+    let keyed = |item, session, key: &str| {
+        Writer::of(item, session, s("fleet-triage"), None, &[], false).keyed(s(key))
+    };
+    for (key, watch) in [
+        ("check(watch): intake-stuck tripped since", "intake-stuck"),
+        (
+            "check(watch): chain-chain_inbox_drift",
+            "chain-chain_inbox_drift",
+        ),
+    ] {
+        let red = keyed(None, None, key);
+        assert_eq!(red.bypass().as_deref(), Some(watch));
+        assert!(!red.inboxes() && red.capped(), "{key}");
+        assert_eq!(red.added_why(), Some(format!("ingest-bypass:{watch}")));
+    }
+    // NEGATIVE CONTROLS: the key from a queue item or a session that inherited the runner name,
+    // a watch off the list, a longer watch name, and no key at all all wait in the outbox.
+    let red = "check(watch): intake-stuck tripped since";
+    for w in [
+        keyed(s("q1"), None, red),
+        keyed(None, s("c1"), red),
+        keyed(None, None, "check(watch): fleet-liveness tripped since"),
+        keyed(None, None, "check(watch): intake-stuck-extra tripped since"),
+        Writer::of(None, None, s("fleet-triage"), None, &[], false),
+    ] {
+        assert!(w.bypass().is_none() && w.inboxes(), "{:?}", w.key);
+        assert!(w.added_why().is_none());
+    }
+}
+
+#[test]
+fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
+    let v = vault("keyed-outbox", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let add = |text: &str, key: Option<&str>| {
+        let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
+            .keyed(key.map(str::to_string));
+        add_via(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let open = || crate::outbox::lines(&v.p).unwrap();
+    assert_eq!(
+        add(&format!("{key} 2026-11-29 #size/s"), Some(key)),
+        EXIT_INBOXED
+    );
+    assert_eq!(open().len(), 1);
+    // The next pass proposes the same key with a new day: no second line.
+    assert_eq!(
+        add(&format!("{key} 2026-11-30 #size/s"), Some(key)),
+        EXIT_INBOXED
+    );
+    assert_eq!(open().len(), 1, "{:?}", open());
+    // Triage drops the line; within DROPPED_DAYS the key is not proposed again.
+    let raw = open()[0].raw.clone();
+    crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    assert_eq!(
+        add(&format!("{key} 2026-12-01 #size/s"), Some(key)),
+        EXIT_INBOXED
+    );
+    assert!(open().is_empty(), "{:?}", open());
+    // NEGATIVE CONTROLS: another key, and an unkeyed line with other words, are new proposals.
+    let other = "check(watch): ci-red tripped since";
+    assert_eq!(
+        add(&format!("{other} 2026-11-30 #size/s"), Some(other)),
+        EXIT_INBOXED
+    );
+    assert_eq!(
+        add("fix(bench): an unkeyed row #size/s", None),
+        EXIT_INBOXED
+    );
+    assert_eq!(
+        add("fix(bench): another unkeyed row #size/s", None),
+        EXIT_INBOXED
+    );
+    assert_eq!(open().len(), 3, "{:?}", open());
+}
+
+#[test]
+fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
+    let v = vault("keyed-old-drop", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let mut old = crate::ingest::Event::new(
+        "dropped",
+        "outbox",
+        "",
+        &format!("#from/x {key} 2026-11-01"),
+    );
+    old.ts = (chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS + 1)).to_rfc3339();
+    crate::ingest::record(&v.p, &old);
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    // NEGATIVE CONTROL: the same drop today holds the key.
+    let mut new = old.clone();
+    new.ts = chrono::Local::now().to_rfc3339();
+    crate::ingest::record(&v.p, &new);
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+}

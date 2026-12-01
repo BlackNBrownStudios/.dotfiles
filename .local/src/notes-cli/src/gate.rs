@@ -5,8 +5,9 @@
 //! (a red, an outage, a runtime fault that happens now or recurs) or is `sot` (it removes a second
 //! copy, a second reader or a gate with no number), or the row is health work as `notes improve --check` judges it (`improve::health_of`,
 //! the one list, which `notes improve` itself refuses). Anything else is an improvement, kept by
-//! `notes improve`, never a row dispatch can pick. A plan's phases come through `agent-queue add --plan`, a direct filer, and a person's
-//! own words are never gated, so neither reaches this check. A phase's session that splits its
+//! `notes improve`, never a row dispatch can pick. A plan's phases come through `agent-queue add --plan`: from a hand session they file
+//! unchecked and from a queue item they wait in the outbox; a person's own words are never gated, so
+//! none reaches this check. A phase's session that splits its
 //! phase into rows files them as follow-ups, which do: one whose `#from/<id>` names a row a plan
 //! filed and whose reason is a fault or epic work is that phase's pass and is admitted
 //! ([`split_admits`]; ar-5824, where the rest pass of a split phase went to improvements as no
