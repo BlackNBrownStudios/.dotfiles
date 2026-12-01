@@ -522,6 +522,89 @@ test("a refused flip shows the server's words on its row", async () => {
   answer = () => done;
 });
 
+const INTAKE_OPEN = (o) => item({ key: "intake.open", label: "Intake", kind: "enum", value: "open", value_text: "open", default: "open", default_text: "open", source: "default", source_text: "default", by: "-", since: "-", values: ["open", "paused"], range: "open, paused", description: "paused closes every board.", overridden: false, schedule: [sched({ value: "open", by: "config file", state: "In force", can_end: false })], ...o });
+const intakePage = (fleet, o = {}) => page([item()], {
+  groups: [
+    { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
+    { id: "intake", title: { role: "title", text: "Intake" }, items: [fleet, item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
+    { id: "queue", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.cap", label: "Queue cap", kind: "int", value_text: "30", source: "default", source_text: "default", overridden: false })] },
+  ],
+  projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
+  intake: { error: null, date: "2026-11-30", admitted: 14, refused: 42, rows: [{ project: "demo", admitted: 14, refused: 42 }] },
+  ...o,
+});
+
+test("the Intake group draws the fleet switch, both caps with today's counts, and each project's intake and inbox with its own counts", () => {
+  const h = show(intakePage(INTAKE_OPEN()));
+  assert.match(h, /id="sec-settings-intake">Intake <span class="n">2<\/span>/);
+  assert.match(h, /<b>Fleet intake<\/b> <span class="ok">Open<\/span>/);
+  assert.match(h, /data-intake="close">Close intake<\/button> <span class="muted">today \(2026-11-30\): 14 admitted, 42 refused<\/span>/);
+  assert.match(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake keeps its own heading");
+  assert.doesNotMatch(h, /id="sec-settings-queue"/, "the queue cap sits under Intake, not under a heading of its own");
+  assert.match(h, /data-k="set:queue\.cap"/);
+  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
+  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake">.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?<option value="paused" selected>paused<\/option>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
+  const projects = h.slice(h.indexOf('id="sec-settings-projects"'));
+  assert.doesNotMatch(projects.slice(0, projects.indexOf("</table>")), /data-pf="intake"|data-pf="inbox"/, "the Projects table no longer carries intake or inbox");
+});
+
+test("a closed fleet switch says so and offers to open; a counts read that failed is not zero", () => {
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "override", source_text: "override since Mon 09:00", by: "agent-web", overridden: true });
+  const h = show(intakePage(closed, { intake: { error: "notes: boom", date: "", admitted: 0, refused: 0, rows: [] } }));
+  assert.match(h, /<span class="bad">Closed: every board refuses new agent rows<\/span>/);
+  assert.match(h, /data-intake="open">Open intake<\/button>/);
+  assert.match(h, /not read: today's counts: notes: boom/);
+  assert.doesNotMatch(h, /0 admitted, 0 refused/);
+  assert.match(show(page([item()])), /intake\.open is not in the settings registry/, "a registry without the row says so");
+});
+
+test("Close posts intake.open paused as a standing override; Open ends the window and the standing override and nothing else", async () => {
+  show(intakePage(INTAKE_OPEN()));
+  answer = () => done;
+  asked = [];
+  click({ intake: "close" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "intake.open", value: "paused", from: "", until: "" })]);
+  const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" }), sched({ value: "open", by: "config file", state: "Default", can_end: false })] });
+  show(intakePage(closed));
+  answer = () => done;
+  asked = [];
+  click({ intake: "open" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/end"), [
+    ["/api/settings/end", JSON.stringify({ key: "intake.open", from: 1793990000 })],
+    ["/api/settings/end", JSON.stringify({ key: "intake.open" })],
+  ]);
+});
+
+test("a refused fleet switch shows the server's words under the switch", async () => {
+  show(intakePage(INTAKE_OPEN()));
+  answer = () => refuse("settings: intake.open is not a registry key");
+  click({ intake: "close" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /id="set-msg-intake">Could not send to settings \(HTTP 400\): settings: intake.open is not a registry key/);
+});
+
+test("Open keeps ending past a refused row and names the hand command; with nothing endable it says so", async () => {
+  const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
+  const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" })] });
+  show(intakePage(closed));
+  let n = 0;
+  answer = () => (n++ === 0 ? refuse("settings: the window already ended") : done);
+  asked = [];
+  click({ intake: "open" });
+  await tick(); await tick(); await tick(); await tick();
+  assert.equal(asked.filter(([u]) => u === "/api/settings/end").length, 2);
+  assert.match(box.innerHTML, /1 of 2 overrides were not ended[^<]*settings end intake\.open/);
+  show(intakePage(INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [] })));
+  answer = () => done;
+  click({ intake: "open" });
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /No override of intake\.open can be ended here; end it by hand: settings end intake\.open/);
+});
+
 test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
   show(page([item()]));
   asked = []; prompts = []; yes = false;

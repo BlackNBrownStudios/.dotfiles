@@ -5,11 +5,16 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows are the session actions (`session_actions::Action`, which words them), the briefing's batch take,
-//! holds (any resource) and a runner's budget raise, then each later phase of the agent-web epic's rows
-//! (P7: the project, setting and lease rows), each with the CLI
-//! it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
-//! a CLI command that has no row and is not on its `PENDING` list.
+//! A row is a `do` (it runs the commands that own a verb) or a `view` (a read-only status, no
+//! confirm, composed from the readers that own the data). The `agent-action` bin is the CLI reader
+//! of the same rows (`agentctl <action>` falls through to it), so a row runs the same from a
+//! terminal, the hub TUI and agent-web.
+//!
+//! The rows are the session actions (`session_actions::Action`, which words them), the briefing's batch take, holds (any
+//! resource) and a runner's budget raise, then each later phase of the agent-web epic's rows (P7: the project, setting and lease rows; P10: the intake
+//! view), each `do` row with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row`
+//! fails when a hub-core hint tells the human to run a CLI command that has no row and is not on
+//! its `PENDING` list.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +40,16 @@ pub enum Record {
     Setting,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
+    /// The intake: the outbox, the project inboxes, the daily cap and the inbox-* runners. One per
+    /// fleet, so no target.
+    Intake,
+}
+
+impl Record {
+    /// The record's name as a surface shows it: the variant's, lowercased.
+    pub fn name(self) -> String {
+        format!("{self:?}").to_ascii_lowercase()
+    }
 }
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
@@ -90,6 +105,13 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// What a row does: the commands that own the verb, or a read-only status a surface prints.
+#[derive(Clone, Copy)]
+pub enum Build {
+    Do(fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>),
+    View(fn(&Args, &Ctx) -> Result<String, String>),
+}
+
 /// One action.
 pub struct Def {
     pub name: &'static str,
@@ -103,7 +125,21 @@ pub struct Def {
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
     pub cli: &'static [&'static str],
-    build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
+    pub build: Build,
+}
+
+impl Def {
+    /// `view` or `do`, as `agent-action list` prints it.
+    pub fn kind(&self) -> &'static str {
+        match self.build {
+            Build::Do(_) => "do",
+            Build::View(_) => "view",
+        }
+    }
+
+    pub fn is_view(&self) -> bool {
+        matches!(self.build, Build::View(_))
+    }
 }
 
 const TARGET: Param = Param {
@@ -164,7 +200,22 @@ fn session_def(a: Action) -> Def {
             Action::Cancel => &["agent-queue cancel"],
             Action::Interrupt | Action::Stop | Action::ApprovePlan => &[],
         },
-        build: build_session,
+        build: Build::Do(build_session),
+    }
+}
+
+fn intake_view() -> Def {
+    Def {
+        name: "intake",
+        label: "Intake",
+        describe: "The outbox, the lines waiting in each project's inbox, today's intake cap, the held adds and the inbox-* runners",
+        danger: false,
+        confirm: Confirm::No,
+        on: Record::Intake,
+        noun: "intake",
+        params: &[],
+        cli: &[],
+        build: Build::View(|_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner)))),
     }
 }
 
@@ -202,7 +253,7 @@ fn batch_take() -> Def {
         noun: "batch",
         params: &[],
         cli: &["agent-ask batch"],
-        build: |_, _, _| Ok(vec![step(&["agent-ask", "batch", "--take"])]),
+        build: Build::Do(|_, _, _| Ok(vec![step(&["agent-ask", "batch", "--take"])])),
     }
 }
 
@@ -218,7 +269,7 @@ fn hold_set() -> Def {
         noun: "hold",
         params: &[TARGET_WORD, HOURS, REASON],
         cli: &["agent-hold set"],
-        build: |_, a, ctx| {
+        build: Build::Do(|_, a, ctx| {
             let hours = a["hours"]
                 .parse::<u32>()
                 .map_err(|_| "hold-set: hours is not a number".to_string())?;
@@ -239,7 +290,7 @@ fn hold_set() -> Def {
                 argv: settings_live::hold_argv(&req, (ctx.now)())?,
                 check: true,
             }])
-        },
+        }),
     }
 }
 
@@ -255,7 +306,7 @@ fn hold_release() -> Def {
         noun: "hold",
         params: &[TARGET_WORD],
         cli: &["agent-hold release"],
-        build: |_, a, ctx| {
+        build: Build::Do(|_, a, ctx| {
             let h = (ctx.holds)();
             if let Some(e) = h.error {
                 return Err(e);
@@ -267,7 +318,7 @@ fn hold_release() -> Def {
                 argv: settings_live::release_argv(&h, &req)?,
                 check: true,
             }])
-        },
+        }),
     }
 }
 
@@ -283,7 +334,7 @@ fn budget_raise() -> Def {
         noun: "budget",
         params: &[TARGET_WORD, USD],
         cli: &["agentctl budget"],
-        build: |_, a, _| {
+        build: Build::Do(|_, a, _| {
             Ok(vec![step(&[
                 "agentctl",
                 "budget",
@@ -291,7 +342,7 @@ fn budget_raise() -> Def {
                 "raise",
                 &a["usd"],
             ])])
-        },
+        }),
     }
 }
 
@@ -478,7 +529,7 @@ fn row(
         noun,
         params,
         cli,
-        build,
+        build: Build::Do(build),
     }
 }
 
@@ -523,6 +574,7 @@ pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
     t.extend([batch_take(), hold_set(), hold_release(), budget_raise()]);
     t.extend(project_and_setting_rows());
+    t.push(intake_view());
     t
 }
 
@@ -595,14 +647,17 @@ fn checked(def: &Def, args: &Args) -> Result<Args, String> {
 }
 
 /// Run one action: check the params, require the confirm, build the commands that own the verb
-/// and run them. The output of the ones that printed, or the first failure's words.
+/// and run them. The output of the ones that printed, or the first failure's words. A view row
+/// prints its status.
 pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, String> {
     let args = checked(def, args)?;
     if def.confirm != Confirm::No && !confirmed {
         return Err(format!("{} needs a confirm", def.name));
     }
-    let steps = (def.build)(def, &args, ctx)?;
-    sa::execute(&steps, ctx.runner)
+    match def.build {
+        Build::Do(build) => sa::execute(&build(def, &args, ctx)?, ctx.runner),
+        Build::View(view) => view(&args, ctx),
+    }
 }
 
 #[cfg(test)]
@@ -841,6 +896,46 @@ mod tests {
             audit_action(&find("budget-raise").unwrap()),
             "budget.raised"
         );
+    }
+
+    #[test]
+    fn the_intake_view_is_a_read_with_no_confirm_and_runs_no_write() {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            gather,
+            ..Ctx::new(&fake)
+        };
+        let v = find("intake").unwrap();
+        assert_eq!(
+            (v.kind(), v.confirm, v.on.name()),
+            ("view", Confirm::No, "intake".into())
+        );
+        assert_eq!(find("park").unwrap().kind(), "do");
+        assert!(run(&v, &args(&[("target", "x")]), false, &ctx)
+            .unwrap_err()
+            .contains("no param 'target'"));
+        let out = run(&v, &args(&[]), false, &ctx).unwrap();
+        assert!(out.starts_with("outbox"), "{out}");
+        // Every command it ran is one of the readers, never a write.
+        let ran = fake.0.borrow();
+        assert!(!ran.is_empty());
+        for argv in ran.iter() {
+            assert!(
+                crate::intake::READS
+                    .iter()
+                    .any(|r| argv.starts_with(&r.join(" "))),
+                "the view ran {argv}"
+            );
+        }
+    }
+
+    #[test]
+    fn row_names_are_unique() {
+        let t = table();
+        let mut names: Vec<&str> = t.iter().map(|d| d.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), t.len());
     }
 
     #[test]

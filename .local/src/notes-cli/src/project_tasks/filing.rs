@@ -599,7 +599,8 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 /// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
 /// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
 /// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
-/// call never share one.
+/// call never share one. A row naming a closed parent goes under the open row above it, or off
+/// it ([`crate::epics::Index::relink`]), saying so on stderr.
 pub(super) fn new_rows(
     name: &str,
     proj_dir: &Path,
@@ -623,10 +624,18 @@ pub(super) fn new_rows(
         );
     }
     let first = code.as_ref().map(|c| next_id_n(proj_dir, c));
+    // One read of the tree for every parent the rows name, not one per row.
+    let parents: Vec<String> = texts
+        .iter()
+        .filter_map(|t| crate::epics::parent_of(t))
+        .collect();
+    let ix = (!parents.is_empty())
+        .then(|| crate::epics::Index::naming(proj_dir, projects::open_version(proj_dir), &parents));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
         crate::reasons::refuse_bad("", &typed)?;
+        let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {
             line = project_sweep::retag(&line, v, Some(v) == cur).0;
@@ -641,6 +650,17 @@ pub(super) fn new_rows(
         block.extend(md::brief_lines("", details));
     }
     Ok(block)
+}
+
+/// `row` off a closed `#of/` parent by [`crate::epics::Index::relink`], saying so on stderr.
+fn relinked_row(ix: &Option<crate::epics::Index>, row: String) -> String {
+    let moved = ix
+        .as_ref()
+        .zip(crate::epics::parent_of(&row))
+        .and_then(|(ix, q)| ix.relink(&q));
+    let Some(moved) = moved else { return row };
+    eprintln!("  {}", moved.why());
+    moved.apply(&row)
 }
 
 /// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The "filed today"
