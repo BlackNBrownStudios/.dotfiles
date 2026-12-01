@@ -159,10 +159,10 @@ fill_day() {
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
   FILLED=0 ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
-  if FILL_HELD=$(fill_promote_held); then say "fill: $FILL_HELD"; return 0; fi   # empty when promote is free
-  # A real fill reads a board brought up to origin first; a dry run names what the board says. The human's fresh
-  # asks (the `ask` floor) run now and never wait on a sync; promote still reads the gates on their row's own line.
-  [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || { FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"; say "fill: $FILL_HELD"; return 0; }
+  # The promote hold stops a fill first; a real fill then reads a board brought up to origin, and a dry run names what the
+  # board says. The human's fresh asks (the `ask` floor) never wait on a sync; promote still reads their row's own gates.
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells
   [ "${2:-}" = gated ] || judge_once || return 1
