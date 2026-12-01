@@ -1080,3 +1080,21 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
     assert!(a.pending.is_empty());
     assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
 }
+
+/// The tab's tone beside its level: nothing firing and a source unread is no data, neutral.
+#[test]
+fn the_alerts_tab_sends_its_tone_a_nodata_tab_neutral() {
+    for (level, tone) in [
+        (Level::Red, "bad"),
+        (Level::Warn, "warn"),
+        (Level::Ok, "ok"),
+        (Level::Nodata, "neutral"),
+    ] {
+        let a = Alerts {
+            level,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["tone"], tone, "{level:?}");
+    }
+}

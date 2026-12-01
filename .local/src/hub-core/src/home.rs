@@ -613,6 +613,36 @@ impl From<crate::vocab::Level> for Level {
     }
 }
 
+/// A row's tone, the colour word every surface reads (`vocab::Level`): red is bad, no data neutral.
+impl From<Level> for crate::vocab::Level {
+    fn from(l: Level) -> Self {
+        match l {
+            Level::Red => crate::vocab::Level::Bad,
+            Level::Warn => crate::vocab::Level::Warn,
+            Level::Ok => crate::vocab::Level::Ok,
+            Level::Nodata => crate::vocab::Level::Neutral,
+        }
+    }
+}
+
+/// Sends a row's `level` word and, beside it, its `tone` (ok, warn, bad, neutral), the one word
+/// agent-web colours a row by. On a field as `#[serde(flatten, serialize_with = "crate::home::toned")]`;
+/// a field with no level (`None`) sends a null level and no tone.
+pub fn toned<S, L>(level: &L, s: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+    L: Copy + Into<Option<Level>>,
+{
+    use serde::ser::SerializeMap;
+    let level: Option<Level> = (*level).into();
+    let mut m = s.serialize_map(None)?;
+    m.serialize_entry("level", &level)?;
+    if let Some(l) = level {
+        m.serialize_entry("tone", &crate::vocab::Level::from(l))?;
+    }
+    m.end()
+}
+
 impl Level {
     /// A `cc:*_status` value: 0 ok, 1 warn, 2 red, anything else or none is no data.
     pub fn of(v: Option<f64>) -> Level {
@@ -628,6 +658,7 @@ impl Level {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
     pub name: String,
+    #[serde(flatten, serialize_with = "toned")]
     pub level: Level,
 }
 
