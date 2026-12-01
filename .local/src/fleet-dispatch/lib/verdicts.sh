@@ -394,10 +394,11 @@ skip_exits() {
 }
 
 # exit_why <rule> <planned> <verdict json> -> the why a skip's exit records: on the drop, in improvements.md.
+# Each opens "dispatch skipped it" or "dispatch never starts it", which judge-eval's skip_move reads.
 exit_why() {
   local r; r=$(jq -r '.reason // ""' <<<"$3")
   if [ "$1" = kind ]; then echo "dispatch never starts it: $r (kinds.json)"
-  elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "inbox-plan planned it and it is still too big for one session, so no agent starts it: split it, cut it to S or M, or drop it"
+  elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "dispatch skipped it (too-big): inbox-plan planned it and it is still too big for one session, so split it, cut it to S or M, or drop it"
   elif [ "$1" = human-merge ]; then echo "dispatch never starts it: $r"
   else echo "dispatch skipped it ($1): $r"; fi
 }
