@@ -671,25 +671,12 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
-    let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
-    let Some(onto) = ix.open_above(&parent) else {
+    let Some(moved) = relink(&dir, &parent) else {
         return Ok(());
     };
-    let from = format!("#of/{parent}");
-    let to = onto.map(|q| format!("#of/{q}"));
-    let why = match &to {
-        Some(t) => format!("-{from} +{t}: {parent} closed while {id} was closed"),
-        None => {
-            format!("-{from}: {parent} closed while {id} was closed, and no open row is above it")
-        }
-    };
+    let why = format!("{} while {id} was closed", moved.why());
     let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str());
-    let moved = |l: &str| {
-        let l = md::drop_tag(l, &from);
-        to.as_deref()
-            .map_or_else(|| l.clone(), |t| md::add_tag(&l, t))
-    };
-    rewrite_rows(p, log, name, "tagged", &why, hit, moved)?;
+    rewrite_rows(p, log, name, "tagged", &why, hit, |l| moved.apply(l))?;
     println!("  {why}");
     Ok(())
 }
@@ -738,7 +725,8 @@ pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
 /// first matching open task, before its marker. A version tag is refused: `move`, `promote`
-/// and `demote` own a row's release.
+/// and `demote` own a row's release. An added `#of/` naming a closed row goes under the open row
+/// above it, or is not added ([`relink`]).
 #[allow(clippy::too_many_arguments)]
 pub fn tag(
     p: &Profile,
@@ -750,11 +738,20 @@ pub fn tag(
     lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
-    let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
+    let mut add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
     let remove: Vec<String> = remove.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
     if add.is_empty() && remove.is_empty() {
         bail!("tag needs --add <tag> or --remove <tag>");
     }
+    let dir = projects::project_dir(p, name)?;
+    for t in &mut add {
+        let moved = t.strip_prefix("#of/").and_then(|q| relink(&dir, q));
+        if let Some(moved) = moved {
+            eprintln!("  {}", moved.why());
+            *t = moved.onto.map(|q| format!("#of/{q}")).unwrap_or_default();
+        }
+    }
+    add.retain(|t| !t.is_empty());
     refuse_rewrite(p, name, pick, lane, writer, |l| retag(l, &add, &remove))?;
     let change = add
         .iter()

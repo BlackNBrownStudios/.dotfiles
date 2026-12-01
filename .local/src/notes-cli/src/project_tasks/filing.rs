@@ -599,7 +599,8 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 /// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
 /// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
 /// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
-/// call never share one.
+/// call never share one. A row naming a closed parent goes under the open row above it, or off
+/// it ([`relink`]), saying so on stderr.
 pub(super) fn new_rows(
     name: &str,
     proj_dir: &Path,
@@ -625,7 +626,11 @@ pub(super) fn new_rows(
     let first = code.as_ref().map(|c| next_id_n(proj_dir, c));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
-        let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let mut typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        if let Some(moved) = crate::epics::parent_of(&typed).and_then(|q| relink(proj_dir, &q)) {
+            typed = moved.apply(&typed);
+            eprintln!("  {}", moved.why());
+        }
         crate::reasons::refuse_bad("", &typed)?;
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {
