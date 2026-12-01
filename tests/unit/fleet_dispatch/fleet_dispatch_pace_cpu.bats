@@ -116,3 +116,26 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_success
   jq -e '.cpu_busy != null' <<<"$output" >/dev/null || fail "the default set $set read no sample: $output"
 }
+
+# 2026-12-01 (ar-7228): a start counted whole for the settle window on top of the busy reading that held it
+# already, and the load gate capped starts at 28 of 35 on a machine whose sessions burn about 0.6 cores.
+@test "a start adds load only until the busy reading shows it: age over the sample's span, nothing once older" {
+  two_items
+  export DISPATCH_START_LOAD=4
+  local c now; c=$(nproc); now=$(date +%s)
+  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
+  echo "$(( now - 100 )) 0 0 0-3" > "$DISPATCH_CPU_SAMPLES"   # a span of 100 s
+  echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # starts 3 and 0 min ago: the logged minute is the least age (59 s less), so ages are taken as 121 and 0 s
+  { printf -- '- %s started s1 on agents (hand) for app: queue item a\n' "$(date -d '-3 min' '+%Y-%m-%d %H:%M')"
+    printf -- '- %s started s2 on agents (hand) for app: queue item b\n' "$(date '+%Y-%m-%d %H:%M')"; } > "$FLEET_DISPATCH_DIR/log.md"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  # the start 3 min old is in the busy reading's 100 s (counts nothing); the one this minute counts whole
+  assert_equal "$(jq -r '[.starting, .load_pending] | @tsv' <<<"$output")" $'1\t4.0'
+  # negative control: the load average is the lower reading, so no start is shown yet and both count whole
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.starting, .load_pending] | @tsv' <<<"$output")" $'2\t8.0'
+}
