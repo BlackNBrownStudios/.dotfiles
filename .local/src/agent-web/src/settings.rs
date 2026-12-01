@@ -203,8 +203,8 @@ async fn live_act(
     r
 }
 
-/// The page, and Costs' allowance line, read afresh.
-fn written() {
+/// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
+pub(crate) fn written() {
     LAST.clear();
     crate::costs::outdate();
 }

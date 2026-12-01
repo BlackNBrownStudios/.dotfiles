@@ -398,6 +398,7 @@ const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsW
 
 // A project switch: busy for its write, then the page is read again; a refusal is shown above the table.
 async function settingsProjectSet(key, field, value) {
+  if (field === "prio" && value === "keep") return;
   const [profile, name] = key.split("/");
   sset.busy = "p:" + key; sset.msg["p:"] = "";
   settingsRender();
@@ -444,7 +445,7 @@ $("settings").addEventListener("change", settingsOnEdit);
 $("settings").addEventListener("click", (e) => {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
-  if (b.dataset.qopen !== undefined) { sset.qopen = b.dataset.qopen; settingsRender(); }
+  if (b.dataset.qopen !== undefined) { sset.qopen = b.dataset.qopen; sset.ldraft.qWhy = ""; settingsRender(); }
   else if (b.dataset.lk) settingsLiveClick(b);
   else if (b.dataset.keep !== undefined) { sset.ask = ""; settingsRender(); }
   else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
