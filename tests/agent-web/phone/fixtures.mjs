@@ -368,8 +368,17 @@ const alerts = {
   strip: { firing: 7, fixes: 1, watches: 3 },
   watches_table: table(4, ["name", "state", "severity", "project", "system", "since", "lastrun", "place"], ["all", "trip", "error", "new", "ok"], { severity: ["high"], project: PROJECTS.slice(0, 2) }),
   history_table: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),
+  pending: rows(2, (i) => ({ at: iso(ago(5 + i)), priority: pick(["high", "default"], i), title: shown("title", `Sentinel: ${TEXT[i]}`) })),
   errors: [],
 };
+// GET /api/action: hub_core::action_table's Sentinel and pager rows, as Def serializes them.
+const WATCH_PARAM = { name: "target", kind: "word", required: true };
+const actionRows = [
+  { name: "recheck", label: "Recheck", describe: TEXT[0], danger: false, confirm: "no", on: "watch", params: [{ ...WATCH_PARAM, required: false }] },
+  { name: "resolve", label: "Resolve", describe: TEXT[1], danger: false, confirm: "once", on: "watch", params: [WATCH_PARAM, { name: "pr", kind: "pr", required: true }] },
+  { name: "sentinel-run", label: "Run a pass", describe: TEXT[2], danger: false, confirm: "once", on: "sentinel", params: [] },
+  { name: "flush", label: "Resend now", describe: TEXT[3], danger: false, confirm: "no", on: "pager", params: [] },
+];
 
 // Schedules: hub_core::schedules.
 const schedules = {
@@ -662,7 +671,7 @@ export const FIXTURES = {
   "/api/queue": queue, "/api/queue/stats": queueStats, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/candidates?counts=1": candCounts, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
-  "/api/alerts": alerts, "/api/infra": infra, "/api/jobs": jobs,
+  "/api/alerts": alerts, "/api/action": actionRows, "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/log/work": logWork, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
