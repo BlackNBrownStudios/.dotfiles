@@ -71,9 +71,9 @@ cmd_set() {
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
   # The row it works before the set, with the profile and lane that row is on (item_row).
-  local relink="" left_row="" left_prof="" left_lane="" set_kv=()
+  local left_row="" left_prof="" left_lane="" set_kv=()
   case " $* " in *" row="* | *" from="*)
-    relink=1 left_row="$(item_row "$f")" left_prof="$(fm_get "$f" profile)" left_lane="$(fm_get "$f" lane)" ;;
+    left_row="$(item_row "$f")" left_prof="$(fm_get "$f" profile)" left_lane="$(fm_get "$f" lane)" ;;
   esac
   # merged: is the merge of each PR in pr:, so a new pr: drops an old merged: unless this set names
   # one too (agent-land sets both), or done ok would pass on the last PR's merge (cmd_move). A done ok
@@ -121,7 +121,7 @@ cmd_set() {
     row_prio_write "$f" "${kv#*=}"
   done
   [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
-  [ -z "$relink" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
+  [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
 
@@ -168,29 +168,46 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
-# repoint_row <slug> <file> <row> <profile> <lane> -- a `set row=` or `from=board:` changed the row an item
-# works. The row it left (<row> on <profile> and <lane>, as it was before the set; none when it had none) is
-# un-started now instead of reading as board_orphan_started until reap's orphan pass, unless another active
-# item names it. The row it works now records the item's state as a move to it would: started for a queued
-# item, running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too, as
-# its landing found no row to close). Triage links a story row it filed from the outbox this way, for an
-# item that ran with none (ar-7103). A done item's old row and a failed or dropped item's new one stand.
+# link <slug> <board>:<id> [profile=<p>] -- give an item that ran with no board row the story row filed for it
+# (inbox-triage, when a line from the outbox lands; ar-7103), and mark that row by the item's state as a move
+# to it would: started for a queued item, running for an active one (mark_row), closed for one done ok
+# (close_row_on_item, a PR's item too: done ok with a PR means merged, cmd_move, and its landing found no row
+# to close). A failed or dropped item's row stands. An item that already has a row is refused: that row is the
+# item's, and `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its callers
+# (agent-land, credit-backfill) write the row's state themselves.
+cmd_link() {
+  local slug="${1:?usage: agent-queue link <slug> <board>:<id> [profile=<p>]}" to="${2:-}" f had
+  shift 2 || true
+  [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]"
+  case "${1:-}" in '' | profile=?*) ;; *) die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]" ;; esac
+  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  had="$(item_row "$f")"
+  [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
+  cmd_set "$slug" "row=$to" lane=agent "$@" || return
+  f="$(find_item "$slug" any)" || return 0
+  command -v notes >/dev/null || return 0
+  case "$(state_of "$f")" in
+    queued) mark_row "$f" start ;;
+    done) [ "$(fm_get "$f" status)" != ok ] || close_row_on_item "$slug" "$f" linked ;;
+    *) mark_row "$f" run ;;
+  esac
+}
+
+# repoint_row <slug> <file> <row> <profile> <lane> -- an active item re-pointed to another row
+# (`set row=` or `from=board:`) no longer works <row> (on <profile> and <lane>, as it was before the
+# set), so that row is un-started now instead of reading as board_orphan_started until reap's orphan
+# pass, and the row it works now is marked as a move to its state would mark it (mark_row). A row
+# another active item names is that item's, and a done item's rows are its close's business.
 repoint_row() {
   local slug=$1 f=$2 row=$3 prof=$4 other
-  command -v notes >/dev/null || return 0
-  if [ "$(state_of "$f")" = done ]; then
-    [ "$(fm_get "$f" status)" != ok ] || close_row_on_item "$slug" "$f" linked
-    return 0
-  fi
-  if [ -n "$row" ]; then
-    other="$(collect_rows $ACTIVE | jq -r --arg r "$row" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
-      { echo "agent-queue: $slug left row ${row#*:}, not un-started: the queue could not be read" >&2; return 0; }
-    if [ -n "$other" ]; then :
-    elif unstart_row "$row" "$prof" "$5"; then
-      echo "$slug: board row ${row#*:} on ${row%%:*} un-started, the item works another row"
-    else
-      echo "agent-queue: $slug left board row ${row#*:} on ${row%%:*}, not un-started; if it is still started: $UNSTART_HINT" >&2
-    fi
+  [ "$(state_of "$f")" != done ] && command -v notes >/dev/null || return 0
+  other="$(collect_rows $ACTIVE | jq -r --arg r "$row" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
+    { echo "agent-queue: $slug left row ${row#*:}, not un-started: the queue could not be read" >&2; return 0; }
+  if [ -n "$other" ]; then :
+  elif unstart_row "$row" "$prof" "$5"; then
+    echo "$slug: board row ${row#*:} on ${row%%:*} un-started, the item works another row"
+  else
+    echo "agent-queue: $slug left board row ${row#*:} on ${row%%:*}, not un-started; if it is still started: $UNSTART_HINT" >&2
   fi
   case "$(state_of "$f")" in queued) mark_row "$f" start ;; *) mark_row "$f" run ;; esac
 }

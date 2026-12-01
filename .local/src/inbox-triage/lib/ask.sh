@@ -181,19 +181,20 @@ file_line() {
 
 # link_item <project> <ptask file output>: a row written with the detail `item: <slug>` is agent-queue's story
 # row for an item that ran with none (file_story, its row waited in the outbox), so the item works it now:
-# `agent-queue set row=` marks it by the item's state, started, running or closed when it is done (repoint_row).
-# A twin writes no row and links nothing: the open row it joined may be another item's. A failed link says so
-# and never fails the filing; the row stands as filed.
+# `agent-queue link` marks it by the item's state, started, running or closed when it is done, and refuses an
+# item that has a row by then. file_story writes the item line last, so the last one is read. A twin writes no
+# row and links nothing: the open row it joined may be another item's. A failed link says so and never fails
+# the filing; the row stands as filed.
 link_item() {
   local p="$1" slug id prof out
-  slug="$(sed -n '/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/{s//\1/p;q;}' <<<"$2")"
+  slug="$(sed -n 's/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/\1/p' <<<"$2" | tail -n 1)"
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$2")"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
-  if out="$(agent-queue set "$slug" "row=$p:$id" lane=agent ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+  if out="$(agent-queue link "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
     say "$p: $id is the row of item $slug"
   else
-    say "$p: $id not linked to item $slug ($(tail -n 1 <<<"$out")): agent-queue set $slug row=$p:$id lane=agent${prof:+ profile=$prof}"
+    say "$p: $id not linked to item $slug ($(tail -n 1 <<<"$out")): agent-queue link $slug $p:$id${prof:+ profile=$prof}"
   fi
 }
 
