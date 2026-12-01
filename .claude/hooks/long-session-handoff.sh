@@ -39,7 +39,7 @@ mark="$state/$sid"
 
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" || exit 0
-every="${AGENT_HANDOFF_EVERY:-}"; [[ "$every" =~ ^[1-9][0-9]*$ ]] || every=$(settings_get hook.long-session-handoff.EVERY) || exit 0
+every="${AGENT_HANDOFF_EVERY:-}"; [[ "$every" =~ ^[1-9][0-9]*$ ]] || every=$(settings_get hook.long-session-handoff.EVERY); [[ "$every" =~ ^[1-9][0-9]*$ ]] || exit 0
 n=$(cat "$mark.calls" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
 n=$((n + 1))
 echo "$n" >"$mark.calls"
@@ -51,7 +51,7 @@ common=$(git -C "${cwd:-$PWD}" rev-parse --path-format=absolute --git-common-dir
 repo=$(basename "$(dirname "$common")")
 case " ${AGENT_HANDOFF_REPOS:-unity-core-playground} " in *" $repo "*) ;; *) : >"$mark.told"; exit 0 ;; esac
 
-turns_max="${AGENT_HANDOFF_TURNS:-}"; [[ "$turns_max" =~ ^[1-9][0-9]*$ ]] || turns_max=$(settings_get hook.long-session-handoff.TURNS) || exit 0
+turns_max="${AGENT_HANDOFF_TURNS:-}"; [[ "$turns_max" =~ ^[1-9][0-9]*$ ]] || turns_max=$(settings_get hook.long-session-handoff.TURNS); [[ "$turns_max" =~ ^[1-9][0-9]*$ ]] || exit 0
 # One response is one message id with usage (burn counts it so, agent-usage-burn.py scan); a compaction
 # is a system line whose subtype names it.
 read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSidechain != true)) as $d ({ids: {}, c: 0};
@@ -63,7 +63,7 @@ read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSi
 [ "$turns" -ge "$turns_max" ] || [ "$compactions" -ge 1 ] || exit 0
 
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
-max="${AGENT_HANDOFF_MAX:-}"; [[ "$max" =~ ^[0-9]+$ ]] || max=$(settings_get hook.long-session-handoff.MAX) || exit 0
+max="${AGENT_HANDOFF_MAX:-}"; [[ "$max" =~ ^[0-9]+$ ]] || max=$(settings_get hook.long-session-handoff.MAX); [[ "$max" =~ ^[0-9]+$ ]] || exit 0
 jq -e --arg s "$sid" --argjson max "$max" '.state == "running"
   and ((.sessions // "") | split(" ") | index($s) != null)
   and (((.handoffs // "0") | tonumber? // 0) < $max)' <<<"$show" >/dev/null || { : >"$mark.told"; exit 0; }

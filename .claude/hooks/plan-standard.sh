@@ -44,7 +44,9 @@ if [ "$event" = UserPromptSubmit ]; then
   rules=$(grep -E '^(Chain|Phases|Owners): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
-  jq -nc --arg c "Plan standard for $label. ExitPlanMode is denied unless the plan meets these rules:
+  verb="ExitPlanMode is denied unless the plan meets these rules:"
+  [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
+  jq -nc --arg c "Plan standard for $label. $verb
 $rules
 Full text and where to look: $DOC" \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'

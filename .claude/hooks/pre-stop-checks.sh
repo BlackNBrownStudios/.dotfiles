@@ -293,7 +293,8 @@ else
     wait "${pids[$i]}"
     rc=$?
     name="${names[$i]}"
-    if [ "${modes[$i]}" = report ] && [ "$rc" -ne 0 ]; then
+    # only an exit that would have blocked is logged and let through: a warn (1) and a timeout (124) keep their own paths
+    if [ "${modes[$i]}" = report ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ] && [ "$rc" -ne 124 ]; then
       hook_report "${name#[0-9][0-9]-}" "exit $rc: $(head -c 300 "$OUT_DIR/$name.err" "$OUT_DIR/$name.out" 2>/dev/null)"
       rc=0
     fi

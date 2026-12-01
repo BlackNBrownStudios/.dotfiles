@@ -9,6 +9,7 @@ also ends each command in `|| true`).
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 
@@ -80,7 +81,11 @@ def hook_value(key):
         if kind == "enum" and v not in row.get("values", []):
             return None
         if kind == "int":
+            if not re.fullmatch(r"0|[1-9][0-9]*", str(v)):
+                return None
             v = int(v)
+            if v < int(row.get("min", v)) or v > int(row.get("max", v)):
+                return None
     except (TypeError, ValueError):
         return None
     return v

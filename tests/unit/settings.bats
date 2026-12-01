@@ -701,3 +701,12 @@ runner_registry() {
   SETTINGS_REGISTRY=/nonexistent run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
   assert_output 'deny None'
 }
+
+@test "hooklib reads an int only as the registry types it: a negative, a leading zero or a value out of bounds is None" {
+  py() { python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print($1)"; }
+  for v in -5 0 007 +5 9999 x; do
+    printf 'hook.large-read-guard.MAX_LINES|%s|0||t\n' "$v" > "$SETTINGS_OVERRIDES"
+    run py 'hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
+    assert_output None
+  done
+}

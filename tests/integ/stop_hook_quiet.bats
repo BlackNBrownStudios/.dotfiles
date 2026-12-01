@@ -653,3 +653,14 @@ PY
   run_hook
   assert_equal "$STATUS" 2
 }
+
+@test "report mode lets a block through but a warn and a timeout keep their own paths" {
+  dirty
+  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  check 10-git-workflow 124
+  run_hook
+  assert_equal "$STATUS" 0
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
+  refute_output --partial PASS
+}
