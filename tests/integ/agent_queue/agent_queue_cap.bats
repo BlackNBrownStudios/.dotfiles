@@ -25,11 +25,12 @@ second line of the brief
   assert_output 0
   run jq -c '{from, slug, runnable, limit}' "$AGENT_QUEUE_DIR/admission.jsonl"
   assert_output '{"from":"human","slug":"three","runnable":2,"limit":2}'
-  # A gated add files its row and queues nothing, so it takes no room.
+  # A held add waits in the queue, past the cap, and takes no room while it waits.
   "$AQ" cancel one >/dev/null
   run "$AQ" add --project level --slug later --after two "feat(menu): later"
-  assert_failure 5
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-later.md 2>/dev/null)" ]
+  assert_success
+  assert_equal "$("$AQ" show later --json | jq -r .hold)" "after two"
+  assert_equal "$("$AQ" admission --json | jq -r .runnable)" 1
   run "$AQ" add --project level --slug three "feat(menu): three"
   assert_success
 }
@@ -121,11 +122,12 @@ second line of the brief
   legacy tail "after: head" --project game --from shepherd --priority low "chain tail"
   "$AQ" add --project game --from shepherd --priority low --slug b "b" >/dev/null
   for s in a req head b; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
-  export AGENT_QUEUE_CAP=6
+  # tail, held on head, waits uncounted: five can start.
+  export AGENT_QUEUE_CAP=5
   : > "$NOTES_FIXTURE/calls.log"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u1 "urgent one"
   assert_success
-  assert_output --partial "returned b to its board row to make room for urgent u1 under the cap of 6"
+  assert_output --partial "returned b to its board row to make room for urgent u1 under the cap of 5"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-b.md)" end_reason)" = returned ]
   assert_called "ptask game --agent unstart gm-b"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority high --tags red --slug r1 "red one"
@@ -134,7 +136,7 @@ second line of the brief
   # Negative controls: what is left is the human's, #requested, a chain head and urgent or red work.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u2 "urgent two"
   assert_failure 5
-  assert_output --partial "held by admission, nothing was queued: 6 items can start now against a cap of 6"
+  assert_output --partial "held by admission, nothing was queued: 5 items can start now against a cap of 5"
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
   assert_output "h,head,r1,req,tail,u1"
   run "$AQ" admission --json
@@ -225,14 +227,18 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/queued/*-ho.md)" handoff)" = "pushed to the branch, the tests are next" ]
 }
 
-@test "make_room returns an item held to a clock time, moves nothing for an add the lock refuses, and never returns an item that started" {
+@test "make_room never returns a held item, which takes no room, moves nothing for an add the lock refuses, and never returns an item that started" {
   "$AQ" add --project game --priority low --slug h "the human's" >/dev/null
+  "$AQ" add --project game --from shepherd --priority normal --slug m "m" >/dev/null
   legacy n "tags: at:23:59" --project game --from shepherd --priority low "tonight"
+  "$AQ" set m row=game:gm-m >/dev/null
   "$AQ" set n row=game:gm-n >/dev/null
   export AGENT_QUEUE_CAP=2
+  # h and m can start; n, held to a time, waits uncounted, so it is no room to make though it ranks last.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u1 "urgent one"
   assert_success
-  assert_output --partial "returned n to its board row"
+  assert_output --partial "returned m to its board row"
+  [ -n "$(item queued n)" ]
   AGENT_QUEUE_CAP=0 "$AQ" add --project game --from shepherd --priority low --slug c "c" >/dev/null
   "$AQ" set c row=game:gm-c >/dev/null
   # A retry of a queued urgent add dies on the duplicate and returns nothing first.
@@ -245,7 +251,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_failure
   assert_output --partial "c is running now, not queued: not returned"
   run jq -r 'select(.why == "returned") | .slug' "$AGENT_QUEUE_DIR/admission.jsonl"
-  assert_output "n"
+  assert_output "m"
 }
 
 @test "an urgent add over the cap returns nothing, since one return leaves it held; exactly at the cap it returns one" {
@@ -314,10 +320,11 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 @test "the cap passes dispatch's pull of a plan phase filed on its board row, as it passes the --plan; another board pull it holds" {
   story_notes
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/pp.md"
-  # add_plan queues P1 and files P2 on its board row behind #after/, its brief the real writer's.
+  # add_plan queues P1, and P2 held after it, each on its story row; P2's brief is the real writer's, the
+  # same a row of an older chain carries (a phase row filed before the chain was items).
   run "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --slug pp
-  assert_output --partial "held pp-p2 -> level:"
-  brief=$(sed -n 's/.*--agent add --detail=\(Phase 2 of the plan .*: two\. .*\) -- two (P2) .*/\1/p' "$NOTES_FIXTURE/calls.log")
+  assert_equal "$("$AQ" show pp-p2 --json | jq -r .hold)" "after pp-p1"
+  brief=$(sed -n 's/.*--agent add --detail=\(Phase 2 of the plan .*: two\. .*\) --detail=item: pp-p2 --origin plan -- two (P2) .*/\1/p' "$NOTES_FIXTURE/calls.log")
   [[ "$brief" == "Phase 2 of the plan $SANDBOX/pp.md: two. "* ]] || fail "no P2 brief in calls.log: $brief"
   export AGENT_QUEUE_CAP=1 AGENT_CALLER_FAKE='{"kind":"dispatch"}'
   # Negative controls: the brief naming a plan file that is gone, a row that only mentions a plan,
@@ -334,7 +341,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   run "$AQ" add --project level --priority low --from board:level:lv-9 --slug lv-9 "feat(level): pp P2: two" $'\n'"$brief"
   assert_success
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
-  assert_output "lv-9,pp-p1"
+  assert_output "lv-9,pp-p1,pp-p2"
 }
 
 @test "only the board fills the queue: an agent's or a filer's add is filed as a board row, the human's and dispatch's go in" {
@@ -382,32 +389,26 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 
 # ar-5605: a filer's plan used to go to the board as one "run the open phases of plan X" row, which sat
 # beside the phase rows or for plans nobody ran (97 rows, 93 dropped). NEGATIVE CONTROL: that row's
-# brief, "Run the open phases of the approved plan", is filed no more.
-@test "a filer's --plan files each open phase as its own board row, the later one #after/ the first; no plan row, nothing queued" {
+# brief, "Run the open phases of the approved plan", is filed no more. A plan's phases chain by item
+# after:, which a board row cannot carry once it goes through intake, so a filer's plan queues them too.
+@test "a filer's --plan queues each open phase as an item, the later one held after the first, each on its own story row naming its item; no plan row" {
   story_notes
   unset AGENT_CALLER_FAKE
   echo 20 > "$NOTES_FIXTURE/story.seq"
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/orphan.md"
-  run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
-  assert_failure 5
-  assert_output --partial "only the board fills the queue"
-  assert_output --partial "held orphan-p1 -> level:lv-20"
-  assert_output --partial "held orphan-p2 -> level:lv-21 (#after/lv-20)"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
+  assert_success
+  refute_output --partial "only the board fills the queue"
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map("\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20= orphan-p2=level:lv-21=after orphan-p1"
   assert_called "ptask level --agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
-  assert_called "ptask level --agent add --detail=Phase 2 of the plan $SANDBOX/orphan.md: two."
+  assert_called "--detail=item: orphan-p1 --origin plan -- one (P1, P)"
+  assert_called "--detail=item: orphan-p2 --origin plan -- two (P2, P)"
   assert_not_called "Run the open phases"
+  assert_not_called "#after/"
   # A filer that names no priority files its phases at normal; NEGATIVE CONTROL: the add default (high) tagged them before.
   run grep -e '-- one (P1, P)' "$NOTES_FIXTURE/calls.log"
   assert_output --partial '#normal'
   refute_output --regexp '#(urgent|high|low)'
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*orphan* 2>/dev/null)" ] || fail "a filer's plan queued a phase"
-  # From a session (dispatch with AGENT_QUEUE_ITEM inherited) the filer is not refused for naming none.
-  CLAUDE_CODE_SESSION_ID=s1 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
-  assert_failure 5
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*orphan* 2>/dev/null)" ] || fail "a filer's plan queued a phase"
-  # The human's approved plan still queues its phases.
-  run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --priority low
-  assert_success
 }
 
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
@@ -423,9 +424,9 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   mkdir -p "$AGENT_QUEUE_DIR/running"
   for s in sess-1 sess-3; do printf 'slug: %s\nproject: level\n---\nqueue the plan proj-plan.md as a chain\n' "$s" > "$AGENT_QUEUE_DIR/running/20260101-000000-$s.md"; done
   printf 'slug: sess-4\nproject: level\nstarted: 2099-01-01T00:00:00Z\n---\nfix the menu, then queue a follow-up plan\n' > "$AGENT_QUEUE_DIR/running/20260101-000000-sess-4.md"
-  # The board path: a dispatched session files the plan as one row.
-  AGENT_QUEUE_ITEM=sess-1 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --from auto:plans
-  assert_failure 5
+  # A dispatched session's plan is queued as items, as any plan's phases are.
+  AGENT_QUEUE_START=0 AGENT_QUEUE_ITEM=sess-1 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --from auto:plans
+  assert_success
   assert_output --partial "$own now points at phase 2 of $canon"
   assert_equal "$(plan_pointer "$own")" "$canon	2"
   grep -qxF -- '- [ ] do it all' "$own.queued"
@@ -437,7 +438,8 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   AGENT_QUEUE_ITEM=sess-2 run "$AQ" add --plan "$HOME/.claude/plans/sess-2.md" --project level --from auto:plans
   [ ! -e "$HOME/.claude/plans/sess-2.md.queued" ]
   refute_output --partial 'now points at'
-  # The queue path (the human's plan, queued as items) writes it too.
+  # A dispatched session's add and the human's write it alike: cancel sess-1's chain so sess-3 may queue the plan.
+  for s in proj-plan-p2 proj-plan-p3; do "$AQ" cancel "$s" >/dev/null; done
   printf '# mine\n\n## Phases\n- [ ] do it all\n' > "$HOME/.claude/plans/sess-3.md"
   AGENT_CALLER_FAKE='{"kind":"dispatch","claude":true}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
   assert_success
@@ -476,7 +478,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_output --partial "no such file"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5 --slug pp
   assert_success
-  assert_output --partial "held pp-p2 -> level:lv-9 (#after/lv-9)"
+  assert_equal "$("$AQ" show pp-p2 --json | jq -r .hold)" "after pp-p1"
   f=$(ls "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md)
   assert_equal "$(sed -n 's/^from: //p' "$f")" auto:plan-row
   assert_equal "$(grep -x 'rows: lv-5' "$SANDBOX/pp.md")" 'rows: lv-5'
@@ -496,28 +498,28 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
 # The project is resolved as every add resolves it: a repo whose work counts on its owner (tools ->
 # cockpit, as dotfiles -> agent-runtime) files on the owner's board. NEGATIVE CONTROL: unresolved,
 # tools had no board, the add failed, and reap retried every dotfiles plan each pass (ar-2787).
-@test "a filer's --plan for a repo with an owner files its phase rows on the owner's board" {
+@test "a filer's --plan for a repo with an owner files its phases' story rows on the owner's board" {
   story_notes
   jq '.trackers.cockpit.lab = "bnb" | .trackers.cockpit.code = "ck"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json" && mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
   unset AGENT_CALLER_FAKE
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/owned.md"
-  run "$AQ" add --plan "$SANDBOX/owned.md" --project tools --from auto:plans --priority low
-  assert_failure 5
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/owned.md" --project tools --from auto:plans --priority low
+  assert_success
   assert_called "ptask cockpit --agent add --detail=Phase 1 of the plan $SANDBOX/owned.md: one."
 }
 
-@test "every queued item counts against the cap, one held to a time of day or a date too" {
-  # The queue holds only work that can start (a gated add files a board row), so every queued item
-  # counts: one left from before, held to a time of day or a date, too.
+@test "a queued item held to a time of day or a date waits uncounted; the cap counts what can start now" {
+  # A held item waits in the queue (hold_for) and counts once its hold clears, as dispatch starts it then.
   export AGENT_QUEUE_CAP=2
   legacy n1 "tags: at:20:00" --project game "evening one"
   legacy dated "tags: at:2099-01-01T09:00" --project game "dated"
-  run "$AQ" add --project game --slug day "day"
-  assert_failure 5
-  assert_output --partial "2 items can start now against a cap of 2"
-  "$AQ" cancel dated >/dev/null
+  "$AQ" add --project game --slug free "free" >/dev/null
   run "$AQ" add --project game --slug day "day"
   assert_success
+  # NEGATIVE CONTROL: two that can start fill the cap of 2, held ones aside.
+  run "$AQ" add --project game --slug more "more"
+  assert_failure 5
+  assert_output --partial "2 items can start now against a cap of 2"
 }
 
 @test "a queue item's session adding without --from files item:<its slug>, held at the cap like any add" {

@@ -224,7 +224,8 @@ load 'common'
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/rc.md"
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rc.md" --project level --slug rc --tags "red cause:feed1234"
   assert_success
-  assert_line --partial "held rc-p2 -> level:"
+  assert_line --partial "queued rc-p2 -> "
+  [[ " $(field "$(item queued rc-p2)" tags) " == *" cause:feed1234 "* ]] || fail "rc-p2 lost the plan's cause:"
   run "$AQ" add --project level --slug other --tags "red cause:feed1234" "other"
   assert_failure
   assert_output --partial "cause:feed1234 is already owned by rc-p1"
@@ -390,12 +391,13 @@ load 'common'
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/rq.md"
-  # P2 waits on P1, so it is P1's board row's waiter (#after/lv-9), never a queue item.
+  # P2 waits in the queue on P1 by item after:, never as a gate on P1's board row.
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
-  assert_line "held rq-p2 -> level:lv-9 (#after/lv-9)"
-  [ -z "$(item queued rq-p2)" ]
+  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
+  refute_output --partial "#after/"
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
+  "$AQ" cancel rq-p2 >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   assert_output --partial "skipped rq-p1 already finished ok"
@@ -406,11 +408,11 @@ load 'common'
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a landed phase was queued again"
-  # negative control: --repeat queues every phase as new work, P2 again on P1's row
+  # negative control: --repeat queues every phase as new work, P2 again after P1
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq --repeat
   assert_success
   [ -n "$(item queued rq-p1)" ]
-  assert_line "held rq-p2 -> level:lv-9 (#after/lv-9)"
+  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "the repeated p2 does not wait on p1"
 }
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {

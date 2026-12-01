@@ -283,8 +283,10 @@ add_plan_landed() {
 add_plan_queue() {
   # A phase whose item, or another item that names it (plan_landed), already finished ok landed with its box left unticked: it is skipped, never run
   # twice, and the next phase still goes after it (an ok after: releases at once).
-  # A phase that waits on one not yet landed is no queue item: cmd_add files it as its board row, gated
-  # #after/<that phase's row> (add_gates), and each phase after it waits on that row id in turn (key).
+  # A phase waits on the one before it by item after: and sits held in queued/ until that lands (hold_for): a plan's
+  # phases are the queue's to pull (pull_ok), so a chain needs no board row. Only a wait on a row id (a phase kept on
+  # its row, or --after <row>) files the phase as its board row, gated #after/<row> (board_gates), and each phase after
+  # it waits on that row id in turn (key). Such a row the outbox takes (`inboxed`) has no id yet to chain on.
   n=0 skipped=0 added=() held=0 pend=()
   # landed_as: a phase another item landed stands for that item in a later phase's after: (an ok after:
   # releases at once), since its chain slug has no item to wait on.
@@ -330,6 +332,8 @@ add_plan_queue() {
       if [ "$rc" = 0 ]; then added+=("$s") pend+=("$s")
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then
         key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) pend+=("$s")
+      elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then
+        die "queued $n of $total items from $planf; $s waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id"
       elif [ "$rc" = "$LOCK_BUSY" ] && [ "$held" = 0 ]; then plan_lock_short "$n" "$total" "$planf"
       else
         # A rerun keeps a phase held on a gated row but files one on an ungated row again, so that case names the plain adds.

@@ -254,7 +254,7 @@ check_admit() {
         pre = substr(rest, 1, i - 1); rest = substr(rest, i + 15)
         seg = rest; sub(/`.*/, "", seg)
         if (seg ~ /(^|[[:space:]"\047,=])at:[0-9<$]/) { print start "|an `at:` gate files a board row"; continue }
-        if (seg ~ /--running/) continue
+        if (seg ~ /--running/ || seg ~ /--plan/) continue
         if (!match(seg, /--from[[:space:]]+["\047]?([^[:space:]"\047`<]|<[^>]*>)+/)) continue
         v = substr(seg, RSTART, RLENGTH); sub(/^--from[[:space:]]+["\047]?/, "", v)
         if (v == "human" || v ~ /^[<$\[{]/) continue
