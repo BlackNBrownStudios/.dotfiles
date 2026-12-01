@@ -404,11 +404,20 @@ def vocab_words(src):
 
 COMMENT = re.compile(r"^\s*(#|//)")
 QUOTED = re.compile(r'"([^"\\\n]*)"|\'([^\'\\\n]*)\'')
+# A pair `("bug", "fix")` maps another word to a word, and a word after then or else is one branch of a
+# classifier: neither is a list of the fact's words.
+PAIR = re.compile(r'^\s*\(\s*"([^"]*)"\s*,\s*"[^"]*"\s*\),?\s*$')
+BRANCH = re.compile(r"\b(then|else)\s*\(?\s*$")
 
 
 def line_vocab(ln, words):
     found = set()
+    p = PAIR.match(ln)
+    if p and not all(t in words for t in p.group(1).split()):
+        return found
     for m in QUOTED.finditer(ln):
+        if BRANCH.search(ln[:m.start()]):
+            continue
         toks = (m.group(1) or m.group(2) or "").split()
         if toks and all(t in words for t in toks):
             found.update(toks)
@@ -428,7 +437,12 @@ def code_text(f, tests=False):
 def vocab_hits(rule, files):
     words, home = set(vocab_words(rule["source"])), {os.path.realpath(os.path.join(ROOT, h)) for h in rule["home"]}
     need = rule.get("min", 3)
+    # `sets`: the copy is a whole named set (a finished or in-progress bucket set), not any few of the words
+    sets = [set(vocab_words(x)) for x in rule.get("sets", [])]
+    if sets:
+        need = min(len(x) for x in sets)
     wre = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")\b")
+    home |= {os.path.realpath(os.path.join(ROOT, h)) for h in rule.get("readers", [])}
     out = []
     for f in files:
         if os.path.realpath(f) in home or not os.path.isfile(f):
@@ -442,7 +456,7 @@ def vocab_hits(rule, files):
             win = set()
             for j in range(i, min(i + 4, len(lines))):
                 win |= per[j]
-                if len(win) >= need and per[j]:
+                if len(win) >= need and per[j] and (not sets or any(x <= win for x in sets)):
                     out.append((rule["row"], f, f"{f}:{j + 1}: a list of {len(win)} {rule['name']} words"))
                     i = j
                     break
@@ -459,7 +473,7 @@ def raw_patterns(field, f):
 
 
 def raw_hits(rule, files):
-    w = {os.path.realpath(os.path.join(ROOT, p)) for p in rule["writers"]}
+    w = {os.path.realpath(os.path.join(ROOT, p)) for p in rule["writers"] + rule.get("readers", [])}
     win, out = rule.get("window", 12), []
     for f in files:
         if os.path.realpath(f) in w or not os.path.isfile(f):
@@ -471,7 +485,7 @@ def raw_hits(rule, files):
             continue
         for i in at[0]:
             if all(any(abs(i - j) <= win for j in a) for a in at[1:]):
-                out.append((rule["row"], f, f"{f}:{i + 1}: reads {' and '.join(rule['fields'])} together"))
+                out.append((rule["row"], f, f"{f}:{i + 1}: reads {' and '.join(x.split('(?=')[0] for x in rule['fields'])} together"))
                 break
     return out
 

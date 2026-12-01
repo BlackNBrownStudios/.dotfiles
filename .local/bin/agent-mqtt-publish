@@ -32,7 +32,7 @@ CACHE="${AGENT_MQTT_CACHE:-$HOME/.local/state/agent-mqtt}"
 # agent-queue store, so a locked store must not hold the publish lock or the --full run past
 # TimeoutStartSec=60 (agent-mqtt-publish.service, private overlay): the lock wait (20s) plus this and
 # its 2s KILL grace leaves 13s for the publishes, which took under 5s on 2026-11-27 (ar-1486).
-READER_TIMEOUT="${AGENT_MQTT_READER_TIMEOUT:-25}"
+READER_TIMEOUT="${AGENT_MQTT_READER_TIMEOUT:-25}" # mechanism: a guard that fits the unit's TimeoutStartSec
 [[ "$READER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || READER_TIMEOUT=25
 READER_TTL=45 # seconds: under fleet-state.timer's minute, so the slow readers render at least once a tick
 # The manifest reader: next to this script unless a test or a host names another.
@@ -47,7 +47,7 @@ MQTT_PORT="${AGENT_MQTT_PORT:-1883}"
 # Per-message guard on the broker call, so a dead broker fails fast. It does not bound the
 # whole run (the snapshot scan and lock wait are outside it); agentctl's status hook does
 # that with its own timeout, since it runs inside a runner's lifecycle.
-PUB_TIMEOUT="${AGENT_MQTT_TIMEOUT:-3}"
+PUB_TIMEOUT="${AGENT_MQTT_TIMEOUT:-3}" # mechanism: a per-message guard on a dead broker
 # A broker miss (a restart, a dropped connection) is retried on the same message before the
 # run gives up: RETRIES more attempts, BACKOFF whole seconds before the first, doubling. A
 # retained publish is idempotent, so a repeat cannot act twice. Any failed call is retried: a
@@ -55,8 +55,8 @@ PUB_TIMEOUT="${AGENT_MQTT_TIMEOUT:-3}"
 # (RETRIES+1) x PUB_TIMEOUT plus the backoffs (about 12s at the defaults); the 5-min timer
 # catches up on what was not sent. agentctl's status hook sets RETRIES=0: its 5s budget is
 # shorter than that window.
-PUB_RETRIES="${AGENT_MQTT_RETRIES:-2}"
-PUB_BACKOFF="${AGENT_MQTT_BACKOFF:-1}"
+PUB_RETRIES="${AGENT_MQTT_RETRIES:-2}" # mechanism: retries of an idempotent publish
+PUB_BACKOFF="${AGENT_MQTT_BACKOFF:-1}" # mechanism: retry backoff
 [[ "$PUB_RETRIES" =~ ^[0-9]+$ ]] || PUB_RETRIES=2
 [[ "$PUB_BACKOFF" =~ ^[0-9]+$ ]] || PUB_BACKOFF=1
 # 3x the timer cadence (agent-mqtt-publish.timer, 5 min): a workstation that is off or
@@ -105,6 +105,8 @@ poke_widget_push() {
 SAY_PREFIX='agent-mqtt-publish' SAY_QUIET=$quiet
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(realpath "$0")")/../lib/say.sh"
+# shellcheck source=../lib/agent-proof.sh
+. "$(dirname "$(realpath "$0")")/../lib/agent-proof.sh"   # AGENT_VERDICT_JQ: a runner's failed, blocked and outcome_code (PENDING, the engine seed with no verdict yet, waits: 1)
 
 # Topic-safe id: lowercase, [a-z0-9_] only.
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_'; }
@@ -331,18 +333,18 @@ snapshot() {
             --argjson hand "$hand" \
             --arg active "$(unit_prop "agentctl@$name.service" ActiveState)" \
             --arg next "$(iso_ts "$(unit_prop "agentctl-$name.timer" NextElapseUSecRealtime)")" \
-            '{state: $state, project: $project, item: $item, detail: $detail,
+            "$AGENT_VERDICT_JQ"'($outcome | verdict_class) as $class | {state: $state, project: $project, item: $item, detail: $detail,
               updated: (if $updated == "" then null else $updated end),
               last_outcome: $outcome, unit: $active,
               next_run: (if $next == "" then null else $next end),
               # Booleans, because mqtt2prom drops text: these are what Prometheus sees.
               # A hand-fired runner (no clock) keeps one old verdict: only its state can fail it.
-              failed: ($state == "error" or (($hand | not) and ($outcome == "STALLED" or $outcome == "FAILED"))),
+              failed: ($state == "error" or (($hand | not) and $class == "bad")),
               # Waiting on a human is not a failure, but it is the one state worth a glance.
-              blocked: ($state == "blocked" or $outcome == "BLOCKED"),
+              blocked: ($state == "blocked" or $class == "wait"),
               running: ($active == "active" or $active == "activating"),
               updated_epoch: $updated_epoch, duration_s: $duration,
-              outcome_code: ({WORKED: 0, NOOP: 0, BLOCKED: 1, PENDING: 1, FAILED: 2, STALLED: 2}[$outcome])}')"
+              outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
     done
 
     # Watches: the registry is the manifest dir; a paused manifest stays visible as paused.

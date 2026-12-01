@@ -42,8 +42,8 @@ Before an ask that hands the human an action (run, click, sign in, label, merge,
 
 ## Relay the human's answer
 
-- In an attended session, when the human answers asks in their own words, end the message with one `<id> <option>` line per ask (for example `jDj89B not-now`) and ask for a yes. Their plain yes posts each with `agent-ask answer --by human --quote '<their yes>' <id> <option>` (#3830 matches the yes to the lines they were shown).
-- If the reply changes or drops one ("yes but skip Xbox"), show the corrected list and ask again. Never explain the matcher or the wording it needs to the human.
+- In an attended session, any message that shows the human pending asks (a list, an answer-pass report, their answers in their own words) carries one `<id> <option>` line per ask it would answer (for example `jDj89B not-now`), shown before their go. Their next words post each line exactly as shown, with `agent-ask answer --by human --quote '<their words>' <id> <option>` (#3830 matches the words to the lines in the text they answered). Never ask for a separate yes: "go", "do it" or "answer them on your recs" is the answer. Why: 2026-12-01 a go on recs was refused because no id had been shown, and the human had to answer twice.
+- If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog
 
@@ -78,11 +78,11 @@ A fact settles a pending ask (the tool is installed, the PR merged, the run rebu
 
 ## The Stop check
 
-`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. `CLAUDE_SKIP_ASK_GATE=1` exists for a turn that is not waiting on the human.
+`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. `hook.ask-filed.MODE` (`settings set`, `off` or `report`) is the one switch; the old `CLAUDE_SKIP_ASK_GATE` is gone.
 
 ## Do NOT
 
 - Do not answer an ask on the human's behalf, or file one to get approval you already have.
 - Do not ask the human for a credential to a service we run: mint it through its admin path into SOPS, by its row in home-config `docs/credentials.md`; a service with no row yet gets its steps written into its README and a row. Ask only for an outside account (GitHub, stores, brokers, SaaS) or the human's own login.
 - Do not edit files under `~/.agent/asks/` by hand; use the verbs.
-- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. `AGENT_ASK_NO_RESUME` and `AGENT_ASK_NO_JUDGE` are for test sandboxes only.
+- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. The switches `runner.ask-resume.ENABLED` and `runner.ask-judge.ENABLED` (`agentctl disable ask-resume`) stop the resume and the judge; the test sandbox sets both off.

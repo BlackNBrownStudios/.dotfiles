@@ -230,13 +230,13 @@ fn the_groups_are_today_agents_projects_system_one_subject_each() {
             ("Projects", vec!["projects", "releases"]),
             (
                 "System",
-                vec!["alerts", "infra", "schedules", "costs", "stack"]
+                vec!["alerts", "infra", "schedules", "costs", "stack", "settings"]
             ),
         ]
     );
     // The number row: Home 1, Reports 2, Log 3, Queue 4, Sessions 5, Projects 6, Releases 7,
-    // Alerts 8, Infra 9, Schedules 0 (Fleet, 5 until 2026-11-12, is Sessions' Runners); Costs
-    // and Stack are past the tenth, so Tab reaches them.
+    // Alerts 8, Infra 9, Schedules 0 (Fleet, 5 until 2026-11-12, is Sessions' Runners); Costs,
+    // Stack and Settings are past the tenth, so Tab reaches them.
     let ids = [
         "home",
         "reports",
@@ -340,7 +340,7 @@ fn log_is_one_inner_tab_per_record_and_old_links_open_theirs() {
     let titles: Vec<&str> = log.inner.iter().map(|i| i.title).collect();
     assert_eq!(
         titles,
-        ["Work", "Day", "Actions", "Changes", "Rundowns", "Judges", "Ranked"]
+        ["Work", "Day", "Actions", "Changes", "Intake", "Rundowns", "Judges", "Ranked"]
     );
     let at = |w: Option<&str>| inner_tab(log, w).map(|i| i.id);
     assert_eq!(at(None), Some("work"));
@@ -349,6 +349,7 @@ fn log_is_one_inner_tab_per_record_and_old_links_open_theirs() {
     assert_eq!(at(Some("judges")), Some("judges"));
     assert_eq!(at(Some("forecast")), Some("ranked"));
     assert_eq!(at(Some("actions")), Some("actions"));
+    assert_eq!(at(Some("intake")), Some("intake"));
     // a retired name that is a Log section (`#actions`) lands on the inner tab holding it
     assert_eq!(at(section("actions")), Some("actions"));
 }

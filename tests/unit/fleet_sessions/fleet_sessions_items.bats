@@ -688,3 +688,24 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = 'PR #9 CI red' ]
 }
+
+@test "a running canary with a dirty tree names its score and close, never a PR (ar-5878)" {
+  # 2026-11-30: lab agent-9 and razer agent-8 read "dirty file(s), no PR", took the shepherd's open-the-PR
+  # nudge as against their canary brief, and sat STALLED 9h with nothing telling them to score again.
+  local step='canary canary-x-2026w49 still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close canary-x-2026w49; a canary opens no PR'
+  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'own:canary-x-2026w49'
+  assert_output "STALLED 2 dirty file(s), $step"
+  run work_blockers '' idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'own:canary-x-2026w49'
+  assert_output "2 dirty file(s), $step; no plan file and nothing merged; its item canary-x-2026w49 is running here"
+  run b idle 0 0 0 30 1 0 3 - - - 1 - - - - - - - 'own:canary-x-2026w49'
+  assert_output "STALLED 3 file(s) not on the default branch, $step"
+  # a worker's run reads moved: while its item runs under the hub's name
+  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'moved:canary-x-2026w49 moved on (running in lab:dotfiles-agent-8)'
+  assert_output "STALLED 2 dirty file(s), $step"
+  # negative controls: a closed canary, a sandboxed lane's canary (scored by dispatch's tail), an item that only
+  # starts with canary-, and any other item keep the PR wording
+  for it in 'moved:canary-x-2026w49 moved on (done)' 'own:canary-x-2026w49-codex' 'own:canary-score-fix' 'own:ar-1'; do
+    run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
+    assert_output 'STALLED 2 dirty file(s), no PR'
+  done
+}

@@ -38,6 +38,8 @@ struct GridRow<'a> {
     kind: &'a str,
     stage: &'a str,
     cells: BTreeMap<&'a str, &'static str>,
+    /// Each cell's tone, by department (`Cell::tone`).
+    tones: BTreeMap<&'a str, hub_core::vocab::Level>,
 }
 
 #[derive(Serialize)]
@@ -71,6 +73,11 @@ fn grid(c: &Coverage, q: &CoverageQuery) -> serde_json::Value {
                     .depts
                     .iter()
                     .map(|d| (d.id.as_str(), d.cell.word()))
+                    .collect(),
+                tones: p
+                    .depts
+                    .iter()
+                    .map(|d| (d.id.as_str(), d.cell.tone()))
                     .collect(),
             })
             .collect(),
@@ -206,6 +213,7 @@ mod tests {
         assert_eq!(all["head"], "1 red  |  9 off");
         assert_eq!(all["failing"], 1);
         assert_eq!(all["rows"][0]["cells"]["legal"], "red");
+        assert_eq!(all["rows"][0]["tones"]["legal"], "bad");
         assert_eq!(all["departments"][2], serde_json::json!(["legal", "Legal"]));
         let red = grid(
             &c,

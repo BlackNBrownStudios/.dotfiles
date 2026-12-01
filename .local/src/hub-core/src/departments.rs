@@ -76,6 +76,14 @@ impl Cell {
             Cell::Off | Cell::Ok => Level::Ok,
         }
     }
+
+    /// The cell's colour on a surface: unlike `level`, an off cell is grey (neutral), not green.
+    pub const fn tone(self) -> Level {
+        match self {
+            Cell::Off => Level::Neutral,
+            c => c.level(),
+        }
+    }
 }
 
 /// A source's words on this machine.

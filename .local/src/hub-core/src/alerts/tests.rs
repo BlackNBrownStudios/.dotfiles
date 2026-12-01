@@ -83,6 +83,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         by: by.into(),
         since: Some(NOW - age),
         ends: false,
+        until: None,
         reason: format!("why {resource}"),
     };
     let mut ws = ok_watches();
@@ -242,6 +243,55 @@ fn one_trip_sorts_first_and_turns_the_tab_red() {
         (a.counts.firing, a.counts.tripped, a.counts.errors),
         (3, 2, 1)
     );
+}
+
+#[test]
+fn a_tripped_watch_takes_its_severitys_hue() {
+    let a = join(
+        &infra(&[]),
+        Ok(vec![
+            watch("urgent-one", "TRIP", "urgent", None),
+            watch("high-one", "TRIP", "high", None),
+            watch("normal-one", "TRIP", "normal", None),
+            watch("low-one", "TRIP", "low", None),
+        ]),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    let hue = |w: &str| a.firing.iter().find(|r| r.what == w).unwrap().hue();
+    assert_eq!(hue("urgent-one"), Level::Red);
+    assert_eq!(hue("high-one"), Level::Red);
+    // Under the old rule every tripped watch was red.
+    assert_eq!(hue("normal-one"), Level::Warn);
+    // A firing watch is never green: low and unlabelled read amber.
+    assert_eq!(hue("low-one"), Level::Warn);
+    assert_eq!(a.level, Level::Red);
+    // A normal trip alone is amber on the tab, and its severity cell is amber too.
+    let a = join(
+        &infra(&[]),
+        Ok(vec![watch("normal-one", "TRIP", "normal", None)]),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    assert_eq!(a.level, Level::Warn);
+    assert_eq!(a.firing[0].sev_level, Tone::Warn);
+    // Negative control: only a low and an unlabelled trip fire, and the tab is not green.
+    let a = join(
+        &infra(&[]),
+        Ok(vec![
+            watch("low-one", "TRIP", "low", None),
+            watch("bare", "TRIP", "", None),
+        ]),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    assert_eq!((a.level, a.counts.unfixed), (Level::Warn, 2));
 }
 
 #[test]
@@ -947,6 +997,20 @@ fn a_project_card_counts_its_watches_and_the_ones_firing_and_a_fleet_wide_watch_
         crate::releases::Level::Warn,
         "an error alone is amber"
     );
+    ws[0].state = "TRIP".into();
+    ws[0].severity = "normal".into();
+    ws[2].state = "OK".into();
+    assert_eq!(
+        project_badge(&ws, "dotfiles").unwrap().level,
+        crate::releases::Level::Warn,
+        "a normal trip is amber"
+    );
+    ws[1].state = "TRIP".into();
+    assert_eq!(
+        project_badge(&ws, "dotfiles").unwrap().level,
+        crate::releases::Level::Bad,
+        "a high trip beside it is red"
+    );
 }
 
 #[test]
@@ -990,4 +1054,47 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
         ["high", "normal", "normal", "low"],
         "severity sorts by rank as Firing's does, not by spelling"
     );
+}
+
+#[test]
+fn the_pending_list_is_agent_notify_pending_line_by_line() {
+    let out = "2026-11-30T20:01:02-08:00\thigh\tSentinel: spend\n2026-11-30T20:03:00-08:00\t-\tclear Needs you\n\nbad line\n";
+    let p = parse_pending(out);
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert_eq!(p[0].priority, "high");
+    assert_eq!(p[0].title.full(), "Sentinel: spend");
+    assert_eq!(p[1].title.full(), "clear Needs you");
+
+    struct Says(Result<String, String>);
+    impl crate::session_actions::Runner for Says {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            assert_eq!(argv, ["agent-notify", "pending"]);
+            self.0.clone()
+        }
+    }
+    let mut a = Alerts::default();
+    with_pending(&mut a, &Says(Ok(out.into())));
+    assert_eq!(a.pending.len(), 2);
+    let mut a = Alerts::default();
+    with_pending(&mut a, &Says(Err("agent-notify: not found".into())));
+    assert!(a.pending.is_empty());
+    assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
+}
+
+/// The tab's tone beside its level: nothing firing and a source unread is no data, neutral.
+#[test]
+fn the_alerts_tab_sends_its_tone_a_nodata_tab_neutral() {
+    for (level, tone) in [
+        (Level::Red, "bad"),
+        (Level::Warn, "warn"),
+        (Level::Ok, "ok"),
+        (Level::Nodata, "neutral"),
+    ] {
+        let a = Alerts {
+            level,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["tone"], tone, "{level:?}");
+    }
 }

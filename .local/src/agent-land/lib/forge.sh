@@ -104,6 +104,21 @@ gh_pr_files() {
   git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
 }
 
+# pr_workflow_lines: the changed lines (+ and -, no file headers) of the PR's .github/workflows files (a file
+# moved in or out included) on
+# GitHub, and "NO-PATCH <file>" for a workflow file GitHub sends no patch for (too big, a rename only); when
+# GitHub cannot render the diff, the same lines from git's base...head diff, as gh_pr_files does.
+pr_workflow_lines() {
+  local out oids base head
+  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | select([.filename, .previous_filename // ""] | any(startswith(".github/workflows/")))
+    | if (.patch // "") == "" then "NO-PATCH \(.filename)" else (.patch | split("\n")[] | select(test("^[+-]"))) end') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
+  read -r base head <<<"$oids"
+  git fetch -q "$remote" "$base" "$head" || return 1
+  git diff -U0 --no-renames "$base...$head" -- .github/workflows | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' || true
+}
+
 # pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
 # verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
 # warning as a pass.
@@ -121,11 +136,46 @@ pr_post_status() {
   fi
 }
 
-# pr_open_naming ITEM: the open PRs of the PR's owner whose body names ITEM, as gh's JSON (number,
-# repository, body). GitHub search only: Forgejo has none across repos, so it answers an empty list.
+# pr_open_naming ITEM: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
+# repository, body): GitHub's body search on a GitHub landing, plus every open PR of that owner on
+# Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host. Why: the private repo moved to Forgejo,
+# and public #4351 closed ar-7141 while private #103 naming it was open, so its settings rows never
+# merged and the shepherd exited 1 on every run (2026-12-01, ar-646).
 pr_open_naming() {
-  [ -z "$fj" ] || { echo '[]'; return 0; }
-  gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1
+  local gh_hits='[]' fj_hits='[]'
+  if [ -z "$fj" ]; then
+    gh_hits=$(gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1) ||
+      { printf '%s' "$gh_hits"; return 1; }
+  fi
+  fj_hits=$(fj_open_prs "${pr_ref%%/*}") || { printf '%s' "$fj_hits"; return 1; }
+  jq -s 'add' <<<"$gh_hits$fj_hits" 2>&1
+}
+
+# fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
+# body search a script can trust (its keyword index may be off), so this lists them all, a page of
+# SO_FORGEJO_PAGE at a time, and split_gate reads each body.
+# On a GitHub landing, an owner Forgejo has no user for (its message "... does not exist") has no PRs there, so it lists none; without this a GitHub org with no Forgejo namesake could never land.
+# Any other failure, and that one on a Forgejo landing (whose owner must exist), refuses loudly, never passes on an empty list.
+# One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
+fj_open_prs() {
+  local host out all='[]' page=1
+  host=${fj%%/*}
+  [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
+  [ -n "$host" ] || { echo '[]'; return 0; }
+  [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
+  while :; do
+    # out holds curl's stderr, then the body: the message is read from the JSON line.
+    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) || {
+      [[ -z "$fj" && "$page" = 1 && "$(jq -rR 'fromjson? | .message? // empty' <<<"$out" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]] &&
+        { echo '[]'; return 0; }
+      echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1
+    }
+    all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
+      { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
+    [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break
+    page=$((page + 1))
+  done
+  printf '%s' "$all"
 }
 
 # pr_runs: the workflow runs on HEAD as gh's JSON. GitHub only: Forgejo has no run list a script reads here.

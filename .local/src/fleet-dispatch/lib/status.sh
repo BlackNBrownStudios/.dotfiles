@@ -249,7 +249,7 @@ board_starved() {
 # (Sentinel's UNKNOWN). Event-free by necessity: an unowned row has no event, so the watch sprint-stalled
 # samples it. Why: on 2026-11-21 v0.5.5 held 25 open rows, none queued, and nothing paged (ar-4333).
 cmd_sprint_stalled() {
-  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0
+  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0 pw
   mkdir -p "$DIR"
   if ! agent-hold check dispatch >/dev/null 2>&1; then
     rm -f "$seen_f"
@@ -258,7 +258,7 @@ cmd_sprint_stalled() {
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
   linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | .row | sub(":"; "\t")' <<<"$linked")
+  linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$linked")
   # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
   notes board --json 2>/dev/null | jq -e 'has("sprints")' >/dev/null || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
   [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
@@ -280,15 +280,16 @@ cmd_sprint_stalled() {
   last=$(jq -rn --argjson k "$keys" 'reduce (inputs | select(.lane == "agent")) as $v ({};
       "\($v.project)\t\($v.key)" as $x | if ($k | index($x)) != null then .[$x] = "\($v.verdict)\(if ($v.reason // "") != "" then ": \($v.reason)" else "" end)" else . end)
     | to_entries[] | "\(.key)\t\(.value)"' "$verdicts" 2>/dev/null)
+  pw=$(plan_wait)
   echo "open sprint rows with no queue item, no session and nothing they wait on for ${DISPATCH_STARVED_MIN}+ min:"
   while IFS=$'\t' read -r project key first; do
     jq -e --arg k "$project"$'\t'"$key" 'index($k) != null' <<<"$keys" >/dev/null || continue
     n=$(( n + 1 )) out+="${out:+, }$key"
-    jq -r --arg min "$(( (now - first) / 60 ))" --arg v "$(K="$project"$'\t'"$key" awk -F'\t' '$1"\t"$2 == ENVIRON["K"] { print substr($0, length($1) + length($2) + 3); exit }' <<<"$last")" \
+    jq -r --arg pw "$pw" --arg min "$(( (now - first) / 60 ))" --arg v "$(K="$project"$'\t'"$key" awk -F'\t' '$1"\t"$2 == ENVIRON["K"] { print substr($0, length($1) + length($2) + 3); exit }' <<<"$last")" \
       --arg p "$project" --arg k "$key" 'select(.project == $p and .key == $k)
       | "  \(.key) (\(.project)\(if (.uncommitted // 0) == 1 then ", uncommitted" else "" end), \($min) min)"
         + (if (.nobody // "") != "" then "; no worker takes it: \(.nobody)" else "" end)
-        + (if .plan == true then "; #plan, waits on inbox-plan" else "" end)
+        + (if .plan == true then "; \($pw)" else "" end)
         + (if $v != "" then "; last verdict \($v)" else "; never judged" end)' <<<"$cands"
   done <<<"$seen"
   stopped=$(cmd_stopped)
@@ -297,13 +298,23 @@ cmd_sprint_stalled() {
   return 1
 }
 
+# plan_wait -> why a #plan row waits, for the stalled probes: inbox-plan splits it, and when that runner is
+# off or its override is malformed (`agentctl enabled` rc 1) the line adds agentctl's own words for it, since
+# nothing splits the row until it is fixed (ar-6987: three bnb-studios rows read "waits on inbox-plan" while
+# the human had it off since 2026-11-29). Any other failure (no agentctl) keeps the plain line.
+plan_wait() {
+  local s='#plan, waits on inbox-plan' why rc=0
+  why=$(agentctl enabled inbox-plan 2>&1 >/dev/null) || rc=$?
+  [ "$rc" != 1 ] || s+=", but ${why//;/,}"
+  printf '%s' "$s"
+}
+
 # requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
 # own #requested is not a want) that has sat 72 hours or longer since its board date with no active
 # queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
-# child (gate_wait, gated, off). Everything else is: a verdict that never became a start, a project or tier
+# child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
 # no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
-# verdict, so the row is started or reported, never silent (ar-6888: dodginballs:ucp-365 sat 254h under
-# `no worker covers dodginballs`, fleet-bench requested_unstarted_h only printing it). The age is the row's own
+# verdict, so the row is started or reported, never silent (ar-6888). The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
@@ -314,7 +325,7 @@ cmd_requested_stalled() {
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
   linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  linked=$(jq -r 'select(.state != "done" and (.row // "") != "") | .row | sub(":"; "\t")' <<<"$linked")
+  linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$linked")
   board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
   [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
   asker_map
@@ -336,16 +347,17 @@ cmd_requested_stalled() {
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
   while IFS=$'\t' read -r project key h why; do
     grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
+    [ -z "$(off_project "$project")" ] || continue
     n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
     echo "  $key ($project, ${h}h): $why"
-  done < <(jq -r --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
+  done < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
       "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
       | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
       | "\(.project)\t\(.key)\t\(.h)\t"
         + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
-           elif $r.plan == true then "#plan, waits on inbox-plan" else "listed and runnable, no pass started it" end)
+           elif $r.plan == true then $pw else "listed and runnable, no pass started it" end)
         + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
-  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued or held on purpose"; return 0; }
+  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued, held on purpose or on an off project"; return 0; }
   echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
 }
@@ -364,7 +376,7 @@ cmd_idle_cap() {
   [[ "$DISPATCH_IDLE_CAP_PCT" =~ ^[0-9]+$ ]] || { echo "unreadable: DISPATCH_IDLE_CAP_PCT=$DISPATCH_IDLE_CAP_PCT is not a whole percent"; return 2; }
   pace_target
   [[ "$TOTAL_LIVE" =~ ^[0-9]+$ && "$WORKING_LIVE" =~ ^[0-9]+$ ]] || {
-    echo "unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min"; return 2; }
+    echo "unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s"; return 2; }
   local at="$TOTAL_LIVE live Claude sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE"
   if [ "$TOTAL_LIVE" -lt "$TARGET" ]; then echo "under the target: $at"; return 0; fi
   if [ "$TARGET_BY" = spare ]; then echo "at a target the Claude accounts' spare set, which an idle session's close lowers as much: $at"; return 0; fi
@@ -395,10 +407,10 @@ cmd_headroom() {
   slots=$(( TARGET - live ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
   [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
-  cores=$(nproc 2>/dev/null || echo 1)
+  cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   local items; items=$(next_items)
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
@@ -492,9 +504,7 @@ kick_lag() {
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
   [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
-  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
-    def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
-      | ((.d + "Z" | fromdateiso8601) - (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60));
+  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
@@ -529,7 +539,7 @@ kick_lag() {
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
 # the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
-cmd_stats() {
+dispatch_stats() {
   local now q aq flow since started pass=null hr=null board held_since
   case "${1:-}" in
     "") ;;

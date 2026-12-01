@@ -105,12 +105,13 @@ improve_file() {
   json=$(improve_kpis) || return 2
   t=$(improve_target "$json" "$1") || return 1
   text="$2 #kpi/$1"
-  [[ "$text" == *"#size/"* ]] || text+=" #size/s"
+  row_size_default text
   id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
     '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")") || rc=$?
   case $rc in
     0) ;;
     3) say "improve: a row with that text is already open; claim it: fleet-triage improve claim $1 <its id>"; return 3 ;;
+    4) say "improve: the row went to the outbox for inbox-triage; claim it once it has an id: fleet-triage improve claim $1 <its id>"; return 0 ;;
     *) say "improve: the add failed ($rc)"; return 1 ;;
   esac
   improve_claim_write "$id" "$t"
@@ -156,12 +157,10 @@ improve_check() {
   json=$(kpi_now "$(now)") || { IMPROVE_FAIL="kpi unreadable"; return 1; }
   v=$(jq -c --argjson now "$(now)" --argjson d "$BENCH_EFFECT_DAYS" --argjson flat "$BENCH_EFFECT_FLAT" \
       --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") "$JQ_LIB"'
-    def log_epoch: sub("\\.[0-9]+"; "")
-      | iso_epoch;
     .[] | . as $c | ($c.subject | ltrimstr("item:")) as $slug | ($c.subject | startswith("item:")) as $item
     | [$log[] | select(if $item then .item == $slug and ((.action == "item-moved" and .to == "done") or .action == "item-cancelled")
                        else .id == $c.subject and (.action | IN("done", "dropped", "dup")) end)
-       | {at: (.ts | log_epoch),
+       | {at: (.ts | epoch),
           pr: (if $item then .pr else first((.why // "") | capture("pr:(?<p>[^ ;]+)") | .p) end // null)}]
     | (sort_by(.at) | last) as $close
     | if $close == null then empty
@@ -180,7 +179,8 @@ improve_check() {
       text=$(jq -r '"fix(kpi): revert \(.pr), \(.kpi) went from \(.from) to \(.after) #kpi/\(.kpi) #high #size/s"' <<<"$line")
       id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
         '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault) || rc=$?
-      case $rc in 0|3) ;; *) IMPROVE_FAIL="the revert row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
+      # 4: the revert waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
+      case $rc in 0|3) ;; 4) continue ;; *) IMPROVE_FAIL="the revert row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
     fi
     printf '%s\n' "$line" >> "$EFFECT"
     [ -z "$id" ] || improve_claim_write "$id" "$(jq -c '{kpi, value: .after, threshold, bound}' <<<"$line")"

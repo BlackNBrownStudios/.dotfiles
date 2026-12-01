@@ -17,7 +17,7 @@
   LONGSKILL  -> move the parts read on demand to references/, templates to assets/
   NONASCII   -> plain ASCII (see the Writing Style rules)
   ARGSUB     -> write `${1}` in shell and `$(1)` in awk; money in words ("5 dollars")
-  ADMIT      -> show the form that queues (--running, AGENT_QUEUE_PULL), or say it files a
+  ADMIT      -> show the form that queues (--running), or say it files a
                 board row and exits 5 (QUEUE.md "Admission")
   KNOB       -> state the number the conf or default holds, or name the knob with no number
   LINEREF    -> point at the line the code moved to, or drop the line number

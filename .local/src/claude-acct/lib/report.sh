@@ -253,7 +253,7 @@ room_source() {
     IFS=$'\037' read -r _ kind ref _ _ parent _ < <(sources 2>/dev/null | awk -F'\037' -v n="$name" '$1 == n')
     row=$(USAGE_ONLY="$name $parent" all_json nospend | jq -c --arg n "$name" 'select(.name == $n)')
     if [[ -z "$row" ]]; then
-        echo "claude-acct: no source '$name' in $CONF or $SRC_CONF" >&2
+        echo "claude-acct: no source '$name' in $ACCOUNTS_FILE or $SRC_CONF" >&2
         return 3
     fi
     # The model's own route: a spent deployment window refuses a start the key's budget admits.

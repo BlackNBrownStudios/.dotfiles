@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, reap: harness run ends, orphan rows, lost hosts, and record and restore of sessions.
-# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them; its second half is fleet_dispatch_reap_restore_part2.bats (ar-6542).
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them; its fixtures are in common.bash. Its tests continue in fleet_dispatch_reap_rows.bats, fleet_dispatch_restore.bats and fleet_dispatch_reap_ended.bats (ar-6542, ar-6688).
 # The fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -122,7 +122,7 @@ load 'common'
 
 # 2026-11-10 audit: 4 of 24 Codex runs that asked stopped without `requeue --ask`; their items failed
 # or sat in review, and the answer became a board row instead of restarting the work.
-@test "reap: a gone session's item with a pending ask for it goes back to its board row behind that ask, with its open PR, and the next brief continues the PR" {
+@test "reap: a gone session's item with a pending ask for it waits in the queue behind that ask, with its open PR, and the next brief continues the PR" {
   pr_item OPEN
   agent-queue move fix-crash waiting >/dev/null
   agent-queue set fix-crash "note=pushed the fix, need a call on the API" >/dev/null
@@ -130,34 +130,34 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_output --partial "returned queue item fix-crash to its board row behind ask $id (game-agent-1 ended)"
-  # Its row waits on the ask (#ask/<id>/<options>); agent-ask start_held promotes it on the answer.
-  assert_called "tag --add ask/$id/a/b fix crash"
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-fix-crash.md 2>/dev/null)" ]
+  assert_output --partial "requeued queue item fix-crash behind ask $id (game-agent-1 ended)"
+  # The item waits on its own ask: tag (hold_for): no board row is tagged, and dispatch starts it on the answer.
+  assert_not_called "tag --add ask/"
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .end_reason, .tags, .pr] | join(" ")' <<<"$it")" "done returned ask:$id=a+b o/game#12"
-  assert_equal "$(jq -r .note <<<"$it")" "session game-agent-1 ended on ask $id; its row waits until the human answers it; was: pushed the fix, need a call on the API"
+  assert_equal "$(jq -r '[.state, .tags, .pr] | join(" ")' <<<"$it")" "queued ask:$id=a+b o/game#12"
+  [ -n "$(jq -r '.hold // empty' <<<"$it")" ] || fail "the item is not held on its ask: $it"
+  assert_equal "$(jq -r .note <<<"$it")" "session game-agent-1 ended on ask $id; it waits in the queue until the human answers it; was: pushed the fix, need a call on the API"
   run item_brief "$it"
   assert_output --partial 'already opened o/game#12: check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
-@test "reap: a gone session's item held only by the ask its ask: field names, with no PR, goes back to its row behind it; one with no row fails" {
+@test "reap: a gone session's item held only by the ask its ask: field names, with no PR, waits in the queue behind it, row or no row" {
   project game beta "$SANDBOX/repos/game"
   started_item p lab:game-agent-1 '' '' human waiting
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   agent-queue set p ask="$id" row=game:gm-4 >/dev/null
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show p --json | jq -r '[.state, .end_reason, .tags] | join(" ")')" "done returned ask:$id=yes+no"
+  assert_equal "$(agent-queue show p --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
   # no PR, so the brief names none: it once said "already opened null" (ar-1583)
   run item_brief "$(agent-queue show p --json)"
   refute_output --partial 'already opened'
-  # Negative control: an item with no row has nowhere to wait, so the unclosed run fails.
+  # An item with no row waits the same way: the queue needs no row to hold it (ar-3628 P3).
   started_item q lab:game-agent-2
   agent-queue set q ask="$id" >/dev/null
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show q --json | jq -r '[.state, .status] | join(" ")')" "done failed"
+  assert_equal "$(agent-queue show q --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
 }
 
 @test "reap: an answered ask holds nothing, so the unclosed run still fails (negative control)" {
@@ -165,7 +165,7 @@ load 'common'
   row game human 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
   id=$(agent-ask post --project game --task fix-crash --options 'a=yes|b=no' 'ship it?')
-  AGENT_ASK_NO_RESUME=1 agent-ask answer "$id" a >/dev/null 2>&1
+  agent-ask answer "$id" a >/dev/null 2>&1
   run cmd_reap
   assert_success
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed

@@ -17,10 +17,12 @@ own_session() {
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
-# The caller's Claude account as fleet-dispatch start records it (the config dir's basename, `main`
-# when unset). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
+# (name_of, .local/lib/accounts.sh). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-claude_account() { basename "${CLAUDE_CONFIG_DIR:-main}"; }
+# shellcheck source=../../../lib/accounts.sh
+. "$SPLIT_BIN/../lib/accounts.sh"
+claude_account() { name_of "${CLAUDE_CONFIG_DIR:-}"; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -88,8 +90,8 @@ fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
-# item file's row goes through it, so a `--from board:` item added by hand marks and closes its row
-# like a `row:` one.
+# item file's row goes through it, so a promoted item (`from: board:`, a promote's add by dispatch or
+# by the human's `fleet-dispatch start`/`promote`) marks and closes its row like a `row:` one.
 item_row() {
   local row
   row="$(fm_get "$1" row)"
@@ -114,13 +116,16 @@ item_event() {
     --sha "$(fm_get "$f" merged)" "$@"
 }
 
+# An explicit --slug is a join key a caller looks up by, so it is cut only at a filename-safe length.
+AQ_SLUG_MAX=200
+
+# slugify <text> [max]: text as a slug, cut to max characters (default 40, the cap on a slug derived from
+# a title). add passes AQ_SLUG_MAX for an explicit --slug: a name a caller computes (fleet-dispatch
+# validate's validate-<item>-<head8>, which agent-land stores on the author item) must come back whole.
 slugify() {
   printf '%s' "${1%%$'\n'*}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-' \
-    | sed 's/^-//; s/-$//' | cut -c1-40 | sed 's/-$//'
+    | sed 's/^-//; s/-$//' | cut -c1-"${2:-40}" | sed 's/-$//'
 }
-
-# urgent|high|normal|low, as on the sheets (priority.md). A bare add by hand is high: the human's own, so it is not demoted.
-prio_rank() { case "$1" in urgent) echo 0 ;; high) echo 1 ;; normal) echo 2 ;; low) echo 3 ;; *) return 1 ;; esac; }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
 # (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
@@ -203,13 +208,79 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 # mark_row <file> <run|start> -- the item's board row records its queue state, through notes, the rows'
 # one writer: `run` adds run:MMDD (the sweep puts the row in Now), `start` takes it off again (Next up).
 # The item is the state and the row its view, so a row the write cannot reach warns and the move stands.
+# Each row the item `takes:` is marked the same way (mark_takes).
 mark_row() {
   local row prof flag=()
   row="$(item_row "$1")" prof="$(fm_get "$1" profile)"
+  mark_takes "$1" "$2"
   [ -n "$row" ] && command -v notes >/dev/null || return 0
   case "$(fm_get "$1" lane)" in '' | agent) flag=(--agent) ;; esac
   notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$2" "${row#*:}" >/dev/null 2>&1 ||
     echo "agent-queue: board row ${row#*:} on ${row%%:*} not marked $2: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $2 ${row#*:}" >&2
+}
+
+# item_takes <file> -> the `<board>:<id>` of each row the item takes besides its own, one a line: the rows
+# its landing closes and that no other item may work (live_owner row). Its own `row:` is never listed twice.
+item_takes() {
+  local t own
+  own="$(item_row "$1")"
+  for t in $(fm_get "$1" takes); do [ "$t" = "$own" ] || printf '%s\n' "$t"; done
+}
+
+# takes_feed <board> <id> <feed> -> "<profile><US><lane>" of the open or started row <id> on <board> in a
+# `notes board --json` feed, nothing when no row matches; US is \x1f, so an empty profile keeps its place.
+takes_feed() {
+  jq -r --arg p "$1" --arg k "$2" 'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing"))
+    | [.profile // "", .lane // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
+}
+
+# takes_do <verb> <ids...> -> each taken row <board>:<id> gets `notes ptask <verb> <id>` on its own sheet and
+# lane (the human sheet for a human row: no --agent), found in one `notes board --json` read. A row no longer
+# open is skipped, one a write cannot reach warns, and neither stops the move: the item is the state.
+takes_do() {
+  local verb=$1 t feed hit prof lane flag
+  shift
+  [ $# -gt 0 ] && command -v notes >/dev/null || return 0
+  feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not marked $verb: notes board --json failed" >&2; return 0; }
+  for t in "$@"; do
+    hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
+    [ -n "$hit" ] || continue
+    IFS=$'\x1f' read -r prof lane <<<"$hit"
+    flag=()
+    [ "$lane" != agent ] || flag=(--agent)
+    notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" "$verb" "${t#*:}" >/dev/null 2>&1 ||
+      echo "agent-queue: taken row ${t#*:} on ${t%%:*} not marked $verb: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} $verb ${t#*:}" >&2
+  done
+}
+
+# mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
+mark_takes() {
+  local -a ids
+  mapfile -t ids < <(item_takes "$1")
+  takes_do "$2" ${ids[@]+"${ids[@]}"}
+}
+
+# takes_resolve <ids> [<lenient>] -> the ids as `<board>:<id>`, one a line, each the one open or started row
+# of that id on a board (`<board>:<id>`, or a bare `<code>-<n>` on whichever board holds it), as --row finds
+# one. A word that names no such row, or two, dies naming it. With <lenient> it is left out, and only an open
+# row counts, not one already started: a plan phase's rows that a landing closed or someone works.
+takes_resolve() {
+  local id feed p k hit
+  command -v notes >/dev/null || die "--takes: no notes on PATH"
+  feed="$(notes board --json 2>/dev/null)" && [ -n "$feed" ] || die "--takes: notes board --json failed, so no row is known"
+  for id in $(word_list "${1//$'\n'/ }"); do
+    id="${id,,}"
+    [[ "$id" =~ ^([a-z0-9_-]+:)?[a-z0-9]+-[0-9]+$ ]] || die "takes names rows as <board>:<id> or <code>-<N>, not $id"
+    p="" k="$id"
+    [[ "$id" != *:* ]] || { p="${id%%:*}" k="${id#*:}"; }
+    hit="$(jq -r --arg p "$p" --arg k "$k" --arg d "${2:-}" '[.rows[]? | select(.id == $k and (.state == "open" or (.state == "doing" and $d == "")) and ($p == "" or .project == $p)) | .project]
+      | unique | if length == 1 then .[0] else "" end' <<<"$feed" 2>/dev/null)"
+    if [ -z "$hit" ]; then
+      [ -n "${2:-}" ] || die "takes $id: not one open row on any board${p:+ (on $p)}"
+      continue
+    fi
+    printf '%s:%s\n' "$hit" "$k"
+  done
 }
 
 # word_list <value> -> a comma or space list as one line of words split by single spaces, each once:

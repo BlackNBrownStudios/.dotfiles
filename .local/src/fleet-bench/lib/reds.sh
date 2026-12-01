@@ -5,21 +5,53 @@
 # watch_sev <name> -> the level of its trip now, else the severity in its manifest (sentinel-watch.sh
 # watch_trip_level): a probe's `page:` level (alertmanager-fleet) outranks the manifest's fallback. It
 # sets a row's priority only; the patience below stays the manifest's severity (watch_severity).
-# watch_after <severity> -> seconds it must stay at TRIP before it is a red.
+# watch_rank <level> <var> sets the caller's <var> to the level's rank, with no fork: a watch level is its own scale on the priority words
+# (priorities.json), so it takes the level's rank, capped at high (a red is never urgent on its own),
+# and low's for a level that is no word.
+# watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait at high.
+# watch_pri <level> -> the `#<word>` a red row at that watch level files at.
 watch_sev() { watch_trip_level "$TRIAGE_WATCHES/$1.yaml" "$TRIAGE_WATCH_STATE"; }
 
-watch_after() { case "$1" in high|urgent) echo "$TRIAGE_WATCH_HIGH_AFTER" ;; *) echo "$TRIAGE_WATCH_AFTER" ;; esac; }
+watch_rank() {
+  local -n _watch_rank=$2
+  local i hit='' high='' low=''
+  for i in "${!PRIO_WORDS[@]}"; do
+    case ${PRIO_WORDS[i]} in high) high=$i ;; low) low=$i ;; esac
+    [ "${PRIO_WORDS[i]}" != "$1" ] || hit=$i
+  done
+  _watch_rank=${hit:-$low}
+  [ "$_watch_rank" -ge "$high" ] || _watch_rank=$high
+}
+
+watch_after() {
+  local rank
+  watch_rank "$1" rank
+  if [ "${PRIO_WORDS[rank]}" = high ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
+}
+
+watch_pri() { local rank; watch_rank "$1" rank; echo "#${PRIO_WORDS[rank]}"; }
 
 # watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`). Its state is kept for when
 # it resumes, but it is no live red: `watch-companion-loop list` shows it PAUSED, and triage neither
 # files nor keeps a row for it.
 watch_paused() { [ -e "$TRIAGE_WATCHES/$1.yaml.paused" ]; }
 
-# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience. A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
+# watch_off <name> -> 0 when the watch's `project:` is one the human turned off (dispatch_off_list). Like a
+# paused watch it is no live red: triage files no row for it and retires the one it had (ar-7109). An
+# unreadable switch is said and reads as on, so the red still files.
+watch_off() {
+  local p off
+  p=$(watch_field "$TRIAGE_WATCHES/$1.yaml" project) && [ -n "$p" ] || return 1
+  off=$(dispatch_off_list) || { warn "watch $1: the off projects (#dispatch/off) cannot be read, so it files as on"; return 1; }
+  dispatch_off_project "$off" "$p"
+}
+
+# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience; never for a paused
+# or an off watch (watch_off). A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
 watch_tripped_since() {
   local since
   ! watch_paused "$1" || return 1
-  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" || return 1
+  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" && ! watch_off "$1" || return 1
   since=$(cat "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null) || return 1
   [[ "$since" =~ ^[0-9]+$ ]] && [ $(($2 - since)) -ge "$(watch_after "$(watch_severity "$TRIAGE_WATCHES/$1.yaml")")" ] || return 1
   printf '%s\n' "$since"
@@ -55,7 +87,7 @@ triage_alert_rows() {
   local alerts name id pri
   alerts=$(triage_alerts)
   [ -n "$alerts" ] || return 1
-  pri=$(case "$2" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)
+  pri=$(watch_pri "$2")
   while IFS=$'\t' read -r name id; do
     printf 'check(alert): %s %s firing\tcheck(alert): %s %s firing, %s tripped since %s, expected: no fleet=fix alert, evidence: watch-companion-loop list --long %s\t%s\n' \
       "$name" "$id" "$name" "$id" "$TRIAGE_ALERT_WATCH" "$(date -d "@$1" +%Y-%m-%d)" "$TRIAGE_ALERT_WATCH" "$pri"
@@ -105,7 +137,7 @@ triage_rows() {
     title=$(watch_title "$n" "$since")
     printf '%s\t%s, expected: %s%s\t%s\n' "$(watch_key "$title")" "$title" "${what:-no manifest}" \
       "${why:+, why: $why, evidence: watch-companion-loop list --long $n}" \
-      "$(case "$sev" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)"
+      "$(watch_pri "$sev")"
   done
 }
 
@@ -160,9 +192,9 @@ triage_log_rows() {
   done | sort
 }
 
-# red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
+# bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
-red_items() {
+bench_red_items() {
   prom_q "cc:red_now and (cc:red_now offset ${TRIAGE_WATCH_AFTER}s)" "$1" 2>/dev/null | jq -r '.data.result[]?.metric.item // empty'
 }
 
@@ -397,13 +429,13 @@ reds_live() {
 # watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
 watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
-# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title)
+# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title), less a paused or off one
 watch_keys() {
   local f since
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] && [ "$(cat "$f")" = "$1" ] || continue
     f=${f##*/}
-    ! watch_paused "${f%.state}" || continue
+    if watch_paused "${f%.state}" || watch_off "${f%.state}"; then continue; fi
     # its alerts are its rows (triage_alert_rows), so its own row is no live red while they are listed
     [ "$1" = TRIP ] && [ "${f%.state}" = "$TRIAGE_ALERT_WATCH" ] && [ -n "$(triage_alerts)" ] && continue
     # a row: watch's key carries its trip day; triage_retire keeps the row of one with no readable since
@@ -431,8 +463,9 @@ red_titles() {
 }
 
 # routed_titles <items> -> {<title>: <outcome>} for each red item whose row TRIAGE_ROUTES sends to
-# alert ("alert route": its watch pages the human on a KPI past its bound) or to owned:<row> ("owned":
-# that row is the red's owner, as triage reads both, triage.sh cause_tries), so no merge can clear it.
+# alert ("alert route": its owner item files the human's part as one ask and fixes what is not
+# theirs) or to owned:<row> ("owned": that row is the red's owner, as triage reads both, triage.sh
+# cause_tries), so no merge alone clears it.
 # A closed owner row is routes_unresolved's to flag, as triage still reads the route as owned.
 routed_titles() {
   jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
@@ -464,7 +497,7 @@ quarantined_watches() {
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
 # fix is "fixed" only while nothing it was queued for is red now; red again with the watch's trip
 # after the merge is "came back", red the whole time is "still red", red now with its row routed
-# to alert is "alert route" (its watch pages, and the KPI it trips on is not a merge's to clear), and
+# to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it), and
 # red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
 # merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
 # Each red row also names its item's board row id (row, the ticket) and session, and a fix in hand (queued or fixing) its due epoch,
@@ -514,7 +547,7 @@ reds_json() {
        fix_min: (if .merged != null and $fin != null and (.queued | ep) != null then ((($fin - (.queued | ep)) / 60) | floor) else null end),
        outcome: (
          if .state == "queued" then "queued"
-         elif .state == "running" or .state == "review" or .state == "waiting" then "fixing"
+         elif .state != "done" then "fixing"
          elif .merged != null then
            (if $red | not then "fixed"
             elif $alerted[$t | gsub("\n"; " ")] != null then $alerted[$t | gsub("\n"; " ")]

@@ -172,13 +172,21 @@ pub fn stages() {
 /// The one project tag left of the retired project priority ladder: `#prio/focus` turns a
 /// project's release windows into sprints (`window::runs_sprints`) for as long as its
 /// `Focus until:` says. It ranks nothing: what starts next is the row's own priority
-/// (`priority.md`), and a project's share of starts is the dispatch conf's
-/// `DISPATCH_PROJECT_SHARE`. The `prio/` prefix keeps it apart from a row's priority words.
+/// (`priority.md`), and a project's share of starts is its `#dispatch/share/<percent>` tag. The `prio/` prefix keeps it apart from a row's priority words.
 pub(crate) const PRIOS: [&str; 1] = ["prio/focus"];
 
 /// The head tag of a project whose board takes no new agent row (`notes projects --intake`): the
 /// gate's `cap_refusal` reads it, so it is the daily cap at 0 for one board and no second gate.
 pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
+
+/// The head tag of a project whose `## Inbox` inbox-triage leaves alone (`notes projects --inbox`).
+pub(crate) const INBOXES: [&str; 1] = ["inbox/off"];
+
+/// The head tag of a project dispatch starts no row of (`notes projects --dispatch`).
+pub(crate) const DISPATCHES: [&str; 1] = ["dispatch/off"];
+
+/// A project's share of dispatch starts is `#dispatch/share/<percent>` (`notes projects --share`).
+const SHARE_PREFIX: &str = "dispatch/share/";
 
 /// What a `--prio` write strips from the head: the focus, and the retired ladder's words, so a
 /// page still carrying `#prio/high` or `#prio/low` loses it on its next set, and `--set normal`
@@ -524,7 +532,7 @@ pub fn prio(
         "normal" => None,
         "high" | "low" => bail!(
             "project priority '{v}' is retired: a row's own priority orders work (priority.md), \
-             and a project's share of starts is the dispatch conf's DISPATCH_PROJECT_SHARE (want: focus, normal)"
+             and a project's share of starts is its #dispatch/share/<percent> tag, `notes projects --share` (want: focus, normal)"
         ),
         _ => bail!("unknown value '{v}' (want: focus, normal)"),
     };
@@ -603,25 +611,173 @@ pub(crate) fn intake_paused(p: &Profile, name: &str) -> bool {
     project_dir(p, name).is_ok_and(|d| intake_of(&d) == "paused")
 }
 
-/// `notes projects --prios`: every profile's indexed projects on a live focus, as
-/// `name<TAB>focus`, one a line. The cheap read `fleet-dispatch` takes for its focus line: it
-/// reads only each front page's head, where `--stats` counts every sheet.
-pub fn prios() -> Result<()> {
+/// `notes projects --inbox <name> [--set on|off]`: read, turn off or turn back on inbox-triage's
+/// sweep of a project's `## Inbox`. `off` tags the head `#inbox/off`; lines already in the inbox
+/// wait, nothing is dropped. Reading prints `on` or `off`.
+pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
+    on_off(p, log, name, value, "inbox", &INBOXES)
+}
+
+/// `notes projects --dispatch <name> [--set on|off]`: read, take off or put back on dispatch's list
+/// of projects it starts rows of. `off` tags the head `#dispatch/off`; the rows stay with the human.
+pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
+    on_off(p, log, name, value, "dispatch", &DISPATCHES)
+}
+
+/// A project's front page and its text, for a switch that reads or rewrites one head tag.
+fn read_page(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
+    let page = front_page(&project_dir(p, name)?);
+    let content =
+        fs::read_to_string(&page).map_err(|e| anyhow::anyhow!("{}: {e}", page.display()))?;
+    Ok((page, content))
+}
+
+/// A switch whose only tag is its `off`: read it, or write one of its two words.
+fn on_off(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    value: Option<&str>,
+    field: &str,
+    vocab: &[&str; 1],
+) -> Result<()> {
+    let (page, content) = read_page(p, name)?;
+    let Some(v) = value else {
+        println!("{}", off_word(&content, vocab));
+        return Ok(());
+    };
+    let tag = match v {
+        "off" => Some(vocab[0]),
+        "on" => None,
+        _ => bail!("unknown value '{v}' (want: on, off)"),
+    };
+    let updated = replace_head_tag(&content, vocab, tag)?;
+    if updated != content {
+        md::write_atomic(&page, &updated)?;
+        log.info("projects", &format!("{name}: {field} {v}"));
+    }
+    println!("{} {field} {v}", page.display());
+    Ok(())
+}
+
+/// `off` while the head carries the switch's tag, else `on`.
+fn off_word(content: &str, vocab: &[&str; 1]) -> &'static str {
+    if head_tag(content, vocab).is_some() {
+        "off"
+    } else {
+        "on"
+    }
+}
+
+/// The percent in the head's `#dispatch/share/<percent>` tag (1 to 100), `None` with no such tag.
+pub(super) fn share_word(content: &str) -> Option<u32> {
+    head_lines(content)
+        .flat_map(md::find_hashtags)
+        .find_map(|t| {
+            t.trim_start_matches('#')
+                .strip_prefix(SHARE_PREFIX)?
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=100).contains(n))
+        })
+}
+
+/// `notes projects --share <name> [--set <percent>|none]`: read, cap or uncap a project's share of
+/// dispatch starts in its window. `--set 30` tags the head `#dispatch/share/30` (a whole percent, 1
+/// to 100), `none` drops the tag and the cap. Reading prints the percent, empty with no cap.
+pub fn share(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
+    let (page, content) = read_page(p, name)?;
+    let Some(v) = value else {
+        println!(
+            "{}",
+            share_word(&content).map_or(String::new(), |n| n.to_string())
+        );
+        return Ok(());
+    };
+    let tag = match v {
+        "none" => None,
+        _ => match v.parse::<u32>() {
+            Ok(n) if (1..=100).contains(&n) => Some(format!("{SHARE_PREFIX}{n}")),
+            _ => bail!("unknown share '{v}' (want a whole percent from 1 to 100, or none)"),
+        },
+    };
+    // Every `dispatch/share/*` tag in the head goes, a hand-written `/0` or `/150` included.
+    let mut all: Vec<String> = (1..=100).map(|n| format!("{SHARE_PREFIX}{n}")).collect();
+    all.extend(
+        head_lines(&content)
+            .flat_map(str::split_whitespace)
+            .filter_map(|t| t.strip_prefix('#'))
+            .map(str::to_lowercase)
+            .filter(|t| t.starts_with(SHARE_PREFIX)),
+    );
+    let vocab: Vec<&str> = all.iter().map(String::as_str).collect();
+    let updated = replace_head_tag(&content, &vocab, tag.as_deref())?;
+    if updated != content {
+        md::write_atomic(&page, &updated)?;
+        log.info("projects", &format!("{name}: share {v}"));
+    }
+    println!("{} share {v}", page.display());
+    Ok(())
+}
+
+/// `inbox`, `dispatch` and `share` as a front page's head says them: `on`, `on` and no cap by default.
+pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32>) {
+    let content = fs::read_to_string(front_page(dir)).unwrap_or_default();
+    (
+        off_word(&content, &INBOXES),
+        off_word(&content, &DISPATCHES),
+        share_word(&content),
+    )
+}
+
+/// `notes projects --switches`: every profile's indexed projects with a switch off its default, one
+/// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `share
+/// 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
+/// neither keeps the list in a conf; it reads only each front page's head.
+pub fn switches() -> Result<()> {
+    each_indexed(|name, dir| {
+        let (inbox, dispatch, share) = switches_of(dir);
+        if intake_of(dir) == "paused" {
+            println!("{name}\tintake\tpaused");
+        }
+        if inbox == "off" {
+            println!("{name}\tinbox\toff");
+        }
+        if dispatch == "off" {
+            println!("{name}\tdispatch\toff");
+        }
+        if let Some(n) = share {
+            println!("{name}\tshare\t{n}");
+        }
+    })
+}
+
+/// `f(name, dir)` for every indexed project of every profile: the walk the cheap one-line-a-project
+/// reads (`--prios`, `--switches`) share.
+fn each_indexed(mut f: impl FnMut(&str, &Path)) -> Result<()> {
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            let v = prio_of(dir);
-            if !v.is_empty() {
-                println!("{name}\t{v}");
+            if let Some(dir) = summary.parent() {
+                f(&name, dir);
             }
         }
     }
     Ok(())
+}
+
+/// `notes projects --prios`: every profile's indexed projects on a live focus, as
+/// `name<TAB>focus`, one a line. The cheap read `fleet-dispatch` takes for its focus line: it
+/// reads only each front page's head, where `--stats` counts every sheet.
+pub fn prios() -> Result<()> {
+    each_indexed(|name, dir| {
+        let v = prio_of(dir);
+        if !v.is_empty() {
+            println!("{name}\t{v}");
+        }
+    })
 }
 
 /// `focus` while the head's focus is live, else empty. A focus whose `Focus until:` has

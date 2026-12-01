@@ -35,7 +35,7 @@ impl Score {
             words.push("session".to_string());
         }
         if phases > 0 {
-            words.push(crate::display::fmt::counted(phases as usize, "phase"));
+            words.push(agent_core::fmt::counted(phases as usize, "phase"));
         }
         if dependents > 0 {
             words.push(format!("{dependents} queued"));
@@ -66,11 +66,11 @@ impl Score {
 
     /// Where the row ranks among the human's: 0 a live wait (an ask, a session, a queue item),
     /// which stops running work; then a sheet to-do by its priority, `urgent` 1, `high` 2
-    /// (`tasks::PRIORITIES` order).
+    /// (`priority::words` order).
     pub(super) fn tier(&self) -> u8 {
         self.priority.as_deref().map_or(0, |p| {
-            let i = tasks::PRIORITIES.iter().position(|w| *w == p);
-            1 + i.unwrap_or(tasks::PRIORITIES.len()) as u8
+            let i = crate::priority::rank(p);
+            1 + i.unwrap_or(crate::priority::words().len()) as u8
         })
     }
 }

@@ -226,15 +226,14 @@ check_heading() {
   return 0
 }
 
-# agent-queue's add decides which adds may enter the queue: an `at:` gate files a board row
-# whatever the caller (its GATES test runs before pull_ok), and otherwise pull_ok admits
-# --running, an AGENT_QUEUE_PULL in the env, or hand_caller (no --from, or --from human).
+# agent-queue's add decides which adds may enter the queue: pull_ok admits --running, a plan's phases
+# (--plan), the board's own pull (a caller of kind dispatch or land, derived, never claimed) or caller_hand (no --from, or --from human).
 # Any other --from is board-only, so an example that shows one as a queued item sends a
 # reader to an exit 5 with nothing started. Only a concrete --from value is decidable: a
 # placeholder (`--from <src>`, `--from "$x"`) names no source, and an add with no
 # --from depends on who calls it. A line that names the outcome (exit 5, Admission,
 # board-only), or a lead-in line ending in ":" right above it that does, is already
-# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pull_ok and hand_caller,
+# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pull_ok and caller_hand,
 # so a change there points back here.
 check_admit() {
   local hit
@@ -253,12 +252,11 @@ check_admit() {
       while ((i = index(rest, "agent-queue add")) > 0) {
         pre = substr(rest, 1, i - 1); rest = substr(rest, i + 15)
         seg = rest; sub(/`.*/, "", seg)
-        if (seg ~ /(^|[[:space:]"\047,=])at:[0-9<$]/) { print start "|an `at:` gate files a board row"; continue }
-        if (seg ~ /--running/ || pre ~ /AGENT_QUEUE_PULL=[^[:space:]]*[[:space:]]*$/) continue
+        if (seg ~ /--running/ || seg ~ /--plan/) continue
         if (!match(seg, /--from[[:space:]]+["\047]?([^[:space:]"\047`<]|<[^>]*>)+/)) continue
         v = substr(seg, RSTART, RLENGTH); sub(/^--from[[:space:]]+["\047]?/, "", v)
         if (v == "human" || v ~ /^[<$\[{]/) continue
-        print start "|`--from " v "` with no --running or AGENT_QUEUE_PULL is board-only"
+        print start "|`--from " v "` with no --running is board-only"
       }
     }' "$2")
   return 0

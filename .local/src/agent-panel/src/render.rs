@@ -2,7 +2,9 @@
 
 use crate::sort::{Key, Sort};
 use agent_core::agent::Agent;
+use agent_core::fmt;
 use agent_core::transcript::Mode;
+use agent_core::vocab::Vocab;
 
 // ANSI codes. Title is bold-only so it inherits the active terminal theme.
 const RED: &str = "\x1b[1;31m";
@@ -36,13 +38,14 @@ pub struct Row {
 
 /// The fleet stage beside the target, coloured as in the tmux status bar (`.tmux.conf`
 /// `@fleet_fmt`). WORKING and NEEDS print nothing: NEEDS is already the `!` glyph. CHAT, the
-/// human's own conversation, prints uncoloured: it is not attention.
-fn stage(stage: &str) -> String {
+/// human's own conversation, prints uncoloured: it is not attention. A finished stage is green,
+/// the set read from state.json's `vocab`.
+fn stage(stage: &str, vocab: &Vocab) -> String {
     let colour = match stage {
         "STALLED" => RED,
         "CHAT" => return format!(" {stage}"),
-        "LANDED" | "DONE" => GREEN,
         "PARKED" => DIM,
+        s if vocab.finished(s) => GREEN,
         _ => return String::new(),
     };
     format!(" {colour}{stage}{RESET}")
@@ -66,18 +69,17 @@ fn is_shepherd(a: &Agent) -> bool {
     a.tags.split_whitespace().any(|t| t == SHEPHERD)
 }
 
-/// How long a session has been open, 3 columns wide so the targets after it stay aligned:
-/// ` 5m`, `45m`, ` 3h`, ` 2d`. Blank for a row with no start time (a parked one).
-pub fn age(now: u64, started_at: Option<u64>) -> String {
+/// How long a session has been open ([`fmt::age`]), 3 columns wide so the targets
+/// after it stay aligned: ` 5m`, `45m`, ` 3h`, `47h`, ` 2d`, held at `99d`. Blank for a row with
+/// no start time (a parked one).
+pub fn open_col(now: u64, started_at: Option<u64>) -> String {
     let Some(start) = started_at else {
         return "   ".to_string();
     };
-    let secs = now.saturating_sub(start);
-    match secs {
-        s if s < 3600 => format!("{:>2}m", s / 60),
-        s if s < 86_400 => format!("{:>2}h", s / 3600),
-        s => format!("{:>2}d", (s / 86_400).min(99)),
-    }
+    format!(
+        "{:>3}",
+        fmt::age(now.saturating_sub(start).min(99 * 86_400) as i64)
+    )
 }
 
 /// Build the fzf rows and the preview map-file body, ordered by `sort`. The project sort
@@ -132,7 +134,7 @@ pub fn build(agents: &[Agent], sort: Sort, now: u64) -> (Vec<Row>, Vec<String>) 
         sort.order(&mut all);
         groups.push((format!("all, {}", sort.label()), all));
     }
-    let flat = sort.key != Key::Project;
+    let (flat, vocab) = (sort.key != Key::Project, Vocab::read());
 
     let mut rows = Vec::new();
     let mut map = Vec::new();
@@ -165,7 +167,7 @@ pub fn build(agents: &[Agent], sort: Sort, now: u64) -> (Vec<Row>, Vec<String>) 
             } else {
                 a.started_at
             };
-            let open = format!("{DIM}{}{RESET}", age(now, since));
+            let open = format!("{DIM}{}{RESET}", open_col(now, since));
             let target = if flat {
                 format!("{} {}", a.project, a.short_target)
             } else {
@@ -178,7 +180,7 @@ pub fn build(agents: &[Agent], sort: Sort, now: u64) -> (Vec<Row>, Vec<String>) 
             } else {
                 format!(" {ORANGE}[{}]{RESET}", a.tags.replace(' ', ","))
             };
-            let tags = format!("{}{tags}{}", stage(&a.stage), labels(&a.labels));
+            let tags = format!("{}{tags}{}", stage(&a.stage, &vocab), labels(&a.labels));
             let display = if a.summary.is_empty() {
                 format!(" {g} {mode}{ask} {open} {target}{tags}")
             } else {
@@ -299,7 +301,7 @@ fn status_line(target: &str, f: &Facts, now: u64, width: usize, dialog: bool) ->
         Mode::Other => {}
     }
     if f.started_at.is_some() {
-        status.push(format!("open {}", age(now, f.started_at).trim_start()));
+        status.push(format!("open {}", open_col(now, f.started_at).trim_start()));
     }
     if !f.account.is_empty() {
         status.push(f.account.clone());
@@ -510,6 +512,15 @@ mod tests {
         assert!(row(&rows, "s:2").ends_with(" s:2"), "{}", row(&rows, "s:2"));
     }
 
+    #[test]
+    fn a_finished_stage_is_green_by_the_document() {
+        let vocab =
+            Vocab::from_state(&serde_json::json!({"vocab": {"finished": ["DONE", "LANDED"]}}));
+        assert_eq!(stage("LANDED", &vocab), format!(" {GREEN}LANDED{RESET}"));
+        // Negative control: a document with no vocab finishes nothing, so the stage prints nothing.
+        assert_eq!(stage("LANDED", &Vocab::default()), "");
+    }
+
     fn headers(rows: &[Row]) -> Vec<String> {
         rows.iter()
             .filter(|r| r.target.is_empty())
@@ -552,14 +563,15 @@ mod tests {
             (59 * 60, "59m"),
             (3600, " 1h"),
             (23 * 3600 + 3599, "23h"),
-            (86_400, " 1d"),
+            (86_400, "24h"),
+            (2 * 86_400, " 2d"),
             (200 * 86_400, "99d"),
         ] {
-            assert_eq!(age(now, Some(now - secs)), want, "{secs}s");
+            assert_eq!(open_col(now, Some(now - secs)), want, "{secs}s");
         }
-        assert_eq!(age(now, None), "   ");
+        assert_eq!(open_col(now, None), "   ");
         // A start in the future (clock skew) reads as just opened, never a panic.
-        assert_eq!(age(now, Some(now + 10)), " 0m");
+        assert_eq!(open_col(now, Some(now + 10)), " 0m");
     }
 
     #[test]

@@ -28,7 +28,7 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
-PROBE_TIMEOUT="${SENTRY_ISSUES_TIMEOUT:-15}"
+PROBE_TIMEOUT="${SENTRY_ISSUES_TIMEOUT:-15}" # mechanism: a guard on each external call
 # A read-only token (scopes project:read and event:read) in rbw, the whole entry password.
 RBW_SENTRY=sentry_read_only
 SENTRY_API="${SENTRY_API:-https://sentry.io/api/0}"

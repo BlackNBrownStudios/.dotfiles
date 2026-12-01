@@ -337,7 +337,7 @@ fn the_intake_key_toggles_and_writes_through_the_cli_only() {
     assert_eq!(next_intake("open"), "paused");
     assert_eq!(next_intake("paused"), "open");
     let r = Argv(Default::default());
-    set_intake(&r, "bnb", "shape-city", "paused").unwrap();
+    set_switch(&r, "bnb", "shape-city", "intake", "paused").unwrap();
     assert_eq!(
         *r.0.borrow(),
         [
@@ -352,8 +352,39 @@ fn the_intake_key_toggles_and_writes_through_the_cli_only() {
         ]
     );
     r.0.borrow_mut().clear();
-    assert!(set_intake(&r, "bnb", "--all", "paused").is_err());
-    assert!(set_intake(&r, "bnb", "demo", "stopped").is_err());
+    assert!(set_switch(&r, "bnb", "--all", "intake", "paused").is_err());
+    assert!(set_switch(&r, "bnb", "demo", "intake", "stopped").is_err());
+    assert!(set_switch(&r, "bnb", "demo", "prio", "focus").is_err());
+    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
+}
+
+#[test]
+fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
+    let r = Argv(Default::default());
+    for (field, value) in [
+        ("inbox", "off"),
+        ("dispatch", "on"),
+        ("share", "30"),
+        ("share", "none"),
+    ] {
+        set_switch(&r, "bnb", "demo", field, value).unwrap();
+    }
+    assert_eq!(r.0.borrow()[2], "--share");
+    r.0.borrow_mut().clear();
+    for (field, value) in [
+        ("inbox", "paused"),
+        ("dispatch", "maybe"),
+        ("share", "0"),
+        ("share", "101"),
+        ("share", "-5"),
+        ("share", "30.5"),
+        ("share", "on"),
+    ] {
+        assert!(
+            set_switch(&r, "bnb", "demo", field, value).is_err(),
+            "{field} {value}"
+        );
+    }
     assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
 }
 
@@ -1199,4 +1230,39 @@ fn net7d_reads_the_boards_flow_signed_amber_only_above_zero_and_a_dash_when_unre
         (Some("+120"), Some(true))
     );
     assert_eq!(j["cards"][0]["board_7d"]["in"], 120);
+}
+
+#[test]
+fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
+    let mut p = Projects::default();
+    p.set_board(Some(crate::tasks::Totals {
+        open: 80,
+        agent: 75,
+        agent_running: 10,
+        agent_queued: 20,
+        epic_open: 3,
+        epic_backlog: 9,
+        ..Default::default()
+    }));
+    assert_eq!(
+        (p.board_open, p.board_running, p.board_queued),
+        (Some(75), Some(10), Some(20))
+    );
+    assert_eq!(
+        (p.board_waiting, p.board_epics),
+        (Some(45), Some(12)),
+        "waiting is what is left of the board, and epics are never in it"
+    );
+    // A failed feed states no figure, so a surface draws ? and never a 0 that reads as idle.
+    p.set_board(None);
+    assert_eq!(
+        (
+            p.board_open,
+            p.board_running,
+            p.board_queued,
+            p.board_waiting,
+            p.board_epics
+        ),
+        (None, None, None, None, None)
+    );
 }

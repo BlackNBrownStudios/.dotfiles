@@ -94,6 +94,17 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
          | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0);'
+# A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
+# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
+# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
+# row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
+# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
+ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
+  | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
+  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .lane as $l | (first(row_plan) // null) as $p
+  | any($items[]; ((.lane // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
+      or ($p != null and names_plan($p)));'
 # holds_plan (above): does the item hold phases of plan $p for a session reading its own plan's open
 # phases? Its `plan:` field, or a task whose "Phase N of <plan path>" names a phase of this plan. A task
 # that only cites the path (a bug report quoting it, "Execute <plan>", "start from the running plan"), or
@@ -114,7 +125,7 @@ CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(
 # plan_gated_rows -> each open board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/), one
 # queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan
 # files a phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
-# a queued item did. Nothing when the board cannot be read. Why: the queue holds no gated work (ar-3121).
+# a queued item did. Nothing when the board cannot be read. Why: a phase that waits on a row id is a row, not an item (ar-3121).
 # [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
 plan_gated_rows() {
   { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
@@ -128,10 +139,8 @@ plan_gated_rows() {
 # the chain's items will. A session that queued its plan from a dispatched run (one-shot step 1a) read
 # WORKING while its row waited (ar-5445). Nothing when the board cannot be read.
 plan_whole_rows() {
-  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
-    | .id as $id | (.details // []) | if type == "array" then join("\n") else tostring end
-    | capture("Run the open phases of the approved plan (?<p>/[^\n]*?[.]md) in order")
-    | {slug: $id, plan: .p}' 2>/dev/null || true
+  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$ROW_OWNED_JQ"'.rows[]? | select(.state == "open")
+    | {slug: .id, plan: first(row_plan)}' 2>/dev/null || true
 }
 
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
@@ -675,15 +684,6 @@ plans_orphaned() {
     | map(select(any(.[]; .session as $s | $live | index($s)) | not) | max_by(.epoch))[]
     | . as $l | select($items | any(.[]; names_plan($l.plan)) | not)' "$ledger")
   rm -f "$items"
-}
-
-# plans_capped_today [<day>] -> each project whose board's daily cap refused a plan's phases on <day> (default
-# today), one a line, from reconcile_plans' record (plan_cap_mark): reconcile_plans tries none of its plans again
-# that day, and fleet-bench's plans_unqueued leaves them out, since the cap holding them is the human's (ar-6523,
-# ask bUy5KI). Nothing when the record cannot be read.
-plans_capped_today() {
-  awk -F'\t' -v d="${1:-$(date +%F)}" '$2 == d && !s[$1]++ { print $1 }' \
-    "${PLANS_CAPPED:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-capped}" 2>/dev/null
 }
 
 # plan_board_rows <board json> -> one line per open row that is not an epic, its raw line and detail lines

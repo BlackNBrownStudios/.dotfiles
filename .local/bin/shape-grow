@@ -3,6 +3,7 @@
 
 Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
        shape-grow --stock [--conf <file>] [--name <repo>] [--ref <ref>] [--check [--baseline <file>]] [<dir>...]
+       shape-grow --long [--ref <ref>] [<dir>]
        shape-grow --coupling [-C <dir>] [<ref>]
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
@@ -30,7 +31,7 @@ down a layer (else the conf is an error); every other pair is ratcheted, printin
 -> <callee> base->head calls` when the change adds a call site. A call site is the callee's name as a word in code, or as the last part of a path
 that starts at a variable ($DIR/tool, "$HOME/.local/bin/tool"); comments, quoted literals and
 heredoc bodies are left out, a ${VAR:-tool ...} default is counted, and so is a bare mention that
-runs nothing (a tmux session name), which a Split: line covers. And
+runs nothing (a tmux session name). And
 `<tool> upper base->head un-local UPPER writes` when the change adds a write, in a column-0
 function, to an UPPER_CASE name that function does not declare local: the globals one function
 sets for another (`conf-load` functions, the tool's settings, left out). Two placement rules,
@@ -38,18 +39,16 @@ with the same conf: a new `.local/lib/*.sh` that fewer than 2 tools source print
 tool(s)`, and a new `.local/bin` or `.local/lib` file named `<tool>-*` for a tool whose `.local/bin`
 entry links into a `.local/src/<tool>/` prints `path new file of <tool>, which has a folder`.
 --coupling prints each pair's ratcheted call sites (`edge A -> B n`) and each tool's writes (`upper
-T n`) at <ref> (HEAD): the debt the epic's later phases pay down. The escape key is the pair
-(`<tool>-><callee>`), `upper:<tool>`, or a new file's base name, so an escape for a tool's file cap
-covers none of its calls. Why: the fleet tools call each other up and across layers, dispatch and
+T n`) at <ref> (HEAD): the debt that only shrinks. Why: the fleet tools call each other up and across layers, dispatch and
 the queue both ways, and fleet-dispatch's functions pass state in global writes, so a change to one
 runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1; the
-map and the counts at its base are docs/architecture.md "Fleet code").
+map and the counts at its base are that plan, "Concern map at 24381e1e9").
 
-Escape: --body names a file, or - for stdin (the PR body; pre-push passes the pushed commit messages), whose lines
-"Split: <row id> <function or file name>..." and "Dup: <row id> <name or path>..." cover the grown
-functions and files (a file by its base name) and the copies they list (a copy's name is the
-function, the constant, or for a block the path it copies).
-A covered line is printed with its escape and does not fail. That the row is open on a board and
+Escape: only a copy has one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
+commit messages), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
+the function, the constant, or for a block the path it copies). A grown function, file or call site has no
+escape: the epic's allowance for one ("Split:") ended with its last phase (ar-6688 P11), so the fix is the
+split. A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
 
 Exit 0 when nothing uncovered is listed, 1 when something is, 2 on a usage, conf or git error.
@@ -80,7 +79,10 @@ name another file of its language defines with a body 85% alike (2 or more body 
 body that differs keeps a namesake out), a constant
 assigned the same value in another file, a run of `block-lines` significant lines that stands in another
 file (blocks also read TypeScript, JavaScript and C#, and a `function` declaration in the first two is a function). The tree is <ref> (default HEAD) and the conf is the repo's COPY_CONF there, else
-the defaults below; --conf names one. --check reads the baseline (--baseline, else $COPY_STOCK_BASELINE,
+the defaults below; --conf names one. It also prints `<repo>_fn_over_cap=N`, the functions over their cap (SIZE_CONF at <ref>, else
+LIMIT) in every file the grow check reads: the list that only shrinks, summed by fleet-bench's fn_over_cap KPI, whose
+bar is in kpi-thresholds, so --check leaves it out. --long lists those functions, longest first, as
+`<length> <path>:<line> <name>`: what a burn-down session splits next. --check reads the baseline (--baseline, else $COPY_STOCK_BASELINE,
 else ~/.config/agentctl/copy-stock-baseline: `key=N` lines, `#` comments, the format of ledger-baseline)
 and prints `over <key> ...` for a count above its line or with none, and `lower <key> to N` for one
 below it; it exits 1 on any `over`. A count may only shrink: lower its baseline line in the PR that
@@ -317,14 +319,14 @@ def line_count(text):
 
 
 def file_hit(was_path, path, text, cap, base, cwd):
-    """The Split hit of a code file over cap at head and longer than at base, else None."""
+    """The Grow hit of a code file over cap at head and longer than at base, else None."""
     if cap is None or not (kind(path, text) or path.endswith(FILE_CAP_EXT)):
         return None
     n = line_count(text)
     if n <= cap:
         return None
     was = line_count(blob(base, was_path, cwd))
-    return ('Split', os.path.basename(path), f'{path} file {was}->{n} lines, over {cap}') if n > was else None
+    return ('Grow', os.path.basename(path), f'{path} file {was}->{n} lines, over {cap}') if n > was else None
 
 
 def moved_lengths(files, base, head, cwd):
@@ -373,7 +375,7 @@ def grow_hits(files, base, head, cwd):
                 was = moved.get(name, 0)
             if length > limit and length > was:
                 key = re.sub(r'#\d+$', '', name).rsplit('.', 1)[-1]
-                hits.append(('Split', key, f'{path}:{line} {name} {was}->{length}'))
+                hits.append(('Grow', key, f'{path}:{line} {name} {was}->{length}'))
     return hits
 
 
@@ -945,19 +947,19 @@ def placement_hits(base, head, cwd):
         base_name = stem(os.path.basename(path))
         owner = next((f for t, f in folders.items() if base_name.startswith((t + '-', t + '_'))), None)
         if owner:
-            hits.append(('Split', os.path.basename(path), f'{path} new file of {owner}, which has a folder: '
+            hits.append(('Grow', os.path.basename(path), f'{path} new file of {owner}, which has a folder: '
                          f'put it in .local/src/{owner}/'))
         elif path.startswith('.local/lib/') and path.endswith('.sh'):
             tools = sourcers(head, cwd, path)
             if len(tools) < 2:
-                hits.append(('Split', os.path.basename(path), f'{path} new lib sourced by {len(tools)} tool(s)'
+                hits.append(('Grow', os.path.basename(path), f'{path} new lib sourced by {len(tools)} tool(s)'
                              f'{" (" + ", ".join(sorted(tools)) + ")" if tools else ""}, needs 2: code one tool '
                              'sources goes in that tool\'s folder, .local/src/<tool>/lib/'))
     return hits
 
 
 def coupling_hits(files, base, head, cwd):
-    """The Split hits of the fleet tools a change touches: a call site on an edge the conf does not
+    """The Grow hits of the fleet tools a change touches: a call site on an edge the conf does not
     allow (counted per caller and callee), and an UPPER write outside conf load (counted per tool),
     each more at <head> than at <base>; plus the placement hits. The conf is read at <base>, and a
     change outside .local/bin, .local/lib and .local/src skips it."""
@@ -978,12 +980,12 @@ def coupling_hits(files, base, head, cwd):
     e_old, e_new = edge_counts(old, conf), edge_counts(new, conf)
     for (src, dst), n in sorted(e_new.items()):
         if n > e_old.get((src, dst), 0):
-            hits.append(('Split', f'{src}->{dst}', f'{src} edge {src} -> {dst} {e_old.get((src, dst), 0)}->{n} calls, '
+            hits.append(('Grow', f'{src}->{dst}', f'{src} edge {src} -> {dst} {e_old.get((src, dst), 0)}->{n} calls, '
                          f'no allow line in {COUPLING_CONF}: call down, or leave a wake (dispatch-wake.sh) for the tool above'))
     u_old, u_new = upper_writes(old, conf), upper_writes(new, conf)
     for tool, n in sorted(u_new.items()):
         if n > u_old.get(tool, 0):
-            hits.append(('Split', f'upper:{tool}', f'{tool} upper {u_old.get(tool, 0)}->{n} un-local UPPER writes: '
+            hits.append(('Grow', f'upper:{tool}', f'{tool} upper {u_old.get(tool, 0)}->{n} un-local UPPER writes: '
                          'make each local, or return the value'))
     return hits
 
@@ -1122,6 +1124,34 @@ def stock_counts(cwd, name, conf_text=None, ref='HEAD'):
     return [(f'{name}_functions', fn), (f'{name}_constants', cn), (f'{name}_blocks', bn), (f'{name}_sites', fx + cx + bx)]
 
 
+def long_functions(cwd, ref='HEAD'):
+    """(length, path, line, name) per function over its cap at <ref>, longest first. The cap is the grow
+    check's (the repo's SIZE_CONF at <ref>, else LIMIT), over every file that check reads, so the count
+    falls only when a function is split."""
+    text = blob(ref, SIZE_CONF, cwd)
+    rules = parse_size_conf(text)['functions'] if text else []
+    out = []
+    for path, (_, body) in code_tree(ref, cwd, []).items():
+        cap = cap_for(rules, path, LIMIT)
+        out += [(length, path, line, name) for name, line, length, _ in funcs(path, body) if length > cap]
+    return sorted(out, key=lambda o: (-o[0], o[1], o[2]))
+
+
+def long_main(argv):
+    ref, dirs = 'HEAD', []
+    while argv:
+        if argv[0] == '--ref' and len(argv) > 1:
+            ref, argv = argv[1], argv[2:]
+        elif argv[0].startswith('-') or dirs:
+            print(__doc__.split('\n\n')[1], file=sys.stderr)
+            return 2
+        else:
+            dirs, argv = [argv[0]], argv[1:]
+    for length, path, line, name in long_functions(dirs[0] if dirs else '.', ref):
+        print(f'{length} {path}:{line} {name}')
+    return 0
+
+
 def read_baseline(path):
     out = {}
     with open(path, encoding='utf-8') as f:
@@ -1177,10 +1207,11 @@ def stock_main(argv):
     if name and len(dirs) > 1:
         print('shape-grow --stock: --name names one repo', file=sys.stderr)
         return 2
-    counts = []
+    counts, over_cap = [], []
     for d in dirs:
         counts += stock_counts(d, name or repo_name(d), conf, ref)
-    for key, n in counts:
+        over_cap.append((f'{name or repo_name(d)}_fn_over_cap', len(long_functions(d, ref))))
+    for key, n in counts + over_cap:
         print(f'{key}={n}')
     if not check:
         return 0
@@ -1194,12 +1225,12 @@ def stock_main(argv):
 # --- escapes and the run -------------------------------------------------------------------------
 
 # The same grammar as agent-land's shape_gate reads, so a line one of them skips the other skips too.
-ESCAPE = re.compile(r'^[ \t]*(Split|Dup):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
+ESCAPE = re.compile(r'^[ \t]*(Dup):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
 
 
 def escapes(body):
-    """'Split' or 'Dup' -> {name: row id} from the body's escape lines."""
-    out = {'Split': {}, 'Dup': {}}
+    """'Dup' -> {name: row id} from the body's escape lines; a grown file, function or call has none."""
+    out = {'Dup': {}}
     for kind_, row, rest in ESCAPE.findall(body):
         for name in re.split(r'[\s,]+', rest.strip()):
             if name:
@@ -1210,6 +1241,8 @@ def escapes(body):
 def main(argv):
     if argv and argv[0] == '--stock':
         return stock_main(argv[1:])
+    if argv and argv[0] == '--long':
+        return long_main(argv[1:])
     if argv and argv[0] == '--coupling':
         return coupling_main(argv[1:])
     cwd, body, conf = '.', '', None
@@ -1237,17 +1270,16 @@ def main(argv):
     failed = 0
     for kind_, key, line in (grow_hits(files, base, head, cwd) + copy_hits(files, base, head, cwd, conf)
                              + coupling_hits(files, base, head, cwd)):
-        row = esc[kind_].get(key)
+        row = esc.get(kind_, {}).get(key)
         print(f'{line} [{kind_}: {row}]' if row else line)
         failed += not row
     if failed:
         sys.stdout.flush()  # the list, then the hint, in a log that merges the two
         print('shape-grow: fix each line above in this change. A grown function: extract the new logic as a pure '
               'function and call it. A grown file: put the new code in a new file (the tool\'s folder under .local/src, or '
-              '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. When that '
-              'cannot be done here, the PR body names an open board row that names it: "Split: <row id> <function or file name>..." '
-              'or "Dup: <row id> <name or path>..."; CI reads the body when its lint job runs, so push or re-run '
-              'that job after adding the line', file=sys.stderr)
+              '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. Only a copy that '
+              'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>..."; '
+              'CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
     return 1 if failed else 0
 
 

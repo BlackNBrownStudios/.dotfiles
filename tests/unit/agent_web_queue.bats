@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-web's Queue, answer, Home and Projects cards, the Daily tab, the Log's hour chart and project groups, the Sessions list and its conversation, the Sessions Runners rows, Infra's Red fixes and the shared table on Infra's Jobs, the Schedules tab, the Costs tab and the tab skeleton they share (tblTab)
-# are drawn by the real scripts, so they are tested against them (tests/agent-web/{queue,waiting,home,projects,focus,log,sessions,convo,fleet,alerts,infra,jobs,schedules,releases,costs,table,heads,look,readers,links,drawn,pack,text,kit}.test.mjs); skips where node is absent.
+# are drawn by the real scripts, so they are tested against them (tests/agent-web/{queue,waiting,home,projects,focus,log,intake,triage,sessions,convo,fleet,alerts,infra,jobs,schedules,releases,costs,settings,table,heads,look,readers,links,drawn,pack,text,kit}.test.mjs); skips where node is absent.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -73,6 +73,16 @@ setup() {
   assert_success
 }
 
+@test "agent-web Log Intake trace: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/intake.test.mjs"
+  assert_success
+}
+
+@test "agent-web triage.js the Intake panel under the outbox: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/triage.test.mjs"
+  assert_success
+}
+
 @test "agent-web releases.js the Releases tab: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/releases.test.mjs"
   assert_success
@@ -90,6 +100,16 @@ setup() {
 
 @test "agent-web costs.js: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/costs.test.mjs"
+  assert_success
+}
+
+@test "agent-web ui.js paint: folds recorded on toggle, unchanged html skipped, a select in use holds: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/paint.test.mjs"
+  assert_success
+}
+
+@test "agent-web settings.js: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/settings.test.mjs"
   assert_success
 }
 
@@ -135,6 +155,11 @@ setup() {
 
 @test "agent-web ui.js, the drawn mark agent-web-shot waits on: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/drawn.test.mjs"
+  assert_success
+}
+
+@test "agent-web ui.js number formatters read as agent_core::fmt does: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/fmt.test.mjs"
   assert_success
 }
 

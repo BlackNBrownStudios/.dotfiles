@@ -10,6 +10,8 @@
 # STALLED from an 11-19 verdict while the holder ran it WORKED every 30 minutes (ar-6922). Off the
 # holder (fleet-lease held exit 1) only an every-node runner counts, as in agentctl liveness. An
 # unknown holder (exit 2) or no fleet-lease (127) counts every runner: a fault detector errs loud.
+# One bad pass is a row, with no bad_streak debounce: a failed pass is work to fix, while the streak
+# gates only the fleet-liveness page (ar-7123), and the row's key dedups the next pass's filing.
 triage_runner_rows() {
   local c name sd v detail held=1
   proof_lib && sd=$(proof_state_dir)
@@ -18,7 +20,7 @@ triage_runner_rows() {
   for c in "$LEDGER_CONF_DIR"/*.conf; do
     [ -e "$c" ] || continue
     grep -qE '^KIND=["'"'"']?call' "$c" && continue
-    grep -qE '^ENABLED=["'"'"']?no' "$c" && continue
+    runner_off "$c" && continue
     [ "$held" = 1 ] || grep -qE '^SCOPE=["'"'"']?every-node' "$c" || continue
     name=$(scheduled_runner "$c") || continue
     v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)

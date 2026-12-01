@@ -113,6 +113,12 @@ pub struct Stats {
     /// `paused` while the project page carries `#intake/paused` (its board takes no new agent
     /// row), else `open` or empty.
     pub intake: String,
+    /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
+    pub inbox: String,
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    pub dispatch: String,
+    /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
+    pub share: Option<u32>,
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
@@ -308,22 +314,42 @@ pub fn set_prio(
     runner.run(&argv)
 }
 
-/// `notes projects --intake <name> --profile <profile> --set paused|open`: the one writer of a
-/// project's intake pause. A paused board takes no new agent row but the person's own words.
-pub fn set_intake(
+/// The project switches the Settings tab writes: a field, and the words it takes. `share` also
+/// takes a whole percent, 1 to 100.
+pub const SWITCHES: &[(&str, &[&str])] = &[
+    ("intake", &["paused", "open"]),
+    ("inbox", &["on", "off"]),
+    ("dispatch", &["on", "off"]),
+    ("share", &["none"]),
+];
+
+fn switch_value_ok(field: &str, value: &str) -> bool {
+    let Some((_, words)) = SWITCHES.iter().find(|(f, _)| *f == field) else {
+        return false;
+    };
+    words.contains(&value)
+        || (field == "share" && value.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n)))
+}
+
+/// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
+/// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
+/// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
+/// none of its rows; a `share` caps its part of the starts.
+pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,
     name: &str,
+    field: &str,
     value: &str,
 ) -> Result<String, String> {
-    if !safe_name(profile) || !safe_name(name) || !["paused", "open"].contains(&value) {
-        return Err(format!("refusing intake {value} for {profile}/{name}"));
+    if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
+        return Err(format!("refusing {field} {value} for {profile}/{name}"));
     }
     runner.run(
         &[
             "notes",
             "projects",
-            "--intake",
+            &format!("--{field}"),
             name,
             "--profile",
             profile,
@@ -636,9 +662,33 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
+    /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
+    /// marker), what holds a queue item no session has started (`board_queued`) and the open
+    /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
+    /// `board_epics`, every project's open feature epics, which the board does not count. None
+    /// when the feed failed.
+    pub board_running: Option<usize>,
+    pub board_queued: Option<usize>,
+    pub board_waiting: Option<usize>,
+    pub board_epics: Option<usize>,
     /// The whole agent board's points over the last 7 days, from the same day-log records as the
     /// cards' `board_7d`; None when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
+}
+
+impl Projects {
+    /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
+    /// the rows a session runs, the doing rows no session has started and the open rows still
+    /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
+    /// the board never counts. All `None` when the feed failed.
+    pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
+        self.board_open = totals.map(|t| t.agent);
+        self.board_running = totals.map(|t| t.agent_running);
+        self.board_queued = totals.map(|t| t.agent_queued);
+        self.board_waiting =
+            totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
+        self.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
+    }
 }
 
 /// What an ETA reads when the net rate is at or below zero: rows are filed as fast as they close.
@@ -799,7 +849,7 @@ pub fn window_words(c: &Card) -> String {
     let Some(w) = &c.window else {
         return NO_WINDOW.to_string();
     };
-    let days = |n: i64| crate::display::fmt::counted(n as usize, "day");
+    let days = |n: i64| agent_core::fmt::counted(n as usize, "day");
     let mut s = format!("{} rows", score(w));
     match (&w.due, w.days_left) {
         (Some(d), Some(n)) => {
@@ -814,10 +864,7 @@ pub fn window_words(c: &Card) -> String {
     }
     if w.interrupted > 0 {
         let n = i64::from(w.interrupted);
-        s += &format!(
-            ", {}",
-            crate::display::fmt::counted(n as usize, "interrupt")
-        );
+        s += &format!(", {}", agent_core::fmt::counted(n as usize, "interrupt"));
     }
     s
 }
@@ -834,7 +881,7 @@ pub fn on_time_words(c: &Card) -> String {
     let verdict = match o.state {
         "late" => format!(
             "late {}{eta}",
-            crate::display::fmt::counted(o.late_days as usize, "day")
+            agent_core::fmt::counted(o.late_days as usize, "day")
         ),
         "on track" => format!("on track{eta}"),
         NEVER => NEVER.to_string(),
@@ -907,7 +954,7 @@ pub fn version_words(v: &VersionEpics) -> String {
         "{}: {} open {}, {} of {} points done",
         v.version,
         v.epics,
-        crate::display::fmt::noun(v.epics as usize, "epic", "epics"),
+        agent_core::fmt::noun(v.epics as usize, "epic", "epics"),
         v.done_weight,
         v.total_weight
     )
@@ -993,9 +1040,9 @@ fn owner(i: &Item, labs: &[&str]) -> Option<String> {
         .map(String::from)
 }
 
-/// A minute count at a glance, `display::fmt::age`'s words: what the `oldest` column prints.
+/// A minute count at a glance, `agent_core::fmt::age`'s words: what the `oldest` column prints.
 pub fn wait_word(min: Option<i64>) -> String {
-    min.map_or_else(|| "-".to_string(), |m| crate::display::fmt::age(m * 60))
+    min.map_or_else(|| "-".to_string(), |m| agent_core::fmt::age(m * 60))
 }
 
 /// A running item no card owns, as the unlinked list words it: its project and whole title.
@@ -1103,7 +1150,7 @@ pub fn build(
             .then_with(|| a.name.cmp(&b.name))
     });
     out.cards = cards;
-    out.board_open = feed.and_then(|f| f.totals).map(|t| t.agent);
+    out.set_board(feed.and_then(|f| f.totals));
     out
 }
 

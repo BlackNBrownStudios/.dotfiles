@@ -33,6 +33,8 @@ setup() {
   # The readers source fleet-dispatch, which reads pace.* settings; the registry is private, so the
   # fixture copy (the sandbox helper this file does not load sets the same).
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json"
+  # The same readers load the dispatch conf, whose off list and shares are the project pages' tags (`notes projects --switches`): none here.
+  export DISPATCH_SWITCHES_CMD=true
   echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
 }
 
@@ -479,7 +481,7 @@ modes_map() {
   jq '.use_cases.liveness.modes.headless[0].test = "no such test" | .use_cases.liveness.modes.interactive[0].file = "tests/unit/nope.bats" | .use_cases.liveness.modes.voice = []
       | del(.use_cases.liveness.modes.cloud)' "$UC" > "$SANDBOX/uc.json"
   run uc_catalog_problems "$SANDBOX/uc.json"
-  assert_line --partial 'liveness: no test "no such test" in tests/unit/fleet_dispatch/fleet_dispatch_reap.bats'
+  assert_line --partial 'liveness: no test "no such test" in tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats'
   assert_line --partial 'liveness: no test "reap leaves a live session'
   assert_line 'liveness: mode voice is not in the vocabulary'
   assert_line --partial 'liveness: mode cloud is not listed'

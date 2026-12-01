@@ -37,7 +37,7 @@ Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "cards.js", "home.js", "queue.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "cards.js", "home.js", "queue.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -88,7 +88,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   assert.match(html, /data-ts="Question"><span class="tl">QUESTION<\/span><span class="tv">1</);
   assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);
   assert.match(html, /data-tsort="waited"[^>]*>waited<\/button>/);
-  const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h 5m<\/td><td class="wrap muted">session, 2 phases<\/td><td class="wrap">Ship it\?<\/td><\/tr>/.exec(html);
+  const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h05m<\/td><td class="wrap muted">session, 2 phases<\/td><td class="wrap">Ship it\?<\/td><\/tr>/.exec(html);
   assert.ok(row, html);
   assert.ok(Math.abs(Date.parse(row[1]) / 1000 - (now() - 3900)) < 5, "the hover is the exact time");
   assert.match(html, /data-need="nightly:unity-core"><td class="n">2<\/td><td>Failing<\/td><td>-<\/td><td class="n">-<\/td><td class="wrap muted">-<\/td>/, "an empty cell says so");
@@ -145,7 +145,7 @@ test("the opened record says what the row holds and how long it waited, exactly"
   assert.match(html, /<span class="nkind">Blocked<\/span>.*<span>holds 2 queued<\/span>/s);
   assert.match(html, /<td class="wrap muted">#high<\/td>/);
   assert.match(html, /<span class="nkind">To do<\/span>.*<span>#high<\/span>/s);
-  assert.match(html, /need k-stopped.*<span class="nkind">Stopped<\/span><span>dispatch<\/span><span>13h 5m<\/span><\/div><div class="ntitle">Dispatch stopped 13h/s, html);
+  assert.match(html, /need k-stopped.*<span class="nkind">Stopped<\/span><span>dispatch<\/span><span>13h05m<\/span><\/div><div class="ntitle">Dispatch stopped 13h/s, html);
   assert.doesNotMatch(html, /stopped:fleet-dispatch<\/span>/);
 });
 
@@ -273,11 +273,11 @@ test("an overdue verdict, not a past ETA, is what etaText draws late", () => {
   ctx.input = { done: 1, total: 2, eta_epoch: due };
   assert.doesNotMatch(vm.runInContext("etaText(input)", ctx), /qlate/, "no page clock of its own");
   ctx.input.overdue = { phase: "phase 2/2", age_min: 90, expected_min: 40 };
-  assert.match(vm.runInContext("etaText(input)", ctx), /<span class="qlate" title="[^"]*phase 2\/2 open 2h, expected 40m">overdue 2h \(ETA /);
+  assert.match(vm.runInContext("etaText(input)", ctx), /<span class="qlate" title="[^"]*phase 2\/2 open 1h30m, expected 40m">overdue 1h30m \(ETA /);
   // A verdict with no estimate still shows, and a row overdue with no phases at all (the session
   // running another plan's phase) says so instead of a dash.
   ctx.input = { overdue: { phase: "phase 2/3", age_min: 70, expected_min: 30 } };
-  assert.match(vm.runInContext("etaText(input)", ctx), />overdue 1h<\/span>$/);
+  assert.match(vm.runInContext("etaText(input)", ctx), />overdue 1h10m<\/span>$/);
 });
 
 test("Home has no Running section and no zero-count filler", () => {
@@ -289,7 +289,7 @@ test("Proposals is one row per stream with its count and ages; a click searches 
   const rows = [prop("a1"), prop("a2"), prop("b1", { stream: "analysis" })];
   const html = draw(home({ proposals: rows, proposals_head: "3 from 2 streams", proposals_table: table(3) }));
   assert.equal((html.match(/<tr class="jr pstream/g) || []).length, 2, "two streams, two rows");
-  assert.match(html, /<tr class="jr pstream" data-stream="dream"><td>dream<\/td><td>dotfiles<\/td><td class="n">10m<\/td><td class="n">24h<\/td><td class="n">2<\/td><\/tr>/);
+  assert.match(html, /<tr class="jr pstream" data-stream="dream"><td>dream<\/td><td>dotfiles<\/td><td class="n">10m<\/td><td class="n">1d0h<\/td><td class="n">2<\/td><\/tr>/);
   assert.doesNotMatch(html, /data-accept=/, "the records open from a row, not before");
   assert.doesNotMatch(html, /home-prop-q/, "no search bar until one is asked for");
   const open = draw(home({ proposals: rows, proposals_head: "3 from 2 streams", proposals_table: { ...table(3), q: "stream:=dream" } }));
@@ -307,8 +307,8 @@ test("Proposals is one row per stream with its count and ages; a click searches 
 });
 
 const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off target: Outcome", all_ok: false, rows: [
-  { question: "Cost", level: "ok", parts: ["$12.54 per merged item"] },
-  { question: "Outcome", level: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
+  { question: "Cost", tone: "ok", parts: ["$12.54 per merged item"] },
+  { question: "Outcome", tone: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
 ], ...o });
 
 test("Vitals sits under the cards and above Needs you, a row per question, the off ones marked", () => {
@@ -320,7 +320,7 @@ test("Vitals sits under the cards and above Needs you, a row per question, the o
 });
 
 test("an unread vital is dim, so it never looks like a healthy row", () => {
-  const rows = [{ question: "Cost", level: "nodata", parts: ["? per merged item"] }];
+  const rows = [{ question: "Cost", tone: "neutral", parts: ["? per merged item"] }];
   assert.match(draw(home({ vitals: vitals({ rows }) })), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
 });
 
@@ -333,8 +333,8 @@ test("Vitals folds to its head when all are on target, and shows nothing until i
 });
 
 // Cards as hub_core::cards serializes them: a link is its href.
-const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", level: "ok", bar: [{ level: "ok", n: 2 }, { level: "red", n: 1 }],
-  parts: [{ label: "Working", value: "2", level: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
+const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }],
+  parts: [{ label: "Working", value: "2", tone: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
 // The page's cards, read from hub-core (hub_core::cards::ORDER, Needs you first, without Main red: agent-web cards.rs PAGE_SKIPS).
 const TABS = [...readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8").match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => t !== "red");
 const cards = () => TABS.map((t) => card(t));
@@ -356,14 +356,14 @@ test("the cards lead Home, one per tab, each title opening its tab with what it 
 });
 
 test("a look-first row opens its record, and is pilled only when it is not ok", () => {
-  const first = [{ text: "trader-x", sub: "stalled 3h", level: "red", link: "#sessions/trader-x" }, { text: "binks", sub: "", level: "ok", link: null }];
+  const first = [{ text: "trader-x", sub: "stalled 3h", tone: "bad", link: "#sessions/trader-x" }, { text: "binks", sub: "", tone: "ok", link: null }];
   const html = drawCards([card("sessions", { lists: [{ head: "Where to look first", rows: first }] })]);
   assert.match(html, /<div class="kl"><div class="kfh">Where to look first<\/div><a class="kf" href="#sessions\/trader-x"><span><b>trader-x<\/b><small>stalled 3h<\/small><\/span><em class="bad">broken<\/em><\/a>/);
   assert.match(html, /<a class="kf" href="#sessions"><span><b>binks<\/b><\/span><\/a>/, "no record: the row opens the tab, and an ok row has no pill");
 });
 
 test("a card whose read failed says NO DATA and why, never an all-clear", () => {
-  const html = drawCards([card("alerts", { big: "-", unit: "no data", level: "nodata", bar: [], parts: [], error: "Prometheus: down" })]);
+  const html = drawCards([card("alerts", { big: "-", unit: "no data", tone: "neutral", bar: [], parts: [], error: "Prometheus: down" })]);
   assert.match(html, /<div class="kbig ">-<span class="ku">no data<\/span><\/div><div class="kbar" title="no data"><i><\/i><\/div><div class="cline warn">Prometheus: down<\/div>/);
   assert.doesNotMatch(html, /kbig ok/);
 });
@@ -809,4 +809,37 @@ test("a reopened Home draws what this browser kept at once, says how old it is, 
     vm.runInContext(`hst.data = null; st.views.home = "nq=x"; seedHome()`, ctx);
     assert.equal(vm.runInContext("hst.data", ctx), null);
   } finally { ctx.fetch = before; delete ctx.localStorage; delete ctx.URLSearchParams; vm.runInContext(`hst.data = null; hst.kept = null; st.views.home = ""`, ctx); }
+});
+
+test("a hold's and a budget stop's opened card carry the control their text names, which runs its table action after an ask", async () => {
+  const needs = [
+    { kind: "hold", need: "blocked", project: "", text: "Hold dispatch, 2h: deploy.", id: "hold:dispatch", since: now() - 60 },
+    { kind: "budget", need: "blocked", project: "", text: "claude-a stopped at its daily budget.", id: "budget:claude-a", since: now() - 60 },
+    { kind: "red", need: "red", project: "", text: "x is red", id: "red:x" },
+  ];
+  const html = draw(home({ needs }), [], ["hold:hold:dispatch", "budget:budget:claude-a", "red:red:x"]);
+  assert.match(html, /data-nact="hold:hold:dispatch" data-nkind="hold" data-ntarget="dispatch"><button class="btn sm" data-nask>Release<\/button>/);
+  assert.match(html, /data-nact="budget:budget:claude-a" data-nkind="budget" data-ntarget="claude-a"><input data-free data-nusd[^>]*><button class="btn sm" data-nask>Raise today<\/button>/);
+  assert.equal(html.split("data-nact=").length, 3, "no other kind has one");
+  const asked = [], was = ctx.fetch;
+  ctx.fetch = Object.assign(async (path, init) => { if (init?.body === undefined) return was(path, init); asked.push([path, init.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "x", output: "" }) }; }, { cards: true });
+  const click = (nact, kind, target, hit) => { ctx.box = { dataset: { nact, nkind: kind, ntarget: target } }; ctx.t = { closest: (sel) => (sel === hit ? {} : null) }; vm.runInContext("needActClick(box, t)", ctx); };
+  click("hold:hold:dispatch", "hold", "dispatch", "[data-nask]");
+  assert.deepEqual(asked, [], "the first click only asks");
+  assert.equal(vm.runInContext("hst.act['hold:hold:dispatch'].ask", ctx), true);
+  click("budget:budget:claude-a", "budget", "claude-a", "[data-nask]");
+  assert.match(vm.runInContext("hst.act['budget:budget:claude-a'].err", ctx), /Give the dollars/, "a budget with no amount is refused here");
+  vm.runInContext("hst.act['budget:budget:claude-a'].usd = '2.50'", ctx);
+  click("budget:budget:claude-a", "budget", "claude-a", "[data-nask]");
+  click("budget:budget:claude-a", "budget", "claude-a", "[data-nyes]");
+  click("hold:hold:dispatch", "hold", "dispatch", "[data-nyes]");
+  await vm.runInContext("Promise.resolve()", ctx);
+  assert.deepEqual(asked.sort(), [
+    ["/api/action/budget-raise", JSON.stringify({ target: "claude-a", usd: "2.50", confirm: true })],
+    ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })],
+  ].sort());
+  await vm.runInContext("refreshHome()", ctx);
+  ctx.fetch = was;
+  vm.runInContext("hst.act = {}", ctx);
+  reads.length = 0;
 });

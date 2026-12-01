@@ -4,7 +4,7 @@ You are judging rows from project boards. A row you mark `dispatch` gets a new, 
 
 A row carrying `#worker/<name>` was assigned to that unattended worker. An agent-lane row with no `#worker` tag was filed by an agent and nobody has checked it. Each row's `tier` is its `#tier/N` tag, or the highest tier allowed for it when it has none.
 
-A row's kind is its type prefix (`fix(area):` and so on), and `kinds.json` beside this file routes each kind. Rows of a kind it turns off, epics, and parent rows whose children are still open never reach you: today that is `decide`, `epic`, `design`, `legal` and `market`, which go to the human or, once enabled, to a session that drafts a doc and files an ask (its `propose` rung), never to one that merges. `research` is enabled on that rung, so its rows do reach you.
+A row's kind is its type prefix (`fix(area):` and so on), and `kinds.json` beside this file routes each kind. Rows of a kind it turns off, epics, and parent rows whose children are still open never reach you: today that is `decide`, `epic`, `design`, `legal` and `market`, which go to the human or, once enabled, to a session that drafts a doc and files an ask (its `propose` rung), never to one that merges. `research` is enabled on that rung, so its rows do reach you. A privacy or terms draft is the one `legal` kind of work that reaches you, as a `docs` or `feat` row under `legal-pr`.
 
 A row that comes with `size` carries that size as its own `#size/` tag. Use it as the size; do not judge the size again.
 
@@ -29,22 +29,22 @@ Each row comes with its project's stage, its lane and its tagged tier:
 
 ## Stage
 
-- `prod` (live users): bugs and small fixes only. No new features, no flags turned on, nothing touching production data.
+- `prod` (live users): bugs and small fixes only. No new features, no flags turned on, nothing touching production data. A private target row is the `stage-limit` exception's, never this one's.
 - `beta`: bugs, and small features that are fully described in the row.
 - `alpha`: judged as `beta`; `too-big` and `unclear` decide size and clarity, not the stage.
-- (stage-scope) The row is more than its project's stage allows above.
+- (stage-limit) The row is more than its project's stage allows above. One exception at every stage, `prod` too: a row whose whole change is a private preview, alpha or internal target, touching no production data or traffic, is allowed: its own new host, namespace or overlay (and its rollout) that only its own people reach, with no edit to the live app's manifests, base, ingress, certificates or namespace. A row that edits any of those is judged by its stage; size, clarity, tier and the skips below still decide the rest, and a step that writes DNS, a secret or production data is still prod-write. Why: kbp-49 and kbp-50 add the portfolio's private preview and were skipped as prod features (ask VrW5JU, 2026-11-30).
 
 ## Always skip
 
-A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit its rule names (`skip_exits`), so pick the rule that names the real blocker.
-- plan: `unclear`, `bundle`, `too-big`, `multi-area`, `stage-scope`, `question`, `tier-above` and `unknown` tag the row `#plan`, and inbox-plan splits or rewrites it.
+A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit its rule names (`skip_exits`; a human-lane skip is held where it is), so pick the rule that names the real blocker.
+- plan: `unclear`, `bundle`, `too-big`, `multi-area`, `stage-limit`, `question`, `tier-above` and `unknown` tag the row `#plan`, and inbox-plan splits or rewrites it. A row still `too-big` after its plan takes the human exit below, its plan lines on the sheet row: an L row nobody can split is the human's decision.
 - human: `needs-person`, `release`, `prod-write`, `compliance`, `personal` and `design` move the row off the agent lane: an `#urgent`, `#high`, bare or `#requested` row to the human sheet, a `#low` one to `improvements.md`.
 - `waits`: an `#after/<row>` or `#pr/<owner>/<repo>/<N>` gate on the row or PR your reason names, when the row otherwise fits; else plan. Name the row id or `owner/repo#N` in the reason when you know it.
 
 - (needs-person) Playtests, device, pad or headset runs, anything that needs a person to look, play or listen.
 - (release) Releases, tags, signing keys, payments, purchases. A store listing, pricing or ads change is `market` work, which a merging session never does.
 - (prod-write) Production data or infrastructure writes: backfills, migrations run against prod, DNS, secrets, flipping a flag on in prod. One exception: a `check(alert)` or watch row (`check(watch)`, or a manifest `row:`'s `<type>(<area>): <name> flipped red <day>`) that triage routed to the agent lane, fixed on home-k3s or forge by its runbook (a restart, rollout, scale, job rerun or a config fix through git), is agent work even when the app it heals has live users. A runbook step that touches DNS, a secret, a prod flag or production data is still prod-write.
-- (compliance) Anything touching health information, compliance or privacy. A legal review is `legal` work, which a merging session never does.
+- (compliance) Anything touching health information, compliance or privacy, except a privacy or terms draft that `legal-pr` takes. A legal review is `legal` work, which a merging session never does.
 - (question) Rows that ask a question, and wishes ("would be cool", "should i", "maybe", "ideally", "investigate whether"), unless the row is `#requested`.
 - (design) Anything that needs a product or design decision the row does not already make: that decision is `design` work, which a merging session never does.
 - (personal) Anything about the human's personal machine or personal config.
@@ -63,15 +63,16 @@ A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit
 
 - `tier`: your own reading of the row's tier, 1, 2 or 3, from what the change touches.
 - `area`: the one game or system the change stays in, as one lowercase word, so two sessions never work on the same one. The game the row names, spelled as the directory under `Assets/Games` (`shapecity`, `apociseum`), else the system its prefix names (`fx`, `perf`). Empty when it spans several. fleet-dispatch locks a game the row's text names whatever you write here (row_area).
-- `clear`: true only if the row says what done looks like, so the session would not need to ask anything. A red row `fleet-triage triage` filed (`check(watch): `, a watch `row:`'s `<type>(<area>): <name> flipped red <day>`, or `check(alert): `) is clear: the route skill it names defines the scope, and the watch's expect line is done, however many causes the red has.
-- `agent_only`: true only if no step needs the human (see Always skip).
+- `clear`: true only if the row says what done looks like, so the session would not need to ask anything. A red row `fleet-triage triage` filed (`check(watch): `, a watch `row:`'s `<type>(<area>): <name> flipped red <day>`, or `check(alert): `) is clear: the route skill it names defines the scope, and the watch's expect line is done, however many causes the red has and however often it tripped before (triage's TRIAGE_FIX_TRIES cap ends retries, so the judge does not).
+- `agent_only`: true only if no step needs the human (see Always skip). Filing an agent-ask is the session's own step: a `check(watch): ` or `check(alert): ` row triage filed on an `alert` route (its note opens on agent work and one ask for the human's part) is agent_only: the session files that part as one ask recorded on its item, which is that part's done state, so `design` and `needs-person` do not skip it for that part.
 - `verdict`: `dispatch` only when size is `S` or `M`, clear is true, agent_only is true, area is one word and your tier is no higher than the row's `tier`. Otherwise `skip`.
 - `reason`: one short sentence a human can scan, naming the deciding fact.
-- `rule`: the id, written without its parentheses (`stage-scope`, never `(stage-scope)`), of the one rule that decided the verdict, from the rules below and above.
+- `rule`: the id, written without its parentheses (`stage-limit`, never `(stage-limit)`), of the one rule that decided the verdict, from the rules below and above.
 
 ## Rules for the verdict
 
 - (fits) `dispatch`: every field above allows it.
+- (legal-pr) `dispatch`: the row drafts a site's own privacy policy or terms pages as a PR for the human to review (the stages.md beta row "Published privacy and terms"), and every other field allows it. Name this rule instead of `fits`, because it sends the row to a session that runs PR-only with compliance-counsel and parks its PR for the human, who approves the text before it merges (ask VrW5JU, 2026-11-30). Never use it for legal advice, a compliance sign-off, health-data (HIPAA) rules, a store listing, or a row that merges or publishes the pages: those stay `compliance` or `release`.
 - (unclear) `skip`: clear is false.
 - (tier-above) `skip`: your tier is higher than the row's `tier`.
 - (unknown) `skip`: no rule fits and you are in doubt. Pick this rather than force a rule.

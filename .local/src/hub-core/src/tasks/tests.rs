@@ -19,7 +19,26 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
     assert_eq!(row("playtest", "open").actions(), ["done", "drop"]);
     assert!(
         row("agent", "done").actions().is_empty(),
-        "a closed row is the record"
+        "a closed row with no id cannot be named to reopen"
+    );
+    let closed = |lane: &str| Row {
+        id: Some("ar-142".into()),
+        ..row(lane, "done")
+    };
+    assert_eq!(
+        closed("agent").actions(),
+        ["reopen"],
+        "a closed row only reopens"
+    );
+    assert_eq!(closed("human").actions(), ["reopen"]);
+    assert!(closed("playtest").actions().is_empty());
+    let queue_shaped = Row {
+        id: Some("ucp-819-hurt-grunts".into()),
+        ..row("agent", "done")
+    };
+    assert!(
+        queue_shaped.actions().is_empty(),
+        "no Reopen button for an id the write would refuse"
     );
 }
 
@@ -384,7 +403,11 @@ fn closed_rows_run_by_the_day_they_closed_then_by_project() {
 #[test]
 fn priority_and_size_sort_by_rank_not_by_spelling() {
     use crate::table::View;
-    let f = rows();
+    let mut f = rows();
+    // The weight notes gives each row's size: unsized 1, m 3, xl 21, s 1.
+    for (r, w) in f.rows.iter_mut().zip([1, 3, 21, 1]) {
+        r.weight = w;
+    }
     let open = f.open_rows(None);
     let by = |col: &str, dir: &str| View::new::<Row>("", "all", col, dir).apply(&open);
     assert_eq!(texts(&by("priority", "desc"))[0], "water");
@@ -766,12 +789,11 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
 }
 
-fn add(text: &str, priority: &str, to: Option<&str>, game: Option<&str>) -> Verb {
+fn add(text: &str, priority: &str, to: Option<&str>) -> Verb {
     Verb::Add {
         text: text.into(),
         priority: priority.into(),
         to: to.map(String::from),
-        game: game.map(String::from),
     }
 }
 
@@ -826,11 +848,7 @@ fn feed_err(f: &Fake) -> String {
 #[test]
 fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     assert_eq!(
-        argv(&w(
-            "human",
-            add("fix the menu", "urgent", Some("v1.2.0"), None)
-        ))
-        .unwrap(),
+        argv(&w("human", add("fix the menu", "urgent", Some("v1.2.0")))).unwrap(),
         [
             "notes",
             "ptask",
@@ -845,30 +863,19 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
         ]
     );
     assert_eq!(
-        argv(&w("agent", add("-lead dash", "normal", None, None))).unwrap()[5..],
+        argv(&w("agent", add("-lead dash", "normal", None))).unwrap()[5..],
         ["--agent", "add", "--", "-lead dash"],
         "normal is no tag"
     );
     assert_eq!(
-        argv(&w("agent", add("ship it", "high", None, None))).unwrap()[5..],
+        argv(&w("agent", add("ship it", "high", None))).unwrap()[5..],
         ["--agent", "add", "--", "ship it #high"],
         "high is a tag now that an untagged row is normal"
     );
-    assert_eq!(
-        argv(&w(
-            "playtest",
-            add("ball clips", "low", None, Some("Arena"))
-        ))
-        .unwrap()[5..],
-        [
-            "--playtest",
-            "add",
-            "--game",
-            "Arena",
-            "--",
-            "ball clips #low"
-        ]
-    );
+    // the playtest lane is retired: nothing adds a check there
+    assert!(argv(&w("playtest", add("ball clips", "low", None)))
+        .unwrap_err()
+        .contains("retired"));
     let done = Verb::Done {
         raw: RAW.into(),
         proof: Some("pr:12".into()),
@@ -876,7 +883,7 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     };
     assert_eq!(
         argv(&w("agent", done)).unwrap()[5..],
-        ["--agent", "--exact", "done", "--proof", "pr:12", "--", RAW]
+        ["--agent", "--exact", "done", "--proof=pr:12", "--", RAW]
     );
     let done = Verb::Done {
         raw: RAW.into(),
@@ -885,15 +892,15 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     };
     assert_eq!(
         argv(&w("human", done)).unwrap()[5..],
-        ["--exact", "done", "--unverified", "played it", "--", RAW]
+        ["--exact", "done", "--unverified=played it", "--", RAW]
     );
     assert_eq!(
         argv(&w("human", drop(Some("stale"), None))).unwrap()[5..],
-        ["--exact", "drop", "--why", "stale", "--", RAW]
+        ["--exact", "drop", "--why=stale", "--", RAW]
     );
     assert_eq!(
         argv(&w("human", drop(Some(" "), Some("ar-142")))).unwrap()[5..],
-        ["--exact", "drop", "--dup", "ar-142", "--", RAW]
+        ["--exact", "drop", "--dup=ar-142", "--", RAW]
     );
 }
 
@@ -921,10 +928,8 @@ fn start_goes_through_fleet_dispatch_promote() {
 
 #[test]
 fn move_version_and_edit_pass_the_row_after_the_separator() {
-    let mv = |project: Option<&str>, to: Option<&str>| Verb::Move {
-        raw: RAW.into(),
-        project: project.map(String::from),
-        to: to.map(String::from),
+    let mv = |project: Option<&str>, to: Option<&str>| {
+        Verb::moved(RAW, project.map(String::from), to.map(String::from))
     };
     assert_eq!(
         argv(&w("human", mv(Some("other"), None))).unwrap()[5..],
@@ -957,14 +962,123 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
         argv(&w("agent", Verb::Demote { raw: RAW.into() })).unwrap()[5..],
         ["--agent", "--exact", "demote", "--", RAW]
     );
-    let edit = Verb::Edit {
-        raw: RAW.into(),
-        text: " -ship it today ".into(),
-    };
+    let edit = Verb::new_text(RAW, " -ship it today ");
     assert_eq!(
         argv(&w("human", edit)).unwrap()[5..],
-        ["--exact", "edit", "--text", "-ship it today", "--", RAW]
+        ["--exact", "edit", "--text=-ship it today", "--", RAW]
     );
+}
+
+fn moving(project: Option<&str>, to: Option<&str>, children: &str) -> Verb {
+    Verb::Move {
+        raw: RAW.into(),
+        project: project.map(String::from),
+        to: to.map(String::from),
+        children: Some(children.into()),
+    }
+}
+
+#[test]
+fn a_move_to_a_project_says_where_its_open_children_go() {
+    assert_eq!(
+        argv(&w("agent", moving(Some("other"), None, " ar-142 "))).unwrap()[5..],
+        [
+            "--agent",
+            "--exact",
+            "move",
+            "--project",
+            "other",
+            "--children",
+            "ar-142",
+            "--",
+            RAW
+        ]
+    );
+    assert_eq!(
+        argv(&w("human", moving(Some("other"), None, "drop"))).unwrap()[9..11],
+        ["--children", "drop"]
+    );
+    for bad in [
+        moving(None, Some("v1.0.0"), "drop"),
+        moving(Some("other"), None, "--all"),
+        moving(Some("other"), None, "AR 1"),
+        moving(Some("other"), None, "ucp-819-hurt-grunts"),
+    ] {
+        assert!(argv(&w("human", bad)).is_err());
+    }
+}
+
+fn editing(text: Option<&str>, append: Option<&str>, detail: &[&str]) -> Verb {
+    Verb::Edit {
+        raw: RAW.into(),
+        text: text.map(String::from),
+        append: append.map(String::from),
+        detail: detail.iter().map(|d| d.to_string()).collect(),
+    }
+}
+
+#[test]
+fn an_edit_appends_words_or_adds_detail_lines_alone() {
+    assert_eq!(
+        argv(&w(
+            "human",
+            editing(None, Some(" -today "), &["see pr:4", " "])
+        ))
+        .unwrap()[5..],
+        [
+            "--exact",
+            "edit",
+            "--append=-today",
+            "--detail=see pr:4",
+            "--",
+            RAW
+        ],
+        "a blank detail line is none"
+    );
+    assert_eq!(
+        argv(&w("agent", editing(Some(""), None, &["-why: x"]))).unwrap()[5..],
+        ["--agent", "--exact", "edit", "--detail=-why: x", "--", RAW],
+        "a detail line alone is an edit, and a blank text is none"
+    );
+    for bad in [
+        editing(Some("x"), Some("y"), &[]),
+        editing(None, None, &[" "]),
+        editing(None, None, &["two\nlines"]),
+        editing(None, Some("two\nlines"), &[]),
+    ] {
+        assert!(argv(&w("human", bad)).is_err());
+    }
+}
+
+#[test]
+fn a_reopen_names_the_closed_row_by_its_id_and_why() {
+    let reopen = |id: &str, why: &str| Verb::Reopen {
+        id: id.into(),
+        why: why.into(),
+    };
+    assert_eq!(
+        argv(&w("agent", reopen(" ar-142 ", " -PR was reverted "))).unwrap()[5..],
+        [
+            "--agent",
+            "reopen",
+            "--why=-PR was reverted",
+            "--",
+            "ar-142"
+        ]
+    );
+    for bad in [
+        reopen("", "x"),
+        reopen("--all", "x"),
+        reopen("ucp-819-hurt-grunts", "x"),
+        reopen("abcde-1", "x"),
+        reopen("ar-142", " "),
+        reopen("ar-142", "two\nlines"),
+    ] {
+        assert!(argv(&w("human", bad)).is_err());
+    }
+    assert!(argv(&w("playtest", reopen("ar-142", "x"))).is_err());
+    let audit = w("agent", reopen("ar-142", "reverted")).audit_entry("me", "web");
+    assert_eq!(audit.action, "board.reopened");
 }
 
 #[test]
@@ -1035,58 +1149,17 @@ fn writes_refuse_what_notes_would_misread() {
                 raw: "not a row".into(),
             },
         ),
-        w("human", add("x", "medium", None, None)),
-        w("human", add("  ", "high", None, None)),
-        w("human", add("x", "high", Some("next"), None)),
-        w("playtest", add("x", "high", Some("v1.0.0"), None)),
-        w("human", add("x", "high", None, Some("Arena"))),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: None,
-                to: Some(" ".into()),
-            },
-        ),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: Some("a b".into()),
-                to: None,
-            },
-        ),
-        w(
-            "human",
-            Verb::Move {
-                raw: RAW.into(),
-                project: None,
-                to: Some("next".into()),
-            },
-        ),
-        w(
-            "playtest",
-            Verb::Move {
-                raw: RAW.into(),
-                project: Some("other".into()),
-                to: None,
-            },
-        ),
+        w("human", add("x", "medium", None)),
+        w("human", add("  ", "high", None)),
+        w("human", add("x", "high", Some("next"))),
+        w("playtest", add("x", "high", Some("v1.0.0"))),
+        w("human", Verb::moved(RAW, None, Some(" ".into()))),
+        w("human", Verb::moved(RAW, Some("a b".into()), None)),
+        w("human", Verb::moved(RAW, None, Some("next".into()))),
+        w("playtest", Verb::moved(RAW, Some("other".into()), None)),
         w("playtest", Verb::Promote { raw: RAW.into() }),
-        w(
-            "human",
-            Verb::Edit {
-                raw: RAW.into(),
-                text: "two\nlines".into(),
-            },
-        ),
-        w(
-            "human",
-            Verb::Edit {
-                raw: "not a row".into(),
-                text: "x".into(),
-            },
-        ),
+        w("human", Verb::new_text(RAW, "two\nlines")),
+        w("human", Verb::new_text("not a row", "x")),
         w(
             "human",
             Verb::Done {
@@ -1218,7 +1291,9 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             state: state.into(),
             r#type: Some(ty.into()),
             section: section.map(Into::into),
-            held_until: (gate != "-" && state != "done").then(|| "2099-12-31T00:00".into()),
+            held_until: (gate.starts_with("at/") && state != "done")
+                .then(|| "2099-12-31T00:00".into()),
+            parked: gate.starts_with("hold/row-") && state == "open",
             ..Row::default()
         };
         let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
@@ -1226,4 +1301,12 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         n += 1;
     }
     assert!(n >= 8, "the fixture lost its rows");
+}
+
+// notes-cli writes `parked` on each feed row; this crate reads it by that name.
+#[test]
+fn a_feed_rows_parked_field_is_read_and_defaults_off() {
+    let on: Row = serde_json::from_str(r#"{"parked":true}"#).unwrap();
+    let off: Row = serde_json::from_str("{}").unwrap();
+    assert!(on.parked && !off.parked);
 }

@@ -81,12 +81,35 @@ impl App {
     /// The Stack tab reads on entering, on `r`, and on the tick while it is shown once
     /// `STACK_REFRESH` has passed: its stores (skills, hooks, rules) have no one file to watch.
     pub fn read_stack(&mut self) {
-        if self.stack_read.want() {
+        if self.stack.read.want() {
             let (tx, runner) = (self.tx.clone(), self.runner.clone());
             std::thread::spawn(move || {
                 let paths = hub_core::stack::Paths::from_env();
                 let s = hub_core::stack::read(&paths, runner.as_ref(), jobs::now());
                 let _ = tx.send(Msg::Stack(Box::new(s)));
+            });
+        }
+    }
+
+    /// The tabs no file feeds read on entering and on `r`, and on the tick only once their refresh
+    /// has passed.
+    pub fn read_polled(&mut self, tab: Tab, tick: bool) {
+        match tab {
+            Tab::Stack if !tick || self.stack.due(STACK_REFRESH) => self.read_stack(),
+            Tab::Settings if !tick || self.settings.due(SETTINGS_REFRESH) => self.read_settings(),
+            _ => {}
+        }
+    }
+
+    /// The Settings tab reads on entering, on `r`, and on the tick while it is shown once
+    /// `SETTINGS_REFRESH` has passed: a setting is changed by hand and no file is watched.
+    pub fn read_settings(&mut self) {
+        if self.settings.read.want() {
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Settings(Box::new(crate::settingstab::read(
+                    runner.as_ref(),
+                ))));
             });
         }
     }
@@ -1025,17 +1048,29 @@ impl App {
         self.controls.capacity = Some(capacity::read_fleet(runner.as_ref()));
     }
 
-    /// Start a timer the header says is stopped, confirmed; the re-read shows it on.
+    /// Run the action-table row a stopped timer's part offers (its Reload), confirmed; the
+    /// re-read shows the timer on.
     pub(super) fn start_timer(&mut self, name: String) {
-        let label = format!("start {name}");
-        self.controls.running = Some(label.clone());
+        self.controls.running = Some(name.clone());
         self.controls.said = None;
         let tx = self.tx.clone();
-        let runner = self.runner.clone();
+        let (runner, gather) = (self.runner.clone(), self.gather);
         std::thread::spawn(move || {
-            let r = hub_core::capacity::start(runner.as_ref(), &name);
-            audited(entry("timer.started", &name), &r);
-            let _ = tx.send(Msg::Acted(said(&label, r)));
+            let ctx = action_table::Ctx {
+                gather,
+                ..action_table::Ctx::new(runner.as_ref())
+            };
+            let def = action_table::find(&name);
+            let r = def
+                .as_ref()
+                .ok_or_else(|| format!("no action {name}"))
+                .and_then(|d| action_table::run(d, &action_table::Args::new(), true, &ctx));
+            let action = def.map_or_else(
+                || "action.refused".into(),
+                |d| action_table::audit_action(&d),
+            );
+            audited(entry(&action, ""), &r);
+            let _ = tx.send(Msg::Acted(said(&name, r)));
         });
     }
 
@@ -1048,15 +1083,16 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.gather);
         std::thread::spawn(move || {
-            let snap = gather(runner.as_ref());
-            let r = actions::plan(
-                a,
-                &target,
-                account.as_deref(),
-                &snap.sessions(),
-                &snap.accounts,
-            )
-            .and_then(|steps| actions::execute(&steps, runner.as_ref()));
+            let ctx = action_table::Ctx {
+                gather,
+                ..action_table::Ctx::new(runner.as_ref())
+            };
+            let mut args = action_table::Args::new();
+            args.insert("target".into(), target.clone());
+            args.extend(account.clone().map(|a| ("account".to_string(), a)));
+            let r = action_table::find(a.name())
+                .ok_or_else(|| format!("no action {}", a.name()))
+                .and_then(|def| action_table::run(&def, &args, true, &ctx));
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),
@@ -1393,9 +1429,12 @@ impl App {
         let tx = self.tx.clone();
         let runner = self.runner.clone();
         std::thread::spawn(move || {
-            let r = hub_core::projects::set_intake(runner.as_ref(), &profile, &name, value);
+            let r =
+                hub_core::projects::set_switch(runner.as_ref(), &profile, &name, "intake", value);
             audited(
-                entry("project.intake-set", &name).to(serde_json::json!({ "intake": value })),
+                entry("settings.project-set", &name).to(
+                    serde_json::json!({ "profile": profile, "field": "intake", "value": value }),
+                ),
                 &r,
             );
             let _ = tx.send(Msg::TasksActed(said(&label, r)));

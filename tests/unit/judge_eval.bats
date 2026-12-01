@@ -346,6 +346,9 @@ EOF
   assert_failure 2
 }
 
+# bars: the shipped promote bars, as ask-judge.conf's PROMOTE_BAR_<LEVEL> lines
+bars() { printf 'PROMOTE_BAR_SELF=70\nPROMOTE_BAR_REPO=85\n' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"; }
+
 # cell <type> <level> <right> [wrong]: that many scored shadow answers of the type at the level
 cell() {
   local i
@@ -354,7 +357,7 @@ cell() {
 }
 
 @test "promote: the bar scales with level; fleet, a hard stop, a live cell and a cell over a weak narrower one are not candidates" {
-  echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  bars
   cell slow self 10        # Wilson low bound 72.2: past 70
   cell mid repo 10         # 72.2: under 85
   cell wide repo 25        # 86.7: past 85
@@ -371,10 +374,18 @@ cell() {
   assert_success
   assert_line --regexp '^wide +repo +25/25 +100% \[86.7-100\] +85% +candidate: low bound 86.7% past the 85% bar over 25 scored$'
   assert_line --regexp '^nar +repo .* held: the row would also open self \(low bound 23.7%\), under its bar$'
-  # negative control: with no bars in the conf, nothing is a candidate
-  sed -i '/^PROMOTE_BARS=/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  # a bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>: an override moves it over the conf line
+  mkdir -p "$HOME/.agent/settings"
+  sed -i "/^runner.ask-judge.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PROMOTE_BAR_REPO|90|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$JUDGE_EVAL" promote --json
-  assert_equal "$(jq '[.[] | select(.status == "candidate")] | length' <<<"$output")" 0
+  assert_success
+  assert_equal "$(jq -c '[.[] | select(.type == "wide" and .level == "repo") | .bar, .status]' <<<"$output")" '[90,"below"]'
+  sed -i "/^runner\.ask-judge\.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"
+  # negative control: a bar the conf no longer sets stops the read, naming the key, instead of promoting nothing
+  sed -i '/^PROMOTE_BAR_/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  run --separate-stderr "$JUDGE_EVAL" promote --json
+  assert_failure 1
+  [[ "$stderr" == *runner.ask-judge.PROMOTE_BAR_SELF* ]] || fail "stderr: $stderr"
   run "$JUDGE_EVAL" promote --sideways
   assert_failure 2
   run "$JUDGE_EVAL" promote --ask --any-prompt
@@ -382,7 +393,7 @@ cell() {
 }
 
 @test "promote: a cell in the demote list is demoted only while a row still opens it" {
-  echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  bars
   export AGENT_ASK_DEMOTED="$HOME/demoted"
   printf 'fast@repo\t%s\toverride\nwide@repo\t%s\toverride\n' "$NOW_ISO" "$NOW_ISO" > "$AGENT_ASK_DEMOTED"
   cell fast repo 25   # fast@repo=0 opens it, the demote list shuts it
@@ -394,10 +405,10 @@ cell() {
 }
 
 @test "promote --ask: one approval ask per candidate, never sent to the judge, and not asked again while pending or lately answered" {
-  echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  bars
   cell slow self 10
   cell wide_scope repo 25
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "$BATS_TEST_TMPDIR/judged" > "$BATS_TEST_TMPDIR/judge"; chmod +x "$BATS_TEST_TMPDIR/judge"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge" CLAUDE_CODE_SESSION_ID=the-briefing-caller
   run "$JUDGE_EVAL" promote --ask
@@ -497,15 +508,27 @@ cell() {
     ev filed t-retitled "$(ago '-3 days')"; ev edited t-retitled "$(ago '-3 days +1 hour')" by=inbox-triage
     ev filed t-planned "$(ago '-3 days')"; ev tagged t-planned "$(ago '-3 days +10 min')" 'why=+#size/m'
     ev planned t-planned "$(ago '-3 days +10 min +20 sec')"
+    # dispatch lifting a due #at/ or #nightly/ wait gates the row, and corrects nothing
+    ev filed t-due "$(ago '-3 days')"; ev tagged t-due "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=-#at/2026-11-28/1100 -#nightly/demo'
+    # a dispatch skip moving a session line's row to the sheet corrects the lane its writer tagged, not the filing (ar-5230);
+    # control: on a line the triager chose the lane for, the same move is a miss
+    local skip='why=dropped: on the demo sheet: dispatch skipped it (needs-person): a person must do it'
+    ev filed t-skip-session "$(ago '-3 days')" 'text=#agent #from/ar-1 fix(x): rotate it'; ev dropped t-skip-session "$(ago '-3 days +1 hour')" by=fleet-dispatch "$skip"
+    ev filed t-never-session "$(ago '-3 days')" 'text=#agent #from/ar-1 ci(x): merge it'; ev dropped t-never-session "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: on the demo sheet: dispatch never starts it: a person merges workflows'
+    ev filed t-skip-person "$(ago '-3 days')" 'text=fix(x): rotate it'; ev dropped t-skip-person "$(ago '-3 days +1 hour')" by=fleet-dispatch "$skip"
   } > "$INGEST"
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success
   # tp: t-kept, t-late (dropped after the window), t-planned, t-sized, t-held (a pass's sizing or gating re-tag is no correction),
-  # t-whyed (the priority pass's label) and t-dup;
-  # fp: t-edited, t-moved, t-resized (a human's), t-mixed (a non-pass word), t-whyed-human, t-whyswap (a session swapping a why), t-retitled; pending: t-young, t-young-edited
+  # t-whyed (the priority pass's label), t-dup, t-due, t-skip-session and t-never-session;
+  # fp: t-edited, t-moved, t-resized (a human's), t-mixed (a non-pass word), t-whyed-human, t-whyswap (a session swapping a why), t-retitled,
+  # t-skip-person; pending: t-young, t-young-edited
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending, .scored, .precision], (.misses | map([.id, .answer]) | sort)' <<<"$output"
-  assert_line '[16,7,7,2,14,50]'
-  assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
+  assert_line '[20,10,8,2,18,55.6]'
+  assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
+  # the whys above are the ones fleet-dispatch writes on a skip move (skip_exits and the aged-skip drop): a reworded one scores its moves as misses again
+  run grep -cE '(why=|echo )"dispatch (skipped|never starts) it' "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh"
+  assert_output 5
 }
 
 @test "inbox-priority: a priority the pass set is right when nobody else changes it for 48h; a later pass supersedes; triage ignores it" {
@@ -750,7 +773,7 @@ prompts_fixture() {
   echo 'ask body' > "$HOME/tpl/ask.md"; echo '{"type":"object","title":"verdict-schema"}' > "$HOME/tpl/verdict.schema.json"
   echo '{"kind":"fix"}' > "$HOME/gates/kinds.json"; echo '{"pool":1}' > "$HOME/gates/classes.json"
   export JUDGE_EVAL_GATE_FILES_PRO_CALLER="$HOME/gates/kinds.json:$HOME/gates/classes.json"
-  printf '# the judge - decides things.\n#\n# Called by pro-caller.\n\nSCORE=ask-answers\nMODEL=m-judge\nPROMPT="%s"\nSCHEMA="%s"\nCALLER=pro-caller\nDELAY_RULES=fast@repo=0\nAUDIT_RATES="self=10"\n' \
+  printf '# the judge - decides things.\n#\n# Called by pro-caller.\n\nSCORE=ask-answers\nMODEL=m-judge\nPROMPT="%s"\nSCHEMA="%s"\nCALLER=pro-caller\nDELAY_RULES=fast@repo=0\nPRECEDENTS=7\n' \
     "$HOME/tpl/policy.md" "$HOME/tpl/verdict.schema.json" > "$AGENTCTL_CONF_DIR/the-judge.conf"
   printf '# the runner - two passes.\nSCORE=triage-untouched\nMODEL=m-run\nPROMPT="%s:%s"\n' "$HOME/tpl/route.md" "$HOME/tpl/ask.md" > "$AGENTCTL_CONF_DIR/the-runner.conf"
   mkdir -p "$HOME/callers"
@@ -774,7 +797,7 @@ prompts_fixture() {
   assert_output --partial "(sha $(git hash-object "$HOME/tpl/policy.md"))"
   assert_line --partial 'verdict-schema'
   assert_line 'DELAY_RULES="fast@repo=0"'
-  assert_line 'AUDIT_RATES="self=10"'
+  assert_line 'PRECEDENTS="7"'
   assert_line --regexp '^JUDGE_HARD_STOPS="[^"]*external'
   # the second lane's two prompt files, the first with its include in place
   assert_line 'route head'
@@ -797,6 +820,21 @@ prompts_fixture() {
   run "$JUDGE_EVAL" prompts nope
   assert_failure 2
   assert_output --partial 'lanes: the-judge the-runner'
+}
+
+@test "prompts: a gate with a settings row prints the value in force, and an unreadable one fails the lane naming it" {
+  prompts_fixture
+  printf 'SCORE=ask-answers\nPROMPT="%s"\nPRECEDENTS=7\n' "$HOME/tpl/policy.md" > "$AGENTCTL_CONF_DIR/ask-judge.conf"; bars
+  mkdir -p "$HOME/.agent/settings"
+  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  run "$JUDGE_EVAL" prompts ask-judge
+  assert_success
+  assert_line 'PRECEDENTS="9"'
+  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|lots|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$JUDGE_EVAL" prompts ask-judge
+  assert_failure
+  [[ "$stderr" == *runner.ask-judge.PRECEDENTS* ]] || fail "stderr: $stderr"
+  refute_line --partial 'PRECEDENTS='
 }
 
 @test "prompts: a missing PROMPT file is an error and the other lanes still print (negative control)" {

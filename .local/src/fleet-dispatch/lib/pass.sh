@@ -314,11 +314,26 @@ kick_start() {
   return "$rc"
 }
 
+# run_args [flag...] -- the pass's flags, read before the lease, the lock or any start: sets DRY. rc 0 runs the pass,
+# 1 answered --help (usage on stdout, nothing started), 2 is an unknown flag (usage on stderr). A flag the pass
+# ignored once started a real pass on `run --help` (ar-7189).
+run_args() {
+  DRY=0
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --dry-run) DRY=1 ;;
+      -h | --help) usage; return 1 ;;
+      *) echo "fleet-dispatch run: unknown flag: $a" >&2; usage 19 >&2; return 2 ;;
+    esac
+  done
+}
+
 cmd_run() {
   local why live room gap
+  run_args "$@"; why=$?
+  [ "$why" = 0 ] || return $((why == 2 ? 2 : 0))
   fleet_hosts >/dev/null   # once, so each subshell of the pass inherits the roster
-  DRY=0
-  [ "${1:-}" = --dry-run ] && DRY=1
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).
@@ -347,7 +362,7 @@ cmd_run() {
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
   [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
-  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $DISPATCH_STATE_FRESH_MIN min, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; return 0; }
+  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark room

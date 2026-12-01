@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::display::fmt::{dur_min, usd};
 use agent_core::account::GATEWAY;
+use agent_core::fmt::{dur_min, usd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -38,9 +38,6 @@ pub use write::*;
 mod candidates;
 pub use candidates::*;
 pub use sessions::{sessions, Health};
-
-/// A queue item's priorities, as `agent-queue` takes them. A board row's are `tasks::PRIORITIES`.
-pub const PRIORITIES: [&str; 4] = ["urgent", "high", "normal", "low"];
 
 /// The harness of an item, or a session, that names none.
 pub const HARNESS_DEFAULT: &str = "claude";
@@ -218,6 +215,10 @@ pub struct Item {
     /// `<project>:<id>`: the board row this item works, the ledger's one link to the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<String>,
+    /// `<project>:<id>`, space-separated as the store writes them: the further board rows the
+    /// item works and its landing closes (`takes:`); `takes_list` splits them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<String>,
     /// `<server>:<tmux session>`, or a bare tmux session on agent-queue's server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -328,6 +329,13 @@ fn lenient_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D:
     })
 }
 
+/// The words of a header that lists values, split on spaces or commas.
+fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
+    v.unwrap_or("")
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+}
+
 /// A header's text, trimmed, or None when it is blank.
 fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
@@ -377,6 +385,11 @@ pub const TRAINEE_SESSION_PREFIX: &str = "ses_";
 impl Item {
     pub fn tag_list(&self) -> impl Iterator<Item = &str> {
         self.tags.split_whitespace()
+    }
+
+    /// The rows it takes (`<project>:<id>`, its `takes:` header, space- or comma-separated).
+    pub fn takes_list(&self) -> impl Iterator<Item = &str> {
+        words(self.takes.as_deref())
     }
 
     /// The session ids it ran in, oldest first (its `sessions:` header, space- or comma-separated):
@@ -491,11 +504,7 @@ impl Item {
     /// The words of its `pr:` field, each a PR ref (`owner/repo#N`, `#N` or `N`), split on
     /// spaces or commas.
     pub fn pr_refs(&self) -> impl Iterator<Item = &str> {
-        self.pr
-            .as_deref()
-            .unwrap_or("")
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|w| !w.is_empty())
+        words(self.pr.as_deref())
     }
 
     /// The board row the item works as (project, id): its `row:`, else the row it was promoted
@@ -727,9 +736,9 @@ impl Item {
     /// The priority one step up (`up`) or down, or None at the end of the scale or for a
     /// priority agent-queue does not know.
     pub fn bumped(&self, up: bool) -> Option<&'static str> {
-        let i = PRIORITIES.iter().position(|p| *p == self.priority)?;
+        let i = crate::priority::rank(&self.priority)?;
         let j = if up { i.checked_sub(1)? } else { i + 1 };
-        PRIORITIES.get(j).copied()
+        crate::priority::words().get(j).copied()
     }
 }
 

@@ -1,26 +1,34 @@
 //! The intake gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
 //! config, agent-runtime by default) a session's row enters the board only as an evidenced fault,
 //! source-of-truth work, a plan phase or the person's ask. The write carries the person's want
-//! (`--want`), or the row a `#why/<slug>` whose reason is urgent or high in `priority-reasons.tsv`
-//! (a red, an outage, a runtime fault that happens now or recurs) or is `sot` (it removes a second
-//! copy, a second reader or a gate with no number), or the row is health work as `notes improve --check` judges it (`improve::health_of`,
-//! the one list, which `notes improve` itself refuses). Anything else is an improvement, kept by
-//! `notes improve`, never a row dispatch can pick. A plan's phases come through `agent-queue add --plan`, a direct filer, and a person's
-//! own words are never gated, so neither reaches this check. A phase's session that splits its
-//! phase into rows files them as follow-ups, which do: one whose `#from/<id>` names a row a plan
-//! filed and whose reason is a fault or epic work is that phase's pass and is admitted
-//! ([`split_admits`]; ar-5824, where the rest pass of a split phase went to improvements as no
-//! evidenced fault). Polish from the same session is still refused. A verify pass's gap under the
-//! epic it checks is admitted the same way ([`verify_gap`]; ar-6520).
+//! (`--want` on a human channel; `ask` and `outbox` are the fleet's own and are no ask), or the row
+//! a `#why/<slug>` whose reason is urgent or high in `priority-reasons.tsv` (a red, an outage, a
+//! runtime fault that happens now or recurs) or is `sot`, or the row is health work as
+//! `notes improve --check` judges it (`improve::health_of`, which `notes improve` itself refuses).
+//! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick. A plan's
+//! phases come through `agent-queue add --plan`: from a hand session they file as its own tool and
+//! from a queue item they wait in the outbox, carrying `#origin/plan`.
 //!
-//! The daily cap (`intake_daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
+//! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
+//! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
+//! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
+//! ([`verify_gap`]; ar-6520), a hand session's own tool and the person at a terminal each have one.
+//! The table says who, trigger and why; this file holds only the mechanism.
+//!
+//! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
-//! Only the person's own words (`--want`, a person at a terminal) pass it (the human, 2026-11-29:
-//! "remove the exempts causing it to go in, we need intake done now"); every other writer is held.
+//! The setting `intake.open` set to `paused` is the same for every board at once (the Settings tab's
+//! Intake group), read before the per-project tag.
+//! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
+//! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
+//! the board, a story row or a plan's phase (`Writer::capped`); every
+//! other writer is held (the human, 2026-11-29: "remove the exempts causing it to go in"). Each skip
+//! is a row of admission.json (`notes-cap-*`), and the count leaves out an epic and a `--dup`.
 
+use crate::admission::{self, Table};
 use crate::config::Profile;
 use crate::ingest::{self, Event};
 use crate::reasons::{self, Reason};
@@ -47,19 +55,41 @@ const RANKED: &str = "quick-fault";
 const SCOPE: [&str; 1] = ["sot"];
 
 /// Why `row` may not enter `project`'s board, or None when it may. `project` is the canonical
-/// name (the project's directory); `wanted` is a `--want` on this write, the only form the
+/// name (the project's directory); `want` is the `--want` channel on this write, the only form the
 /// person's ask takes, since a `#requested` a session typed into its own row is no ask.
-pub(crate) fn refusal(project: &str, row: &str, wanted: bool) -> Result<Option<String>> {
+pub(crate) fn refusal(project: &str, row: &str, want: Option<&str>) -> Result<Option<String>> {
     let gated = crate::config::intake_gated();
     if !gated.iter().any(|g| g == project) {
         return Ok(None);
     }
-    Ok(refusal_in(&reasons::load()?, project, row, wanted))
+    Ok(refusal_in(
+        admission::table(),
+        &reasons::load()?,
+        project,
+        row,
+        want,
+    ))
 }
 
-fn refusal_in(all: &[Reason], project: &str, row: &str, wanted: bool) -> Option<String> {
+/// Whether `want` is the person's ask, which row `id` of `t` lets past a check: a human channel
+/// ([`projects::human_channel`]). The machine channels (`ask`, `outbox`) are the fleet's own words
+/// and pass nothing.
+fn asked(t: &Table, id: &str, want: Option<&str>) -> bool {
+    want.is_some_and(crate::projects::human_channel) && t.on(id)
+}
+
+fn refusal_in(
+    t: &Table,
+    all: &[Reason],
+    project: &str,
+    row: &str,
+    want: Option<&str>,
+) -> Option<String> {
     // Health work is refused by `notes improve` (exit 3), so the board is its only home.
-    if wanted || crate::epics::is_epic(row) || crate::improve::health_of(row).is_some() {
+    if asked(t, admission::GATE_WANT, want)
+        || (t.on(admission::GATE_EPIC) && crate::epics::is_epic(row))
+        || (t.on(admission::GATE_HEALTH) && crate::improve::health_of(row).is_some())
+    {
         return None;
     }
     let evidence = |r: &&Reason| {
@@ -68,7 +98,7 @@ fn refusal_in(all: &[Reason], project: &str, row: &str, wanted: bool) -> Option<
     };
     let admitting: Vec<&str> = all
         .iter()
-        .filter(evidence)
+        .filter(|r| t.on(admission::GATE_WHY) && evidence(r))
         .map(|r| r.slug.as_str())
         .collect();
     let why = match reasons::slug_of(row) {
@@ -89,7 +119,7 @@ const SPLIT: [&str; 2] = ["fault", "epic-turn"];
 /// Whether `row`, filed for a session's follow-up `line`, is a pass of a plan phase the gate admits:
 /// its reason is one of [`SPLIT`] and `line` is part of a plan phase ([`plan_phase`]).
 pub(crate) fn split_admits(p: &Profile, line: &str, row: &str) -> bool {
-    split_reason(row) && plan_phase(p, line)
+    admission::exempt(admission::GATE_SPLIT) && split_reason(row) && plan_phase(p, line)
 }
 
 /// Whether `row`'s `#why/` is one of [`SPLIT`].
@@ -98,7 +128,8 @@ fn split_reason(row: &str) -> bool {
 }
 
 /// Whether a session's follow-up `line` is part of a plan phase: its `#from/<id>` names a row a
-/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`). A follow-up from any
+/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`, or `filed` with it
+/// when its line waited in the outbox as `#origin/plan`). A follow-up from any
 /// other item, or with no `#from/`, is not. The tie is the record's, not the phase row's state: the
 /// phase's session often lands before the sweep files its split.
 fn plan_phase(p: &Profile, line: &str) -> bool {
@@ -109,10 +140,10 @@ fn plan_phase(p: &Profile, line: &str) -> bool {
     phase_of(&ingest::matching(p, |l| l.contains(&mark)), &from)
 }
 
-/// Whether `events` hold the `added` event of row `id` with origin `plan`.
+/// Whether `events` hold the `added` or `filed` event of row `id` with origin `plan`.
 fn phase_of(events: &[Event], id: &str) -> bool {
     events.iter().any(|e| {
-        e.action == "added"
+        (e.action == "added" || e.action == "filed")
             && e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
             && e.id.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(id))
     })
@@ -125,7 +156,8 @@ fn phase_of(events: &[Event], id: &str) -> bool {
 /// improvement leaves its epic with every leaf landed and its verify slug spent, so nothing ever
 /// checks it again (ar-6520: 33 gaps of 13 passes went to improvements, 14 epics stuck).
 pub(crate) fn verify_gap(p: &Profile, line: &str, row: &str) -> bool {
-    verify_epic_of(p, line).is_some_and(|epic| under_epic(row, &epic))
+    admission::exempt(admission::GATE_VERIFY_GAP)
+        && verify_epic_of(p, line).is_some_and(|epic| under_epic(row, &epic))
 }
 
 /// The epic `line`'s `#from/<item>` verifies, when that item is a `check(epics): verify <epic>`
@@ -171,28 +203,39 @@ pub const CAPPED: &str = "capped";
 fn board_of(e: &Event) -> &str {
     match e.action.as_str() {
         "added" | CAPPED => &e.from,
-        "filed" => &e.to,
+        "filed" | "dup" => &e.to,
         _ => "",
     }
 }
 
-/// Whether `e` is a new agent row the cap counts against `project`: a row a session, a plan or a
-/// machine filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left
-/// out: a story row (the board's copy of an item already started, `ingest::ORIGIN_STORY`), the
-/// person's own add (no origin, writer `human`) and any `--want`, an epic, and a `dup`, which joins
-/// an open row and so is no new one.
+/// Whether `e` is a new agent row the cap counts against `project`: a row a session or a machine
+/// filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left out, as
+/// work already on the board and each by its row of admission.json: a story row (the board's copy
+/// of an item already started, `ingest::ORIGIN_STORY`), a plan's phase (`project_tasks::ORIGIN_PLAN`),
+/// the person's own add (no origin, writer `human`) and a `--want` on a human channel, an epic, and
+/// a `dup`, which joins an open row and so is no new one.
 pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
+    counts_in(admission::table(), e, project)
+}
+
+fn counts_in(t: &Table, e: &Event, project: &str) -> bool {
     let on_board = match e.action.as_str() {
         "added" => e.from == project,
         "filed" => e.to == project,
+        "dup" => e.to == project && !t.on(admission::CAP_DUP),
         _ => false,
     };
     on_board
         && e.lane == "agent"
-        && e.want.is_none()
-        && e.origin.as_deref() != Some(ingest::ORIGIN_STORY)
-        && !(e.origin.is_none() && e.by == "human")
-        && !crate::epics::is_epic(&e.text)
+        && !e
+            .want
+            .as_deref()
+            .is_some_and(|w| asked(t, admission::CAP_WANT, Some(w)))
+        && !(e.origin.as_deref() == Some(ingest::ORIGIN_STORY) && t.on(admission::CAP_STORY))
+        && !(e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
+            && t.on(admission::CAP_PLAN))
+        && !(e.origin.is_none() && e.by == "human" && t.on(admission::CAP_PERSON))
+        && !(t.on(admission::CAP_EPIC) && crate::epics::is_epic(&e.text))
 }
 
 /// New agent rows `events` count against `project`.
@@ -207,7 +250,7 @@ fn admitted(events: &[Event], project: &str) -> usize {
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, intake_daily_cap in the notes config, QUEUE.md \"Admission\"): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
 }
@@ -216,7 +259,15 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
 /// at 0 for this one board, with the way back named.
 fn paused_why(project: &str) -> String {
     format!(
-        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): only the person's own words (--want) pass it, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+    )
+}
+
+/// Why every board is closed (`intake.open` is `paused`): the per-project pause for all of them, with
+/// the way back named.
+fn closed_why(project: &str) -> String {
+    format!(
+        "intake is closed for every board (the setting intake.open is paused; reopen it on the Settings tab, Intake, or with `settings end intake.open`): {project} takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
     )
 }
 
@@ -227,20 +278,21 @@ pub(crate) fn cap_refusal(
     p: &Profile,
     project: &str,
     row: &str,
-    wanted: bool,
+    want: Option<&str>,
     pending: usize,
 ) -> Result<Option<String>> {
-    if wanted {
+    if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
-    let cap = crate::config::intake_daily_cap() as usize;
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
-    let taken = admitted(&events, project) + pending;
-    let why = if crate::projects::intake_paused(p, project) {
+    let why = if !crate::config::intake_open()? {
+        Some(closed_why(project))
+    } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
-        cap_why(project, taken, cap)
+        let cap = crate::config::intake_daily_cap()? as usize;
+        cap_why(project, admitted(&events, project) + pending, cap)
     };
     if let Some(w) = &why {
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
@@ -285,12 +337,12 @@ fn capped_projects(events: &[Event]) -> Vec<String> {
 /// `notes ingest cap`: the last `days` local days, oldest first and today last, of every project
 /// with a board the cap touched: new agent rows admitted ([`counts_toward_cap`]) and rows the cap
 /// refused ([`CAPPED`]). A day an ungated board did neither has no line.
-pub fn cap_days(p: &Profile, days: i64) -> Vec<DayCap> {
+pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
     let events = ingest::recent(p, days.max(1));
     let projects = capped_projects(&events);
     let gated = crate::config::intake_gated();
     let today = chrono::Local::now().date_naive();
-    let cap = crate::config::intake_daily_cap();
+    let cap = crate::config::intake_daily_cap()?;
     let mut out = Vec::new();
     for back in (0..days.max(1)).rev() {
         let date = (today - chrono::Duration::days(back))
@@ -320,7 +372,7 @@ pub fn cap_days(p: &Profile, days: i64) -> Vec<DayCap> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -336,7 +388,8 @@ mod tests {
 
     #[test]
     fn an_evidenced_fault_a_requested_row_and_an_epic_pass_and_polish_is_refused() {
-        let r = |row: &str| refusal_in(&list(), "agent-runtime", row, false);
+        let t = Table::fixture();
+        let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
         for pass in [
             "- [ ] fix(dispatch): a reaped item restarts #high #why/runtime-fault",
             "- [ ] fix(ci): main is red #high #why/red-main",
@@ -355,10 +408,11 @@ mod tests {
         assert!(crate::improve::health_of(sot).is_none() && r(sot).is_some());
         assert_eq!(
             refusal_in(
+                &t,
                 &list(),
                 "agent-runtime",
                 "- [ ] feat(views): a chip #high",
-                true
+                Some("human")
             ),
             None,
             "the person's want"
@@ -449,9 +503,9 @@ mod tests {
     #[test]
     fn a_project_off_the_list_is_never_gated() {
         let row = "- [ ] chore(ui): tidy #low #why/upkeep";
-        assert!(refusal_in(&list(), "agent-runtime", row, false).is_some());
+        assert!(refusal_in(&Table::fixture(), &list(), "agent-runtime", row, None).is_some());
         // refusal reads the configured list; with no config it is the default, agent-runtime only.
-        assert_eq!(refusal("unity-core-playground", row, false).unwrap(), None);
+        assert_eq!(refusal("unity-core-playground", row, None).unwrap(), None);
     }
 
     #[test]
@@ -462,16 +516,23 @@ mod tests {
             e.origin = origin.map(str::to_string);
             e
         };
+        let mut filed = added("ar-5610", Some("plan"));
+        filed.action = "filed".into();
         let events = [
             added("ar-5604", Some("plan")),
             added("ar-5773", Some("agent-queue")),
             added("ar-9", None),
+            filed,
         ];
         assert!(
             phase_of(&events, "ar-5604"),
             "the row a plan filed (ar-5824)"
         );
         assert!(phase_of(&events, "AR-5604"));
+        assert!(
+            phase_of(&events, "ar-5610"),
+            "a phase that waited in the outbox as #origin/plan and triage filed"
+        );
         // NEGATIVE CONTROLS: a row another writer filed, one with no origin, one not in the record.
         for id in ["ar-5773", "ar-9", "ar-1"] {
             assert!(!phase_of(&events, id), "{id}");
@@ -518,7 +579,7 @@ mod tests {
         assert!(c(&ev("added", "agent-runtime", "", row)));
         assert!(c(&ev("filed", "", "agent-runtime", row)), "triage's filing");
         // NEGATIVE CONTROLS: another board, a join (dup), a refusal, the person's want and own add,
-        // a story row, an epic and a human-lane row are no new agent row of this board.
+        // a story row, a plan's phase, an epic and a human-lane row are no new agent row of this board.
         assert!(!c(&ev("added", "other", "", row)));
         assert!(!c(&ev("filed", "", "other", row)));
         assert!(!c(&ev("dup", "agent-runtime", "", row)));
@@ -532,6 +593,9 @@ mod tests {
         let mut story = ev("added", "agent-runtime", "", row);
         story.origin = Some(ingest::ORIGIN_STORY.into());
         assert!(!c(&story));
+        let mut phase = ev("added", "agent-runtime", "", row);
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        assert!(!c(&phase), "a plan's phase is work already on the board");
         assert!(!c(&ev(
             "added",
             "agent-runtime",
@@ -576,11 +640,92 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_want_is_gated_and_capped_and_a_human_channel_passes() {
+        let t = Table::fixture();
+        let polish = "- [ ] chore(views): tidy the chip colours #low #why/upkeep";
+        let r = |want: Option<&str>| refusal_in(&t, &list(), "agent-runtime", polish, want);
+        assert!(r(None).is_some());
+        for machine in ["ask", "outbox"] {
+            assert!(
+                r(Some(machine)).is_some(),
+                "--want {machine} is no ask of the person"
+            );
+            assert!(!asked(&t, admission::CAP_WANT, Some(machine)));
+        }
+        for human in ["human", "phone"] {
+            assert_eq!(r(Some(human)), None, "--want {human}");
+            assert!(asked(&t, admission::CAP_WANT, Some(human)));
+        }
+        // the record: a machine want is a new row the cap counts, a human one is not
+        let row = "- [ ] fix(views): a chip is wrong #size/s";
+        for (want, counts) in [("ask", true), ("outbox", true), ("human", false)] {
+            let mut e = ev("added", "agent-runtime", "", row);
+            e.want = Some(want.into());
+            assert_eq!(counts_in(&t, &e, "agent-runtime"), counts, "{want}");
+        }
+    }
+
+    #[test]
+    fn a_row_that_is_off_removes_its_skip_and_the_rest_stay() {
+        let on = Table::fixture();
+        let row = "- [ ] fix(views): a chip is wrong #size/s";
+        let epic = "- [ ] epic(views): every tab reads hub-core";
+        let health = "- [ ] test(probe): add a regression test for the probe #normal #why/upkeep";
+        let sot =
+            "- [ ] refactor(views): one reader for the budget, delete the copy #normal #why/sot";
+        let all = list();
+        let off = |id: &str| {
+            let mut rows = vec![
+                admission::GATE_WANT,
+                admission::GATE_EPIC,
+                admission::GATE_HEALTH,
+                admission::GATE_WHY,
+                admission::CAP_WANT,
+                admission::CAP_PERSON,
+                admission::CAP_STORY,
+                admission::CAP_EPIC,
+                admission::CAP_DUP,
+            ];
+            rows.retain(|r| *r != id);
+            Table::of(&rows)
+        };
+        let g = |t: &Table, row: &str, want| refusal_in(t, &all, "agent-runtime", row, want);
+        assert_eq!(g(&on, epic, None), None);
+        assert!(g(&off(admission::GATE_EPIC), epic, None).is_some());
+        assert_eq!(g(&on, health, None), None);
+        assert!(g(&off(admission::GATE_HEALTH), health, None).is_some());
+        assert_eq!(g(&on, sot, None), None);
+        assert!(g(&off(admission::GATE_WHY), sot, None).is_some());
+        assert_eq!(g(&on, row, Some("human")), None);
+        assert!(g(&off(admission::GATE_WANT), row, Some("human")).is_some());
+        // an empty table (an unreadable file) exempts nothing
+        assert!(g(&Table::default(), epic, Some("human")).is_some());
+        // the cap's count follows its rows the same way
+        let count = |t: &Table, e: &Event| counts_in(t, e, "agent-runtime");
+        let mut story = ev("added", "agent-runtime", "", row);
+        story.origin = Some(ingest::ORIGIN_STORY.into());
+        assert!(!count(&on, &story) && count(&off(admission::CAP_STORY), &story));
+        let mut phase = ev("added", "agent-runtime", "", row);
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        assert!(!count(&on, &phase) && count(&off(admission::CAP_PLAN), &phase));
+        let mut own = ev("added", "agent-runtime", "", row);
+        own.by = "human".into();
+        assert!(!count(&on, &own) && count(&off(admission::CAP_PERSON), &own));
+        let ep = ev("added", "agent-runtime", "", epic);
+        assert!(!count(&on, &ep) && count(&off(admission::CAP_EPIC), &ep));
+        let mut want = ev("added", "agent-runtime", "", row);
+        want.want = Some("human".into());
+        assert!(!count(&on, &want) && count(&off(admission::CAP_WANT), &want));
+        let dup = ev("dup", "triage", "agent-runtime", row);
+        assert!(!count(&on, &dup) && count(&off(admission::CAP_DUP), &dup));
+    }
+
+    #[test]
     fn the_cap_holds_the_row_at_the_cap_and_not_before_and_names_it() {
         assert_eq!(cap_why("agent-runtime", 9, 10), None);
         let w = cap_why("agent-runtime", 10, 10).expect("row 11 is held");
         assert!(
-            w.contains("10 new agent rows") && w.contains("intake_daily_cap"),
+            w.contains("10 new agent rows") && w.contains("intake.daily_cap"),
             "{w}"
         );
         assert!(w.contains("notes improve agent-runtime"), "{w}");

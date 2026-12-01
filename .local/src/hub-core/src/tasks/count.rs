@@ -3,8 +3,8 @@
 //! `agents`, `in progress`, ...) the rows the same search holds on `done`, so a finished row a
 //! search names is never lost without a word. `X of Y rows` counted closed rows and epics in Y.
 
-use crate::display::fmt::counted;
 use crate::table::Chip;
+use agent_core::fmt::counted;
 
 /// `89 rows on agents, 31 on done`, `5 rows on epics`, `1 row on done`. `state` is the view's
 /// (empty is the default chip), `chips` its counts under the same search, `shown` the rows matched.

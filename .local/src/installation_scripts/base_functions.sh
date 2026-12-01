@@ -409,7 +409,7 @@ build_local_rust_tools() {
     mkdir -p "$HOME/.local/bin"
 
     # name:relative-source-dir pairs
-    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "timebox:.local/src/timebox")
+    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "agent-action:.local/src/hub-core" "timebox:.local/src/timebox")
     local entry name src
     for entry in "${tools[@]}"; do
         name="${entry%%:*}"
@@ -570,9 +570,10 @@ install_fleet_build_tools() {
     return "$failed"
 }
 
-# What a session's host reads its sessions and serves its pages with.
+# What a session's host reads its sessions and serves its pages with; hub for fleet-state's
+# `hub needs --page` on the lease peer.
 build_fleet_tools() {
-    build_local_rust_tools agent-panel agent-web
+    build_local_rust_tools agent-panel agent-web hub
 }
 
 # This machine's own ssh key, for a machine you sign in to by hand: its own module (sshkey), so a

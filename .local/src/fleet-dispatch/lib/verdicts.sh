@@ -80,7 +80,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
   if [ -n "$DISPATCH_SCHEMA" ]; then
-    # The rule is held to the policy's ids too: "(stage)" (now stage-scope), copied with the policy's parentheses, was
+    # The rule is held to the policy's ids too: "(stage)" (now stage-limit), copied with the policy's parentheses, was
     # an error verdict on 2026-11-14 that kept runner-score red for a day.
     jq --argjson n "$n" --argjson rules "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
         | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end' "$DISPATCH_SCHEMA" > "$wd/schema.json" ||
@@ -151,13 +151,13 @@ verdict_errors() {
 # nice-to-have: `notes improve --check` says so with exit 3, and a person must act on it (ar-5401).
 human_exit() {
   local prof="$1" p="$2" body="$3" req="$4" gated="$5" rc=0
-  if [ "$req" = true ] || [ "$(prio_rank "$body")" -le 2 ] || [ -n "$gated" ]; then echo sheet; return; fi
+  if [ "$req" = true ] || [ "$(prio_text_rank "$body")" -le "$PRIO_DEFAULT_RANK" ] || [ -n "$gated" ]; then echo sheet; return; fi
   body=$(sheet_body "$body")
   np "$prof" improve "$p" --check -- "$body" >/dev/null 2>&1 || rc=$?
   if [ "$rc" = 3 ]; then echo sheet; else echo improve; fi
 }
 
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on, not on
+# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
 # DISPATCH_OFF_PROJECTS), which skip_exits' size exit keeps to.
 exits_eligible() {
   local elig='' ep es ec
@@ -209,6 +209,13 @@ human_merge_set() {
   HM=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: "\(.[0])\t\(.[1])", value: .[2]}) | from_entries' <<<"$hm")
 }
 
+# HUMAN_ROW_JQ: human_skip_row($d; $n) -> skip_exits' record for a human-lane row whose current verdict is $d (none: no record).
+# A human-lane skip takes `hold` whatever its rule (skip_exit_pick): the row is already on the person's sheet, which
+# every other exit would send it to, and the hold keeps its skip from expiring, so the judge reads the row again only
+# when it changes. Its `planned` field is false: a plan exit is never taken.
+HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
+  "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" end;
+'
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row.
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
@@ -221,14 +228,16 @@ human_merge_set() {
 #    DISPATCH_PLAN_BACKLOG #plan rows are open, then kick inbox-plan; its plan splits or rewrites the
 #    row, so the judge reads it again with the plan. A row the rest wait behind keeps its verdict and
 #    is tagged on a later pass. A row inbox-plan already planned (a `goal:` detail) that the judge,
-#    reading that plan, still skips by such a rule is held (below): a second plan would not help.
+#    reading that plan, still skips by such a rule is held (below): a second plan would not help. One
+#    still skipped `too-big` takes the human exit instead, its plan lines as the sheet row's details: an
+#    L row nobody splits is a decision for the human, never a silent hold (ar-7215).
 #  - human (DISPATCH_HUMAN_RULES): a rule names a person only when the judge also set agent_only false;
 #    a skip it marked agent_only true takes the plan exit instead, then is held. An #urgent, #high,
 #    #normal, bare or #requested row a person is needed for is filed on the human sheet
 #    (file_row human), a #low one kept in improvements.md (`notes improve`) unless an open row gates
 #    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
 #    so no worker takes it there; then the agent row is dropped with a --why naming where it went.
-#  - hold: a row no person is needed for (a plan or waits skip with its plan made, or a human rule the
+#  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule the
 #    judge marked agent_only true) never reaches the human sheet or improvements.md. It stays on the
 #    agent board with its exit recorded as `hold`, so a pass does not take it again; a text edit or a new
 #    policy judges it afresh (ar-5968: "rows do not come in aggressively", 2026-11-25).
@@ -254,6 +263,10 @@ human_merge_set() {
 #    yet clear (it waits on that). It goes first: before a judge's skip, which no worker could act on and
 #    which may predate the word, and before the size exit, so a sized row with such a word reaches the person. With no worker table (every row would read as one no worker takes) or no gate
 #    read, that pass gives no such exit.
+#  - A human-lane row the judge skips (the `board` worker reads both lanes) takes `hold` whatever the rule: it
+#    is already on the person's sheet, so no other exit has anywhere to send it, and the hold keeps its skip
+#    from expiring (DISPATCH_SKIP_TTL_HOURS), so the judge reads it again only when it changes. An epic and a
+#    parent are never judged, and a row with no id yet (the feed has none to key it by) takes none. Moving it back to the inbox is the drain's step, not an exit (ar-7225).
 # Each exit taken appends the verdict again with `exit` (and `exit_at`) to verdicts.jsonl, so counting
 # exits is a jq query, and that latest verdict, carrying its exit, is not taken again. At most
 # DISPATCH_EXIT_MAX exits a pass (0 is no cap), so a backlog of skips drains over passes, not in one. A
@@ -262,7 +275,7 @@ human_merge_set() {
 # past the room), then the counts. Sets PLAN_TAGGED, EXITS_TAKEN and EXITS_HELD.
 skip_exits() {
   local dry='' follow='' board rows room p prof id raw line dsig dj rule req prio planned d e body why where gate hm
-  local -a add
+  local -a add det
   local -A ids=() n=()
   case "${1:-}" in
     '') ;;
@@ -280,29 +293,28 @@ skip_exits() {
   local -A gated=()
   while IFS= read -r id; do [ -z "$id" ] || gated[$id]=1; done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing")
     | (.tags_cased // .tags // [])[] | select(startswith("after/")) | .[6:]' <<<"$board")
-  # A row of a kind kinds.json turns off (not epic) never reaches the judge, so it has no verdict: it
-  # takes the human exit as rule `kind`, its line `-` (no verdict to hold), unless it is a parent or its
-  # latest verdict already carries an exit, of any rule (a drop that failed: no second copy).
-  local kinds; kinds=$(jq -ce 'objects' "$DISPATCH_KINDS" 2>/dev/null) ||
-    { say "skip_exits: no kind registry at $DISPATCH_KINDS: no kind exit this pass"; kinds='{}'; }
+  # A row of a kind fill turns off (KIND_ON: kinds.json under its live kinds.*.enabled settings; not epic) never
+  # reaches the judge, so it has no verdict: it takes the human exit as rule `kind`, its line `-` (no verdict to
+  # hold), unless it is a parent or its latest verdict already carries an exit, of any rule (a drop that failed).
+  local k off=''; load_kinds; for k in "${!KIND_ON[@]}"; do [ "${KIND_ON[$k]}" != false ] || [ "$k" = epic ] || off+=" $k"; done
   # The size exit reads no verdict, so it keeps to the projects the judge covers, and reads each row's
   # exit and failure from the raw verdicts (exits_size_state).
   local elig ss; elig=$(exits_eligible); ss=$(exits_size_state)
   rows=$(jq -r --argjson prules "$(policy_rules)" --argjson n "$DISPATCH_DETAIL_CHARS" \
-      --argjson kinds "$kinds" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
+      --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
       --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-      --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map(select(.lane == "agent" and .verdict == "skip" and .exit == null and usable($prules)))
-       | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
+      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ"'
+    ($v | map(select((.lane == "agent" or .lane == "human") and .verdict == "skip" and .exit == null and usable($prules)))
+       | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | ($v | map(select(.lane == "agent" and .exit != null))
        | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $gone
     | $ssf[0] as $ss
-    | ($kinds | to_entries | map(select(.value.enabled == false and .key != "epic") | {key, value: true}) | from_entries) as $off
+    | ($off | split(" ") | map(select(. != "") | {key: ., value: true}) | from_entries) as $off
     | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
-    | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
-        and (bench_keyed | not))
-    | $by["\(.project)\t\(.id)"] as $d
-    | if $hm["\(.project)\t\(.id)"] != null and (.type // "") != "epic" and ($parents[.id] | not)
+    | .rows[]? | select(.state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
+        and (bench_keyed | not) and (.lane == "agent" or (.lane == "human" and (.type // "") != "epic" and ($parents[.id] | not))))
+    | $by["\(.project)\t\(.lane)\t\(.id)"] as $d
+    | if .lane == "human" then human_skip_row($d; $n) elif $hm["\(.project)\t\(.id)"] != null and (.type // "") != "epic" and ($parents[.id] | not)
           and (.project as $pj | $elig | index($pj)) != null
           and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
           and ($ss.rows["\(.project)\t\(.id)"].exit | IN(null, "plan")) then
@@ -342,9 +354,7 @@ skip_exits() {
     if [ "$e" != hold ]; then
       [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
     fi
-    if [ "$rule" = kind ]; then why="dispatch never starts it: $(jq -r '.reason // ""' <<<"$d") (kinds.json)"
-    elif [ "$rule" = human-merge ]; then why="dispatch never starts it: $(jq -r '.reason // ""' <<<"$d")"
-    else why="dispatch skipped it ($rule): $(jq -r '.reason // ""' <<<"$d")"; fi
+    why=$(exit_why "$rule" "$planned" "$d")
     case "$e" in
       plan)
         add=(--add plan); [ "$req" = true ] && add+=(--add go)
@@ -357,7 +367,8 @@ skip_exits() {
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
-          where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)")
+          mapfile -t det < <(spent_plan_lines "$rule" "$planned" "$board" "$p" "$id")
+          where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)" "${det[@]}")
           case "$where" in "not filed"*) continue ;; esac
         else
           np "$prof" improve "$p" --why "$why" -- "$body" >/dev/null 2>&1 || { say "skip_exits: notes improve refused $p $id"; continue; }
@@ -382,7 +393,7 @@ skip_exits() {
     return 0
   fi
   [ "$EXITS_TAKEN" = 0 ] || say "gave $EXITS_TAKEN skipped row(s) their exit"
-  [ "$EXITS_HELD" = 0 ] || say "held $EXITS_HELD skipped row(s) on the agent board: no person is needed for them"
+  [ "$EXITS_HELD" = 0 ] || say "held $EXITS_HELD skipped row(s) where they are (a human-lane row on the human sheet): no person is needed for them"
   # The reap's follow_moved_gates ran before this, so a gate on a row sent to the sheet here would read
   # dead until the next pass, and queue-starved trips on it (ar-3172: ucp-3100 on ucp-3099, 2026-11-23).
   # It reads the gates again in a subshell: the pass's copy predates the drop, and a failed read there
@@ -393,13 +404,31 @@ skip_exits() {
   "$HERE/agentctl-inbox-plan" --kick || say "skip_exits: could not start inbox-plan"
 }
 
+# exit_why <rule> <planned> <verdict json> -> the why a skip's exit records: on the drop, in improvements.md.
+# Each opens "dispatch skipped it" or "dispatch never starts it", which judge-eval's skip_move reads.
+exit_why() {
+  local r; r=$(jq -r '.reason // ""' <<<"$3")
+  if [ "$1" = kind ]; then echo "dispatch never starts it: $r (kinds.json)"
+  elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "dispatch skipped it (too-big): inbox-plan planned it and it is still too big for one session, so split it, cut it to S or M, or drop it"
+  elif [ "$1" = human-merge ]; then echo "dispatch never starts it: $r"
+  else echo "dispatch skipped it ($1): $r"; fi
+}
+
+# spent_plan_lines <rule> <planned> <board json> <project> <id> -> the row's detail lines (its plan), one a
+# line, for the sheet row of a too-big skip whose plan is spent (ar-7215); nothing for any other exit.
+spent_plan_lines() {
+  [ "$1" = too-big ] && [ "$2" = true ] || return 0
+  jq -r --arg p "$4" --arg id "$5" '.rows[]? | select(.project == $p and .id == $id) | .details[]?' <<<"$3"
+}
+
 # skip_exit_pick <ids array name> <rule> <id> <body> <verdict json> <planned> <dsig> <line> -> "<exit> TAB <gate>"
 # for the exit a skip takes, or nothing when it takes none this pass. A waits skip gates on what it names
 # when that is safe, else takes the plan exit; a plan rule takes it; a human rule is a person only when the
 # judge also set agent_only false (agent_only true is its word that none is needed), so it takes the plan
 # exit instead. A plan exit already spent on the row is `hold`: a second plan would not help, and the row
-# stays on the agent board.
+# stays on the agent board. A too-big row is the exception: still L after its plan, it takes the human exit.
 skip_exit_pick() {
+  [ "$(jq -r '.lane' <<<"$5")" != human ] || { printf 'hold\t\n'; return; }
   local -n _ids=$1
   local rule=$2 id=$3 body=$4 d=$5 planned=$6 dsig=$7 line=$8 e='' gate=''
   if [ "$rule" = waits ]; then
@@ -417,7 +446,7 @@ skip_exit_pick() {
     # a plan made before the verdict that dsig cannot date: the judge may not have read it yet (a
     # sized row has no verdict to read it: its plan is made and the row is still L)
     [ "$dsig" != - ] || [ "$line" = - ] || return 0
-    e=hold
+    if [ "$rule" = too-big ]; then e=human; else e=hold; fi
   fi
   printf '%s\t%s\n' "$e" "$gate"
 }
@@ -572,7 +601,7 @@ cmd_suggest() {
              verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
                        elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
                        elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
-      | . + {held: (.area != "" and $d.tier != 3 and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null),
+      | . + {held: (.area != "" and $d.tier != 3 and .tier != 3 and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null),
              size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
         (if triage_queued then "fleet-bench triage queues it" else empty end),
@@ -608,6 +637,16 @@ latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
   jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
+}
+
+# legal_pr_verdict <project> <lane> <key> -- rc 0 when the row drafts a site's privacy or terms pages: its latest verdict
+# is a dispatch under policy.md's legal-pr rule, or its earlier item (a restart after a `failed` verdict finds none in
+# force) carries the tag. promote tags its item `legal-pr`, item_brief runs that PR-only and parks the PR for the
+# human, who approves the text before it merges (ask VrW5JU, ar-7194).
+legal_pr_verdict() {
+  agent-queue show "$3" --json 2>/dev/null | jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' >/dev/null 2>&1 ||
+    latest_verdicts | jq -e --arg p "$1" --arg l "$2" --arg k "$3" \
+      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

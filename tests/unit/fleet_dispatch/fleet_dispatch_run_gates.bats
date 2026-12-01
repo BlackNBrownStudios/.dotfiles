@@ -324,18 +324,18 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' "$FLEET_DISPATCH_DIR/headroom.json")" $'1\t1'
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -r .could_start <<<"$output")" 1
   assert_equal "$(jq -c '[.room_live_runs, .room_max_live, .room_live_hand, .room_held_slots, .room_held_load, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,25,0,0,0,0,null]'
   # stats --room is the slot count alone (ar-1737): the same number, with no queue or board read behind it
-  run cmd_stats --room
+  run dispatch_stats --room
   assert_equal "$output" '{"room_max_live":25}'
   touch -d '-46 minutes' "$FLEET_DISPATCH_DIR/headroom.json"
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -c '[.could_start, .room_max_live]' <<<"$output")" '[null,null]'
-  run cmd_stats --room
+  run dispatch_stats --room
   assert_equal "$output" '{}'
-  run cmd_stats --rooms
+  run dispatch_stats --rooms
   assert_failure 2
 }
 
@@ -354,18 +354,18 @@ load 'common'
   printf '[%s] outcome=WORKED kick: started queue item old [wake %s item-added old]\n' \
     "$(date -d "@$(( now - 9 * 86400 ))" --iso-8601=seconds)" "$(( now - 9 * 86400 - 400 ))" >> "$d/activity.log"
   printf '[%s] outcome=WORKED started queue item nowake on the run floor\n' "$(date -d "@$(( now - 100 ))" --iso-8601=seconds)" >> "$d/activity.log"
-  run cmd_stats --kick 7
+  run dispatch_stats --kick 7
   assert_success
   # wakes counts distinct wake epochs in the window; coverage is the whole log's span, so its 9-day-old wake fills 7 days and not 30
   assert_equal "$(jq -c '[.starts, .p50_s, .p95_s, .max_s, .over_60s, .wakes, .full_window]' <<<"$output")" '[10,50,100,100,4,2,true]'
-  run cmd_stats --kick 30
+  run dispatch_stats --kick 30
   assert_equal "$(jq -c '[.starts, .full_window]' <<<"$output")" '[11,false]'
-  run cmd_stats --kick 7 7
+  run dispatch_stats --kick 7 7
   assert_failure 2
-  run cmd_stats --kick x
+  run dispatch_stats --kick x
   assert_failure 2
   rm "$d/activity.log"
-  run cmd_stats --kick
+  run dispatch_stats --kick
   assert_failure 1
 }
 
@@ -406,11 +406,11 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
   fleet_state 8
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"pull=\$AGENT_QUEUE_PULL \$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'pull=dispatch canary queue --max 2'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 2'
   assert_output --partial 'canary top-up (keep 3, 1 queued, 2 wanted): canary: 2 queued for 2026w47'
   # Negative controls: a keep met by queued items, a held dispatch and a dry run ask for nothing.
   rm "$SANDBOX/bench.calls"
@@ -429,7 +429,7 @@ load 'common'
   [ ! -e "$SANDBOX/bench.calls" ] || fail "a keep of 0 asked: $(cat "$SANDBOX/bench.calls")"
   # Positive control: the same pass with dispatch free and no dry run asks for the one missing.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'pull=dispatch canary queue --max 1'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 1'
 }
 
 # 2026-11-25: admission passes dispatch's canary pull, and five canaries on a full queue held queue-over-cap red (ar-3659).
@@ -437,11 +437,11 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 AGENT_QUEUE_CAP=2
   fleet_state 8
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"pull=\$AGENT_QUEUE_PULL \$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued for 2026w47'"
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued for 2026w47'"
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'pull=dispatch canary queue --max 1'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 1'
   assert_output --partial 'canary top-up (keep 3, 1 queued, 2 wanted, 1 under the cap): canary: 1 queued for 2026w47'
   # At the cap: still one canary missing, and nothing is asked for.
   rm "$SANDBOX/bench.calls"

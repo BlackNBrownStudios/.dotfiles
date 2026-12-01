@@ -12,12 +12,16 @@ pt() {
   notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
 }
 
+# triage_cache <kind> <project>: the one path of a dry run's kept answers, `<kind>-<project>.jsonl` in
+# the state dir: backlog_cache, link_cache and intake_cache (lib/intake.sh) are its kinds.
+triage_cache() { printf '%s/inbox-triage/%s-%s.jsonl' "$INBOX_STATE" "$1" "$2"; }
+
 # backlog_cache <project>: the answers a plain --backlog --dry-run got, one `{lane, raw, action, id,
 # project, row, why, epic, priority}` per line, as link_cache is for --link: the next run replays each whose
 # row is still byte for byte the same, so the apply writes what the dry run printed (and a person
 # checked). A dry run asks the model about the rest; an apply leaves them as they are, since no one
 # reviewed an answer for them. The apply removes the file after.
-backlog_cache() { printf '%s/inbox-triage/backlog-%s.jsonl' "$STATE" "$1"; }
+backlog_cache() { triage_cache backlog "$1"; }
 
 # backlog <project> <lane> <board json> <project names> <shared repos> [kept]: one lane's open rows, the
 # cached answers in <kept> replayed first, the rest in batches (or left, see answers_left).
@@ -91,12 +95,6 @@ backlog_batch() {
   for ((n = 1; n <= ${#raws[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
   return 0
 }
-
-# row_priority <raw>: the row's own priority tag (urgent, high, normal, low), or empty when it has none.
-row_priority() { [[ " $1 " =~ [[:space:]]#(urgent|high|normal|low)[[:space:]] ]] && echo "${BASH_REMATCH[1]}"; return 0; }
-
-# prio_rank <priority>: the rubric's order, an untagged or unknown priority lowest.
-prio_rank() { case "$1" in urgent) echo 4 ;; high) echo 3 ;; normal) echo 2 ;; low) echo 1 ;; *) echo 0 ;; esac; }
 
 # improve_words <raw>: a backlog row's words, no checkbox, tags or marker.
 improve_words() { sed -E 's/^[[:space:]]*- \[.\] //; s/[[:space:]]*<!--.*-->[[:space:]]*$//; s/(^|[[:space:]])#[A-Za-z][^[:space:]]*//g; s/^[[:space:]]+//' <<<"$1"; }
@@ -222,7 +220,7 @@ backlog_row() {
     raise)
       # Only up, by the rubric's order; `ptask tag` replaces the row's own priority.
       prio="$(clean 10 <<<"$prio")"
-      if [ "$(prio_rank "$prio")" -gt "$(prio_rank "$(row_priority "$raw")")" ] && [ "$prio" != low ] &&
+      if [ "$(prio_sort_rank "$prio")" -lt "$(prio_sort_rank "$(prio_text_word "$raw")")" ] && [ "$prio" != low ] &&
         pt "$p" "$lane" tag --add "$prio" "$own"; then
         RAISED=$((RAISED + 1)) VERDICT=raise VPRIO="$prio"
       else
@@ -373,7 +371,8 @@ backlog_pass() {
 }
 
 # The rows board automation may touch: none of a profile with `automation = false`.
-managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))'; }
+managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))
+  | .later |= ((. // []) | map(select(.automation != false)))'; }
 
 # The rows the plain --backlog pass and its --report read: managed_board less each row fleet-bench
 # keys by its prefix (BOARD_KEY_ERE). A rewrite loses the prefix fleet-bench refreshes and closes

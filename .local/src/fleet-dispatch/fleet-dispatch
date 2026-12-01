@@ -5,13 +5,13 @@
 #   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most a round (another round while .wake moved, KICK_ROUNDS); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
-#   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later, a repo, not on DISPATCH_OFF_PROJECTS
+#   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's exit, and move the #after/ gates on a row sent to the sheet (skip_exits; each run pass does); --dry-run lists them
 #   fleet-dispatch stale [--dry-run] ask about, or keep in improvements.md and drop when #low, each agent row a skip has held DISPATCH_STALE_DAYS days (ask_stale_skips; each run pass does); --dry-run lists them
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
-#   fleet-dispatch promote --project P [--profile X] [--agent] [--dispatch] [--restart] [--tags T] --raw LINE  queue one board row as it stands: the Board tab's Start; --tags rides on the item; --dispatch makes it a capped pull like dispatch's own; --restart takes a started row no live item holds (row_restart)
+#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] --raw LINE  queue one board row as it stands: the Board tab's Start; --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
 #   fleet-dispatch reap              settle items whose session is gone; waiting/ <-> running/ by the session; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
@@ -121,8 +121,10 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 
 set -uo pipefail
 
-# The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why. The
-# runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
+# The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why, bar the two
+# lists that are a fact about a project: DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
+# project pages (`#dispatch/off`, `#dispatch/share/<percent>`), read with `notes projects --switches`
+# (dispatch_switches). The runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
 # the timer pass uses. A value already in the environment wins (the runner, tests). The code holds no
 # default for any of DISPATCH_CONF_KEYS: a conf that is missing, did not parse or lost a key exits 78
 # naming each missing key, where a silent default would run a different fleet (plan
@@ -131,21 +133,24 @@ set -uo pipefail
 : "${DISPATCH_CONF:=$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS
-  DISPATCH_TARGET_PRESENT DISPATCH_TARGET_AWAY DISPATCH_STATE_FRESH_MIN DISPATCH_MAX_LOAD
+  DISPATCH_TARGET_PRESENT DISPATCH_TARGET_AWAY DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
-  DISPATCH_PROJECT_SHARE DISPATCH_PROJECT_SHARE_H
+  DISPATCH_PROJECT_SHARE_H
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_SPRINT_FLOOR DISPATCH_RUN_FLOOR DISPATCH_STARVED_MIN
   DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_FINDING_FRESH_MIN DISPATCH_JUDGE_MAX
   DISPATCH_DETAIL_CHARS DISPATCH_PLAN_BACKLOG DISPATCH_EXIT_MAX DISPATCH_STALE_DAYS DISPATCH_STALE_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
-  DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS
-  DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE
+  DISPATCH_CLEANUP_PROJECTS
+  DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE DISPATCH_PLAN_RECONCILE_DAY
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP DISPATCH_LANDING_QUEUE_MAX
   DISPATCH_REGATE_HOURS
 )
+# EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
+# shellcheck source=../lib/exit-codes.sh
+. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/exit-codes.sh"
 # The verbs a worker runs for the dispatching machine (probe_hosts, start --host, on_workers) are
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
@@ -156,8 +161,11 @@ esac
 
 : "${FLEET_STATE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
+: "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs cpu_busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
 : "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
+: "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
+: "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
 . "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
@@ -170,7 +178,7 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; cluster_item, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
-: "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-scope question tier-above unknown}"   # policy rules whose skip sends an agent row to inbox-plan (skip_exits)
+: "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip sends an agent row to inbox-plan (skip_exits)
 : "${DISPATCH_HUMAN_RULES:=needs-person release prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet or improvements.md (skip_exits)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
@@ -179,10 +187,16 @@ esac
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+# shellcheck source=../lib/row-tags.sh
+. "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
+# shellcheck source=../lib/fmt.sh
+. "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
+# shellcheck source=../lib/fleet-state-doc.sh
+. "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
@@ -211,6 +225,10 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/end-reasons.sh"
 # shellcheck source=../lib/claude-end.sh
 . "$HERE/../lib/claude-end.sh"
+# The priority table reads with jq and stops the caller when it cannot; a worker verb ranks no row, and the
+# fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
+# shellcheck source=../lib/priority.sh
+[ -n "$DISPATCH_WORKER_VERB" ] || . "$HERE/../lib/priority.sh"   # prio_text_rank_set, PRIO_WORDS: a row's rank and word
 # shellcheck source=../lib/wake-pace.sh
 . "$HERE/../lib/wake-pace.sh"
 # shellcheck source=../lib/fleet-live.sh
@@ -220,10 +238,10 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 # The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
 # worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.
-[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit 78; }
+[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
 # skip_cut compares hours ago against each skip's `at`, so an hour count that is not a whole number stops
 # here (a worker verb loads no conf and reads no verdict).
-[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit 78; }
+[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }
 LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || read -r PER_PASS MAX_LOAD < <(level_scale DISPATCH_PER_PASS "$DISPATCH_PER_PASS" DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
@@ -232,7 +250,7 @@ DIR="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
 VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
-AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets only the cap)
+AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
 LOG="$DIR/log.md"
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
@@ -567,8 +585,7 @@ LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
 # is before $skip_cut (skip_cut: epoch seconds DISPATCH_SKIP_TTL_HOURS ago, "" when off) is no longer in
 # force, so the row is judged again: a skip waits on an event (a PR landing, a run, a date) that the row
 # text never records. A skip skip_exits stamped with `exit` holds, since it stops a second exit copy.
-IN_FORCE_JQ='def at_epoch: (.[0:19] + "Z" | fromdateiso8601) - (.[19:] as $o
-    | if ($o | test("^[+-][0-9]{2}:[0-9]{2}$")) then (($o[0:1] + "1") | tonumber) * (($o[1:3] | tonumber) * 3600 + ($o[4:6] | tonumber) * 60) else 0 end);
+IN_FORCE_JQ="$JQ_EPOCH"'
   def in_force($tries; $skip_cut):
     to_entries as $e
     | ([$e[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
@@ -578,7 +595,7 @@ IN_FORCE_JQ='def at_epoch: (.[0:19] + "Z" | fromdateiso8601) - (.[19:] as $o
       else ([$f[] | .key] | max // -1) as $lf
         | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
             | select(.value.verdict != "skip" or $skip_cut == "" or .value.exit != null or .value.at == null
-                or (try (.value.at | at_epoch) catch 0) >= ($skip_cut | tonumber)) | .value]
+                or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
       end;'
 
 # --- judgment ------------------------------------------------------------------------
@@ -719,30 +736,28 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 
-# reconcile_plans -- file an approved plan its session left behind on the board: each open phase its
-# own row, every later one gated #after/ the row before (agent-queue add --plan from a filer; only the
-# board fills the queue), which dispatch pulls in turn like any row. No row stands for the whole plan
-# (ar-5605). A plan is skipped only while something carries its open phases: an active item (plans_orphaned),
+# reconcile_plans -- queue an approved plan its session left behind: each open phase its own item, every
+# later one held on the one before by item after: (agent-queue add --plan queues a plan's phases from any
+# caller, past the cap; DISPATCH_PLAN_RECONCILE_DAY bounds how many a day), which dispatch starts in turn. No
+# row stands for the whole plan (ar-5605). A plan is skipped only while something carries its open phases: an active item (plans_orphaned),
 # an open row that names the plan file or a filing record (plan_carried; an epic row only points at it).
 # A done item that ran one phase holds none of the others: 84 of the 115 orphans on 2026-11-26 sat behind
-# that old skip (ar-4900). PLANS_FILED records each filing with the phases open then ("<plan><TAB><n,n>"),
+# that old skip (ar-4900). PLANS_FILED records each filing with the phases open then, what it filed and the day
+# ("<plan><TAB><n,n><TAB><count><TAB><YYYY-MM-DD>", plan_filed_mark; the day's sum is the DISPATCH_PLAN_RECONCILE_DAY budget),
 # so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
-# waits), so that plan is tried again next pass. A board whose daily cap refused a plan takes none of that project's
-# plans before the next local day (PLANS_CAPPED, plan_cap_mark). One still open after that shows in plans_unqueued.
+# waits), so that plan is tried again next pass. The daily cap never holds a plan's phases: the plan came in through
+# a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued.
 # `- [-]` is how a human drops a phase. A plan whose orphan line has loose rows (plans_orphaned: an open row one of its
 # items filed that no phase takes; a finished plan claims no row of its epic, one with an open phase is an ordinary orphan)
 # gets one `takes <row>` phase line a row, appended to its checklist, and a second agent-queue add --plan files them
 # (plan_file_loose); a row so taken is no longer loose, so no later pass files it (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
-# The projects whose board's daily cap refused a plan's phases today, "<project><TAB><YYYY-MM-DD>" (plan_cap_mark).
-# After raising a board's intake_daily_cap mid-day, delete its line to have the next pass try its plans again.
-PLANS_CAPPED="$DIR/plans-capped"
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
 
-# cpu_busy <cores> -> the cores busy now, from the /proc/stat delta since the newest sample
+# cpu_busy <cores> -> "<cores busy now> <span s>", from the /proc/stat delta since the newest sample
 # (cpu_sample) at least CPU_SPAN_MIN seconds old; nothing when no sample is from the last
 # CPU_SPAN_MAX seconds or /proc/stat is unread. Under CPU_SPAN_MIN one frame swings (a 2 s top
 # frame read 17-41% within one busy hour, ar-975); past CPU_SPAN_MAX it is no longer now.

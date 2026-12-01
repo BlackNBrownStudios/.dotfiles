@@ -152,7 +152,7 @@ lane_sandbox() {
   fi
   # lib/sandbox.sh refuses through role_die (agentctl-run's, which exits). It is defined inside this
   # subshell so the exit ends the load and never the dispatcher, and no global copy of it can drift.
-  json=$(role_die() { say "$*"; exit 78; }
+  json=$(role_die() { say "$*"; exit "$EX_CONFIG"; }
     cd "$1" && SANDBOX_PROFILE=$DISPATCH_SANDBOX_PROFILE GH_TOKEN_FILE=$DISPATCH_SANDBOX_GH_TOKEN_FILE && sandbox_load && sandbox_claude_settings) && [ -n "$json" ] ||
     { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' cannot be applied; nothing started"; return 1; }
   sbx_flags=" --settings $(printf '%q' "$json")"
@@ -434,7 +434,7 @@ gateway_launch() {
       [ "$(item_tier "$it")" != 3 ] || { say "start: $slug is tier 3, which merges behind a local gate a cloud session lacks"; return 2; }
       repo=$(cloud_repo "$cwd") || { say "start: $slug has no GitHub repo for a cloud session to clone: $cwd"; return 2; }
       # acct is cmd_start's (dynamic scope): the claude account this session bills, recorded as account=.
-      dir=$(account_dir); acct=$(basename "${dir:-main}")
+      dir=$(account_dir); acct=$(name_of "$dir")
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$slug") $(account_env "$dir")CLOUD_TIMEOUT_MIN=$(jq -r --arg h "$harness" '.harnesses[$h].timeout_min' "$HARNESSES")"
       cmd="$cmd claude-cloud-run $(printf '%q' "$slug") $(printf '%q' "$repo") $(printf '%q' "$brief")"
       ;;

@@ -47,6 +47,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
+    ("actbar.js", JS, include_bytes!("../static/actbar.js")),
     ("md.js", JS, include_bytes!("../static/md.js")),
     ("charts.js", JS, include_bytes!("../static/charts.js")),
     ("convo.js", JS, include_bytes!("../static/convo.js")),
@@ -55,6 +56,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("cards.js", JS, include_bytes!("../static/cards.js")),
     ("home.js", JS, include_bytes!("../static/home.js")),
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
+    ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
     ("log.js", JS, include_bytes!("../static/log.js")),
     ("infra.js", JS, include_bytes!("../static/infra.js")),
@@ -64,6 +66,12 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("ci.js", JS, include_bytes!("../static/ci.js")),
     ("schedules.js", JS, include_bytes!("../static/schedules.js")),
     ("stack.js", JS, include_bytes!("../static/stack.js")),
+    (
+        "settings-live.js",
+        JS,
+        include_bytes!("../static/settings-live.js"),
+    ),
+    ("settings.js", JS, include_bytes!("../static/settings.js")),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("nav.js", JS, include_bytes!("../static/nav.js")),
@@ -81,6 +89,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("sprints.js", JS, include_bytes!("../static/sprints.js")),
     ("shepherd.js", JS, include_bytes!("../static/shepherd.js")),
     ("work.js", JS, include_bytes!("../static/work.js")),
+    ("intake.js", JS, include_bytes!("../static/intake.js")),
     ("actions.js", JS, include_bytes!("../static/actions.js")),
     ("fleet.js", JS, include_bytes!("../static/fleet.js")),
     ("reports.js", JS, include_bytes!("../static/reports.js")),
@@ -288,6 +297,10 @@ mod tests {
         assert_eq!(
             col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
             hub_core::worklog::Work::COLUMNS
+        );
+        assert_eq!(
+            col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
+            hub_core::intake_trace::Line::COLUMNS
         );
         assert_eq!(
             col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
@@ -801,25 +814,16 @@ mod tests {
         // Every section a group names is one the page wraps in its inner tab's group, so a
         // section never shows under every inner tab or under none. Releases is checked per
         // inner tab below: its table and detail share one group.
-        let pages = [
-            ("alerts", include_str!("../static/alerts.js").to_string()),
-            ("costs", include_str!("../static/costs.js").to_string()),
-            ("infra", include_str!("../static/infra.js").to_string()),
-            (
-                "projects",
-                include_str!("../static/projects.js").to_string(),
-            ),
-            ("stack", include_str!("../static/stack.js").to_string()),
-            ("reports", include_str!("../static/reports.js").to_string()),
-        ];
         for t in hub_core::layout::TABS
             .iter()
             .filter(|t| !t.inner.is_empty() && !["releases", "log", "sessions"].contains(&t.id))
         {
-            let (_, js) = pages
+            // A tab's page is its own `<id>.js`.
+            let (_, _, bytes) = FILES
                 .iter()
-                .find(|p| p.0 == t.id)
+                .find(|f| f.0 == format!("{}.js", t.id))
                 .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
+            let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
             for s in t.inner.iter().flat_map(|i| i.sections) {
                 let at = format!("(\"{}\", \"{s}\"", t.id);
                 assert!(

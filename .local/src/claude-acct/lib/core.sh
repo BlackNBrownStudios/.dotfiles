@@ -6,17 +6,6 @@ usage() {
     sed -n '3,/^$/s/^# \{0,1\}//p' "$0"
 }
 
-# accounts -> "name US dir" lines (US = \037, never collapsed like a tab), dir empty = default
-accounts() {
-    [[ -f "$CONF" ]] || return 0
-    local name dir
-    while read -r name dir; do
-        [[ -z "$name" || "$name" == \#* ]] && continue
-        [[ "$dir" == "-" ]] && dir=""
-        printf '%s\037%s\n' "$name" "${dir/#\~/$HOME}"
-    done < "$CONF"
-}
-
 # email_of <dir> -> the address that account is logged in as, empty if unknown
 email_of() {
     local f="$HOME/.claude.json"

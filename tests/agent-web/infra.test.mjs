@@ -28,7 +28,7 @@ const ctx = vm.createContext({
   fetch: async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" },
     json: async () => (url.startsWith("/api/pipelines") ? { rows: [], red: 0, errors: [], table: { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [], columns: [], facets: [] } } : {}) }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "table.js", "infra.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "infra.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const ist = run("ist");
 
@@ -108,7 +108,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   const h = section(ci);
   assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
   assert.match(h, /<div class="panel down">[\s\S]*HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
-  assert.match(h, /<td class="n warn">1h 57m!<\/td>/);
+  assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
   assert.match(h, /<td class="wrap">nobody<\/td>/);
@@ -141,7 +141,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
   const instant = { cc: [] };
-  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [{ name: "WATCHES", value: "0 tripped", detail: "", sub: "", level: "ok", href: "#alerts/watches" }], down: [], ci: { ...ci }, tables: tables(ci) };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [{ name: "WATCHES", value: "0 tripped", detail: "", sub: "", tone: "ok", href: "#alerts/watches" }], down: [], ci: { ...ci }, tables: tables(ci) };
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
@@ -431,11 +431,11 @@ const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
   head: "5 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up, 759 done 24h, 91% passed",
   pending_line: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" };
 
-// hub_core::infra::Kpi as /api/infra sends it under kpis: the tile's value, lines and hue are
+// hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
 // judged in Rust (Infra::kpis, tested there against the rollup's rows), so the page only draws.
-const kpi = (name, value, sub, level, href) => ({ name, value, detail: "", sub, level, ...(href ? { href } : {}) });
+const kpi = (name, value, sub, tone, href) => ({ name, value, detail: "", sub, ...(tone ? { tone } : {}), ...(href ? { href } : {}) });
 const tiles = [kpi("NODES", "13/14", "k3s rollup OK", "ok"), kpi("HEARTBEATS", "22/22", "machines rollup WARN", "warn"),
-  kpi("CI RUNNING", "5", "23 queued, 12/12 runners up; ci rollup RED", "red"), kpi("AGENT RUNNERS", "6 failed", "of 122; agents rollup NO DATA", "nodata"),
+  kpi("CI RUNNING", "5", "23 queued, 12/12 runners up; ci rollup RED", "bad"), kpi("AGENT RUNNERS", "6 failed", "of 122; agents rollup NO DATA", "neutral"),
   kpi("WATCHES", "13 tripped", "of 133, 0 stale; watches rollup WARN", "warn", "#alerts/watches"), kpi("SESSIONS", "3/9", "working, 0 need you", null)];
 test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's hue", () => {
   const h = run(`kpis(${JSON.stringify(tiles)})`);

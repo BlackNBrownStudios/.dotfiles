@@ -40,6 +40,8 @@ TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # The measurement half: its config, its helpers and its libs. Sourcing it runs no command (its main runs only when it is executed).
 # shellcheck source=/dev/null
 . "$TRIAGE_DIR/../fleet-bench/fleet-bench"
+# shellcheck source=../../lib/row-tags.sh
+. "$TRIAGE_DIR/../../lib/row-tags.sh"   # row_size_set: whether a row text already carries its size
 # shellcheck source=/dev/null
 . "$TRIAGE_DIR/lib/improve.sh"
 # shellcheck source=/dev/null

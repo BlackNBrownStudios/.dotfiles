@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod proposed;
+use proposed::*;
+
 mod similar;
 pub use similar::*;
 
@@ -228,12 +231,17 @@ impl Pick {
             }
             return Ok(Pick::Exact(raw.to_string()));
         }
+        match Pick::words(query)? {
+            Pick::Words(q) if md::is_row_id(&q) => Ok(Pick::Id(q)),
+            p => Ok(p),
+        }
+    }
+
+    /// The query as words from the task, lowercased, refusing an empty one; a row id stays words.
+    pub(crate) fn words(query: &str) -> Result<Pick> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             bail!("which one? (provide a word from the task)");
-        }
-        if md::is_row_id(&q) {
-            return Ok(Pick::Id(q));
         }
         Ok(Pick::Words(q))
     }
@@ -418,11 +426,12 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 /// A typed leaf with no `#of/` whose area is one of the project's systems goes under that
 /// system's standing epic ([`link_standing`]), filed after every refusal and before the row.
 ///
-/// A typed add by a queue item or a runner is no row, on either lane and an epic too: it goes to
-/// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
-/// exits [`EXIT_INBOXED`], unless `writer` ([`Writer`]) is a plan's phases or on
-/// `agent_direct_filers`, both vouched for by the process, not the flags. A hand session files only
-/// after [`self_check`], exiting [`EXIT_SHORTLIST`] until it names every similar row it is shown.
+/// A typed add by any automated writer but a hand session, an ingest runner (inbox-triage,
+/// inbox-plan) or a runner's ingest-bypass red ([`Writer`]) is no row, on either lane and an epic
+/// too: it goes to the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the
+/// command exits [`EXIT_INBOXED`], whatever `--origin` it passes. A hand session files only after
+/// [`self_check`], exiting [`EXIT_SHORTLIST`] until it names every similar row it is shown, unless it
+/// runs a tool the process vouches for (`agent-queue add`, a plan's phases).
 /// Twin refusals (exit 3) come first; a hand session's or triage's epic names a system.
 #[allow(clippy::too_many_arguments)]
 pub fn add(
@@ -466,6 +475,7 @@ pub(crate) fn add_via(
     systems: Option<&str>,
 ) -> Result<i32> {
     let typed = text.trim();
+    filing::refuse_carried_origin(typed)?;
     // A stamped row's text is its first line and any later lines go before its details, so
     // the tags and id marker land on the row line, the only line a pick or the board reads.
     let (text, more) = typed.split_once('\n').unwrap_or((typed, ""));
@@ -486,7 +496,7 @@ pub(crate) fn add_via(
     }
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
-    let inbox = writer.inboxes() || writer.judged(lane, text, want.is_some(), to.is_some());
+    let inbox = writer.inboxes();
     if !inbox {
         refuse_epic_on_board(lane, &[text])?;
     }
@@ -554,7 +564,7 @@ pub(crate) fn add_via(
         refuse_unknown_system(text, &canon, systems)?;
     }
     let mut checked = Vec::new();
-    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, lane, want.is_some())? {
+    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, lane, want)? {
         return Ok(rc);
     }
     if writer.self_checks() {
@@ -588,10 +598,8 @@ pub(crate) fn add_via(
     let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), &block[0]);
     ev.want = want.map(str::to_string);
     ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
-    if writer.self_checks() {
-        ev.why = Some(SELF_CHECK.into());
-        ev.checked = checked;
-    }
+    ev.why = writer.added_why();
+    ev.checked = checked;
     crate::ingest::record(p, &ev);
     for l in &block {
         println!("{l}");

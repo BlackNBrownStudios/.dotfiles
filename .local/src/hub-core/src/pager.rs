@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::display::fmt::age;
 use crate::home::{Kind, Need};
 use crate::session_actions::Runner;
 use crate::text::cap;
+use agent_core::fmt::age;
 
 /// The page's fixed title, so the ledger counts this sender (comms-standard: a countable title).
 pub const TITLE: &str = "Needs you";
@@ -166,14 +166,14 @@ fn text(fresh: &[&Need], again: usize, waiting: usize, top: usize) -> String {
     let new = n - again;
     let mut parts: Vec<String> = Vec::new();
     if new > 0 {
-        parts.push(crate::display::fmt::plural(
+        parts.push(agent_core::fmt::plural(
             new,
             "new needs you",
             "new need you",
         ));
     }
     if again > 0 {
-        parts.push(crate::display::fmt::plural(
+        parts.push(agent_core::fmt::plural(
             again,
             "needs you again",
             "need you again",
