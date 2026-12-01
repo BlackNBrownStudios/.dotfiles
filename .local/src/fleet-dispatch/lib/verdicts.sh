@@ -209,6 +209,13 @@ human_merge_set() {
   HM=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: "\(.[0])\t\(.[1])", value: .[2]}) | from_entries' <<<"$hm")
 }
 
+# HUMAN_ROW_JQ: human_skip_row($d; $n) -> skip_exits' record for a human-lane row whose current verdict is $d (none: no record).
+# A human-lane skip takes `hold` whatever its rule (skip_exit_pick): the row is already on the person's sheet, which
+# every other exit would send it to, and the hold keeps its skip from expiring, so the judge reads the row again only
+# when it changes. Its `planned` field is false: a plan exit is never taken.
+HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
+  "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" end;
+'
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row.
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
@@ -256,6 +263,10 @@ human_merge_set() {
 #    yet clear (it waits on that). It goes first: before a judge's skip, which no worker could act on and
 #    which may predate the word, and before the size exit, so a sized row with such a word reaches the person. With no worker table (every row would read as one no worker takes) or no gate
 #    read, that pass gives no such exit.
+#  - A human-lane row the judge skips (the `board` worker reads both lanes) takes `hold` whatever the rule: it
+#    is already on the person's sheet, so no other exit has anywhere to send it, and the hold keeps its skip
+#    from expiring (DISPATCH_SKIP_TTL_HOURS), so the judge reads it again only when it changes. An epic and a
+#    parent are never judged, and a row with no id yet (the feed has none to key it by) takes none. Moving it back to the inbox is the drain's step, not an exit (ar-7225).
 # Each exit taken appends the verdict again with `exit` (and `exit_at`) to verdicts.jsonl, so counting
 # exits is a jq query, and that latest verdict, carrying its exit, is not taken again. At most
 # DISPATCH_EXIT_MAX exits a pass (0 is no cap), so a backlog of skips drains over passes, not in one. A
@@ -292,18 +303,18 @@ skip_exits() {
   rows=$(jq -r --argjson prules "$(policy_rules)" --argjson n "$DISPATCH_DETAIL_CHARS" \
       --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
       --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-      --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map(select(.lane == "agent" and .verdict == "skip" and .exit == null and usable($prules)))
-       | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
+      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ"'
+    ($v | map(select((.lane == "agent" or .lane == "human") and .verdict == "skip" and .exit == null and usable($prules)))
+       | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | ($v | map(select(.lane == "agent" and .exit != null))
        | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $gone
     | $ssf[0] as $ss
     | ($off | split(" ") | map(select(. != "") | {key: ., value: true}) | from_entries) as $off
     | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
-    | .rows[]? | select(.lane == "agent" and .state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
-        and (bench_keyed | not))
-    | $by["\(.project)\t\(.id)"] as $d
-    | if $hm["\(.project)\t\(.id)"] != null and (.type // "") != "epic" and ($parents[.id] | not)
+    | .rows[]? | select(.state == "open" and .id != null and (plan_tagged | not) and "\(.type)(\(.area))" != "check(epics)"
+        and (bench_keyed | not) and (.lane == "agent" or (.lane == "human" and (.type // "") != "epic" and ($parents[.id] | not))))
+    | $by["\(.project)\t\(.lane)\t\(.id)"] as $d
+    | if .lane == "human" then human_skip_row($d; $n) elif $hm["\(.project)\t\(.id)"] != null and (.type // "") != "epic" and ($parents[.id] | not)
           and (.project as $pj | $elig | index($pj)) != null
           and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
           and ($ss.rows["\(.project)\t\(.id)"].exit | IN(null, "plan")) then
@@ -382,7 +393,7 @@ skip_exits() {
     return 0
   fi
   [ "$EXITS_TAKEN" = 0 ] || say "gave $EXITS_TAKEN skipped row(s) their exit"
-  [ "$EXITS_HELD" = 0 ] || say "held $EXITS_HELD skipped row(s) on the agent board: no person is needed for them"
+  [ "$EXITS_HELD" = 0 ] || say "held $EXITS_HELD skipped row(s) where they are (a human-lane row on the human sheet): no person is needed for them"
   # The reap's follow_moved_gates ran before this, so a gate on a row sent to the sheet here would read
   # dead until the next pass, and queue-starved trips on it (ar-3172: ucp-3100 on ucp-3099, 2026-11-23).
   # It reads the gates again in a subshell: the pass's copy predates the drop, and a failed read there
@@ -417,6 +428,7 @@ spent_plan_lines() {
 # exit instead. A plan exit already spent on the row is `hold`: a second plan would not help, and the row
 # stays on the agent board. A too-big row is the exception: still L after its plan, it takes the human exit.
 skip_exit_pick() {
+  [ "$(jq -r '.lane' <<<"$5")" != human ] || { printf 'hold\t\n'; return; }
   local -n _ids=$1
   local rule=$2 id=$3 body=$4 d=$5 planned=$6 dsig=$7 line=$8 e='' gate=''
   if [ "$rule" = waits ]; then

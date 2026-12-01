@@ -15,7 +15,7 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output")" 'fix crash'
 }
 
-@test "candidates: an untagged worker takes untagged agent rows of any project, at its own tier" {
+@test "candidates: an untagged worker takes untagged rows of either lane in any project, at its own tier" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   board_workers
@@ -29,20 +29,20 @@ load 'main'
 
   run cmd_candidates
   assert_success
-  assert_equal "$(jq -r '"\(.key)=\(.worker)/\(.tier)"' <<<"$output" | paste -sd,)" 'plain=board/2,tier one=board/1,other project=board/2'
+  assert_equal "$(jq -r '"\(.key)=\(.worker)/\(.tier)"' <<<"$output" | paste -sd,)" 'human sheet=board/2,plain=board/2,tier one=board/1,other project=board/2'
 }
 
-@test "candidates: the human sheet stays opt-in" {
+@test "candidates: the board worker takes the human sheet's untagged rows at their tier; an assigned one keeps its own worker (ar-7225)" {
   project game beta "$SANDBOX/repos/game"
   board_workers
   row game human 'plain' '- [ ] plain'
   row game human 'tier only' '- [ ] tier only #tier/1'
   row game human 'assigned' "- [ ] assigned $T"
   run cmd_candidates
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'assigned'
+  assert_equal "$(jq -r '"\(.key)=\(.worker)/\(.tier)"' <<<"$output" | paste -sd,)" 'plain=board/2,tier only=board/1,assigned=fleet/1'
 }
 
-@test "the shipped registry: requested, then the human's assignments, then every project's agent board, never tier 3" {
+@test "the shipped registry: requested, then the human's assignments, then every project's board, both lanes, never tier 3" {
   export DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
   project unity-core-playground beta "$SANDBOX/repos/game"
   project platform prod "$SANDBOX/repos/app"
@@ -53,7 +53,7 @@ load 'main'
   row unity-core-playground human 'human plain' '- [ ] human plain'
   row platform agent 'platform plain' '- [ ] platform plain'
   run cmd_candidates
-  assert_equal "$(jq -sr 'sort_by(.wrank) | map("\(.key)=\(.worker)") | join(",")' <<<"$output")" 'an ask=requested,assigned=fleet,plain=board,platform plain=board'
+  assert_equal "$(jq -sr 'sort_by(.wrank) | map("\(.key)=\(.worker)") | join(",")' <<<"$output")" 'an ask=requested,assigned=fleet,human plain=board,plain=board,platform plain=board'
 }
 
 @test "the shipped registry: the AI systems and the home cluster have a day worker, under the same tier ceiling; an off project (finance, in the conf) has none" {
