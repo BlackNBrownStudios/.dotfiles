@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic, Phases,
+# plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
 # Chain, Owners), read at the two moments a plan forms:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
@@ -81,6 +81,21 @@ if [ "$open" -gt 1 ]; then
     | grep -oiE "[^.]*$re" | grep -viE "(^|[^[:alpha:]])(never|not|no|don't|nothing)[^[:alpha:]]" \
     | grep -m1 -oiE "$re" | sed -nE '1{s/^[^[:alpha:]]//; s/[^[:alpha:]]$//; p;}')
   [ -n "$one" ] && gaps+=("$open open phases run as a chain, a fresh session per phase: file them with agent-queue add --plan and stop, never \"${one:0:200}\"")
+fi
+
+# The doc's Epic: rule, one board per plan: agent-queue add --plan files every phase on the plan's
+# board, so an open phase that names another board's project first ("P1 (independent) binks: ...")
+# would land there as this board's row (2026-11-30: the binks and trader cleanup became ar rows).
+# Only a project name ending in a colon counts, and only one whose board differs from this one.
+own_board=$(project_board "$project")
+if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
+  while IFS= read -r ph; do
+    w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph" | tr "[:upper:]" "[:lower:]")
+    { [ -n "$w" ] && project_known "$w"; } || continue
+    b=$(project_board "$w")
+    [ -z "$b" ] || [ "$b" = "$own_board" ] ||
+      gaps+=("phase \"${ph:0:80}\" changes $w: split it into its own plan on the $b board, under an epic there; a plan files every phase on one board ($own_board)")
+  done < <(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=list "$_PLAN_PHASES_AWK" | sed -n 's/^open\t//p')
 fi
 
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it

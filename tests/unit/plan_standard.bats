@@ -419,6 +419,29 @@ SH
   assert_output ''
 }
 
+@test "an open phase naming another board's project is denied: one plan per board" {
+  other
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] P1 (independent) other: the board edits\n')"
+  assert_output --partial 'phase \"P1 (independent) other: the board edits\" changes other: split it into its own plan on the other board'
+  # Its own project, a word that is no project, a done phase and a fenced example all pass.
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] P1 (independent) labbed: edits\n```\n- [ ] P9 other: example\n```\n')"
+  assert_output ''
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [x] P1 other: done (#1)\n')"
+  assert_output ''
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] P1 ci: the gate\n')"
+  assert_output ''
+  # No P<n> label, or a capitalized name, is still the other board.
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] other: the board edits\n')"
+  assert_output --partial 'changes other: split it into its own plan on the other board'
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] P1a Other: the board edits\n')"
+  assert_output --partial 'changes other:'
+  # A project whose board is this plan's board passes.
+  jq '.trackers.sibling = {"board": "labbed"}' "$HOME/.config/shared-hooks/project-map.json" > "$BATS_TEST_TMPDIR/m.json"
+  mv "$BATS_TEST_TMPDIR/m.json" "$HOME/.config/shared-hooks/project-map.json"
+  run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] P1 sibling: edits\n')"
+  assert_output ''
+}
+
 @test "an epic: new whose Overlap rows are another project's is checked on that board, else on the cwd's (ar-5288)" {
   other
   run gate labbed "$(proposal 'epic(gameplay): a lobby the player can open' 'ot-1 is the epic it grows.')"
