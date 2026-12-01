@@ -21,6 +21,7 @@ setup() {
   # knowledge lint and the retired list are stubs: KNOWLEDGE_JSON is the lint answer, RETIRED_RC the list's exit.
   cat > "$BIN/notes" <<'STUB'
 #!/usr/bin/env bash
+[ "$1 $2" != "board --json" ] || { echo '{"rows":[]}'; exit 0; }
 [ "$1 $2" = "knowledge lint" ] || exit 2
 printf '%s\n' "$*" > "$LINT_ARGS"
 printf '%s\n' "${KNOWLEDGE_JSON-{\"total\":0\}}"
