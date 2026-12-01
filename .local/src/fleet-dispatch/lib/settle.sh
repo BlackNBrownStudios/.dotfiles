@@ -636,27 +636,26 @@ settle_item() {
   elif [ -n "$pr" ]; then info=$(item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
   fi
   # A run that filed a question for its item and stopped without `agent-queue requeue --ask` (4 of 24
-  # Codex runs that asked, 2026-11-10) goes back to its board row gated #ask/<id> while its work is
-  # unfinished (no report, no PR or an open one): the human's answer promotes the row again
-  # (agent-ask start_held), where a failed item turned the answer into a new board row. An item with no
-  # row is not requeued here (the guard below reads its row) and fails as below. A report or a merge is the work
-  # done, ask or not.
+  # Codex runs that asked, 2026-11-10) waits in queued/ on `ask:<id>` while its work is unfinished (no
+  # report, no PR or an open one), row or no row, keeping its PR: dispatch starts it once the human answers,
+  # and the new brief carries the answer (ask_decisions), where a failed item turned the answer into a new
+  # board row. A report or a merge is the work done, ask or not.
   if [ -z "$report" ] && { [ -z "$pr" ] || [ "$state" = OPEN ]; }; then
     ask=$(item_ask "$1" "$it") || {
       reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
         "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"
       return 0
     }
-    if [ -n "$ask" ] && [ -n "$(jq -r '.row // (.from // "" | select(startswith("board:"))) // empty' <<<"$it")" ]; then
-      note_add "$1" "$it" "session $2 ended on ask ${ask%%=*}; its row waits until the human answers it"
+    if [ -n "$ask" ]; then
+      note_add "$1" "$it" "session $2 ended on ask ${ask%%=*}; it waits in the queue until the human answers it"
       agent-queue requeue "$1" --ask "$ask" >/dev/null 2>&1 || {
-        note_add "$1" "$it" "session $2 ended on ask ${ask%%=*}; its return to its board row failed, so it stays here"
+        note_add "$1" "$it" "session $2 ended on ask ${ask%%=*}; its requeue behind the ask failed, so it stays here"
         reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: requeue on ask ${ask%%=*} failed" \
           "chore(review): agent-queue requeue --ask ${ask%%=*} has failed for ${DISPATCH_ORPHAN_HOURS}h; requeue or close the item"
         return 0
       }
-      logline "reaped $2: session gone, queue item $1 returned to its board row behind ask ${ask%%=*}"
-      echo "returned queue item $1 to its board row behind ask ${ask%%=*} ($2 ended)"
+      logline "reaped $2: session gone, queue item $1 requeued behind ask ${ask%%=*}"
+      echo "requeued queue item $1 behind ask ${ask%%=*} ($2 ended)"
       return 0
     fi
     # Its host is lost (host_lost, the third argument): the run went with the machine, so a running or
@@ -741,7 +740,7 @@ settle_item() {
     # the refusal until the window resets (ar-1120). agent-codex pushed any work it left to salvage/<slug>
     # when it exited, and the next start resumes its thread there (resume_thread). A run started before
     # its `after:` items finished (a hand start does not check holds) goes back to its board row gated
-    # #after/ on them (agent-queue return): the queue holds only work that can start. One with no row
+    # #after/ on them (agent-queue return), so it waits as a row, not a started run. One with no row
     # to go back to fails as below.
     [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit"; return 0; }
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi

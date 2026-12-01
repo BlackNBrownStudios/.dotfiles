@@ -443,6 +443,11 @@ final_item() {
   assert_output ConvergenceDrift
   run red_family 'check(watch): links tripped since 2026-11-01, expected: x' c1
   assert_output links
+  # A watch with fault: is one family a fault (ar-7122): one runner's spent ask is not another's.
+  watch runners TRIP -25200 high; printf "fault: '^([^:]+):'\n" >> "$TRIAGE_WATCHES/runners.yaml"
+  printf 'TRIP exit 1 (want 0)\nalpha: FAILED\n' > "$TRIAGE_WATCH_STATE/runners.out"
+  run red_family 'check(watch): runners tripped since 2026-11-01, expected: x' c1
+  assert_output runners:alpha
   run red_family 'fix(logs): alpha error 0123abcd: error: x' c1
   assert_output c1
   local h spent=''
