@@ -104,13 +104,7 @@ plans_store() {
 cmd_pick() {
     cmd_link
     local b name dir note
-    if [[ -n "${1:-}" ]]; then
-        while IFS=$'\037' read -r name dir; do
-            [[ "$name" == "$1" ]] && { printf '%s\n' "$dir"; return 0; }
-        done < <(accounts)
-        echo "claude-acct: no account '$1' in $CONF (have: $(accounts | cut -d$'\037' -f1 | paste -sd' '))" >&2
-        return 1
-    fi
+    [[ -z "${1:-}" ]] || { dir_of "$1"; return; }
     b=$(best)
     if [[ -z "$b" ]]; then
         echo "claude-acct: no usage data, using the default account" >&2

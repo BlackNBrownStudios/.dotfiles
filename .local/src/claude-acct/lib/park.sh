@@ -30,6 +30,16 @@ name_of() {
     printf '%s' "${1:-default}"
 }
 
+# dir_of <name> -> that account's config dir from the accounts file (empty for main); rc 1, said, for a name it lacks
+dir_of() {
+    local name dir
+    while IFS=$'\037' read -r name dir; do
+        [[ "$name" == "$1" ]] && { printf '%s\n' "$dir"; return 0; }
+    done < <(accounts)
+    echo "claude-acct: no account '$1' in $CONF (have: $(accounts | cut -d$'\037' -f1 | paste -sd' '))" >&2
+    return 1
+}
+
 # carry_flags <pid> -> the CARRY_* flags from its command line, shell-quoted
 carry_flags() {
     local -a argv out=()

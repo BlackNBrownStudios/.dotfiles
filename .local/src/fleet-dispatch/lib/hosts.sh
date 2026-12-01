@@ -320,11 +320,11 @@ place_host() {
 # (so a session moved between accounts is still found), plus each account's own for one not linked yet;
 # -H follows a start point that is that shared link.
 stuck_on() {
-  local started acct sids s n=0 rc=0 found items=() names=() dirs=(.claude/projects)
+  local started acct sids s d n=0 rc=0 found items=() names=() dirs=(.claude/projects)
   while IFS=$'\037' read -r started acct sids; do
     past_reap_grace "$started" || continue
     items+=("$sids")
-    case "$acct" in '' | main) ;; *) dirs+=("$acct/projects") ;; esac
+    d=$(claude-acct dir "$acct" 2>/dev/null) && [ -n "$d" ] && dirs+=("${d#"$HOME"/}/projects")
     for s in $sids; do names+=(-o -name "$s.jsonl"); done
   done < <(jq -r --arg h "$1" '
     select(.host == $h and .state != "queued" and (.agent // "claude") == "claude" and (.sessions // "") != "")

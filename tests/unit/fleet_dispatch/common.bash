@@ -10,7 +10,8 @@
 # sentence when there is none. reasons is ok, or every refusal joined by commas (pace, reserve,
 # five_hour, committed, capped, unread); why is the first refusal's words, a stock sentence when not
 # given. Each ask is counted in room.n, and acct.<n>.json, when present, answers ask n (from 0).
-# Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0.
+# Its `sources` are the rows srcs wrote, none by default. `name <dir>` answers the name these give
+# that dir (main for none, the dir itself for one they lack), as claude-acct name_of does. Every other verb exits 0.
 acct() {
   local spec name reasons dir why rank=0 rows='[]'
   for spec in "$@"; do
@@ -46,6 +47,9 @@ acct() {
   if [ "${4:-}" = --model ]; then r=$(printf %s "${5:-}" | tr -c "A-Za-z0-9._-" _)
     [ -e "$NOTES_FIXTURE/route.$r" ] && { cat "$NOTES_FIXTURE/route.$r"; exit 1; }; fi
   echo "$3: room"; exit 0
+fi
+if [ "$1" = name ]; then
+  jq -r --arg d "${2-}" "first(.accounts[] | select(.dir == \$d) | .name) // (if \$d == \"\" then \"main\" else \$d end)" "$NOTES_FIXTURE/acct.json"; exit
 fi
 [ "$1 ${2:-}" = "room --json" ] || exit 0
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"

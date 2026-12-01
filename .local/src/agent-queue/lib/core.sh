@@ -17,10 +17,10 @@ own_session() {
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
-# The caller's Claude account as fleet-dispatch start records it (the config dir's basename, `main`
-# when unset). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
+# (`claude-acct name`). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-claude_account() { basename "${CLAUDE_CONFIG_DIR:-main}"; }
+claude_account() { claude-acct name; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act

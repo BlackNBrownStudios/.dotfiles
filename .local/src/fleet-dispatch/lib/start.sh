@@ -327,7 +327,7 @@ cmd_start() {
       [ "$mode" = plan ] || mode=bypassPermissions
       launch_mode claude "$mode"
       cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
-      acct=$(basename "${acct:-main}"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
+      acct=$(claude-acct name "$acct"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
     else
       # Only a claude start is held to the profile: the other launchers have no flag for it, and running
       # one open while the knob says every session is sandboxed is the failure the knob prevents.
