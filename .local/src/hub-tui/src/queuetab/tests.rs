@@ -667,7 +667,7 @@ fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
         "{:?}",
         v.said
     );
-    // One step up the four words: low -> normal (queue::PRIORITIES).
+    // One step up the four words: low -> normal (priority::words).
     assert_eq!(
         press(&mut v, &q, &[], '+'),
         Ask::Bump("night-sweep".into(), "normal")

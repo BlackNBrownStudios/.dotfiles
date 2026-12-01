@@ -155,6 +155,8 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # shellcheck source=../lib/launch-ready.sh
 . "$SHEPHERD_BIN/../lib/launch-ready.sh"   # launch_ready: what the pass pane shows once bypass is on
+# shellcheck source=../lib/exit-codes.sh
+. "$SHEPHERD_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a held run lock, a refused budget
 # shellcheck source=../lib/board-keys.sh
 . "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
 # shellcheck source=../lib/live-sessions.sh
@@ -414,7 +416,7 @@ JQ_TURNS='def said: (.message.content? // "") | if type == "string" then . else 
 
 case "${1:-}" in
   run)   run_locked run ;;
-  stats) cmd_stats ;;
+  stats) shepherd_stats ;;
   budget) shift; cmd_budget "$@" ;;
   stuck) cmd_stuck ;;
   open)  shift; cmd_open "$@" ;;

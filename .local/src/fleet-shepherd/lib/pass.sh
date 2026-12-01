@@ -509,11 +509,11 @@ run_locked() {
   if [ -n "$RUN_LOCKED" ]; then "$fn"; return; fi
   [ "$fn" = cmd_check_routed ] || [ -n "$SERVER" ] || die "no world declares session $SESSION"
   mkdir -p "$LEDGER" || die "cannot create $LEDGER"
-  FLEET_SHEPHERD_RUN_LOCKED=1 flock "${wait[@]}" -o -E 75 "$LEDGER/.run.lock" "$0" "$1" || rc=$?
-  [ "$rc" = 75 ] || return "$rc"
+  FLEET_SHEPHERD_RUN_LOCKED=1 flock "${wait[@]}" -o -E "$EX_TEMPFAIL" "$LEDGER/.run.lock" "$0" "$1" || rc=$?
+  [ "$rc" = "$EX_TEMPFAIL" ] || return "$rc"
   if [ "$fn" = cmd_check_routed ]; then
     echo "$NAME: a run held the run lock past ${FLEET_SHEPHERD_CHECK_WAIT}s: no check; run it again once that run ends" >&2
-    return 75
+    return "$EX_TEMPFAIL"
   fi
   echo "$NAME: a run or a check holds the run lock now: no second pass"
   publish WORKED "a run or a check held the run lock: no second pass"
@@ -577,7 +577,7 @@ cmd_run() {
   local over brc=0
   # shellcheck source=../src/agent-run/lib/budget.sh
   over="$( . "$AGENT_RUN_LIB/budget.sh" && budget_check 2>&1 )" || brc=$?
-  if [ "$brc" = 75 ]; then echo "$NAME: no new pass: ${over#agentctl-run: }"; return 0; fi
+  if [ "$brc" = "$EX_TEMPFAIL" ]; then echo "$NAME: no new pass: ${over#agentctl-run: }"; return 0; fi
   [ "$brc" = 0 ] || echo "$NAME: budget check failed (exit $brc): ${over:-no output}; starting the pass anyway" >&2
   local new hand turns reuse="" skill
   # Before the last pass is replaced: a conf naming no skill must not cost the pass that is running.
@@ -643,7 +643,7 @@ lines() { local c; c="$(grep -c . "$1" 2>/dev/null)"; echo "${c:-0}"; }
 
 # stats: the numbers, read from the ledgers as they are; writes nothing. A 24h count reads log.md's
 # `- HH:MM UTC MM-DD: <verb> ...` receipts, so a pass that moved a line without logging it is not counted.
-cmd_stats() {
+shepherd_stats() {
   local now id="" start="" where="" pane="" place last="" lstart lid lverdict st=""
   now=$(date +%s)
   { read -r id start _ pane; } 2>/dev/null < "$PASS" || true
@@ -695,7 +695,7 @@ cmd_stats() {
 # Sentinel watch shepherd-stuck runs it). The output is what the page carries.
 cmd_stuck() {
   local s
-  s="$(cmd_stats)" && [ -n "$s" ] || die "could not read the shepherd's ledger at $LEDGER"
+  s="$(shepherd_stats)" && [ -n "$s" ] || die "could not read the shepherd's ledger at $LEDGER"
   if [ "$(jq -r .stuck <<<"$s")" != true ]; then
     jq -r '"passing: \(.due) due, last pass \(if .last_pass_age_s then "\(.last_pass_age_s / 60 | floor)m ago" else "none on record" end)"' <<<"$s"
     return 0

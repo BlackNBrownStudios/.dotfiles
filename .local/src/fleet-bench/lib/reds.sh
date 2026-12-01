@@ -15,11 +15,22 @@ watch_after() { case "$1" in high|urgent) echo "$TRIAGE_WATCH_HIGH_AFTER" ;; *) 
 # files nor keeps a row for it.
 watch_paused() { [ -e "$TRIAGE_WATCHES/$1.yaml.paused" ]; }
 
-# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience. A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
+# watch_off <name> -> 0 when the watch's `project:` is one the human turned off (dispatch_off_list). Like a
+# paused watch it is no live red: triage files no row for it and retires the one it had (ar-7109). An
+# unreadable switch is said and reads as on, so the red still files.
+watch_off() {
+  local p off
+  p=$(watch_field "$TRIAGE_WATCHES/$1.yaml" project) && [ -n "$p" ] || return 1
+  off=$(dispatch_off_list) || { warn "watch $1: the off projects (#dispatch/off) cannot be read, so it files as on"; return 1; }
+  dispatch_off_project "$off" "$p"
+}
+
+# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience; never for a paused
+# or an off watch (watch_off). A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
 watch_tripped_since() {
   local since
   ! watch_paused "$1" || return 1
-  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" || return 1
+  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" && ! watch_off "$1" || return 1
   since=$(cat "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null) || return 1
   [[ "$since" =~ ^[0-9]+$ ]] && [ $(($2 - since)) -ge "$(watch_after "$(watch_severity "$TRIAGE_WATCHES/$1.yaml")")" ] || return 1
   printf '%s\n' "$since"
@@ -160,9 +171,9 @@ triage_log_rows() {
   done | sort
 }
 
-# red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
+# bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
-red_items() {
+bench_red_items() {
   prom_q "cc:red_now and (cc:red_now offset ${TRIAGE_WATCH_AFTER}s)" "$1" 2>/dev/null | jq -r '.data.result[]?.metric.item // empty'
 }
 
@@ -397,13 +408,13 @@ reds_live() {
 # watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
 watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
 
-# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title)
+# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title), less a paused or off one
 watch_keys() {
   local f since
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] && [ "$(cat "$f")" = "$1" ] || continue
     f=${f##*/}
-    ! watch_paused "${f%.state}" || continue
+    if watch_paused "${f%.state}" || watch_off "${f%.state}"; then continue; fi
     # its alerts are its rows (triage_alert_rows), so its own row is no live red while they are listed
     [ "$1" = TRIP ] && [ "${f%.state}" = "$TRIAGE_ALERT_WATCH" ] && [ -n "$(triage_alerts)" ] && continue
     # a row: watch's key carries its trip day; triage_retire keeps the row of one with no readable since

@@ -29,7 +29,7 @@ use crate::infra::Infra;
 use crate::proposals::Proposal;
 use crate::queue::{Item, Queue, State};
 use crate::reading::State as Reading;
-use crate::tasks::{self, Feed, Row};
+use crate::tasks::{Feed, Row};
 
 /// The health chips, in the order the strip shows them (the `cc:domain_status` domains).
 pub const DOMAINS: [&str; 12] = [

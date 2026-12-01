@@ -27,12 +27,17 @@ watch_interval_secs() {
   esac
 }
 
+# watch_field <manifest> <key> -> a top-level scalar's value, empty when missing. A trailing `# comment`
+# and quotes are dropped, as the YAML parser watch-companion-loop loads manifests with drops them.
+watch_field() {
+  awk -v k="$2" '$0 ~ "^" k ":" { sub("^" k ":[[:space:]]*", ""); sub(/[[:space:]]+#.*$/, ""); gsub(/["'\'' ]/, ""); print; exit }' "$1" 2>/dev/null
+}
+
 # watch_severity <manifest> -> low|normal|high|urgent. Same default as watch-companion-loop:
-# missing, or a word `sentinel-manifest validate` refuses, reads as normal. A trailing
-# `# comment` is dropped, as the YAML parser watch-companion-loop loads manifests with drops it.
+# missing, or a word `sentinel-manifest validate` refuses, reads as normal.
 watch_severity() {
   local s
-  s="$(awk '/^severity:/ { sub(/^severity:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); gsub(/["'\'' ]/, ""); print; exit }' "$1" 2>/dev/null)"
+  s="$(watch_field "$1" severity)"
   case "$s" in low|normal|high|urgent) printf '%s' "$s" ;; *) printf normal ;; esac
 }
 

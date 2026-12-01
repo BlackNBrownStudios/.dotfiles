@@ -649,7 +649,7 @@ stale_fixture() {
   assert_equal "$(jq -c '[.focus, .focus_runnable, .runnable]' <<<"$output")" '[["game"],1,2]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'focus:     game, whose release windows run as sprints; 1 runnable item(s) of it'
-  run cmd_stats
+  run dispatch_stats
   assert_equal "$(jq -c '[.focus_projects, has("held_focus")]' <<<"$output")" '[1,false]'
 }
 

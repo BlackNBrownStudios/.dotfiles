@@ -542,7 +542,7 @@ cmd_check() {
   due="$(cmd_due)" || due_rc=$?
   [ "$due_rc" = 0 ] || [ "$due_rc" = 1 ] || return "$due_rc"
   due="$(receipts <<<"$due")"
-  if [ -z "$due" ]; then settle; return 1; fi
+  if [ -z "$due" ]; then shepherd_settle; return 1; fi
   rm -f "$LEDGER/.settled"
   printf '%s\n' "$due"
 }

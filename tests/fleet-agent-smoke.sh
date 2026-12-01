@@ -58,7 +58,12 @@ check_probe() {
   kit=$(sed -n '/^kit$/{n;p;q}' <<<"$out")
   [[ " $kit " != *" claude "* ]] || claude=yes
   [ "$ready" = "$2" ] || { echo "smoke: $1 node read ready=$ready, want $2" >&2; exit 1; }
-  [ "$claude" = "$3" ] || { echo "smoke: $1 node kit is '$kit', want claude in it: $3" >&2; exit 1; }
+  [ "$claude" = "$3" ] || {
+    # The probe sends kit's stderr to /dev/null, so a kit that died shows only as an empty line: say why.
+    echo "smoke: $1 node kit is '$kit', want claude in it: $3; fleet-dispatch kit says:" >&2
+    on_node fleet-dispatch kit 2>&1 | sed 's/^/  /' >&2 || true
+    exit 1
+  }
 }
 
 check_probe fresh 0 no

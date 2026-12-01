@@ -2,7 +2,7 @@
 # dispatch-conf.sh - the one reading of fleet-dispatch.conf, so every tool agrees on what a key holds:
 # fleet-dispatch's dispatch_conf_load sets its keys from dispatch_conf_pairs, and fleet-bench reads a switch with
 # dispatch_conf_value. The off list is the project pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off),
-# which fleet-dispatch and agentctl-release-cut both read; dispatch_off_project is the one match on it.
+# which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
 
 # dispatch_conf_pairs <conf> -> one KEY=VALUE line per bare DISPATCH_* line of <conf>, in file order, its quotes
 # taken off; a line with a trailing comment sets nothing. Nothing when <conf> cannot be read.
@@ -32,6 +32,16 @@ dispatch_switches() {
 # dispatch_switches_off -> the DISPATCH_OFF_PROJECTS value (space-separated names) from dispatch_switches lines on stdin
 dispatch_switches_off() {
   awk -F'\t' '$2 == "dispatch" && $3 == "off" { printf "%s%s", s, $1; s = " " }'
+}
+
+# dispatch_off_list -> the DISPATCH_OFF_PROJECTS value: the environment's when it is set (a test, a hand override),
+# else the pages' #dispatch/off tags; rc 1 when dispatch_switches cannot read them. agentctl-release-cut and
+# fleet-bench's off watches (watch_off, the PR classes) read the list through this.
+dispatch_off_list() {
+  local sw
+  [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || { printf '%s\n' "$DISPATCH_OFF_PROJECTS"; return 0; }
+  sw=$(dispatch_switches) || return 1
+  dispatch_switches_off <<<"$sw"
 }
 
 # dispatch_off_project <list> <project> -> exit 0 when <project> is on <list>, a DISPATCH_OFF_PROJECTS value

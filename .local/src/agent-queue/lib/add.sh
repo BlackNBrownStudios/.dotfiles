@@ -61,9 +61,9 @@ row_prios() {
   keys="$(awk 'FNR == 1 { fm = 1 } /^---$/ { fm = 0 } fm && sub(/^(row|from): *(board:)?/, "") { sub(/[ \t\r]+$/, ""); if (index($0, ":")) print }' \
     "${files[@]}" /dev/null 2>/dev/null | sort -u)"
   [ -n "$keys" ] || return 0
-  notes board --json 2>/dev/null | jq -c --arg keys "$keys" '($keys | split("\n") | map({(.): true}) | add) as $want
+  notes board --json 2>/dev/null | jq -c --arg keys "$keys" --argjson rank "$PRIO_RANK_JSON" '($keys | split("\n") | map({(.): true}) | add) as $want
     | [.rows[]? | select((.state == "open" or .state == "doing") and .project != null and .id != null
-      and (.priority == "urgent" or .priority == "high" or .priority == "normal" or .priority == "low"))
+      and ($rank[.priority // ""] != null))
       | {key: "\(.project):\(.id)", value: .priority}
       | select($want[.key])] | from_entries' 2>/dev/null
 }
@@ -481,7 +481,7 @@ board_row_priority() {
   local p
   p="$(notes board --json --id "$2" 2>/dev/null | jq -r --arg p "$1" --arg k "$2" \
     'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing")) | .priority // empty) // empty' 2>/dev/null)"
-  case "$p" in urgent | high | normal | low) echo "$p" ;; *) echo "$3" ;; esac
+  if prio_valid "$p"; then echo "$p"; else echo "$3"; fi
 }
 
 # add_row_prio <file> <priority> -- a row filed before this add (--row, its title's row, a re-queue's
@@ -597,7 +597,7 @@ add_check_args() {
   text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")"
   job_admit "$mode" "$job_run" "$running"
   [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
-  prio_rank "$priority" >/dev/null || die "--priority is urgent, high, normal or low, not $priority"
+  prio_rank "$priority" >/dev/null || die "--priority is $PRIO_LIST, not $priority"
   case "$weight" in '' | heavy | light) ;; *) die "--weight is heavy or light, not $weight" ;; esac
   [ -z "$running" ] || [ -n "$from_given$want" ] || from="$(running_from)"
   case "$from" in human | session | shepherd | canary | trainee | research:?* | auto:?* | item:?* | ask:?* | board:?*:?*) ;; *) die "--from is human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not $from" ;; esac
