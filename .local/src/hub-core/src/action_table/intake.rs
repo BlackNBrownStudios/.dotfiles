@@ -196,12 +196,12 @@ mod tests {
     fn ran(name: &str, kv: &[(&str, &str)]) -> Result<Vec<Vec<String>>, String> {
         let f = Fake(RefCell::new(vec![]));
         let ctx = Ctx {
-            runner: &f,
             gather: |_| Snapshot {
                 agents: vec![],
                 accounts: vec![],
             },
             kind: |_| None,
+            ..Ctx::new(&f)
         };
         let args: Args = kv
             .iter()

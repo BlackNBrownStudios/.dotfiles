@@ -177,6 +177,8 @@ fn past_word(verb: &str) -> String {
         "stop" | "drop" | "skip" => format!("{verb}ped"),
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
+        "set" => "set".into(),
+        "take" => "taken".into(),
         v if v.ends_with('e') => format!("{v}d"),
         v if v.ends_with('y') && !v[..v.len() - 1].ends_with(['a', 'e', 'o', 'u']) => {
             format!("{}ied", &v[..v.len() - 1])
@@ -211,6 +213,10 @@ mod tests {
             ("demote", "demoted"),
             ("edit", "edited"),
             ("tag", "tagged"),
+            ("set", "set"),
+            ("release", "released"),
+            ("raise", "raised"),
+            ("take", "taken"),
             ("recheck", "rechecked"),
             ("resolve", "resolved"),
             ("sentinel-run", "ran"),
