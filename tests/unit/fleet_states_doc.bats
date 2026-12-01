@@ -548,6 +548,19 @@ PY
   for f in marker active size prio; do assert_output --partial "$t/$f:1:"; done
 }
 
+@test "iso-time: a hand-built offset sum and a UTC-only parse are found; a JQ_EPOCH reader is not" {
+  local t="$BATS_TEST_TMPDIR"
+  printf '%s\n' '    | (.d + "Z" | fromdateiso8601) - (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60)' > "$t/sum"
+  printf '%s\n' '  - (($o[0:1] + "1") | tonumber) * (($o[1:3] | tonumber)*3600 + ($o[4:6] | tonumber) * 60)' > "$t/tight"
+  printf '%s\n' '    def epoch: (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601);' > "$t/utc"
+  printf '%s\n' '  jq -r --argjson since "$s" "$JQ_EPOCH"'"'"'select((.at | epoch) >= $since)'"'"'' > "$t/reader"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/lib/fmt.sh" "$t/sum" "$t/tight" "$t/utc" "$t/reader"
+  assert_failure
+  for f in sum tight utc; do assert_output --partial "$t/$f:1:"; done
+  refute_output --partial "$t/reader"
+  refute_output --partial "fmt.sh:"
+}
+
 @test "number-formatters: a formatter written again and a hand-built plural either way round are found, a test helper is not" {
   local t="$BATS_TEST_TMPDIR"
   printf '%s\n' 'pub fn usd_opt(c: Option<f64>) -> String { String::new() }' > "$t/a.rs"
