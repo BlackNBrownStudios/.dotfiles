@@ -129,6 +129,44 @@ fn morning_says_what_is_missing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Five Needs you items: Morning copies the top `MORNING_ITEMS` as written and counts the rest
+/// on the briefing line, so the block stays inside its eight lines (comms-lint morning, ar-3865).
+/// Control: three items fit, so none is counted.
+#[test]
+fn morning_copies_the_top_items_and_counts_the_rest() {
+    let dir = std::env::temp_dir().join(format!("notes-morning-cap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("journal/refs/2026-09-30")).unwrap();
+    let p = profile(dir.to_str().unwrap());
+    let briefing = |n: usize| {
+        let items: String = (1..=n).map(|k| format!("- Answer ask {k}.\n")).collect();
+        std::fs::write(
+            dir.join("journal/refs/2026-09-30/briefing.md"),
+            format!(
+                "# Briefing\n\nAs of Tue 06:45.\n\n## Needs you\n\n{items}\n## Quiet\n\n- ok\n"
+            ),
+        )
+        .unwrap();
+        morning_section(&p, None, d("2026-09-30"))
+    };
+    let out = briefing(5);
+    assert!(
+        out.contains("- Briefing: [[journal/refs/2026-09-30/briefing]], 2 more there\n  - Answer ask 1.\n  - Answer ask 2.\n  - Answer ask 3.\n- Shipped:"),
+        "{out}"
+    );
+    assert_eq!(out.lines().skip(1).count(), 5 + MORNING_ITEMS, "{out}");
+    let out = briefing(3);
+    assert!(
+        out.contains("- Briefing: [[journal/refs/2026-09-30/briefing]]\n  - Answer ask 1.\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  - Answer ask 3.\n") && !out.contains("more there"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Control: yesterday's log is missing but today's partial one exists. The line says "not
 /// written yet" and never falls back to today's count.
 #[test]

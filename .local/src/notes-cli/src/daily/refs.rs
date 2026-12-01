@@ -20,10 +20,15 @@ pub(crate) fn briefing(p: &Profile, day: &str) -> (std::path::PathBuf, String) {
 /// The day log's file stem under today's refs dir. Written by `day-log`.
 pub(super) const SHIPPED: &str = "shipped";
 
+/// The briefing's Needs you items `## Morning` copies: its five fixed lines (outbox, inbox,
+/// briefing, shipped, knowledge) plus these fill the eight lines `channels.toml
+/// [channel.morning] max_lines` allows.
+pub(super) const MORNING_ITEMS: usize = 3;
+
 /// `## Morning`: what happened while you were away, below Notes and Focus. It leads with the
 /// two intake links, the outbox to post to and the inbox page saying what the sweep did with
 /// each line, count-free so a sweep never rewrites the note. Then the briefing's link and its
-/// "Needs you" items (its headline is the line under the title, `briefing_line`), YESTERDAY's
+/// top `MORNING_ITEMS` "Needs you" items (its headline is the line under the title, `briefing_line`), YESTERDAY's
 /// day log headline (today's log is a partial day until it ends), then what the knowledge
 /// engine compiled since the last note listed it.
 pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: NaiveDate) -> String {
@@ -43,15 +48,22 @@ pub(super) fn morning_section(p: &Profile, prev_note: Option<&str>, today: Naive
     s.push_str(&format!("- Inbox: [[{inbox}]]\n"));
     match fs::read_to_string(&briefing) {
         Ok(text) => {
-            s.push_str(&format!("- Briefing: [[{link}]]\n"));
-            for item in md::section_lines(&text, "Needs you").unwrap_or_default() {
-                let Some(body) = item.strip_prefix("- ") else {
-                    continue;
-                };
-                let body = body.trim();
-                if !body.is_empty() && body != "nothing" {
-                    s.push_str(&format!("  - {body}\n"));
-                }
+            let lines = md::section_lines(&text, "Needs you").unwrap_or_default();
+            let items: Vec<&str> = lines
+                .iter()
+                .filter_map(|l| l.strip_prefix("- "))
+                .map(str::trim)
+                .filter(|b| !b.is_empty() && *b != "nothing")
+                .collect();
+            // The top items as sent; the rest are counted on the link line, never re-cut.
+            let more = items.len().saturating_sub(MORNING_ITEMS);
+            if more > 0 {
+                s.push_str(&format!("- Briefing: [[{link}]], {more} more there\n"));
+            } else {
+                s.push_str(&format!("- Briefing: [[{link}]]\n"));
+            }
+            for body in items.iter().take(MORNING_ITEMS) {
+                s.push_str(&format!("  - {body}\n"));
             }
         }
         Err(_) => s.push_str("- Briefing: not written yet\n"),
