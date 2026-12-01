@@ -53,9 +53,10 @@
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
 #       urgent also puts the PR label ci-front on the item's GitHub PR (open_pr:, pr:) until the item is not urgent or closes: that label sends the PR's CI run to GitHub-hosted runners (front_sync, the label's only writer)
 #   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
-#   return <slug> --why <text> [--ask <id>] [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
+#   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
-#       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started.
+#       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
+#       pending now) goes onto its row; a return of the caller's own item ($AGENT_QUEUE_ITEM) with a row needs one (ar-7205).
 #       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (return_gates),
 #       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
 #       an after: slug with no board row refuses the return

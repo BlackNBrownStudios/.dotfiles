@@ -91,6 +91,43 @@ load 'common'
   refute grep -q 'unstart gm-4' "$NOTES_FIXTURE/calls.log"
 }
 
+# ar-7205: bk-266 returned itself 45 times overnight 2026-11-30, each run "blocked" with an answered ask
+# and no gate, and each pass promoted its open row again.
+@test "a session returns its own item only behind a pending --gate, which goes onto its row; another caller needs none (ar-7205)" {
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: p1\nstatus: pending\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/p1.md"
+  printf 'id: d1\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/d1.md"
+  "$AQ" add --project game --running --from shepherd --slug blk "blocked work" >/dev/null
+  "$AQ" set blk row=game:gm-7 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: prerequisite untriaged" --ask d1
+  assert_failure
+  assert_output --partial "from its own session with no --gate"
+  # An answered ask holds nothing, and a tag that is no gate holds nothing either.
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate ask/d1
+  assert_failure; assert_output --partial "already clear"
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate size/m
+  assert_failure; assert_output --partial "not a board gate tag"
+  [ -n "$(item running blk)" ]
+  refute grep -qE ' (tag|unstart) ' "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on p1" --gate '#ask/p1'
+  assert_success
+  assert_called "ptask game --agent tag --add ask/p1 gm-7"
+  [ "$(grep -n 'tag --add ask/p1' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
+  # NEGATIVE CONTROL: another caller's plain return (make_room, reap, the human) needs no gate.
+  "$AQ" add --project game --running --from shepherd --slug other "other work" >/dev/null
+  "$AQ" set other row=game:gm-8 >/dev/null
+  AGENT_QUEUE_ITEM=blk run "$AQ" return other --why "back"
+  assert_success
+  assert_called "ptask game --agent unstart gm-8"
+  # A gate needs a row to carry it, and --drop writes none.
+  "$AQ" add --project game --running --from shepherd --slug norow "no row" >/dev/null
+  run "$AQ" return norow --why "back" --gate ask/p1
+  assert_failure; assert_output --partial "no board row to carry a gate"
+  run "$AQ" return norow --why "back" --gate ask/p1 --drop
+  assert_failure; assert_output --partial "--gate has nothing to gate"
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
