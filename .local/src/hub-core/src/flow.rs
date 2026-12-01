@@ -10,8 +10,8 @@
 //! queue, the count of the state (the Home and waybar number), so the section under running or on a PR can hold fewer: its stuck rows sit under Stuck (done 24h is agent-queue's rolling count,
 //! and its chip opens Log, which owns finished work); inbox and agent backlog are fleet-bench's
 //! snapshot (`pipeline`), the only owner of those two; done 24h and the drain are
-//! agent-queue's `stats.recent`; a stage's count is the snapshot's step of that name (promote reads its
-//! `admission` step until fleet-bench names its steps from the registry, P5). A number
+//! agent-queue's `stats.recent`; a stage's count is the snapshot's stage of that id (promote, dispatch),
+//! the same registry ids as the chips. A number
 //! its source did not give reads `-`, never 0. A step past its bound is amber (`hot`); a held stage, and
 //! a step the snapshot calls stopped, is red; the snapshot's headline names the worst one.
 //!
@@ -71,9 +71,6 @@ pub struct Strip {
 }
 
 const QUEUE: &str = "queue";
-/// The snapshot's `admission` step is the promote stage's count until fleet-bench names its steps
-/// from the registry (plan P5 removes this).
-const ADMISSION: &str = "admission";
 const PROMOTE: &str = "promote";
 
 fn chip(key: &str, label: &str, value: Option<String>, to: Option<Target>) -> Chip {
@@ -201,10 +198,9 @@ impl Strip {
         // The step in the strip's own words: the record's `queued` is the up next chip.
         let chips = &self.chips;
         self.headline = p.headline_line(|step| {
-            let key = chip_key(step);
             chips
                 .iter()
-                .find(|c| c.key == key)
+                .find(|c| c.key == step)
                 .map_or(step.to_string(), |c| c.label.clone())
         });
         self.as_of = p.as_of_label();
@@ -223,16 +219,7 @@ impl Strip {
 /// A pipeline step in the strip's own words, the registry's: the record's `queued` is "up next" and
 /// `waiting` "needs you". With no registry the step's own name.
 pub fn step_label(step: &str) -> String {
-    let key = chip_key(step);
-    crate::stage_switch::registry().map_or(key.to_string(), |r| r.label(key).to_string())
-}
-
-/// The chip a snapshot step is counted on: its own id, but `admission` is the promote stage's.
-fn chip_key(step: &str) -> &str {
-    match step {
-        ADMISSION => PROMOTE,
-        s => s,
-    }
+    crate::stage_switch::registry().map_or(step.to_string(), |r| r.label(step).to_string())
 }
 
 /// The step's score is 1 or more: past its bound.
@@ -246,7 +233,7 @@ fn stopped(s: &Step) -> bool {
 }
 
 fn step_of<'a>(p: Option<&'a Pipeline>, key: &str) -> Option<&'a Step> {
-    p?.steps.iter().find(|s| chip_key(&s.step) == key)
+    p?.step(key)
 }
 
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
@@ -356,7 +343,7 @@ fn why_line(key: &str, s: &Step) -> Option<String> {
     (!parts.is_empty()).then(|| format!("{}: {}", why_head(key), parts.join(", ")))
 }
 
-/// What a step with no age scored: admission's held rows, dispatch's hold, each against its bound.
+/// What a stage with no age scored: promote's held rows, dispatch's hold, each against its bound.
 fn measure_fact(key: &str, s: &Step) -> Option<String> {
     let (m, b) = (s.measure?, s.measure_bound?);
     let dur = |x: f64| agent_core::fmt::age_min(x);
@@ -461,10 +448,9 @@ fn why(queue: &Queue, state: State, head: &str) -> Option<String> {
 /// one with the most problems, the first. The snapshot names none only when it predates the
 /// headline, and the fallback keeps a red step from starting shut.
 fn worst_of(nodes: &[Node], p: Option<&Pipeline>) -> usize {
-    let named = p.and_then(|p| p.headline.as_ref()).and_then(|h| {
-        let key = chip_key(&h.step);
-        nodes.iter().position(|n| n.key == key)
-    });
+    let named = p
+        .and_then(|p| p.headline.as_ref())
+        .and_then(|h| nodes.iter().position(|n| n.key == h.step));
     let score = |n: &Node| step_of(p, &n.key).and_then(|s| s.score).unwrap_or(0.0);
     named
         .or_else(|| nodes.iter().position(|n| n.stopped))
@@ -551,7 +537,7 @@ pub(crate) mod tests {
         snapshot(&[
             ("inbox", 4, 1.0, 0.1),
             ("backlog", 312, 1.0, 0.1),
-            ("admission", 0, 1.0, 0.1),
+            ("promote", 0, 1.0, 0.1),
             ("queued", 3, 1.0, 0.1),
             ("dispatch", 21, 1.0, 0.1),
             ("waiting", 2, 540.0, ratio),
@@ -756,7 +742,7 @@ pub(crate) mod tests {
         (q.oldest_min, q.in_24h, q.out_24h) = (Some(5472.0), Some(110), Some(220));
         (q.age_p90_min, q.bound, q.ratio, q.score) =
             (Some(4080.0), Some(720.0), Some(5.67), Some(5.67));
-        let d = p.steps.iter_mut().find(|s| s.step == "dispatch").unwrap();
+        let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
         // Dispatch has no age, only a hold measured against its starved bound.
         (d.age_p90_min, d.bound, d.ratio) = (None, None, None);
         d.verdict = Some("stopped".into());
@@ -859,9 +845,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn promote_counts_the_rows_admission_held_against_its_bound() {
+    fn the_promote_stage_counts_the_rows_the_queue_cap_held_against_its_bound() {
         let mut p = pipe(0.5);
-        let a = p.steps.iter_mut().find(|s| s.step == "admission").unwrap();
+        let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
         (a.age_p90_min, a.bound, a.ratio) = (None, None, None);
         a.wip = Some(7);
         (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
