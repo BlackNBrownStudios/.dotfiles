@@ -83,6 +83,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("shepherd.js", JS, include_bytes!("../static/shepherd.js")),
     ("act.js", JS, include_bytes!("../static/act.js")),
     ("work.js", JS, include_bytes!("../static/work.js")),
+    ("intake.js", JS, include_bytes!("../static/intake.js")),
     ("actions.js", JS, include_bytes!("../static/actions.js")),
     ("fleet.js", JS, include_bytes!("../static/fleet.js")),
     ("reports.js", JS, include_bytes!("../static/reports.js")),
@@ -290,6 +291,10 @@ mod tests {
         assert_eq!(
             col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
             hub_core::worklog::Work::COLUMNS
+        );
+        assert_eq!(
+            col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
+            hub_core::intake_trace::Line::COLUMNS
         );
         assert_eq!(
             col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),

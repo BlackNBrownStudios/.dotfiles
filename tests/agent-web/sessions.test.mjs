@@ -502,7 +502,7 @@ const ACT_ROWS = [
 ].map(([name, label, confirm, danger, params]) => ({ name, label, describe: `do ${name}`, confirm, danger, on: name.startsWith("spin") ? "fleet" : "session", params: params.map(([n, required]) => ({ name: n, kind: "word", required })) }));
 
 // act.js as freshly loaded with the table read: no prompt open, nothing said.
-run(`function actReset(rows) { actT.rows = rows; actT.err = null; actT.said = {}; actT.arm = null; actT.busy = null; }`);
+run(`function actReset(rows) { actionRows = rows; actT.err = null; actT.said = {}; actT.arm = null; actT.busy = null; }`);
 const tick = () => new Promise(setImmediate);
 
 // A click on a drawn button, through act.js's one handler; `typed` is what its input holds.

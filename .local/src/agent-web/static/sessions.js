@@ -33,7 +33,7 @@ actBar("fleet", () => sst.render(), () => { refreshSnap(); refreshCapacity(); })
 // flips it: Spin down asks twice and takes an optional reason, Spin up asks once.
 function snapLine() {
   const v = sst.snap;
-  if (!actT.rows.length) return actUnread();
+  if (!actRead()) return actUnread();
   // Never read: both, so a fleet left down can still be brought up (snapErr says why in the head).
   if (!v) return sst.snapErr ? `<div class="capline"><span class="capwarn">Spin state unread</span> ${actBtn("fleet", "spin-down", {}, { ask: "reason" })} ${actBtn("fleet", "spin-up")}</div>` + actSaid("fleet") : "";
   const btn = v.down ? actBtn("fleet", "spin-up") : actBtn("fleet", "spin-down", {}, { ask: "reason" });
@@ -234,7 +234,7 @@ function pageHtml(p) {
 // labels, a mark or page on the fact this page read (the server refuses one the state has moved
 // past) and a park that cancels its CI; an ended one with a transcript reopens.
 function pageActs(p) {
-  if (!actT.rows.length) return actUnread();
+  if (!actRead()) return actUnread();
   const t = { target: p.target };
   const labels = (p.labels || []).map((l) => `<span class="chip">${esc(l)} ${actBtn("page", "label-clear", { ...t, label: l }, { text: "x" })}</span>`).join(" ");
   const body = p.live

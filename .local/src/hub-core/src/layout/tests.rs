@@ -340,7 +340,7 @@ fn log_is_one_inner_tab_per_record_and_old_links_open_theirs() {
     let titles: Vec<&str> = log.inner.iter().map(|i| i.title).collect();
     assert_eq!(
         titles,
-        ["Work", "Day", "Actions", "Changes", "Rundowns", "Judges", "Ranked"]
+        ["Work", "Day", "Actions", "Changes", "Intake", "Rundowns", "Judges", "Ranked"]
     );
     let at = |w: Option<&str>| inner_tab(log, w).map(|i| i.id);
     assert_eq!(at(None), Some("work"));
@@ -349,6 +349,7 @@ fn log_is_one_inner_tab_per_record_and_old_links_open_theirs() {
     assert_eq!(at(Some("judges")), Some("judges"));
     assert_eq!(at(Some("forecast")), Some("ranked"));
     assert_eq!(at(Some("actions")), Some("actions"));
+    assert_eq!(at(Some("intake")), Some("intake"));
     // a retired name that is a Log section (`#actions`) lands on the inner tab holding it
     assert_eq!(at(section("actions")), Some("actions"));
 }

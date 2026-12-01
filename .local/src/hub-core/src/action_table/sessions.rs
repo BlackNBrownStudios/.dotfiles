@@ -156,6 +156,7 @@ fn checked_step(argv: &[&str]) -> Step {
     Step {
         argv: sa::argv(argv),
         check: true,
+        ok: &[],
     }
 }
 
