@@ -1010,13 +1010,18 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
+/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
 /// count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.open_rows(None);
+    // A held row (its `#at/` date is ahead) is on the Held chip, not among the places to look.
+    let open: Vec<&Row> = f
+        .open_rows(None)
+        .into_iter()
+        .filter(|r| !r.held())
+        .collect();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.

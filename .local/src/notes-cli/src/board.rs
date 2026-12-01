@@ -755,9 +755,10 @@ impl Totals {
         }
         for r in rows
             .iter()
-            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic") && !r.held())
         {
-            // A held agent row is still open work on a sheet; only Today leaves it out.
+            // A row held to a future `#at/` date is no open work until that date, on any lane: it
+            // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => {}

@@ -304,6 +304,51 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(c.lists[0].rows[0].text, "row db-2");
 }
 
+// A row held to a future `#at/` date is no place to look: it stays off the Board card's late and
+// requested counts and its lists until its date, when the feed stops carrying `held_until`.
+#[test]
+fn board_leaves_a_held_row_out_of_the_places_to_look() {
+    use crate::tasks::{Feed, Row};
+    let r = |id: &str| Row {
+        profile: "bnb".into(),
+        project: Some("db".into()),
+        lane: "agent".into(),
+        state: "open".into(),
+        id: Some(id.into()),
+        title: crate::display::Shown::name(&format!("row {id}")),
+        section: Some("next".into()),
+        requested: true,
+        due: Some("2026-11-17".into()),
+        ..Default::default()
+    };
+    let mut f = Feed {
+        today: "2026-11-18".into(),
+        totals: Some(crate::tasks::Totals {
+            open: 1,
+            ..Default::default()
+        }),
+        rows: vec![r("db-1"), r("db-2")],
+        ..Default::default()
+    };
+    f.rows[1].held_until = Some("2026-12-08T12:15".into());
+    let c = board(&f);
+    let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.as_str()).collect();
+    assert_eq!(texts, ["row db-1"], "the held row is not listed");
+    let part = |c: &Card, l: &str| {
+        c.parts
+            .iter()
+            .find(|p| p.label == l)
+            .map(|p| p.value.clone())
+    };
+    assert_eq!(part(&c, "Late").as_deref(), Some("1"));
+    assert_eq!(part(&c, "Requested").as_deref(), Some("1"));
+    // Negative control: once its date has passed the feed drops `held_until`, and the row is back.
+    f.rows[1].held_until = None;
+    let c = board(&f);
+    assert_eq!(part(&c, "Late").as_deref(), Some("2"));
+    assert_eq!(c.lists[0].rows.len(), 2);
+}
+
 #[test]
 fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     use crate::flow::tests::{pipe, queue as q};

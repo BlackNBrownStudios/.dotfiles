@@ -3,6 +3,13 @@
 use super::FeedRow;
 
 impl FeedRow {
+    /// Open, and its `#at/` gate is still ahead ([`crate::at_gate::feed_label`]): dispatch cannot
+    /// start it before then, so no count or Today list carries it until its date. A started row is
+    /// never held. The one place the feed decides it; hub-core reads it as `tasks::Row::held`.
+    pub(super) fn held(&self) -> bool {
+        self.state == "open" && self.held_until.is_some()
+    }
+
     /// On the agent board the tiers line's Today counts: an agent-lane row, open or doing, never
     /// an epic (a row the sweep lays out in `epics`), and never held, an open row whose `#at/`
     /// gate is still ahead ([`crate::at_gate::feed_label`]), since dispatch cannot start it, nor parked
@@ -10,11 +17,10 @@ impl FeedRow {
     /// hub's AGENTS chip lists the same rows (hub-core `tasks::Row::in_state("agents")`); hub-core
     /// cannot link this crate, so `tests/fixtures/agent-board.tsv` pins both rules to one table.
     pub(super) fn on_agent_board(&self) -> bool {
-        let held = self.state == "open" && self.held_until.is_some();
         self.lane == "agent"
             && self.state != "done"
             && self.section != Some("epics")
-            && !held
+            && !self.held()
             && !self.parked
     }
 }
