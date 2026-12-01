@@ -1095,7 +1095,7 @@ enum IngestCmd {
     Import,
     /// Publish the inbox status page from the record and the outbox (the sweep runs it)
     Page,
-    /// The daily intake cap (`intake_daily_cap`, QUEUE.md "Admission"): per local day and project
+    /// The daily intake cap (the setting `intake.daily_cap`, QUEUE.md "Admission"): per local day and project
     /// (every gated board, and any other the cap touched), the new agent rows admitted and the rows
     /// the cap refused, oldest first and today last
     /// (`--json`: one `{date, project, cap, admitted, refused}` object a line), the one reader
@@ -1160,7 +1160,7 @@ fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i
     if days < 1 {
         anyhow::bail!("--days is a whole number of days, at least 1");
     }
-    for d in gate::cap_days(prof, days) {
+    for d in gate::cap_days(prof, days)? {
         if json {
             println!("{}", serde_json::to_string(&d)?);
         } else {

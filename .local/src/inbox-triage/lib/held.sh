@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # held.sh - what a sweep holds and what a later sweep skips: the board's daily quota
-# (intake_daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
+# (intake.daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
 # ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses.
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as

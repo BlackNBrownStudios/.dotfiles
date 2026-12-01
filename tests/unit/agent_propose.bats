@@ -5,6 +5,8 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   export AGENT_PROPOSE_DIR="$BATS_TEST_TMPDIR/proposals"
+  # The cap is the setting propose.max: its default from the fixture registry, overrides only from this test.
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   export CALLS="$BATS_TEST_TMPDIR/calls"
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   for c in agent-queue notes; do
@@ -63,6 +65,17 @@ add_queue() { "$AP" add --stream usage-cleanup --project dotfiles --verb queue -
 }
 
 past_due() { jq -c '.expires = "2020-01-01T00:00:00Z"' "$AGENT_PROPOSE_DIR/$1.json" > "$BATS_TEST_TMPDIR/r" && cp "$BATS_TEST_TMPDIR/r" "$AGENT_PROPOSE_DIR/$1.json"; }
+
+@test "the cap is the setting propose.max, and AGENT_PROPOSE_MAX beats it (negative control)" {
+  "$BATS_TEST_DIRNAME/../../.local/bin/settings" set propose.max 1 >/dev/null
+  run add_queue first
+  assert_success
+  run add_queue second
+  assert_failure
+  assert_output --partial 'usage-cleanup has 1 open for dotfiles (max 1)'
+  AGENT_PROPOSE_MAX=2 run add_queue second
+  assert_success
+}
 
 @test "a past-due proposal is asked, stops counting against the cap, and a repeat waits on its ask (ar-4155)" {
   export AGENT_PROPOSE_MAX=1
