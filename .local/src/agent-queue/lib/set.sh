@@ -168,6 +168,31 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
+# link <slug> <board>:<id> [profile=<p>] -- give an item that ran with no board row the story row filed for it
+# (inbox-triage, when a line from the outbox lands; ar-7103), and mark that row by the item's state as a move
+# to it would: started for a queued item, running for an active one (mark_row), closed for one done ok
+# (close_row_on_item, a PR's item too: done ok with a PR means merged, cmd_move, and its landing found no row
+# to close). A failed or dropped item's row stands. An item that already has a row is refused: that row is the
+# item's, and `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its callers
+# (agent-land, credit-backfill) write the row's state themselves.
+cmd_link() {
+  local slug="${1:?usage: agent-queue link <slug> <board>:<id> [profile=<p>]}" to="${2:-}" f had
+  shift 2 || true
+  [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]"
+  case "${1:-}" in '' | profile=?*) ;; *) die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]" ;; esac
+  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  had="$(item_row "$f")"
+  [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
+  cmd_set "$slug" "row=$to" lane=agent "$@" || return
+  f="$(find_item "$slug" any)" || return 0
+  command -v notes >/dev/null || return 0
+  case "$(state_of "$f")" in
+    queued) mark_row "$f" start ;;
+    done) [ "$(fm_get "$f" status)" != ok ] || close_row_on_item "$slug" "$f" linked ;;
+    *) mark_row "$f" run ;;
+  esac
+}
+
 # repoint_row <slug> <file> <row> <profile> <lane> -- an active item re-pointed to another row
 # (`set row=` or `from=board:`) no longer works <row> (on <profile> and <lane>, as it was before the
 # set), so that row is un-started now instead of reading as board_orphan_started until reap's orphan
