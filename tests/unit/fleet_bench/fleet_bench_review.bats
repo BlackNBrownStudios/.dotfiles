@@ -653,6 +653,24 @@ prs_fixture() {
   assert_output --partial 'unreadable:'
 }
 
+@test "prs: a PR of a project the human turned off is class off, so pr-stranded and pr-blocked never name it (ar-7109)" {
+  prs_fixture
+  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
+  jq -cn --arg c "$(iso 100)" --arg u "$(iso 30)" '{ref: "o/game#1", title: "t", draft: false, created: $c, updated: $u, mergeable: "CONFLICTING", checks: "FAILURE"}' > "$SANDBOX/prs.jsonl"
+  jq -cn --arg c "$(iso 100)" --arg u "$(iso 30)" '{ref: "o/r#1", title: "t", draft: false, created: $c, updated: $u, mergeable: "MERGEABLE", checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/game#1","off"],["o/r#1","stranded"]]' ]
+  DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs --check stranded
+  assert_output $'1 stranded PR\no/r#1 idle 30h, no item: t'
+  DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs
+  assert_line 'off: 1'
+  # NEGATIVE CONTROL: with the project on, the same PR is stranded again
+  run "$SUBJECT" prs --check stranded
+  assert_failure 1
+  assert_line '2 stranded PRs'
+}
+
 @test "prs: idle counts from the last commit, so a comment or CI churn does not reset it (ar-4470)" {
   prs_fixture
   # o/r#1 was last updated 30h ago; a commit 2h ago makes it a live PR, a comment 1h ago on a 30h-old commit does not

@@ -318,15 +318,26 @@ prs_branches() {
 # running or queued item on it (a running one's stall is the shepherd's, a queued one is the fix waiting
 # its turn); else aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
+# A PR whose repo is a project the human turned off is class off whatever its state, so pr-stranded and
+# pr-blocked never name it (ar-7109).
 # branches: pushed branches no open PR names and no merged PR landed (prs_branches), idle past
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
-  local t=$1 prs items branches lim='{}'
+  local t=$1 prs items branches lim='{}' names=() offr='[]' off mapped repo p
   prs=$($BENCH_PRS_CMD | jq -sc .) || return 1
+  off=$(dispatch_off_list) || { warn "prs: the off projects (#dispatch/off) cannot be read, so none is classed off"; off=; }
+  if [ -n "$off" ]; then
+    # the repo's name as adopt-prs resolves it: the last part of owner/repo
+    mapfile -t names < <(jq -r '.[].ref | split("#")[0] | split("/") | last' <<<"$prs" | sort -u)
+    mapped=$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_of_repos_json "${names[@]}") ||
+      { warn "prs: the PRs' repos cannot be mapped to projects ($BENCH_PROJECT_MAP)"; return 1; }
+    offr=$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$mapped" |
+      while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
+  fi
   branches=$($BENCH_BRANCHES_CMD | jq -sc .) || return 1
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc 'map(select(.pr or .open_pr) | {slug, state, refs: "\(.pr // "") \(.open_pr // "")"})') || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
-  jq -cn --argjson t "$t" --slurpfile p <(printf '%s' "$prs") --slurpfile i <(printf '%s' "$items") --slurpfile br <(printf '%s' "$branches") --argjson lim "$lim" '
+  jq -cn --argjson t "$t" --slurpfile p <(printf '%s' "$prs") --slurpfile i <(printf '%s' "$items") --slurpfile br <(printf '%s' "$branches") --argjson lim "$lim" --argjson offr "$offr" '
     def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
     $p[0] as $prs | $i[0] as $items
     | {idle_h: ($lim.pr_idle_h_max // 24), blocked_h: ($lim.pr_blocked_h_max // 4), window_d: ($lim.pr_window_d // 30)} as $b
@@ -339,7 +350,8 @@ prs_json() {
          | ((.owner.state // "") | IN("running", "queued")) as $worked
          | ((.checks | IN("PENDING", "EXPECTED")) or ($worked | not) and ((.checks | IN("FAILURE", "ERROR")) or .mergeable == "CONFLICTING")) as $stuck
          | (.draft or ($t - (.created | epoch)) > $b.window_d * 86400) as $old
-         | . + {class: (if $old then (if $worked then "none" else "aged" end)
+         | . + {class: (if (.ref | split("#")[0] | split("/") | last | IN($offr[])) then "off"
+                        elif $old then (if $worked then "none" else "aged" end)
                         elif $orphan and .idle_h >= $b.idle_h then "stranded"
                         elif $stuck and .idle_h >= $b.blocked_h then "blocked"
                         else "none" end)}],
@@ -348,7 +360,7 @@ prs_json() {
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (nobody owns it), blocked (cannot land and nobody pushed), aged (a draft or a PR past the window
-# that no live item works), and the pushed branches no PR owns (salvage/* included): land, open a PR or
+# that no live item works), off (its project is turned off), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one line per PR or branch in that class and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read.
@@ -369,8 +381,8 @@ cmd_prs() {
            | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | line) end end)' <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
       [ -z "$out" ] || { printf '%s\n' "$out"; return 1; } ;;
-    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft; idle counts from the last commit",
-        (["stranded", "blocked", "aged"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
+    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off); idle counts from the last commit",
+        (["stranded", "blocked", "aged", "off"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
           | "", "\($c): \(length)", (.[] | "  " + line)),
         "", "unowned branches (land, open a PR or delete): \(.branches | length)", (.branches | sort_by(-.idle_h) | (.[:20][] | "  " + branch_line), if length > 20 then "  and \(length - 20) more: fleet-bench prs --check branches" else empty end)' <<<"$json" ;;
   esac

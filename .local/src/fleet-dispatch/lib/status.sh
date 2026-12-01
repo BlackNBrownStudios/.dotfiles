@@ -312,10 +312,9 @@ plan_wait() {
 # requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
 # own #requested is not a want) that has sat 72 hours or longer since its board date with no active
 # queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
-# child (gate_wait, gated, off). Everything else is: a verdict that never became a start, a project or tier
+# child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
 # no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
-# verdict, so the row is started or reported, never silent (ar-6888: dodginballs:ucp-365 sat 254h under
-# `no worker covers dodginballs`, fleet-bench requested_unstarted_h only printing it). The age is the row's own
+# verdict, so the row is started or reported, never silent (ar-6888). The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
@@ -348,6 +347,7 @@ cmd_requested_stalled() {
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
   while IFS=$'\t' read -r project key h why; do
     grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
+    [ -z "$(off_project "$project")" ] || continue
     n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
     echo "  $key ($project, ${h}h): $why"
   done < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
@@ -357,7 +357,7 @@ cmd_requested_stalled() {
         + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
            elif $r.plan == true then $pw else "listed and runnable, no pass started it" end)
         + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
-  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued or held on purpose"; return 0; }
+  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued, held on purpose or on an off project"; return 0; }
   echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
 }
