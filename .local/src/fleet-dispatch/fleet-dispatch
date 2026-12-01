@@ -164,6 +164,8 @@ esac
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs cpu_busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
 : "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
+: "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
+: "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
 . "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
@@ -752,7 +754,7 @@ PLANS_FILED="$DIR/plans-filed"
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
 
-# cpu_busy <cores> -> the cores busy now, from the /proc/stat delta since the newest sample
+# cpu_busy <cores> -> "<cores busy now> <span s>", from the /proc/stat delta since the newest sample
 # (cpu_sample) at least CPU_SPAN_MIN seconds old; nothing when no sample is from the last
 # CPU_SPAN_MAX seconds or /proc/stat is unread. Under CPU_SPAN_MIN one frame swings (a 2 s top
 # frame read 17-41% within one busy hour, ar-975); past CPU_SPAN_MAX it is no longer now.

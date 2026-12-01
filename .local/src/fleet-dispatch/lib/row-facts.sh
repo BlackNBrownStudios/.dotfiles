@@ -313,11 +313,30 @@ load_sprints() {
        (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"))' <<<"$1" 2>/dev/null)
 }
 
+# promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
+# read the whole board three times (parent_gate, sprint_rows_ready, the brief), and a loop of hand promotes
+# (one per row) each read it again: 237 items added in an hour while `notes board --json` held a core at 100%
+# (2026-12-01, ar-7228). The facts a promote takes from the feed, a row's brief and `since`, its parent count
+# and the sprints, do not move in seconds; a row started meanwhile is refused by the claim, not by this read.
+# A failed read returns 1 and caches nothing.
+promote_feed() {
+  local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out age
+  # A file dated in the future (a clock stepped back) is no fresh copy.
+  [ "$ttl" -le 0 ] || [ ! -s "$f" ] || { age=$(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )); [ "$age" -lt 0 ] || [ "$age" -ge "$ttl" ]; } || { cat "$f"; return 0; }
+  out=$(notes board --json 2>/dev/null) || return 1
+  if [ "$ttl" -gt 0 ]; then
+    mkdir -p "${f%/*}" 2>/dev/null
+    # The feed holds every project's rows: the owner alone reads it.
+    { (umask 077; printf '%s' "$out" > "$f.$$") && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+  fi
+  printf '%s' "$out"
+}
+
 # sprint_rows_ready -- load_sprints on first use; a board read that fails loads nothing, so the next use reads again.
 sprint_rows_ready() {
   local b
   [ -z "$SPRINT_LOADED" ] || return 0
-  b=$(notes board --json 2>/dev/null) && load_sprints "$b"
+  b=$(promote_feed) && load_sprints "$b"
   return 0
 }
 

@@ -410,7 +410,7 @@ cmd_headroom() {
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   local items; items=$(next_items)
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
