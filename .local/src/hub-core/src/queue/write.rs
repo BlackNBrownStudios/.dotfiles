@@ -114,6 +114,32 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if !is_tags(&a.tags) {
         return Err("tags are words, or at:HH:MM");
     }
+    let links = links(a, priority)?;
+    let task = a.task.trim();
+    if task.is_empty() && !job {
+        return Err("type the task");
+    }
+    let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
+    args.extend(["--mode".into(), mode.into()].into_iter().chain(links));
+    if job {
+        args.extend([
+            "--run".into(),
+            a.run.split_whitespace().collect::<Vec<_>>().join(" "),
+        ]);
+    }
+    if !a.tags.trim().is_empty() {
+        args.extend(["--tags".into(), a.tags.trim().into()]);
+    }
+    if !task.is_empty() {
+        args.extend(["--".into(), task.into()]);
+    }
+    Ok(args)
+}
+
+/// An add's `--priority`, `--after` and `--row`, or why they are refused. A named priority
+/// retags a linked row, so an add that links one and names none keeps the row's (agent-queue
+/// `add_row_prio`).
+fn links(a: &Add, priority: &str) -> Result<Vec<String>, &'static str> {
     let after: Vec<&str> = a
         .after
         .split([' ', ','])
@@ -126,25 +152,9 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if !row.is_empty() && !is_slug(row) {
         return Err("row is one board row id");
     }
-    let task = a.task.trim();
-    if task.is_empty() && !job {
-        return Err("type the task");
-    }
-    let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
-    args.extend(["--mode", mode].map(String::from));
-    // A named priority retags a linked row, so an add that links one and names none keeps the
-    // row's (agent-queue `add_row_prio`).
+    let mut args = Vec::new();
     if !a.priority.is_empty() || row.is_empty() {
-        args.extend(["--priority", priority].map(String::from));
-    }
-    if job {
-        args.extend([
-            "--run".into(),
-            a.run.split_whitespace().collect::<Vec<_>>().join(" "),
-        ]);
-    }
-    if !a.tags.trim().is_empty() {
-        args.extend(["--tags".into(), a.tags.trim().into()]);
+        args.extend(["--priority".into(), priority.into()]);
     }
     if !after.is_empty() {
         args.extend(["--after".into(), after.join(",")]);
@@ -152,13 +162,14 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if !row.is_empty() {
         args.extend(["--row".into(), row.into()]);
     }
-    if !task.is_empty() {
-        args.extend(["--".into(), task.into()]);
-    }
     Ok(args)
 }
 
-/// `agent-queue add`: what it printed (the new slug), or why it was refused.
+/// agent-queue's exit for an add it held (`AQ_EX_HELD`): over the cap, or after a board row,
+/// filed as that row gated on it. It printed `held <slug> -> <row>`, an answer, not a refusal.
+const HELD: i32 = 5;
+
+/// `agent-queue add`: what it printed (the new slug, or where it was held), or why it was refused.
 pub fn add(runner: &dyn Runner, a: &Add) -> Result<String, String> {
-    runner.run(&add_argv(a)?)
+    runner.run_ok(&add_argv(a)?, &[HELD])
 }

@@ -553,6 +553,21 @@ mod tests {
     }
 
     #[test]
+    fn a_project_action_names_its_profile_and_project() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/sprint-lock",
+            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("project.sprint-locked", "personal dotfiles")
+        );
+        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
+    }
+
+    #[test]
     fn a_request_names_its_action_target_and_what_was_asked() {
         let e = entry(
             "ken",
@@ -575,17 +590,6 @@ mod tests {
             ("session.moved", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/sprint-lock",
-            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
-        );
-        assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
-            ("project.sprint-locked", "personal dotfiles")
-        );
-        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
         let e = entry(
             "ken",
             &Method::POST,

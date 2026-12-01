@@ -251,7 +251,10 @@ async function settingsRenew() {
   const l = sset.lease;
   l.busy = true; l.err = "";
   settingsRender();
-  try { l.out = (await actRun("renew", {})).output || "Renewed."; } catch (e) { l.err = e.message; }
+  try {
+    const r = await actRun("renew", {}, "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.");
+    if (r) l.out = r.output || "Renewed.";
+  } catch (e) { l.err = e.message; }
   l.busy = false;
   settingsRender();
 }

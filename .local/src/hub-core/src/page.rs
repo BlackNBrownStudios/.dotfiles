@@ -621,7 +621,7 @@ pub fn read_with(
             None
         }
     };
-    let ladder = match runner.run(&["notes".into(), "projects".into(), "--stages".into()]) {
+    p.ladder = match runner.run(&["notes".into(), "projects".into(), "--stages".into()]) {
         Ok(o) => o
             .lines()
             .next()
@@ -635,17 +635,16 @@ pub fn read_with(
         }
     };
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
-    p.next_says = if ladder.iter().any(|s| s == stage) {
+    p.next_says = if p.ladder.iter().any(|s| s == stage) {
         NO_NEXT.into()
     } else {
-        if !ladder.is_empty() {
+        if !p.ladder.is_empty() {
             p.errors
                 .push(format!("notes projects --stages: no stage {stage}"));
         }
         "next stage  not read".into()
     };
-    p.ladder = ladder.clone();
-    if let Some(next) = next_on(&ladder, stage) {
+    if let Some(next) = next_on(&p.ladder, stage) {
         p.next_says = format!("{next}  not read");
         match stage_json::<StageOut>(
             runner,

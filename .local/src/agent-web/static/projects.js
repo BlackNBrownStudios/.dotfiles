@@ -261,22 +261,24 @@ function pOpened(c) {
 // lock the open window as a sprint of N hours (or queue one behind it), set the stage (a move up
 // runs project-stage-check first), promise a target version by a day or clear it, and close the
 // open version, which asks twice. Each is the `notes projects` verb the CLI runs; the card and the
-// page read again after one. The drafts are per project, kept across a re-draw.
+// page read again after one. The drafts are per project, kept across a re-draw; the stage and the
+// target follow the card's until one is picked or typed (null), and go back to it after a run.
 pst.acts = {};
-const pActOf = (c) => (pst.acts[pKey(c)] ||= {
-  hours: "", queue: false, stage: c.stage || "", promise: c.on_time ? `${c.on_time.version} ${c.on_time.target_on}` : "",
-  busy: false, msg: "", bad: false,
-});
+const pActOf = (c) => (pst.acts[pKey(c)] ||= { hours: "", queue: false, stage: null, promise: null, busy: false, msg: "", bad: false });
+const pStageOf = (c, a) => a.stage ?? (c.stage || "");
+const pPromiseOf = (c, a) => a.promise ?? (c.on_time ? `${c.on_time.version} ${c.on_time.target_on}` : "");
 function pActions(c, pg) {
-  const a = pActOf(c), key = esc(pKey(c)), dis = a.busy ? " disabled" : "";
+  const a = pActOf(c), key = esc(pKey(c)), dis = a.busy ? " disabled" : "", stage = pStageOf(c, a);
   const btn = (name, label) => `<button class="btn sm" data-pact="${name}" data-pkey="${key}"${dis}>${label}</button>`;
   const field = (f, attrs) => `data-pa="${f}" data-pkey="${key}" ${attrs}`;
-  const stages = (pg.ladder || []).map((v) => `<option${v === a.stage ? " selected" : ""}>${esc(v)}</option>`).join("");
+  const ladder = pg.ladder || [];
+  const stages = (ladder.includes(stage) ? "" : `<option value="" selected>pick one</option>`) +
+    ladder.map((v) => `<option${v === stage ? " selected" : ""}>${esc(v)}</option>`).join("");
   return `<div class="set-row">` +
     `<label class="muted">sprint <input type="number" min="1" step="1" ${field("hours", `value="${esc(a.hours)}" placeholder="hours" style="width:5em"`)}></label>` +
     `<label class="muted"><input type="checkbox" ${field("queue", a.queue ? "checked" : "")}> behind the open one</label> ${btn("sprint-lock", "Lock sprint")}` +
-    (stages ? ` <label class="muted">stage <select ${field("stage", "")}>${stages}</select></label> ${btn("stage", "Set stage")}` : "") +
-    ` <label class="muted">target <input type="text" ${field("promise", `value="${esc(a.promise)}" placeholder="v0.6.0 2026-12-20" style="width:11em"`)}></label> ${btn("target", "Promise")}` +
+    (ladder.length ? ` <label class="muted">stage <select ${field("stage", "")}>${stages}</select></label> ${btn("stage", "Set stage")}` : "") +
+    ` <label class="muted">target <input type="text" ${field("promise", `value="${esc(pPromiseOf(c, a))}" placeholder="v0.6.0 2026-12-20" style="width:11em"`)}></label> ${btn("target", "Promise")}` +
     (c.on_time ? ` ${btn("target-clear", "Clear target")}` : "") +
     ` ${btn("version-release", `Release ${esc(c.version || "version")}`)}</div>` +
     (a.msg ? (a.bad ? errPanel(a.msg) : `<div class="cline muted wrap">${esc(a.msg)}</div>`) : "");
@@ -286,12 +288,12 @@ function pActions(c, pg) {
 async function pAct(name, key) {
   const c = pCard(key);
   if (!c) return;
-  const a = pActOf(c), on = { target: c.name, profile: c.profile };
+  const a = pActOf(c), on = { target: c.name, profile: c.profile }, stage = pStageOf(c, a), promise = pPromiseOf(c, a).trim();
   const run = {
     "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, ...(a.queue ? { queue: "next" } : {}) },
       a.queue ? `Queue a ${a.hours}-hour sprint of ${c.name} behind the open one?` : `Lock ${c.name}'s open window as a ${a.hours}-hour sprint from now?`] : "Type the sprint's hours."),
-    stage: () => ["stage", { ...on, stage: a.stage }, `Set ${c.name}'s stage to ${a.stage}?`],
-    target: () => (a.promise.trim() ? ["target", { ...on, promise: a.promise.trim() }, `Promise ${c.name} ${a.promise.trim()}?`] : "Type the target as vX.Y.Z YYYY-MM-DD."),
+    stage: () => (stage ? ["stage", { ...on, stage }, `Set ${c.name}'s stage to ${stage}?`] : "Pick a stage."),
+    target: () => (promise ? ["target", { ...on, promise }, `Promise ${c.name} ${promise}?`] : "Type the target as vX.Y.Z YYYY-MM-DD."),
     "target-clear": () => ["target", { ...on, promise: "none" }, `Clear ${c.name}'s target?`],
     "version-release": () => ["version-release", on, [`Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens?`, `Release ${c.version || "the version"} of ${c.name} now? It is not undone from here.`]],
   }[name]();
@@ -300,7 +302,7 @@ async function pAct(name, key) {
   renderProjects();
   try {
     const r = await actRun(...run);
-    if (r) a.msg = r.output || "Done.";
+    if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
   } catch (e) { a.msg = e.message; a.bad = true; }
   a.busy = false;
   renderProjects();
@@ -623,8 +625,8 @@ function renderProjects() {
   pOpenQ = st.views.projects || "";
   const c = pCard(pst.open);
   // The breadcrumb: Projects goes back to the list, the name says where this is.
-  paint($("p-head"), `<nav class="crumb" aria-label="breadcrumb"><a href="${hrefTo("tab", "projects")}" id="p-back">Projects</a>` +
-    ` <span class="muted">&gt;</span> <b>${esc(c ? c.name : pst.open)}</b></nav>` + (c ? pOpened(c) : ""), pst.folds);
+  pKeepField($("p-head"), () => paint($("p-head"), `<nav class="crumb" aria-label="breadcrumb"><a href="${hrefTo("tab", "projects")}" id="p-back">Projects</a>` +
+    ` <span class="muted">&gt;</span> <b>${esc(c ? c.name : pst.open)}</b></nav>` + (c ? pOpened(c) : ""), pst.folds));
   const [top, rest] = c ? pPanes(c) : ["", ""];
   paint($("p-pane"), top, pst.folds);
   paint($("p-pane2"), rest, pst.folds);
@@ -634,7 +636,16 @@ function renderProjects() {
   if (spgShown()) spg.render();
 }
 
-// A project control's draft: kept as typed, never re-drawn, so the field keeps its focus.
+// A project control's draft: kept as typed, so a redraw of the header (a poll, a run) draws it
+// again, and pKeepField puts the focus and caret back in the field that had them.
+function pKeepField(el, draw) {
+  const f = document.activeElement, pa = f && el.contains(f) && f.dataset?.pa, at = pa && f.selectionStart;
+  draw();
+  if (!pa) return;
+  const g = el.querySelector(`[data-pa="${pa}"]`);
+  g?.focus();
+  if (g && typeof at === "number" && g.type === "text") g.setSelectionRange(at, at);
+}
 const pActEdit = (e) => {
   const t = e.target, f = t.dataset?.pa, c = f && pCard(t.dataset.pkey);
   if (c) pActOf(c)[f] = t.type === "checkbox" ? t.checked : t.value;

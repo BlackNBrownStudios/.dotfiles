@@ -123,6 +123,25 @@ fn add_holds_after_items_and_links_a_row() {
 }
 
 #[test]
+fn an_add_agent_queue_held_is_its_answer() {
+    struct Held;
+    impl Runner for Held {
+        fn run(&self, _: &[String]) -> Result<String, String> {
+            Err("agent-queue: exit status: 5".into())
+        }
+        fn run_ok(&self, _: &[String], ok: &[i32]) -> Result<String, String> {
+            if ok.contains(&5) {
+                Ok("held x -> agent-runtime:ar-9".into())
+            } else {
+                self.run(&[])
+            }
+        }
+    }
+    let a = add_of("dotfiles", "", "", "", "x");
+    assert_eq!(add(&Held, &a).unwrap(), "held x -> agent-runtime:ar-9");
+}
+
+#[test]
 fn a_slug_is_one_word() {
     assert!(is_slug("20261103-fix-the-menu"));
     assert!(!is_slug("-rf"));

@@ -306,82 +306,66 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     ])
 }
 
+/// A row on a project, a setting or the lease: one CLI, asked once unless it says otherwise.
+fn row(
+    (name, label, describe): (&'static str, &'static str, &'static str),
+    on: Record,
+    params: &'static [Param],
+    cli: &'static [&'static str],
+    build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
+) -> Def {
+    let noun = match on {
+        Record::Setting => "setting",
+        Record::Lease => "lease",
+        _ => "project",
+    };
+    Def {
+        name,
+        label,
+        describe,
+        danger: false,
+        confirm: Confirm::Once,
+        on,
+        noun,
+        params,
+        cli,
+        build,
+    }
+}
+
 /// P7's rows: a project's sprint lock, stage, target and release, a setting's promote, the
 /// lease's renew.
 fn project_and_setting_rows() -> Vec<Def> {
+    use Record::{Lease, Project, Setting};
     vec![
+        row(
+            ("sprint-lock", "Lock sprint", "Lock the open window as a sprint of this many hours from now (or queue one behind it)"),
+            Project, SPRINT_LOCK, &["notes projects --commit"], build_sprint_lock,
+        ),
+        row(
+            ("stage", "Set stage", "Declare the project's stage; a move up runs project-stage-check first"),
+            Project, STAGE, &["notes projects --stage"], build_stage,
+        ),
+        row(
+            ("target", "Promise target", "Promise a version by a day, or clear the promise"),
+            Project, TARGET_PROMISE, &["notes projects --target"], build_target,
+        ),
         Def {
-            name: "sprint-lock",
-            label: "Lock sprint",
-            describe: "Lock the open window as a sprint of this many hours from now (or queue one behind it)",
-            danger: false,
-            confirm: Confirm::Once,
-            on: Record::Project,
-            noun: "project",
-            params: SPRINT_LOCK,
-            cli: &["notes projects --commit"],
-            build: build_sprint_lock,
-        },
-        Def {
-            name: "stage",
-            label: "Set stage",
-            describe: "Declare the project's stage; a move up runs project-stage-check first",
-            danger: false,
-            confirm: Confirm::Once,
-            on: Record::Project,
-            noun: "project",
-            params: STAGE,
-            cli: &["notes projects --stage"],
-            build: build_stage,
-        },
-        Def {
-            name: "target",
-            label: "Promise target",
-            describe: "Promise a version by a day, or clear the promise",
-            danger: false,
-            confirm: Confirm::Once,
-            on: Record::Project,
-            noun: "project",
-            params: TARGET_PROMISE,
-            cli: &["notes projects --target"],
-            build: build_target,
-        },
-        Def {
-            name: "version-release",
-            label: "Release version",
-            describe: "Close the open version: its closed rows freeze and the next version opens",
             danger: true,
             confirm: Confirm::Twice,
-            on: Record::Project,
-            noun: "project",
-            params: RELEASE,
-            cli: &["notes projects --release"],
-            build: build_release,
+            ..row(
+                ("version-release", "Release version", "Close the open version: its closed rows freeze and the next version opens"),
+                Project, RELEASE, &["notes projects --release"], build_release,
+            )
         },
-        Def {
-            name: "promote",
-            label: "Promote",
-            describe: "Open the PR that makes the standing override the key's conf default",
-            danger: false,
-            confirm: Confirm::Once,
-            on: Record::Setting,
-            noun: "setting",
-            params: ON_SETTING,
-            cli: &["settings promote"],
-            build: build_promote,
-        },
-        Def {
-            name: "renew",
-            label: "Renew lease",
-            describe: "Renew the fleet lease when this machine holds it, take it when free, and start or stop the singletons to match",
-            danger: false,
-            confirm: Confirm::No,
-            on: Record::Lease,
-            noun: "lease",
-            params: &[],
-            cli: &["fleet-lease renew"],
-            build: build_renew,
-        },
+        row(
+            ("promote", "Promote", "Open the PR that makes the standing override the key's conf default"),
+            Setting, ON_SETTING, &["settings promote"], build_promote,
+        ),
+        row(
+            ("renew", "Renew lease", "Renew the fleet lease when this machine holds it, take it when free, and start or stop the singletons to match"),
+            Lease, &[], &["fleet-lease renew"], build_renew,
+        ),
     ]
 }
 
@@ -408,7 +392,12 @@ fn valid(kind: Kind, v: &str) -> bool {
     match kind {
         Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
-        Kind::Hours => v.len() <= 8 && v.parse::<f64>().is_ok_and(|h| h.is_finite() && h > 0.0),
+        // Plain decimal hours; notes owns the range (`commit_window`).
+        Kind::Hours => {
+            v.len() <= 8
+                && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && v.parse::<f64>().is_ok_and(|h| h > 0.0)
+        }
     }
 }
 
@@ -618,6 +607,8 @@ mod tests {
             ("hours", "-3"),
             ("hours", "inf"),
             ("hours", "x"),
+            ("hours", "1e3"),
+            ("hours", "+4"),
         ] {
             assert!(ran("sprint-lock", &on_dot(&[bad])).is_err(), "{bad:?}");
         }
@@ -673,7 +664,7 @@ mod tests {
             ran("renew", &[]).unwrap(),
             ["fleet-lease renew", "fleet-lease status"]
         );
-        assert_eq!(find("renew").unwrap().confirm, Confirm::No);
+        assert_eq!(find("renew").unwrap().confirm, Confirm::Once);
         assert!(ran("renew", &[("target", "x")]).is_err());
     }
 

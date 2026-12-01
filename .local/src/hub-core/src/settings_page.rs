@@ -247,7 +247,8 @@ fn item(s: &Settings, k: &Setting) -> Item {
         (
             "warn",
             format!(
-                "a standing override since {since} is a second default: Promote makes it the default (a PR), End drops it",
+                "a standing override since {since} is a second default: settings promote {key} makes it the default, settings end {key} drops it",
+                key = k.key
             ),
         )
     } else {
@@ -546,12 +547,18 @@ mod tests {
         assert!(slack.stale && slack.overridden);
         assert_eq!(slack.level, "warn");
         assert!(
-            slack.note.full().contains("Promote makes it the default"),
+            slack
+                .note
+                .full()
+                .contains("settings promote pace.PACE_SLACK_PCT"),
             "{}",
             slack.note.full()
         );
         assert!(
-            slack.note.full().contains("End drops it"),
+            slack
+                .note
+                .full()
+                .contains("settings end pace.PACE_SLACK_PCT"),
             "{}",
             slack.note.full()
         );
