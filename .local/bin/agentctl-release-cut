@@ -42,7 +42,7 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 # shellcheck source=../lib/origin-repo.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/origin-repo.sh"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_switches, dispatch_switches_off, dispatch_off_project
+. "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project
 # shellcheck source=/dev/null
 . "${AGENT_PROOF_LIB:-$HOME/.local/lib/agent-proof.sh}" 2>/dev/null || true
 command -v proof_runner_outcome >/dev/null 2>&1 || proof_runner_outcome() { :; }
@@ -321,13 +321,10 @@ STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays')" || {
 # pages' tags, as in dispatch_conf_load. An unreadable switch stops the pass: cutting a project the human turned
 # off is the fault this guards.
 # Why: v0.5.7 of unity-core-playground was cut while it was off and queued 10 runs on a pool at 0 (ar-7063).
-if [ -z "${DISPATCH_OFF_PROJECTS+set}" ]; then
-  sw="$(dispatch_switches)" || {
-    fail "cannot read the off switch (notes projects --switches): no project is cut while it is unknown"
-    notify offswitch "release-cut holds every cut" "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads"
-    proof_runner_outcome STALLED "cannot read the off switch (notes projects --switches)"; exit 1; }
-  DISPATCH_OFF_PROJECTS="$(dispatch_switches_off <<<"$sw")"
-fi
+DISPATCH_OFF_PROJECTS="$(dispatch_off_list)" || {
+  fail "cannot read the off switch (notes projects --switches): no project is cut while it is unknown"
+  notify offswitch "release-cut holds every cut" "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads"
+  proof_runner_outcome STALLED "cannot read the off switch (notes projects --switches)"; exit 1; }
 
 while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue

@@ -36,6 +36,12 @@ watch_severity() {
   case "$s" in low|normal|high|urgent) printf '%s' "$s" ;; *) printf normal ;; esac
 }
 
+# watch_project <manifest> -> the project the watch is filed under (its `project:`), empty for a fleet-wide one;
+# a trailing comment and quotes are dropped, as in watch_severity.
+watch_project() {
+  awk '/^project:/ { sub(/^project:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); gsub(/["'\'' ]/, ""); print; exit }' "$1" 2>/dev/null
+}
+
 # watch_trip_level <manifest> <state dir> -> low|normal|high|urgent: the level of the trip now on, from
 # the `<name>.level` file watch-companion-loop writes off a probe's `page:` line (alertmanager-fleet:
 # the highest level its firing alerts map to), else watch_severity. Read only while the state is TRIP
