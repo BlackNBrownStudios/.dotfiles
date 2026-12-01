@@ -36,6 +36,8 @@ const ctx = vm.createContext({
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
+  setTimeout: () => 0,
+  clearTimeout() {},
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
@@ -59,7 +61,7 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} }); run("settingsRender()"); return box.innerHTML; };
+const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -69,7 +71,7 @@ test("the page opens on the Fleet strip and says what is changed, with its group
   assert.match(h, /1 settings, 1 changed from the default/);
   assert.match(h, /id="sec-settings-pace">Pace <span class="n">1<\/span>/);
   assert.match(h, /<details class="cfold" data-k="set:pace\.PACE_SLACK_PCT"><summary><span class="sname">Pace slack<\/span> <span class="muted">pace\.PACE_SLACK_PCT<\/span> <b>9<\/b> <span class="ok">override since Mon 09:00<\/span>/);
-  assert.match(h, /pace\.PACE_SLACK_PCT.*<code>settings promote pace\.PACE_SLACK_PCT<\/code>/s, "a standing override says how to promote it");
+  assert.match(h, /data-promote="pace\.PACE_SLACK_PCT"[^>]*>Promote<\/button> opens the PR/, "a standing override offers Promote");
 });
 
 test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
@@ -245,7 +247,7 @@ const live = (o = {}) => ({
 const showLive = (l) => {
   nowLive = l; now = page([item()]);
   run("st.tab = 'settings'; st.arg = ''");
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "" });
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -316,6 +318,75 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
+});
+
+test("a mode, hold or Resume click toasts what it was and what it is, and Undo posts the opposite", async () => {
+  // A mode pick: was the clock's full, now quiet; Undo is `machine-mode undo`, which the CLI refuses once the mode moved.
+  const undoable = () => live({ mode: { ...live().mode, undo_at: "1764" } });
+  showLive(undoable());
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /<div class="toast" role="status"><span>Machine mode quiet \(was full, set by the clock\)\.<\/span>[^]*data-undo>Undo/);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/settings/mode", JSON.stringify({ mode: "quiet" })], ["/api/settings/mode", JSON.stringify({ mode: "undo", at: "1764" })]]);
+  assert.doesNotMatch(box.innerHTML, /class="toast"/, "an Undo leaves no toast of its own");
+  // A switch nothing can take back (no undo_at) toasts with no Undo.
+  showLive(live());
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /class="toast"/);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+  // A newer write drops the toast of the older one.
+  lclick("hold");
+  assert.doesNotMatch(box.innerHTML, /Machine mode quiet/);
+  // Auto from a hand mode says so; the same pick twice, and auto while the clock rules, change nothing and say nothing.
+  const hand = { ...live().mode, mode: "quiet", level: "low", by: "hand" };
+  showLive(live({ mode: hand }));
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Machine mode back on the clock \(was quiet, set by hand\)\./);
+  showLive(live({ mode: hand }));
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  showLive(live());
+  lclick("mode", "auto");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  // A hold: Undo releases dispatch.
+  showLive(live());
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Dispatch held for 4 hours \(was running\)\./);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[1], ["/api/settings/release", JSON.stringify({ resource: "dispatch" })]);
+  // Resume: Undo pauses again with the reason it had.
+  showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
+  lclick("resume");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /Fleet resumed \(was paused since Mon 07:00: rebooting\)\./);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[1], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
+  // A refused write shows no toast; Dismiss drops one.
+  showLive(live());
+  answer = () => refuse("no mode 'quiet'");
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+  answer = () => done;
+  lclick("mode", "quiet");
+  await tick(); await tick(); await tick();
+  assert.match(box.innerHTML, /class="toast"/);
+  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { toastX: "" } } : null) } });
+  assert.doesNotMatch(box.innerHTML, /class="toast"/);
+});
+
+test("the machine mode row links Infra and CI", () => {
+  const h = showLive(live());
+  assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
 });
 
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
@@ -443,5 +514,34 @@ test("a refused flip shows the server's words on its row", async () => {
   click({ flip: "a/X_ENABLED", to: "false" });
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
+  answer = () => done;
+});
+
+test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
+  show(page([item()]));
+  asked = []; prompts = []; yes = false;
+  click({ promote: KEY });
+  await tick();
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(posted(), [], "a no runs nothing");
+  yes = true;
+  answer = (url) => (url === "/api/action/promote" ? json({ action: "setting.promoted", output: "opened PR #9" }) : done);
+  click({ promote: KEY });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/promote", JSON.stringify({ target: KEY, confirm: true })]);
+  assert.match(box.innerHTML, /opened PR #9/);
+  answer = () => done;
+});
+
+test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
+  showLive(live());
+  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew>Renew lease</);
+  prompts = []; yes = true;
+  answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
+  click({ renew: "" });
+  await tick(); await tick(); await tick();
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
+  assert.match(box.innerHTML, /held by this machine<br>until 05:10/);
   answer = () => done;
 });

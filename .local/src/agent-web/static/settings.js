@@ -6,7 +6,7 @@
 // window and the standing override, and its history, read when asked. Each write posts
 // /api/settings/set or /end, which audit it as agent-web; the server's own words come back on a
 // refusal. A standing override older than the page's stale days is a second default: it is flagged,
-// and `settings promote KEY` makes it the default.
+// and Promote (the action table's `promote`, `settings promote KEY`) opens the PR that makes it the default.
 // The Projects group is a table of each project's switches (intake, inbox, dispatch, share), tags on
 // its page: a pick posts /api/settings/project, which `notes projects` writes.
 //
@@ -15,11 +15,16 @@
 // force, and each Sentinel watch with its pause. Each button posts its route (hold, release, pause,
 // resume, mode, watch, quarantine), which calls that writer and audits the click. What stops work (pause, a
 // release, a watch's pause) asks a second click first, since the page has no confirm dialog.
+// A mode, hold or Resume click that went through shows a toast with what it was and what it is now,
+// and an Undo that posts the opposite (a mode's goes through `machine-mode undo`, which refuses once
+// the mode has moved since). The machine mode row links Infra and CI, where its pace shows.
 
 // The overrides file pushes (main.rs SETTINGS_EVENT), so the poll is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
 const SETTINGS_LIVE_MS = 15e3;
+// How long the toast of a click stays, in ms: a UI timer, there is no event to end it.
+const SETTINGS_TOAST_MS = 10e3;
 // Spans a setting may last from now, in seconds; "" is a standing override and "until" opens the from and until fields.
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
 const SETTINGS_SOURCE = { override: "ok", window: "warn", unreadable: "bad", default: "muted" };
@@ -38,10 +43,15 @@ const sset = {
   hist: {},
   // The live switches from /api/settings/live, the last refusal per section, the action waiting on its second click ("kind:arg"), the one write in flight, and the hold and pause forms.
   live: null, liveErr: null, lmsg: {}, ask: "", lbusy: "",
+  // Per key, what its Promote printed (the PR); the fleet lease's Renew: in flight, what it printed, its refusal.
+  said: {}, lease: { busy: false, out: "", err: "" },
   ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" },
   // The watch whose quarantine form is open.
   qopen: "",
+  // The toast of the last mode, hold or Resume click: its words and the write that undoes it.
+  toast: null,
 };
+let settingsToastTimer = 0;
 
 const settingsEpoch = (minute) => (minute ? `@${Math.floor(new Date(minute).getTime() / 1000)}` : "");
 const settingsItemOf = (key) => sset.data?.groups.flatMap((g) => g.items).find((i) => i.key === key);
@@ -110,8 +120,10 @@ function settingsItem(it) {
   const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ` +
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
     (it.stale ? ` <span class="pill warn">stale</span>` : "");
+  const said = sset.said[it.key];
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
+    ? kvLine("Make it the default", `<button class="btn sm" data-promote="${esc(it.key)}"${sset.busy === it.key ? " disabled" : ""}>Promote</button> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) +
+      (said ? `<div class="muted wrap">${esc(said)}</div>` : "") : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
@@ -186,6 +198,32 @@ function liveButton(kind, arg, label, cls = "btn") {
   return `<button class="${cls}"${a}${busy ? " disabled" : ""}>${busy ? "Working..." : label}</button>`;
 }
 
+// The toast of a write that went through, from the switches as they were before it, or null when it changed nothing.
+const LIVE_TOAST = {
+  mode: (w, arg) => {
+    const m = w?.mode;
+    if (!m || m.error || (arg === "auto" ? m.by !== "hand" : m.by === "hand" && m.mode === arg)) return null;
+    const was = `was ${m.mode}, set ${m.by === "hand" ? "by hand" : "by the clock"}`;
+    return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
+  },
+  hold: (w) => (w?.holds?.error ? null : { text: `Dispatch held for ${sset.ldraft.hours} hours (was running).`, undo: { kind: "release", arg: "dispatch", body: { resource: "dispatch" } } }),
+  resume: (w) => {
+    const p = w?.pause;
+    if (!p || p.error || !p.paused) return null;
+    return { text: `Fleet resumed (was paused since ${p.since}${p.reason ? `: ${shownFull(p.reason)}` : ""}).`, undo: { kind: "pause", body: { reason: shownFull(p.reason) } } };
+  },
+};
+
+function settingsShowToast(t) {
+  clearTimeout(settingsToastTimer);
+  sset.toast = t;
+  if (t) settingsToastTimer = setTimeout(() => { sset.toast = null; settingsRender(); }, SETTINGS_TOAST_MS);
+}
+
+const settingsToast = () => sset.toast
+  ? `<div class="toast" role="status"><span>${esc(sset.toast.text)}</span> ${sset.toast.undo ? `<button class="btn sm primary" data-undo>Undo</button> ` : ""}<button class="btn sm" data-toast-x>Dismiss</button></div>`
+  : "";
+
 const liveMsg = (sec) => errPanel(sset.lmsg[sec], { id: `live-msg-${sec}` });
 
 function liveRead(what, err) {
@@ -213,7 +251,7 @@ function settingsMode(m) {
   const held = m.dispatch_held_by ? `<div class="warn">Dispatch is held by ${esc(m.dispatch_held_by)}.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
     `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${held}${liveMsg("mode")}` +
-    `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock.</div></div>`;
+    `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div></div>`;
 }
 
 function settingsHolds(h) {
@@ -233,11 +271,48 @@ function settingsHolds(h) {
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
 }
 
+// The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
+// status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
+// this is for a lease that lapsed or a machine that should take it now.
+function settingsLease() {
+  const l = sset.lease;
+  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${l.busy ? " disabled" : ""}>${l.busy ? "Working..." : "Renew lease"}</button></div>` +
+    (l.out ? `<div class="muted wrap">${l.out.split("\n").map(esc).join("<br>")}</div>` : "") + errPanel(l.err) +
+    `<div class="muted fold">The machine holding it runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
+}
+
+async function settingsRenew() {
+  const l = sset.lease;
+  l.busy = true; l.err = "";
+  settingsRender();
+  try {
+    const r = await actRun("renew", {}, "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.");
+    if (r) l.out = r.output || "Renewed.";
+  } catch (e) { l.err = e.message; }
+  l.busy = false;
+  settingsRender();
+}
+
+// Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
+async function settingsPromote(key) {
+  const it = settingsItemOf(key);
+  if (!it) return;
+  sset.busy = key; sset.msg[key] = "";
+  settingsRender();
+  try {
+    const r = await actRun("promote", { target: key }, `Open the PR that makes ${key} ${it.value_text} its conf default?`);
+    if (r) sset.said[key] = r.output || "Promote ran.";
+  } catch (e) { sset.msg[key] = e.message; }
+  sset.busy = "";
+  settingsRender();
+  settingsRefresh();
+}
+
 function settingsSwitches(d) {
   const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
   const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsPause(d.pause) + settingsMode(d.mode) + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
 // A red watch's quarantine, held by its owner until a time, or the form to take one: how long, and what the red waits on (the CLI refuses one with no reason).
@@ -277,12 +352,25 @@ const settingsLiveRefresh = coalesce(async () => {
 });
 
 // A write: busy until it answers, the refusal under its section, then the switches are read again.
-async function settingsLiveAct(kind, arg) {
-  const sec = liveSection(kind);
+// `undo` is the write an Undo posts: its own body, and no toast of its own.
+async function settingsLiveAct(kind, arg, undo = null) {
+  const sec = liveSection(kind), was = sset.live;
+  settingsShowToast(null);
   sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; } }
+  try {
+    await post(`/api/settings/${LIVE_ROUTES[kind]}`, undo ? undo.body : liveReq(kind, arg));
+    const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg) ?? null;
+    // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
+    if (toast && kind === "mode") {
+      try { sset.live = await api("/api/settings/live"); } catch (e) { /* the poll shows it */ }
+      const at = sset.live?.mode?.undo_at;
+      if (at) toast.undo.body.at = at; else delete toast.undo;
+    }
+    settingsShowToast(toast);
+    if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; }
+  }
   catch (e) { sset.lmsg[sec] = e.message; }
   sset.lbusy = "";
   settingsRender();
@@ -343,7 +431,7 @@ function settingsRender() {
   if (!el || st.tab !== "settings") return;
   const f = settingsFocus();
   const reg = sset.data ? settingsBody(sset.data) + (sset.err ? errPanel(sset.err, { card: true }) : "") : readPanel(sset.err, "Reading the settings...");
-  const html = innerStrip("settings") + innerWrap("settings", "settings", reg) +
+  const html = innerStrip("settings") + settingsToast() + innerWrap("settings", "settings", reg) +
     innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)) + innerWrap("settings", "watches", settingsLiveBody(settingsWatches));
   paint(el, html, sset.open);
   if (f) el.querySelector(f[0])?.focus();
@@ -445,13 +533,17 @@ $("settings").addEventListener("change", settingsOnEdit);
 $("settings").addEventListener("click", (e) => {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
-  if (b.dataset.qopen !== undefined) { sset.qopen = b.dataset.qopen; sset.ldraft.qWhy = ""; settingsRender(); }
+  if (b.dataset.undo !== undefined) { const u = sset.toast?.undo; settingsShowToast(null); if (u) settingsLiveAct(u.kind, u.arg || "", u); else settingsRender(); }
+  else if (b.dataset.toastX !== undefined) { settingsShowToast(null); settingsRender(); }
+  else if (b.dataset.qopen !== undefined) { sset.qopen = b.dataset.qopen; sset.ldraft.qWhy = ""; settingsRender(); }
   else if (b.dataset.lk) settingsLiveClick(b);
   else if (b.dataset.keep !== undefined) { sset.ask = ""; settingsRender(); }
   else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
   else if (b.dataset.hist) settingsHistoryLoad(b.dataset.hist);
+  else if (b.dataset.promote) settingsPromote(b.dataset.promote);
+  else if (b.dataset.renew !== undefined) settingsRenew();
 });
 
 const pollSettings = poll("settings", settingsRefresh, SETTINGS_REFRESH_MS);

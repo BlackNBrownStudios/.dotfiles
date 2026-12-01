@@ -65,19 +65,39 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   assert_failure
 }
 
-@test "every kinds.json kind has a kinds.<kind>.enabled row and every row a kind; classes.on reads classes.json" {
+@test "every kinds.json kind has a kinds.<kind>.enabled row and every row a kind; the json confs are marked json" {
   run diff <(jq -r 'keys[] | "kinds.\(.).enabled"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" | sort) \
     <(jq -r '.settings[] | select(.conf == "kinds") | .key' "$REG" | sort)
   assert_success
-  [ "$(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG")" = classes.on ]
-  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json] | map(tostring) | join(" ")' "$REG")" = "true true" ]
+  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true true" ]
+}
+
+# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live; workers.json:
+# each worker's max_tier. A row's `path` names the element, an array's by its `name`.
+classes_keys() {
+  jq -r '"classes.on", "classes.window_days", "classes.starve_days",
+    (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
+}
+
+@test "every class of classes.json has its share row (and min_live row when it sets one), every worker its max_tier row, and no row is left over" {
+  run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
+  assert_success
+  run diff <(jq -r 'to_entries[] | select(.value.max_tier != null) | "workers.\(.key).max_tier"' "$REPO_ROOT/.config/fleet-dispatch/workers.json" | sort) \
+    <(jq -r '.settings[] | select(.conf == "workers") | .key' "$REG" | sort)
+  assert_success
+  # a per-class row names its path, which is its key
+  run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"
+  assert_output ''
+  # negative control: a class with no row is caught
+  run diff <({ classes_keys; echo classes.newclass.share; } | sort) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
+  assert_failure
 }
 
 # The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
 # cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
 @test "every runner row names a runner and a conf key of its type," {
   run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
-    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$")) then empty else "not a known runner key" end),
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR|FLEET_SHEPHERD_GHOST_CANCEL|INBOX_PLAN_MAX|INBOX_PLAN_REVIEW_MAX|INBOX_SWEEP_QUIET)$")) then empty else "not a known runner key" end),
         (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
         (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
       ][] | "\($r.key): \(.)"' "$REG"
@@ -114,17 +134,28 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   [[ -z "$bad" ]] || fail "$bad"
 }
 
+@test "every runner row that is not a budget or ENABLED row names a line its conf has" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" k id name bad=""
+  while IFS= read -r k; do
+    id=${k#runner.}; id=${id%%.*}; name=${k##*.}
+    grep -q "^$name=" "$dir/$id.conf" 2>/dev/null || bad+="$k: $id.conf has no $name line"$'\n'
+  done < <(jq -r '.settings[] | select(.conf == "runner" and (.key | test("\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$") | not)) | .key' "$REG")
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
 @test "each row's default is of its type and inside its bounds" {
   local k why bad="" runner_confs=1
   # a runner row's default is its runner's conf line, and those confs are private: without the checkout
   # the rows are checked for shape only (above)
   if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then
-    export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+    export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
   else runner_confs=0; fi
-  # classes.on and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  # classes.*, workers.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
   while IFS= read -r k; do
-    [[ "$runner_confs" == 1 || "$k" != runner.* ]] || continue
+    # the kpi conf (the KPI thresholds file) is private too
+    [[ "$runner_confs" == 1 || ( "$k" != runner.* && "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" != kpi ) ]] || continue
     why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
   done < <(settings_keys)
   [[ -z "$bad" ]] || fail "$bad"

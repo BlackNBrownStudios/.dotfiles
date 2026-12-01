@@ -122,10 +122,10 @@ sandbox_tool_files() {
   # and a test of the read sets its own DISPATCH_SWITCHES_CMD.
   export DISPATCH_SWITCHES_CMD=true
   # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
-  # tier3 section and its `on` (the setting classes.on's default, so `settings --json` reads it) alone, so the idle_pool knob
-  # stays off unless a test turns it on.
+  # tier3 section, its `on` and its class mix (the defaults of the classes.* settings, so `settings --json` reads them) alone,
+  # so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  jq '{tier3, on}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
+  jq '{tier3, on, window_days, starve_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
@@ -358,6 +358,27 @@ sandbox_deployed() {
   export WATCH_DIR="$HOME/.agent/watches"
   export WATCH_STATE_DIR="$HOME/.local/state/watch-companion"
   mkdir -p "$AGENTCTL_CONF_DIR" "$AGENTCTL_STATE_DIR" "$WATCH_DIR" "$WATCH_STATE_DIR"
+}
+
+# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
+# settings_get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# conf dir is a runner to agentctl, so sandbox_init writes none.
+agent_conf_seed() {
+  local a k v
+  while read -r a k v; do
+    grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf" 2>/dev/null || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
+  done <<'SEED'
+inbox-plan INBOX_PLAN_MAX 3
+inbox-plan INBOX_PLAN_REVIEW_MAX 3
+inbox-triage INBOX_SWEEP_QUIET 30
+shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
+SEED
+}
+
+# agent_conf_set AGENT KEY VALUE -> KEY=VALUE in the sandbox's conf for AGENT, replacing its line
+agent_conf_set() {
+  local f="$AGENTCTL_CONF_DIR/$1.conf"
+  { grep -v "^$2=" "$f" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } > "$f.new" && mv "$f.new" "$f"
 }
 
 # sandbox_terminal -> deterministic terminal env

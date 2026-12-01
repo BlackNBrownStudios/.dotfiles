@@ -285,6 +285,8 @@ ask_stub() {
   run "$TRIAGE" --dry-run
   assert_success
   refute_output --partial 'did not parse'
+  # The dry run's kept answers dropped, so the sweep asks the model and its prompt is this sweep's.
+  rm -f -- "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"/inbox-triage/intake-*.jsonl
   { jq -cn '{ts: "2026-11-09T20:00:00-05:00", action: "left", from: "outbox", to: "", text: "an old line", why: "x", near: 7, stage: "intake"}'
     jq -cn --arg ts "$(date --iso-8601=seconds)" '{ts: $ts, action: "refused", from: "outbox", to: "", text: "a refused line", why: "x", stage: "intake"}'
   } >"$HOME/.local/state/notes/ingest.jsonl"
@@ -301,7 +303,8 @@ ask_stub() {
   # Two saves in one burst, then the watch ends: the debounce reads both before one sweep.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$NOTES_FIXTURE/watch.args"\necho "$HOME/.notes/outbox.md"\necho "$HOME/.notes/outbox.md"\n' >"$SANDBOX/bin/inotifywait"
   chmod +x "$SANDBOX/bin/inotifywait"
-  INBOX_SWEEP_QUIET=1 run "$TRIAGE" --watch
+  agent_conf_set inbox-triage INBOX_SWEEP_QUIET 1
+  run "$TRIAGE" --watch
   assert_failure 1
   [ "$(grep -c 'moved 0 from the outbox' <<<"$output")" = 2 ] || fail "$output"
   assert_output --partial 'inotifywait ended'
@@ -320,7 +323,8 @@ ask_stub() {
   printf '%s\n' '#!/usr/bin/env bash' 'echo called >> "$NOTES_FIXTURE/model.log"' 'cat > "$NOTES_FIXTURE/prompt.txt"' \
     'if [ "$(wc -l < "$NOTES_FIXTURE/model.log")" = 1 ]; then exit 75; fi' \
     'cat "$NOTES_FIXTURE/model.out"' ': > "$NOTES_FIXTURE/events"' >"$SANDBOX/bin/model-stub"
-  INBOX_SWEEP_QUIET=1 INBOX_RETRY_S=1 run "$TRIAGE" --watch
+  agent_conf_set inbox-triage INBOX_SWEEP_QUIET 1
+  INBOX_RETRY_S=1 run "$TRIAGE" --watch
   assert_failure 1
   assert_output --partial 'the sweep stopped at its budget; it runs again in 1s'
   refute_output --partial 'the sweep failed'
@@ -339,7 +343,8 @@ ask_stub() {
   printf '%s\n' '#!/usr/bin/env bash' 'echo called >> "$NOTES_FIXTURE/model.log"' 'cat > "$NOTES_FIXTURE/prompt.txt"' \
     'if [ "$(wc -l < "$NOTES_FIXTURE/model.log")" = 1 ]; then echo "You have hit your weekly limit" >&2; exit 1; fi' \
     'cat "$NOTES_FIXTURE/model.out"' ': > "$NOTES_FIXTURE/events"' >"$SANDBOX/bin/model-stub"
-  INBOX_SWEEP_QUIET=1 INBOX_RETRY_S=1 run "$TRIAGE" --watch
+  agent_conf_set inbox-triage INBOX_SWEEP_QUIET 1
+  INBOX_RETRY_S=1 run "$TRIAGE" --watch
   assert_failure 1
   assert_output --partial 'model call failed: You have hit your weekly limit'
   assert_output --partial 'the sweep failed; it runs again in 1s'

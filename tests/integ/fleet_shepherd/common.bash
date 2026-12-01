@@ -7,6 +7,7 @@ setup() {
   load '../../helpers/tool_text'
   load '../../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed
   sandbox_worlds
   SH="$REPO_ROOT/.local/bin/fleet-shepherd"
   export AGENTCTL_NAME=shepherd-test AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

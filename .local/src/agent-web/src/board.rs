@@ -1,6 +1,6 @@
 //! The rows under the Projects tab: every project's rows (human sheet, agent board, playtest,
 //! open under their sheet sections then the closed ones, and each profile's Focus, read-only),
-//! and add, start, done, drop, move, edit and tag on the open ones.
+//! and add, start, done, drop, move, edit and tag on the open ones, and reopen on a closed one.
 //!
 //! `notes` is the sheets' only writer. The read and the writes go through `hub_core::tasks`,
 //! which the hub TUI uses too; a write passes the row's raw line to `notes ptask --exact`, so a
@@ -144,6 +144,18 @@ pub struct WriteBody {
     add: String,
     #[serde(default)]
     remove: String,
+    /// A move's open children: `drop`, or the id of the row they go under.
+    #[serde(default)]
+    children: String,
+    /// An edit's words to add to the end of the text, instead of `text`.
+    #[serde(default)]
+    append: String,
+    /// An edit's detail lines to add under the row, one per line.
+    #[serde(default)]
+    detail: String,
+    /// A reopen's row id: a closed row is picked by its id, not its line.
+    #[serde(default)]
+    id: String,
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -155,7 +167,7 @@ fn some(s: String) -> Option<String> {
 }
 
 const UNKNOWN_VERB: &str =
-    "the verb is add, done, start, drop, move, promote, demote, edit, priority or tag";
+    "the verb is add, done, start, drop, move, promote, demote, edit, priority, tag or reopen";
 
 fn to_write(b: WriteBody) -> Result<Write, &'static str> {
     let verb = match b.verb.as_str() {
@@ -184,12 +196,19 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
             raw: b.raw,
             project: some(b.dest),
             to: some(b.to),
+            children: some(b.children),
         },
         "promote" => Verb::Promote { raw: b.raw },
         "demote" => Verb::Demote { raw: b.raw },
         "edit" => Verb::Edit {
             raw: b.raw,
-            text: b.text,
+            text: some(b.text),
+            append: some(b.append),
+            detail: b.detail.lines().map(str::to_string).collect(),
+        },
+        "reopen" => Verb::Reopen {
+            id: b.id,
+            why: b.why,
         },
         "priority" => tasks::set_priority(&b.raw, &b.priority).ok_or(tasks::NOT_A_PRIORITY)?,
         "tag" => Verb::Tag {
@@ -409,7 +428,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "done", "--proof", "pr:3", "--", "- [ ] a"]
+            [
+                "--agent",
+                "--exact",
+                "done",
+                "--proof=pr:3",
+                "--",
+                "- [ ] a"
+            ]
         );
         assert!(to_write(body(
             r#"{"verb":"sweep","profile":"bnb","project":"demo","lane":"human"}"#
@@ -432,7 +458,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--exact", "drop", "--why", "stale", "--", "- [ ] a"]
+            ["--exact", "drop", "--why=stale", "--", "- [ ] a"]
         );
     }
 
@@ -462,7 +488,28 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "edit", "--text", "b", "--", "- [ ] a"]
+            ["--agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
+        );
+    }
+
+    #[test]
+    fn children_append_detail_and_a_reopen_by_id_reach_the_notes_flags() {
+        let argv = |json: &str| tasks::argv(&to_write(body(json)).unwrap());
+        assert_eq!(
+            argv(r#"{"verb":"move","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","dest":"other","children":"drop"}"#).unwrap()[5..],
+            ["--agent", "--exact", "move", "--project", "other", "--children", "drop", "--", "- [ ] a"]
+        );
+        assert_eq!(
+            argv(r#"{"verb":"edit","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","append":"more","detail":"why: x\n\nsee pr:2"}"#).unwrap()[5..],
+            ["--exact", "edit", "--append=more", "--detail=why: x", "--detail=see pr:2", "--", "- [ ] a"]
+        );
+        assert_eq!(
+            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","id":"ar-9","why":"reverted"}"#).unwrap()[5..],
+            ["--agent", "reopen", "--why=reverted", "--", "ar-9"]
+        );
+        assert!(
+            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
+            "a reopen names the id, not the line"
         );
     }
 
