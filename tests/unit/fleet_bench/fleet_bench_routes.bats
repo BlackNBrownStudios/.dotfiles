@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, fleet-triage routes (lib/routes.sh): the lane a route names, unrouted watches, and the --coverage and --route readers.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 18 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 20 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -217,6 +217,35 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   grep -q -- "--tags red watch cause:$want" "$PLOG"
+}
+
+# ar-7122: fleet-liveness tripped 34 times in 10 days on a dozen runners' faults, all one cause, so
+# each new runner's red started on the ladder an earlier runner's fixes had spent.
+@test "triage: a watch's fault: joins its cause, so two runners are two causes and one runner twice is one" {
+  log_triage_setup
+  : > "$TRIAGE_ROUTES"
+  watch runners TRIP -25200 high; printf "fault: '^([^:]+):'\n" >> "$TRIAGE_WATCHES/runners.yaml"
+  watch plain TRIP -25200 high
+  causes() { "$SUBJECT_TRIAGE" triage --causes | awk -F'\t' -v k="check(watch): $1 tripped since" '$2 == k { sub(/.*cause:/, "", $1); sub(/ .*/, "", $1); print $1 }'; }
+  red() { printf 'TRIP exit 1 (want 0)\n%s\n' "$1" > "$TRIAGE_WATCH_STATE/runners.out"; }
+  red 'alpha: FAILED'; a=$(causes runners)
+  red 'alpha: FAILED again'; a2=$(causes runners)
+  red 'beta: STALLED'; b=$(causes runners)
+  [ -n "$a" ]
+  [ "$a" = "$a2" ]
+  [ "$a" != "$b" ]
+  # A watch with no fault:, or evidence its ERE does not match, keeps the watch's own cause.
+  [ "$(causes plain)" = "$(printf 'check(watch):plain' | sha256sum | cut -c1-8)" ]
+  red 'nothing to match'
+  [ "$(causes runners)" = "$(printf 'check(watch):runners' | sha256sum | cut -c1-8)" ]
+  # A routed watch splits the same way.
+  route '^check\(watch\): (runners) tripped' agent - 'fix it'
+  red 'alpha: FAILED'; a=$(causes runners)
+  red 'beta: FAILED'; b=$(causes runners)
+  [ -n "$a" ]
+  [ -n "$b" ]
+  [ "$a" != "$b" ]
+  [ "$a" != "$(printf 'check(watch):runners' | sha256sum | cut -c1-8)" ]
 }
 
 @test "triage: an alert or owned route's owner note goes on a watch row only" {

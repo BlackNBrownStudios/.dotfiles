@@ -70,17 +70,6 @@ cmd_set() {
   lock
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
-  # A gate on a queued item sends it back to its board row (below), so one with no row is refused
-  # before anything is written: it would stay queued with a pending hold.
-  local new_after new_tags HOLD HOLD_DEAD
-  if [ "$(state_of "$f")" = queued ] && [[ " $* " == *" tags="* || " $* " == *" after="* ]] && [ -z "$(item_row "$f")" ] && [[ " $* " != *" row="* ]]; then
-    new_after="$(fm_get "$f" after)" new_tags="$(fm_get "$f" tags)"
-    for kv in "$@"; do
-      case "$kv" in after=*) new_after="$(word_list "${kv#*=}")" ;; tags=*) new_tags="${kv#*=}" ;; esac
-    done
-    hold_for "$new_after" "$new_tags" "" "$f"
-    [ -z "$HOLD" ] || die "$slug has no board row to wait on its gate ($HOLD): give it one (agent-queue set $slug row=<board>:<id>) first; the queue holds only work that can start"
-  fi
   # The row it works before the set, with the profile and lane that row is on (item_row).
   local left_row="" left_prof="" left_lane="" set_kv=()
   case " $* " in *" row="* | *" from="*)
@@ -122,12 +111,6 @@ cmd_set() {
   done
   [ "$(state_of "$f")" != done ] || stamp_outcome "$f"
   item_event item-set "$f" --why "${set_kv[*]}"
-  # A queued item the set gave a gate waits on its board row, not in the queue (cmd_add): judged under the
-  # lock, so no start comes between the set and that check; it goes back there below (return_gates).
-  local gate=''
-  case " $* " in *" tags="* | *" after="*)
-    if [ "$(state_of "$f")" = queued ]; then hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"; gate=$HOLD; fi ;;
-  esac
   # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
@@ -140,9 +123,6 @@ cmd_set() {
   [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
-  [ -n "$gate" ] || return 0
-  ( cmd_return "$slug" --why "the set gave it a gate ($gate): it waits on its board row" ) ||
-    die "$slug is queued with a gate ($gate) it could not take back to its board row: agent-queue return $slug --why <why>, or set it back"
 }
 
 # takes_owner <ids> <self slug> -- refused when another live item already works or takes one of the rows
@@ -186,6 +166,31 @@ set_owners() {
     esac
   done
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
+}
+
+# link <slug> <board>:<id> [profile=<p>] -- give an item that ran with no board row the story row filed for it
+# (inbox-triage, when a line from the outbox lands; ar-7103), and mark that row by the item's state as a move
+# to it would: started for a queued item, running for an active one (mark_row), closed for one done ok
+# (close_row_on_item, a PR's item too: done ok with a PR means merged, cmd_move, and its landing found no row
+# to close). A failed or dropped item's row stands. An item that already has a row is refused: that row is the
+# item's, and `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its callers
+# (agent-land, credit-backfill) write the row's state themselves.
+cmd_link() {
+  local slug="${1:?usage: agent-queue link <slug> <board>:<id> [profile=<p>]}" to="${2:-}" f had
+  shift 2 || true
+  [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]"
+  case "${1:-}" in '' | profile=?*) ;; *) die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]" ;; esac
+  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  had="$(item_row "$f")"
+  [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
+  cmd_set "$slug" "row=$to" lane=agent "$@" || return
+  f="$(find_item "$slug" any)" || return 0
+  command -v notes >/dev/null || return 0
+  case "$(state_of "$f")" in
+    queued) mark_row "$f" start ;;
+    done) [ "$(fm_get "$f" status)" != ok ] || close_row_on_item "$slug" "$f" linked ;;
+    *) mark_row "$f" run ;;
+  esac
 }
 
 # repoint_row <slug> <file> <row> <profile> <lane> -- an active item re-pointed to another row

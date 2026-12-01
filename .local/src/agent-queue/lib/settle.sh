@@ -60,7 +60,7 @@ cancel_close() {
   # the record (ar-4902: four cancels that killed their caller left no item-cancelled line). Its window
   # when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`), else
   # nothing. tmux-close spares world sessions.
-  if [ -n "$session" ] && [ "$was" != queued ] && [ -z "${AQ_RETURN_KEEP_SESSION-}" ]; then
+  if [ -n "$session" ] && [ "$was" != queued ]; then
     # Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
     # chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
     # ar-5199 sat with no item for 2h, ar-5293). It winds itself down.

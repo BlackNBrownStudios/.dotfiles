@@ -66,7 +66,7 @@ pub struct PrioBody {
 }
 
 /// Set or clear one project's focus. The cards read it, so their read is dropped and the
-/// page's next read shows the write.
+/// page's next read shows the write, and so does the Settings page's projects group.
 pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
     let r = crate::queue::act(move || {
         projects::set_prio(&System, &b.profile, &b.name, &b.prio, b.hours)
@@ -74,6 +74,7 @@ pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
     .await;
     if r.is_ok() {
         GATHERED.clear();
+        crate::settings::written();
     }
     r
 }

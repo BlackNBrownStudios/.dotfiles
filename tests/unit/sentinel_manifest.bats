@@ -177,6 +177,35 @@ without() { sed -i "/^$1:/d" "$M"; }
   assert_output --partial "row 'fix(tests)' could not be checked"
 }
 
+@test "--strict checks fault: compiles, has a group and reads the same to fleet-triage; plain validate leaves it" {
+  # ar-7122: a fault: that never matches keys the red by its watch alone, so only this lint names it.
+  legible; echo "fault: '^([^:]+):'" >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+  sed -i 's/^fault: .*/fault: "^([^:]+):"/' "$M"
+  run "$SM" validate "$M"
+  assert_success
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "but '\"^([^:]+):\"' to fleet-triage"
+  sed -i "s/^fault: .*/fault: '^([^:]+):'  # one a runner/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'with no comment'
+  sed -i "s/^fault: .*/fault: '^[(]x'/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'has no capture group'
+  sed -i "s/^fault: .*/fault: '^[^:]+:'/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'has no capture group'
+  sed -i "s/^fault: .*/fault: '^(['/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial 'is not an ERE bash compiles'
+}
+
 @test "--strict rejects an expiry that reads as null without saying null" {
   # A bare key, ~ and '' all mean standing at runtime, the same as no key; only the
   # literal null says the writer chose it, and it is what triage --coverage reads.

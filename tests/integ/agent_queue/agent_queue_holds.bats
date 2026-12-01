@@ -5,16 +5,23 @@
 
 load 'common'
 
-@test "an after: successor waits on its board row, and an ok close pulls it, whatever the focus" {
+@test "an after: successor waits in the queue on its item, uncounted, and is free once that closes ok, whatever the focus" {
   story_notes
   "$AQ" add --project level --slug first --running "a" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug second --after first "b"
-  assert_failure 5
-  assert_output --partial "held second -> level:lv-9 (#after/lv-9)"
+  assert_success
+  assert_equal "$("$AQ" show second --json | jq -r '"\(.state)|\(.hold)|\(.after)"')" "queued|after first|first"
+  # Its story row carries no gate: the wait is the item's, and the row names it.
+  assert_not_called '#after/'
+  assert_called '--detail=item: second'
+  # Held, it does not count toward admission (negative control: once free it does).
+  assert_equal "$("$AQ" admission --json | jq -r .runnable)" 0
   printf 'game\tfocus\n' > "$NOTES_FIXTURE/prios"
   run "$AQ" move first done --status ok
   assert_success
-  assert_called 'fleet-dispatch pull-after lv-9'
+  assert_equal "$("$AQ" show second --json | jq -r '.hold // "free"')" free
+  assert_equal "$("$AQ" admission --json | jq -r .runnable)" 1
 }
 
 @test "an after: on a re-queued slug holds while the slug is live, whatever an old done record says" {
@@ -464,13 +471,16 @@ load 'common'
   mv "$SANDBOX/rbw.list.ok" "$SANDBOX/rbw.list"
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = deploy-key ]
-  # A read asks rbw only after it lets the lock go (ar-2427). A writer still asks it under the lock
-  # (a move back to queued reads the hold it would bring), and rbw never gets its fd
-  # there either: an rbw-agent it starts would hold the lock for good.
+  # A read asks rbw only after it lets the lock go (ar-2427), and so does every writer: an add reads its
+  # holds before the lock, and a move back to queued reads none (the item waits there held), so an
+  # rbw-agent rbw starts never holds the lock for good.
   [ ! -e "$SANDBOX/rbw.underlock" ]
-  "$AQ" add --project game --running --slug first --tags "rbw:trading/manifold-key" "first" >/dev/null
+  "$AQ" add --project game --slug held --tags "rbw:trading/no-such-key" "held" >/dev/null
+  "$AQ" add --project game --running --slug first --tags "rbw:trading/no-such-key" "first" >/dev/null
   "$AQ" move first queued >/dev/null
-  [ -s "$SANDBOX/rbw.underlock" ]
+  assert_equal "$("$AQ" list --state queued --json | jq -r 'select(.slug == "first") | .hold')" "rbw:trading/no-such-key (not in rbw yet)"
+  [ -s "$SANDBOX/rbw.calls" ]
+  [ ! -e "$SANDBOX/rbw.underlock" ]
   [ ! -e "$SANDBOX/rbw.lockfd" ]
   # Only the read-only verbs ran: never get, unlock or sync.
   run grep -cvE '^rbw (unlocked|list --fields folder,name)$' "$SANDBOX/rbw.calls"
@@ -859,74 +869,47 @@ nrun() {
   assert_output "nightly:game (test.yml running)"
 }
 
-@test "no writer leaves a queued item with a pending hold: a gated add, --plan, a set of tags= or after= and a move back to queued all wait on the row" {
+@test "every writer leaves a waiting item held in queued/ with no gate on a board row: an add, --plan, a set of tags= or after= and a move back to queued" {
   story_notes; gate_rbw
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   echo 1 > "$NOTES_FIXTURE/story.seq"
-  # A session's add on a missing rbw item files its row with the gate and queues nothing.
   : > "$NOTES_FIXTURE/calls.log"
+  # An add on a missing rbw item queues it held, its story row ungated and naming it.
   CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
-  assert_failure 5
-  assert_output --partial "held key -> level:lv-1 (#rbw/infra/missing)"
-  assert_called "#rbw/infra/missing"
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-key.md 2>/dev/null)" ] || fail "a gated add wrote an item"
-  no_held
+  assert_success
+  assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
+  assert_called '--detail=item: key'
   "$AQ" add --project level --slug base "feat(menu): base" >/dev/null
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
-  assert_failure 5
-  no_held
+  assert_success
+  assert_equal "$("$AQ" show next --json | jq -r .hold)" "after base"
+  # A plan's chain is items: each phase waits on the one before by after:, no row id in between.
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
-  no_held
-  # Its tails wait on their rows, so the same add again refuses rather than file them twice. Negative
-  # control: a row naming the plan with no gate (an un-started return) holds no phase, so the add files them.
-  printf '{"rows":[{"project":"level","id":"lv-8","state":"open","tags":["after/lv-7"],"details":["Phase 2 of the plan %s: two."]},{"project":"level","id":"lv-9","state":"open","tags":["after/lv-8"],"details":["Phase 3 of the plan %s: three."]}],"done":[]}\n' "$SANDBOX/inv.md" "$SANDBOX/inv.md" > "$NOTES_FIXTURE/board.json"
-  run "$AQ" add --plan "$SANDBOX/inv.md" --project level
-  assert_failure; assert_output --partial "already queued or filed: inv-p1, rows lv-8 lv-9"
-  sed -i 's/"after\/lv-8"/"size\/s"/' "$NOTES_FIXTURE/board.json"
-  run "$AQ" add --plan "$SANDBOX/inv.md" --project level
-  assert_success; assert_output --partial "held inv-p3 -> "
-  rm "$NOTES_FIXTURE/board.json"
-  # A set that gives a queued item a gate returns it to its row; one with no row is refused unwritten.
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1= inv-p2=after inv-p1 inv-p3=after inv-p2"
+  # A set that gives a queued item a hold leaves it queued, held; with a row or without one.
   "$AQ" add --project level --slug other "feat(menu): other" >/dev/null
+  "$AQ" add --project game --slug bare "bare" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" set other "tags=rbw:infra/missing"
   assert_success
-  assert_called "--add rbw/infra/missing"
-  [ -z "$(item queued other 2>/dev/null)" ]
-  no_held
-  "$AQ" add --project level --slug last "feat(menu): last" >/dev/null
-  run "$AQ" set last after=base
-  assert_success
-  [ -z "$(item queued last 2>/dev/null)" ]
-  no_held
-  "$AQ" add --project game --slug bare "bare" >/dev/null
   run "$AQ" set bare "tags=rbw:infra/missing"
-  assert_failure; assert_output --partial "bare has no board row to wait on its gate"
-  [ -z "$(field "$(item queued bare)" tags)" ]
-  no_held
-  # A move back to queued (reap's requeue of a gone session) of an item that now waits sends it to its
-  # row with the gate; one with no row is refused and stays where it was.
+  assert_success
+  run "$AQ" set base after=key
+  assert_success
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw:infra/missing (not in rbw yet) base=after key other=rbw:infra/missing (not in rbw yet)"
+  # A move back to queued (reap's requeue of a gone session) of an item that now waits keeps it queued, held.
   "$AQ" add --project level --slug mv "feat(menu): moved" >/dev/null
   "$AQ" move mv running >/dev/null
   "$AQ" set mv "tags=rbw:infra/missing" >/dev/null
-  : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" move mv queued --if running
   assert_success
-  assert_called "--add rbw/infra/missing"
-  [ -z "$(item queued mv 2>/dev/null)" ] && [ -z "$(item running mv 2>/dev/null)" ]
-  no_held
-  "$AQ" move bare running >/dev/null
-  "$AQ" set bare "tags=rbw:infra/missing" >/dev/null
-  run "$AQ" move bare queued
-  assert_failure; assert_output --partial "give it a board row"
-  [ -n "$(item running bare)" ]
-  no_held
-  # Negative control: a legacy item written past the writers is what no_held catches.
-  legacy old "tags: rbw:infra/missing" --project game "old"
-  run no_held
-  assert_failure; assert_output --partial "old: "
+  assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
+  # No writer put a gate on a board row.
+  assert_not_called '--add rbw/'
+  assert_not_called '#rbw/'
+  assert_not_called '#after/'
 }
 
 @test "a landing follow-up from an item with a PR recorded is gated on its blockers; any other follow-up keeps its own timing (ar-4451)" {
@@ -956,7 +939,7 @@ nrun() {
   assert_output --partial "held l5 -> level:lv-9 (#after/lv-9)"
 }
 
-@test "a hand add --after an item running with an open PR is held on its row until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {
+@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {
   story_notes; stack_gh
   # The incident: base came from the board (no row: line), runs with an open PR recorded (a partial
   # landing leaves its other PRs so), and the human's own session adds a landing after it.
@@ -967,9 +950,9 @@ nrun() {
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --row lv-5 --after base --priority normal --slug hand "chore(x): land lv-5 after base lands"
-  assert_failure 5
-  assert_output --partial "held hand -> level:lv-5 (#after/lv-1)"
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"
+  assert_success
+  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
+  assert_not_called '#after/'
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: a plan phase's add with the same after: builds on base's PR, so it queues stacked.

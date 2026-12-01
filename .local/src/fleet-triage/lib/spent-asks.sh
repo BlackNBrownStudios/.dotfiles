@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Sourced by fleet-triage: the ask a spent red gets (ar-6929) and the files that keep it. Uses its say, now,
-# key_watch, TRIAGE_ASK_CMD, TRIAGE_SPENT_FILE, TRIAGE_HELD_FILE, TRIAGE_FIX_DAYS,
+# key_watch, watch_fault, TRIAGE_ASK_CMD, TRIAGE_SPENT_FILE, TRIAGE_HELD_FILE, TRIAGE_FIX_DAYS,
 # TRIAGE_ESCALATE_MODEL, KPI_BOARD and triage_ask_held.
 
 # triage_human_key <keys> -> the first of <keys> (space-separated) that capabilities.md's human-only table
@@ -17,11 +17,13 @@ triage_human_key() {
 }
 
 # red_family <key> <cause> -> what one ask stands for across a cause's siblings: a firing alert's name (one
-# ConvergenceDrift ask for every host it fires on), a watch's name, else the cause itself.
+# ConvergenceDrift ask for every host it fires on), a watch's name and the fault its manifest's `fault:`
+# reads off its evidence (watch_fault: fleet-liveness:dream, so one runner's spent ask is not another's),
+# else the cause itself.
 red_family() {
-  local w
+  local w f
   if [[ "$1" == 'check(alert): '* ]]; then w=${1#'check(alert): '}; printf '%s' "${w%% *}"
-  elif w=$(key_watch "$1"); then printf '%s' "$w"
+  elif w=$(key_watch "$1"); then f=$(watch_fault "$w"); printf '%s%s' "$w" "${f:+:$f}"
   else printf '%s' "$2"; fi
 }
 

@@ -550,7 +550,7 @@ legacy() {
 }
 
 # legacy_hold <slug> <header lines> -- write the header lines (`after: x`, `tags: ...`, \n between)
-# into the queued item's header, past the writers that would send a gated item to its board row.
+# into the queued item's header, past the writers' checks (an item queued before them, or one no writer could write).
 legacy_hold() {
   local f
   f="$(ls "${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"/queued/*-"$1".md)" || return
