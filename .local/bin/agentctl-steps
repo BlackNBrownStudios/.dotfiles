@@ -79,6 +79,7 @@ for i in "${!names[@]}"; do
       ;;
     *)
       mkdir -p "$STATE/$name"
+      proof_streak_carry "$name"
       printf 'PENDING' > "$STATE/$name/last-outcome"
       AGENTCTL_NAME="$name" timeout -k 60 "$LIMIT" "${argv[@]}"
       rc=$?

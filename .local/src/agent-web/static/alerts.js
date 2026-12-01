@@ -123,9 +123,8 @@ function holdRelease(a) {
 
 async function releaseHold(btn, key) {
   const r = btn.dataset.hrel;
-  if (!confirm(`Release the hold on ${r}? Its work is done.`)) return;
-  alst.rel = { key };
-  try { await runAction("hold-release", { target: r }); alst.rel = null; await alst.refresh(); } catch (e) { alst.rel = { key, err: e.message }; alst.render(); }
+  alst.rel = null;
+  try { if (await actRun("hold-release", { target: r }, `Release the hold on ${r}? Its work is done.`)) await alst.refresh(); } catch (e) { alst.rel = { key, err: e.message }; alst.render(); }
 }
 
 function alertsBody(d) {

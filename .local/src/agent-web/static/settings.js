@@ -6,7 +6,7 @@
 // window and the standing override, and its history, read when asked. Each write posts
 // /api/settings/set or /end, which audit it as agent-web; the server's own words come back on a
 // refusal. A standing override older than the page's stale days is a second default: it is flagged,
-// and `settings promote KEY` makes it the default.
+// and Promote (the action table's `promote`, `settings promote KEY`) opens the PR that makes it the default.
 // The Projects group is a table of each project's switches (intake, inbox, dispatch, share), tags on
 // its page: a pick posts /api/settings/project, which `notes projects` writes.
 //
@@ -38,6 +38,8 @@ const sset = {
   hist: {},
   // The live switches from /api/settings/live, the last refusal per section, the action waiting on its second click ("kind:arg"), the one write in flight, and the hold and pause forms.
   live: null, liveErr: null, lmsg: {}, ask: "", lbusy: "",
+  // Per key, what its Promote printed (the PR); the fleet lease's Renew: in flight, what it printed, its refusal.
+  said: {}, lease: { busy: false, out: "", err: "" },
   ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" },
   // The watch whose quarantine form is open.
   qopen: "",
@@ -110,8 +112,10 @@ function settingsItem(it) {
   const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ` +
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
     (it.stale ? ` <span class="pill warn">stale</span>` : "");
+  const said = sset.said[it.key];
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
+    ? kvLine("Make it the default", `<button class="btn sm" data-promote="${esc(it.key)}"${sset.busy === it.key ? " disabled" : ""}>Promote</button> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) +
+      (said ? `<div class="muted wrap">${esc(said)}</div>` : "") : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
@@ -237,11 +241,48 @@ function settingsHolds(h) {
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
 }
 
+// The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
+// status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
+// this is for a lease that lapsed or a machine that should take it now.
+function settingsLease() {
+  const l = sset.lease;
+  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${l.busy ? " disabled" : ""}>${l.busy ? "Working..." : "Renew lease"}</button></div>` +
+    (l.out ? `<div class="muted wrap">${l.out.split("\n").map(esc).join("<br>")}</div>` : "") + errPanel(l.err) +
+    `<div class="muted fold">The machine holding it runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
+}
+
+async function settingsRenew() {
+  const l = sset.lease;
+  l.busy = true; l.err = "";
+  settingsRender();
+  try {
+    const r = await actRun("renew", {}, "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.");
+    if (r) l.out = r.output || "Renewed.";
+  } catch (e) { l.err = e.message; }
+  l.busy = false;
+  settingsRender();
+}
+
+// Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
+async function settingsPromote(key) {
+  const it = settingsItemOf(key);
+  if (!it) return;
+  sset.busy = key; sset.msg[key] = "";
+  settingsRender();
+  try {
+    const r = await actRun("promote", { target: key }, `Open the PR that makes ${key} ${it.value_text} its conf default?`);
+    if (r) sset.said[key] = r.output || "Promote ran.";
+  } catch (e) { sset.msg[key] = e.message; }
+  sset.busy = "";
+  settingsRender();
+  settingsRefresh();
+}
+
 function settingsSwitches(d) {
   const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
   const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsPause(d.pause) + settingsMode(d.mode) + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
 // A red watch's quarantine, held by its owner until a time, or the form to take one: how long, and what the red waits on (the CLI refuses one with no reason).
@@ -286,7 +327,7 @@ async function settingsLiveAct(kind, arg) {
   sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await (LIVE_ACTIONS[kind] ? runAction(LIVE_ACTIONS[kind], liveReq(kind, arg)) : post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg))); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; } }
+  try { await (LIVE_ACTIONS[kind] ? actRun(LIVE_ACTIONS[kind], liveReq(kind, arg), true) : post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg))); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; } }
   catch (e) { sset.lmsg[sec] = e.message; }
   sset.lbusy = "";
   settingsRender();
@@ -456,6 +497,8 @@ $("settings").addEventListener("click", (e) => {
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
   else if (b.dataset.hist) settingsHistoryLoad(b.dataset.hist);
+  else if (b.dataset.promote) settingsPromote(b.dataset.promote);
+  else if (b.dataset.renew !== undefined) settingsRenew();
 });
 
 const pollSettings = poll("settings", settingsRefresh, SETTINGS_REFRESH_MS);

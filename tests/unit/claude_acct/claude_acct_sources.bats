@@ -10,7 +10,7 @@ load 'common'
 @test "sources: the textfile publishes the fleet line's own sum, and no burn when no Claude row is read" {
   # ar-1149: hub-core burn.rs re-summed the rows with its own copy of this filter; it reads these now.
   src_setup
-  export CLAUDE_ACCT_SESSION_RATE=0.1
+  session_rates 0.1
   week main 80 84   # 10 above the reserve over 84h: 0.12 an hour
   rollout 1 0 84    # codex: 99 left, 1.18 an hour, another budget
   live "" 3
@@ -311,7 +311,8 @@ load 'common'
 @test "check pace: the Claude accounts are one pool, so one past its own line trips nothing while the pool lasts to the resets" {
   # 2026-11-10 (ar-1529): main, alt and bnb past their own lines kept the watch red for days while
   # the four weeks, each refilled at its reset, carried the fleet's burn.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 81 50   # 70% of its week gone: past its line
   week alt 93 27    # inside its reserve
   live "" 1
@@ -331,7 +332,8 @@ load 'common'
 }
 
 @test "check pace: a cached read from before its reset counts a fresh week once, not its old left as well" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 81 50    # 9 above the reserve, resets in 50h
   week alt 40 -1     # read before its reset an hour ago: fresh now, 90 above the reserve
   live "" 13
@@ -348,7 +350,8 @@ load 'common'
 }
 
 @test "check pace: the pool keeps the machine-mode level's reserve, as each room does" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 85 20    # 5 above the mid reserve, 2 above the reserved level's 13
   week alt 90 100
   live "" 3          # 0.3 an hour: 5 points last 16.7h, 2 last 6.7h; main resets in 20h

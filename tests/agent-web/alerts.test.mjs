@@ -142,7 +142,7 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   assert.deepEqual(asked, [], "declined: nothing is posted");
   ctx.confirm = () => true;
   await click();
-  assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ confirm: true, target: "dispatch" })]]);
+  assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
   assert.equal(refreshed, 1, "the list is read again");
   Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm }); alst.refresh = was.refresh;
 });

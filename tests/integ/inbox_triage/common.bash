@@ -13,6 +13,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   TRIAGE="$REPO_ROOT/.local/bin/agentctl-inbox-triage"

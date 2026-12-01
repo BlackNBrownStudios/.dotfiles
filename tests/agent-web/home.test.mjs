@@ -835,8 +835,8 @@ test("a hold's and a budget stop's opened card carry the control their text name
   click("hold:hold:dispatch", "hold", "dispatch", "[data-nyes]");
   await vm.runInContext("Promise.resolve()", ctx);
   assert.deepEqual(asked.sort(), [
-    ["/api/action/budget-raise", JSON.stringify({ confirm: true, target: "claude-a", usd: "2.50" })],
-    ["/api/action/hold-release", JSON.stringify({ confirm: true, target: "dispatch" })],
+    ["/api/action/budget-raise", JSON.stringify({ target: "claude-a", usd: "2.50", confirm: true })],
+    ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })],
   ].sort());
   await vm.runInContext("refreshHome()", ctx);
   ctx.fetch = was;

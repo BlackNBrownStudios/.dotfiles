@@ -220,7 +220,7 @@ async function runNeedAction(key, kind, target) {
   a.busy = true; a.err = "";
   renderHome();
   try {
-    await runAction(d.name, d.usd ? { target, usd: (a.usd || "").trim() } : { target });
+    await actRun(d.name, d.usd ? { target, usd: (a.usd || "").trim() } : { target }, true);
     hst.act[key] = null;
     refreshHome();
   } catch (e) { a.busy = false; a.ask = false; a.err = e.message; renderHome(); }

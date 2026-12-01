@@ -64,10 +64,13 @@ function takeAll() {
 }
 
 async function takePicks() {
-  if (!confirm("Answer each ask of today's Decisions with its pick? Open asks park at the next batch.")) return;
   const t = fcs.take = { busy: true };
   renderFocus();
-  try { t.out = (await runAction("batch-take", {})).output || "Took each pick."; } catch (e) { t.err = e.message; }
+  try {
+    const r = await actRun("batch-take", {}, "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.");
+    if (!r) { fcs.take = null; return renderFocus(); }
+    t.out = r.output || "Took each pick.";
+  } catch (e) { t.err = e.message; }
   t.busy = false;
   await refreshFocus();
 }
