@@ -84,7 +84,12 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
         .find(|(k, _)| *k == "PATH")
         .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
         .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
-    for k in ["SETTINGS_OVERRIDES", "SETTINGS_HISTORY", "SETTINGS_NOW", "AGENT_HOLD_DIR"] {
+    for k in [
+        "SETTINGS_OVERRIDES",
+        "SETTINGS_HISTORY",
+        "SETTINGS_NOW",
+        "AGENT_HOLD_DIR",
+    ] {
         c.env_remove(k);
     }
     c.env("AGENT_CALLER_FAKE", fake_caller(env))

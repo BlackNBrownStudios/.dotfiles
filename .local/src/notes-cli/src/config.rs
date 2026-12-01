@@ -200,45 +200,6 @@ fn settings_cli_int(key: &str) -> Result<u32> {
         .with_context(|| format!("`settings get {key}` printed {text:?}, not a whole number"))
 }
 
-/// The `intake` stage's switch: its hold (the resource stages.json names, `agent-hold set intake`) closes
-/// every board to new agent rows at once, the fleet-wide form of `#intake/paused` (`gate.rs`). `Some` is
-/// the hold's line (`held: intake since <t> by <who>: <reason>`), `None` an open intake. Read once a
-/// process, as the cap is; `agent-hold check --no-caller` so a session's own grant opens nothing. A
-/// registry, hold or check that cannot be read is an error, never a default. A unit test reads it open.
-pub fn intake_held() -> Result<Option<String>> {
-    static HELD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    if let Some(h) = HELD.get() {
-        return Ok(h.clone());
-    }
-    #[cfg(test)]
-    let held = None;
-    #[cfg(not(test))]
-    let held = {
-        let reg = crate::stages::registry().map_err(|e| anyhow::anyhow!("{e}"))?;
-        let res = reg
-            .hold("intake")
-            .ok_or_else(|| anyhow::anyhow!("the stage registry names no hold for the intake stage"))?;
-        let out = std::process::Command::new("agent-hold")
-            .args(["check", res, "--no-caller"])
-            .output()
-            .with_context(|| {
-                format!("cannot run `agent-hold check {res}` (is ~/.local/bin/agent-hold on PATH?)")
-            })?;
-        match out.status.code() {
-            Some(0) => None,
-            Some(1) => {
-                let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                Some(if line.is_empty() { format!("held: {res}") } else { line })
-            }
-            _ => bail!(
-                "`agent-hold check {res}` failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        }
-    };
-    Ok(HELD.get_or_init(|| held).clone())
-}
-
 /// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
 /// than this and urgent says nothing about what starts first) and `kpi.stale_urgent_d_max` (an urgent
 /// row open longer is not being treated as urgent), each the `kpi-thresholds` line under any live

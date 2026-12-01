@@ -475,16 +475,13 @@ main() {
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
-      # The dispatch hold stops starts only: the queue is still topped up from the board (held_fill).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! stage_held dispatch >/dev/null || held_fill || true
-      pass_mark held-fill
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; judge_once; } || true
+      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Under the dispatch hold its fill tops the queue up first (held_fill).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; ! stage_held dispatch >/dev/null || held_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }

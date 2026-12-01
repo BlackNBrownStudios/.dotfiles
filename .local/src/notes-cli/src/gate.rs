@@ -287,7 +287,7 @@ pub(crate) fn cap_refusal(
     }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
-    let why = if let Some(hold) = crate::config::intake_held()? {
+    let why = if let Some(hold) = crate::stages::intake_held()? {
         Some(closed_why(project, &hold))
     } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))

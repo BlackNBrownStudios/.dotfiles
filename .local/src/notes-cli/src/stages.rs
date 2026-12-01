@@ -2,7 +2,7 @@
 //! lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three things from it: the states
 //! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
 //! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
-//! write against. The notes gate takes the `intake` stage's switch from it, its `hold` (`config::intake_held`).
+//! write against. The notes gate takes the `intake` stage's switch from it, its `hold` (`intake_held`).
 //! It reads `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
 //! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/stages/stages.json`;
 //! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
@@ -118,15 +118,12 @@ pub fn parse(text: &str) -> Result<Registry, String> {
             _ => None,
         })
         .collect();
-    let rows = stages
-        .iter()
-        .map(|s| &s["ledger"])
-        .chain(
-            doc["ledger_other"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-        );
+    let rows = stages.iter().map(|s| &s["ledger"]).chain(
+        doc["ledger_other"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+    );
     let mut ledger = vec![];
     for l in rows {
         let stage = l["stage"].as_str().ok_or("a ledger has no stage")?;
@@ -174,6 +171,47 @@ pub fn check_write(stage: &str, action: &str) -> Result<(), String> {
     registry()
         .map_err(str::to_string)
         .and_then(|r| r.check(stage, action))
+}
+
+/// The `intake` stage's switch: its hold (the resource stages.json names, `agent-hold set intake`) closes
+/// every board to new agent rows at once, the fleet-wide form of `#intake/paused` (`gate.rs`). `Some` is
+/// the hold's line (`held: intake since <t> by <who>: <reason>`), `None` an open intake. Read once a
+/// process, as the cap is; `agent-hold check --no-caller` so a session's own grant opens nothing. A
+/// registry, hold or check that cannot be read is an error, never a default. A unit test reads it open.
+pub fn intake_held() -> anyhow::Result<Option<String>> {
+    static HELD: OnceLock<Option<String>> = OnceLock::new();
+    if let Some(h) = HELD.get() {
+        return Ok(h.clone());
+    }
+    #[cfg(test)]
+    let held = None;
+    #[cfg(not(test))]
+    let held = {
+        let reg = registry().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let res = reg.hold("intake").ok_or_else(|| {
+            anyhow::anyhow!("the stage registry names no hold for the intake stage")
+        })?;
+        let out = std::process::Command::new("agent-hold")
+            .args(["check", res, "--no-caller"])
+            .output()
+            .map_err(|e| anyhow::anyhow!("cannot run `agent-hold check {res}` (is ~/.local/bin/agent-hold on PATH?): {e}"))?;
+        match out.status.code() {
+            Some(0) => None,
+            Some(1) => {
+                let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                Some(if line.is_empty() {
+                    format!("held: {res}")
+                } else {
+                    line
+                })
+            }
+            _ => anyhow::bail!(
+                "`agent-hold check {res}` failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        }
+    };
+    Ok(HELD.get_or_init(|| held).clone())
 }
 
 #[cfg(test)]

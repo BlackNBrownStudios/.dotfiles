@@ -123,7 +123,7 @@ finding_held_rows() {
 
 # held_fill -- while the dispatch hold stops starts, top the queue up to the low water as a pass's fill would, so
 # the release finds the work queued: the dispatch stage's hold stops starts only, and the promote hold stops this
-# fill (fill_day). The run verb calls it after the pass, under its lock; the gates that pace starts are not read.
+# fill (fill_day). The run verb calls it after the pass, under its lock, just before the judge (main); the gates that pace starts are not read.
 held_fill() {
   local want qroom
   want=$(( DISPATCH_LOW_WATER - $(queue_depth) )); qroom=$(queue_headroom)
@@ -131,6 +131,14 @@ held_fill() {
   [ "$want" -gt 0 ] || return 0
   say "held fill: dispatch is held, so the queue is topped up to the low water $DISPATCH_LOW_WATER and nothing starts"
   fill_day "$want"
+}
+
+# fill_promote_held -> rc 0 and why on stdout while the promote stage's hold (stage_held promote) stops a fill:
+# fill_day reads it before the judge's model calls, and promote() reads it again for each row (promote_held).
+fill_promote_held() {
+  local held
+  held=$(stage_held promote) || return 1
+  echo "promote is held, so no row is promoted (${held#held: })"
 }
 
 # fill_day <room> [floors] [cap room] -- promote up to <room> day_picks into the queue, `from: board:`;
@@ -150,10 +158,8 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 FILL_HELD='' ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
-  # The promote stage's hold stops the fill before the judge's model calls; promote() checks it again per row.
-  if FILL_HELD=$(stage_held promote); then FILL_HELD="promote is held, so no row is promoted (${FILL_HELD#held: })"; say "fill: $FILL_HELD"; return 0; fi
-  FILL_HELD=''
+  FILLED=0 ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
+  if FILL_HELD=$(fill_promote_held); then say "fill: $FILL_HELD"; return 0; fi   # empty when promote is free
   # A real fill reads a board brought up to origin first; a dry run names what the board says. The human's fresh
   # asks (the `ask` floor) run now and never wait on a sync; promote still reads the gates on their row's own line.
   [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || { FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"; say "fill: $FILL_HELD"; return 0; }
@@ -374,8 +380,7 @@ parent_gate() {
 # promote, with why on stderr. It sits at promote()'s top, so it stops every automatic path: a pass's fill,
 # pull-after, triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes
 # it and the log says so: cmd_start or cmd_promote (PROMOTE_HAND) run by the human (caller_start, as the Board
-# tab's Start runs from agent-web). A refusal writes the ledger's promote `held` once per row and process.
-PROMOTE_HELD_SAID=' '
+# tab's Start runs from agent-web). Each refusal writes the ledger's promote `held` for the row.
 promote_held() {
   local why
   why=$(stage_held promote) || return 1
@@ -383,8 +388,6 @@ promote_held() {
     logline "human start past the promote hold: $1 row $2 (${why#held: })"; return 1
   fi
   say "skip $1: promote is held, so $2 stays on the board (${why#held: })"
-  [[ "$PROMOTE_HELD_SAID" == *" $1/$2 "* ]] && return 0
-  PROMOTE_HELD_SAID+="$1/$2 "
   promote_event held "$1" "${3:-$2}" --id "$2" --why "${why#held: }"
   return 0
 }
@@ -406,8 +409,7 @@ promote() {
   local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=()
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
-  ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1
-  [ "$lane" = agent ] && flag=(--agent)
+  ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
