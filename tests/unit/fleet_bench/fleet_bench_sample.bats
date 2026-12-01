@@ -127,6 +127,10 @@ agent_bench_kpi{kpi="plans_unqueued",window="7d"} 0
 agent_bench_kpi{kpi="plan_rows_loose",window="7d"} 0
 agent_bench_kpi{kpi="routes_unresolved",window="7d"} 0
 agent_bench_kpi{kpi="reds_unfixed",window="7d"} 0
+agent_bench_kpi{kpi="step_age_p90_queued",window="7d"} 0
+agent_bench_kpi{kpi="step_age_p90_running",window="7d"} 0
+agent_bench_kpi{kpi="step_age_p90_review",window="7d"} 0
+agent_bench_kpi{kpi="step_age_p90_waiting",window="7d"} 0
 # HELP agent_bench_kpi_limit Each KPI's threshold from kpi-thresholds.
 # TYPE agent_bench_kpi_limit gauge
 agent_bench_kpi_limit{kpi="ci_red_per_pr"} 1

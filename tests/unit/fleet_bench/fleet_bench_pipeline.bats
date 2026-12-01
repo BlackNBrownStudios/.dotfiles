@@ -48,6 +48,26 @@ bats_require_minimum_version 1.5.0
   assert_output 'step_age_p90_queued 120 (max 60)'
 }
 
+@test "pipeline: an empty step's age reads 0 to chain --check, not unreadable (ar-7136)" {
+  # the queued step holds nothing, in the queue and in the record: no age p90, but WIP read 0
+  pipeline_fixture
+  items_stub "$R" "$V" "$W"
+  jq -c '(.steps[] | select(.step == "queued") | .items) = []' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  run jq -c '.steps[] | select(.step == "queued") | [.wip, .age_p90_min]' <<<"$output"
+  assert_output '[0,null]'
+  run "$SUBJECT" chain --check --kpi step_age_p90_queued
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: a queue that cannot be read leaves WIP null, and its age stays unreadable, not 0
+  # (the whole count: --kpi reads the snapshot the run above wrote)
+  export BENCH_ITEMS_CMD=false
+  run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output --regexp 'unreadable: .*step_age_p90_queued'
+}
+
 @test "pipeline: a move the record missed is drift, and chain --check trips on it" {
   # NEGATIVE CONTROL: r1 finished, but its move to done never reached the record
   pipeline_fixture
