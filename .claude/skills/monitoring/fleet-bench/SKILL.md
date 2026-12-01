@@ -170,7 +170,7 @@ Windows count human sessions by `updated_epoch` in session-outcomes; a line with
 | `chain_handoff_p90_max` (now) | the bound in minutes on an urgent or high chain's handoff p90 over 24h (`pipeline --check chain-lag`) |
 | `queue_net_24h` (now) | `pipeline`'s queued step, `in_24h` minus `out_24h`: above 0 the queue is growing |
 
-Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresholds`, private overlay), one `<kpi>_max=` or `<kpi>_min=` line each. A KPI with no line has status `-`; a missing file leaves every status `-` and `improve` names no KPI.
+Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresholds`, private overlay), one `<kpi>_max=` or `<kpi>_min=` line each. A KPI with no line has status `-`; a missing file leaves every status `-` and `improve` names no KPI. Each line is also the setting `kpi.<name>` (`settings set` or the Settings tab moves a bar without a PR, except a locked ratchet bar); every reader takes the lines through `settings kpi FILE`, which lays the live overrides over them (`settings.md`, "KPI bars, sessions and landing").
 
 Under the table the scorecard prints two lines from `agent-usage wakes --since <window>h --json` (seam `BENCH_WAKES_CMD`): calls per passing wake (the median calls of a background-task wake whose run passed, `past` above `WAKE_CALLS_TARGET`, default 2) and calls per wake over every trigger (median, p90). Each API call re-reads the whole context, so calls per wake is the cost; a source that cannot be read prints `?`.
 

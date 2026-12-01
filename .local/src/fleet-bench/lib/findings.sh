@@ -79,7 +79,7 @@ cmd_health() {
 
 finding_limits() {
   local file='{}'
-  [ -r "$KPI_THRESHOLDS" ] && file=$(grep -E '^finding_[a-z_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
   jq -cn --argjson d "$FINDING_DEFAULTS" --argjson f "$file" '$d + ($f | with_entries(select(.value != null)))'
 }
 

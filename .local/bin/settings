@@ -26,6 +26,9 @@
 #   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
 #                                                 key with an override or window in force: how a runner
 #                                                 started by its unit takes a live budget or tunable
+#   settings kpi FILE                             FILE's kpi-thresholds bars as name=value lines, each with
+#                                                 its live kpi.<name> override laid over: for a reader
+#                                                 that is not shell (comms-lint)
 #   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
 #                                                 GROUP.* key with an override or window in force: how a reader
 #                                                 that holds the defaults itself (model-lane, over lanes.yaml)
@@ -654,6 +657,7 @@ case "${1:-}" in
     stale) shift; cmd_stale "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     env) shift; cmd_env "$@" ;;
+    kpi) shift; [[ $# == 1 ]] || usage; settings_kpi_lines "$1" ;;
     overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac
