@@ -510,7 +510,7 @@ pub struct FocusOpen {
 pub struct Totals {
     pub open: usize,
     pub doing: usize,
-    /// `doing` split by whether its marker carries `run:` (notes-cli `FeedRow::running`):
+    /// `doing` split by whether its marker carries `run:` (notes-cli `board/running.rs`):
     /// `running + queued == doing`. Absent from a notes that predates the split, so 0.
     pub running: usize,
     pub queued: usize,

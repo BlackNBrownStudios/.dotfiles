@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress at a glance.
 # The bar is the icon, how many projects have work in flight (a session running or an ask
-# waiting), B: with <waiting>/<total> of the agent board's rows (amber when the board grew over 7
-# days), then one
+# waiting), B: with <waiting>/<total> of the agent board's rows (amber when the board grew over 7 days), then one
 # <label>:<rows> per pinned project the config passes as `<project>=<label>`, and S: with
 # the running sprint, its version and delivered/committed (absent with none, +N past one); the
 # hover leads with one line per running sprint, then the projects in flight, each with its running

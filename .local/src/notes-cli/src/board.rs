@@ -715,7 +715,8 @@ struct FeedProject {
 struct Totals {
     open: usize,
     doing: usize,
-    /// `doing` split by `run:` in the row's marker ([`running`]): `running + queued == doing`.
+    /// `doing` split by `run:` in the row's marker ([`running`]): `running + queued == doing`; `queued` is a
+    /// `doing` row without `run:`, on any lane.
     running: usize,
     queued: usize,
     /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
