@@ -187,10 +187,9 @@ plan_row() {
     < <(jq -r '[.checks[]? | strings] | .[:6][]' <<<"$ans")
   mapfile -t rows < <(jq -r '[.split[]? | strings] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
-  size="$(jq -r '.size // "" | tostring' <<<"$ans")"
+  size="$(jq -r '.size // "" | tostring | select(test("^[sml]$"))' <<<"$ans")"
   # The row's words without #plan; its size the plan's, set by the size writer (tag) once edited.
   new="$(sed -E 's/(^| )#[Pp][Ll][Aa][Nn]( |$)/ /g; s/  +/ /g; s/^ //; s/ $//' <<<"$text")"
-  [[ "$size" =~ ^[sml]$ ]] || size=""
   split_fault "$size" "${rows[@]}" && { refused "$p" "$SPLIT_FAULT" "$text"; return 1; }
   # The epic the plan names goes on with `tag` once the words are in (reparent_args), never in
   # --text: the board's text carries no #of/, and edit refuses one naming another parent.
