@@ -650,7 +650,8 @@ jobs:
   # gated is no gate (a pull request skips it); on a main push whose gated job said skip=true the
   # rest must all have skipped, the draw steps skip with the tiers, and the PR run named on the
   # Summary page is the test run.
-  # On main (not a pull request, not another branch's dispatch) whose fast shards ran, red or green,
+  # On main (not a pull request, not another branch's dispatch) whose fast shards ran, green, red or
+  # cancelled (a shard past its timeout reads cancelled, and the other shards' JUnit still counts),
   # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
   # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
   # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
@@ -670,7 +671,7 @@ jobs:
     # run only when a tier ran: a main push the gated job skipped has no JUnit to draw.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
-      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.fast.result == 'success' || needs.fast.result == 'failure') }}
+      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
       FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
