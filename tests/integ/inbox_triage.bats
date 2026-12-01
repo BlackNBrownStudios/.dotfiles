@@ -394,11 +394,10 @@ door_filed() {
 }
 
 @test "a filed want is stamped #requested by the writer on the agent board, and its channel is recorded" {
-  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   sheet '- the gun sound is off\n- the menu is slow\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent", "why": "names the gun"}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu is slow #high #size/s"]}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENT_CALLER_FAKE='{"kind":"machine"}' AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   # Each filing names its writer and how it was decided; a sweep that handled lines says so.
   run jq -r 'select(.action == "filed" or .action == "sweep") | [.action, .by, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
@@ -1501,12 +1500,11 @@ ask_stub() {
 }
 
 @test "a new capability files its epic #new first and the rows under it; a bad epic is dropped, never the rows" {
-  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   systems ui docs
   sheet '- a pause menu i can open mid match\n- make the credits roll\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #size/m"], "epic": "epic(ui): a pause menu the player can open mid-match"}' \
     '{"n": 2, "action": "file", "rows": ["feat(credits): roll the credits #size/s"], "epic": "epic(credits): credits that roll"}'
-  run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
   grep -q '"epic": "epic(<system>)' "$NOTES_FIXTURE/prompt.txt" || fail "the new-epic rule never reached the model"
@@ -1533,7 +1531,6 @@ ask_stub() {
 }
 
 @test "--backlog --priority: each untagged row gets the model's priority through ptask tag, a tagged row is not asked, a bad answer writes nothing" {
-  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers #requested <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n'
   # a profile with automation = false: its rows never reach the model
@@ -1545,7 +1542,7 @@ ask_stub() {
   # rows reach the model in sheet order: sc-4, sc-5, sc-6
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "requested"}' '{"n": 3, "priority": "medium", "why": "fault"}'
   # run from a session: the record still names inbox-priority, the lane judge-eval scores these by
-  CLAUDE_CODE_SESSION_ID=feedface0123 run "$TRIAGE" --backlog --priority
+  CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --priority
   assert_success
   assert_output --partial 'priority: tagged 2, left 0, refused 0'
   run notes log --json --action tagged
@@ -1634,12 +1631,11 @@ ask_stub() {
 }
 
 @test "--backlog --size: each row with no points gets the model's points and their size band, a pointed row or an epic is not asked, an off-scale answer writes nothing" {
-  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   export INBOX_SIZE_CMD=model-stub
   sheet '' '- [ ] epic(ui): menus #epic <!-- id:sc-3 -->\n- [ ] the save is slow #size/s <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #pts/2 #size/s <!-- id:sc-7 -->\n  - [ ] a child step <!-- id:sc-8 -->\n'
   # rows reach the model in sheet order: sc-4, sc-5, sc-6; a second answer for n 1 is ignored
   answer '{"n": 1, "pts": 5}' '{"n": 1, "pts": 1}' '{"n": 2, "pts": 13}' '{"n": 3, "pts": 4}'
-  CLAUDE_CODE_SESSION_ID=feedface0123 run "$TRIAGE" --backlog --size --project scratch
+  CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --size --project scratch
   assert_success
   assert_output --partial 'size: scored 2, left 1, refused 0'
   run notes log --json --action tagged
@@ -2391,14 +2387,13 @@ events() { jq -r 'select(.action == "dup" or .action == "filed" or .action == "d
 }
 
 @test "epic proposal: one an open epic already covers joins its twin, and a system that is none of the project's is refused and stays" {
-  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   systems ui
   sheet '' '- [ ] epic(ui): a pause menu the player can open mid-match <!-- id:sc-7 -->\n'
   propose 'epic(ui): stop a running game to rest #plan/again'
   propose 'epic(audio): a mixer the player can tune #plan/mixer'
   answer '{"n": 1, "action": "file", "rows": ["epic(ui): a pause menu the player can open mid-match"], "why": "new"}' \
     '{"n": 2, "action": "file", "rows": ["epic(audio): a mixer the player can tune"], "why": "new"}'
-  run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'refused 1'
   [ "$(grep -c '^- \[ \] epic(' "$SHEET")" = 1 ] || fail "a second epic was filed: $(cat "$SHEET")"
