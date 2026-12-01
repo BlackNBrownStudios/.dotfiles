@@ -40,10 +40,6 @@ MARKER = re.compile(r"(?:#|//)\s*mechanism:\s*\S")
 RUST_TESTS = re.compile(r"^\s*#\[cfg\(test\)\]")
 
 
-def git_out(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
-
-
 def registry_names(path):
     """Every NAME a registry row speaks for: its key's last part, and its key behind its conf's prefix."""
     with open(path, encoding="utf-8") as f:
@@ -111,7 +107,7 @@ def main():
         with open(baseline_path, encoding="utf-8") as f:
             baseline = parse_baseline(f.read())
         whole = not a.files
-        files = git_out(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
+        files = subprocess.run(["git", "-C", root, "ls-files", "--", *SCOPE], check=True, capture_output=True, text=True).stdout.splitlines() if whole else a.files
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"policy-defaults: cannot read the inputs: {e}", file=sys.stderr)
         return 2
@@ -166,7 +162,7 @@ def main():
     if a.base:
         rel = os.path.relpath(os.path.abspath(baseline_path), root)
         try:
-            before = parse_baseline(git_out(root, "show", f"{a.base}:{rel}"))
+            before = parse_baseline(subprocess.run(["git", "-C", root, "show", f"{a.base}:{rel}"], check=True, capture_output=True, text=True).stdout)
         except subprocess.CalledProcessError:
             before = None  # the baseline is new at this base: nothing to grow from
         except ValueError as e:
