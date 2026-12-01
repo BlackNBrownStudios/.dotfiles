@@ -1055,3 +1055,28 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
         "severity sorts by rank as Firing's does, not by spelling"
     );
 }
+
+#[test]
+fn the_pending_list_is_agent_notify_pending_line_by_line() {
+    let out = "2026-11-30T20:01:02-08:00\thigh\tSentinel: spend\n2026-11-30T20:03:00-08:00\t-\tclear Needs you\n\nbad line\n";
+    let p = parse_pending(out);
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert_eq!(p[0].priority, "high");
+    assert_eq!(p[0].title, "Sentinel: spend");
+    assert_eq!(p[1].title, "clear Needs you");
+
+    struct Says(Result<String, String>);
+    impl crate::session_actions::Runner for Says {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            assert_eq!(argv, ["agent-notify", "pending"]);
+            self.0.clone()
+        }
+    }
+    let mut a = Alerts::default();
+    with_pending(&mut a, &Says(Ok(out.into())));
+    assert_eq!(a.pending.len(), 2);
+    let mut a = Alerts::default();
+    with_pending(&mut a, &Says(Err("agent-notify: not found".into())));
+    assert!(a.pending.is_empty());
+    assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
+}

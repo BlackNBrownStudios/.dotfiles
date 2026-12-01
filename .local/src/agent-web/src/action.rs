@@ -1,11 +1,11 @@
 //! `POST /api/action/{name}`: the one route over `hub_core::action_table`. The table owns each
 //! action's params, confirm and command, so this route only names the row, hands it the
 //! request's params and answers with what it printed; an unknown name or a refused param is a 400
-//! and writes nothing.
+//! and writes nothing. `GET /api/action` lists the rows, so a page asks the confirm a row words.
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::action_table::{self, Args, Ctx};
 use hub_core::session_actions::System;
@@ -22,9 +22,15 @@ pub struct Body {
     params: Args,
 }
 
-/// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
+/// The routes; `main.rs` merges them, and `audit::ROUTES` names the write.
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/action/{name}", post(run))
+    Router::new()
+        .route("/api/action", get(list))
+        .route("/api/action/{name}", post(run))
+}
+
+async fn list() -> Json<Vec<action_table::Listed>> {
+    Json(action_table::listing())
 }
 
 async fn run(

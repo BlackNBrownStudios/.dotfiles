@@ -5,12 +5,14 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows today are the session actions (`session_actions::Action`, which words them); a later
-//! phase of the agent-web epic appends its rows to [`table`], each with the CLI it replaces in
-//! `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
+//! The rows are the session actions (`session_actions::Action`, which words them), then Sentinel's
+//! and the pager's (`watch-companion-loop`, `agent-notify`); a later phase of the agent-web epic
+//! appends its rows to [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run
 //! a CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
+
+use serde::Serialize;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 
@@ -18,14 +20,22 @@ use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 pub type Args = BTreeMap<String, String>;
 
 /// The record an action sits on, so a page draws its button on that record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
+    /// One Sentinel watch.
+    Watch,
+    /// Sentinel as a whole: its pass over every watch.
+    Sentinel,
+    /// agent-notify's pages that ntfy has not taken yet.
+    Pager,
 }
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
 /// confirm when the request carries none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Confirm {
     No,
     /// One prompt saying what the action does.
@@ -35,15 +45,18 @@ pub enum Confirm {
 }
 
 /// What a param may hold, checked before the row builds anything.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A record's name as a page links it: one line, no control characters.
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// A pull request as `OWNER/REPO#N`, the form `watch-companion-loop resolve --pr` takes.
+    Pr,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Param {
     pub name: &'static str,
     pub kind: Kind,
@@ -94,6 +107,25 @@ const ACCOUNT: Param = Param {
 };
 const ON_SESSION: &[Param] = &[TARGET];
 const ON_SESSION_TO_ACCOUNT: &[Param] = &[TARGET, ACCOUNT];
+/// A watch by its file name, which `watch-companion-loop` checks against its registry.
+const WATCH: Param = Param {
+    name: "target",
+    kind: Kind::Word,
+    required: true,
+};
+/// The watch to recheck, or none for every tripped one.
+const WATCH_OR_TRIPPED: &[Param] = &[Param {
+    required: false,
+    ..WATCH
+}];
+const WATCH_BY_PR: &[Param] = &[
+    WATCH,
+    Param {
+        name: "pr",
+        kind: Kind::Pr,
+        required: true,
+    },
+];
 
 fn session_def(a: Action) -> Def {
     Def {
@@ -138,9 +170,117 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
     )
 }
 
+/// One fixed command plus the params it takes, in `params` order: `--pr` before the PR.
+fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let base: &[&str] = match def.name {
+        "recheck" => &["watch-companion-loop", "recheck"],
+        "resolve" => &["watch-companion-loop", "resolve"],
+        "sentinel-run" => &["watch-companion-loop", "run"],
+        "flush" => &["agent-notify", "flush"],
+        n => return Err(format!("no command for {n}")),
+    };
+    let mut argv = sa::argv(base);
+    for p in def.params {
+        if let Some(v) = args.get(p.name) {
+            if p.name == "pr" {
+                argv.push("--pr".into());
+            }
+            argv.push(v.clone());
+        }
+    }
+    Ok(vec![Step { argv, check: true }])
+}
+
+/// Sentinel's and the pager's rows: each runs the CLI verb as the human would, and the CLI keeps
+/// its own refusals (a watch it does not know, a PR that has not merged, a pass already running).
+fn sentinel_rows() -> [Def; 4] {
+    [
+        Def {
+            name: "recheck",
+            label: "Recheck",
+            describe: "Probe the watch now, whatever its interval; with no watch named, every tripped one.",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Watch,
+            noun: "watch",
+            params: WATCH_OR_TRIPPED,
+            cli: &["watch-companion-loop recheck"],
+            build: build_argv,
+        },
+        Def {
+            name: "resolve",
+            label: "Resolve",
+            describe: "Once its fix PR has merged, count the watch's events only from that merge, then recheck it.",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Watch,
+            noun: "watch",
+            params: WATCH_BY_PR,
+            cli: &["watch-companion-loop resolve"],
+            build: build_argv,
+        },
+        Def {
+            name: "sentinel-run",
+            label: "Run a pass",
+            describe: "One Sentinel pass over every due watch now, as its daemon runs on each tick; it may page.",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Sentinel,
+            noun: "sentinel",
+            params: &[],
+            cli: &["watch-companion-loop run"],
+            build: build_argv,
+        },
+        Def {
+            name: "flush",
+            label: "Resend now",
+            describe: "Resend the pages ntfy has not taken yet, as Sentinel's loop does on each pass.",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Pager,
+            noun: "pager",
+            params: &[],
+            cli: &["agent-notify flush"],
+            build: build_argv,
+        },
+    ]
+}
+
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
-    Action::ALL.into_iter().map(session_def).collect()
+    Action::ALL
+        .into_iter()
+        .map(session_def)
+        .chain(sentinel_rows())
+        .collect()
+}
+
+/// A row as a page reads it (`GET /api/action`), so the page asks the confirm the row words.
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub describe: &'static str,
+    pub danger: bool,
+    pub confirm: Confirm,
+    pub on: Record,
+    pub params: &'static [Param],
+}
+
+/// Every row, as a page reads it.
+pub fn listing() -> Vec<Listed> {
+    table()
+        .into_iter()
+        .map(|d| Listed {
+            name: d.name,
+            label: d.label,
+            describe: d.describe,
+            danger: d.danger,
+            confirm: d.confirm,
+            on: d.on,
+            params: d.params,
+        })
+        .collect()
 }
 
 /// The row named `name`.
@@ -159,7 +299,23 @@ fn valid(kind: Kind, v: &str) -> bool {
     match kind {
         Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Pr => is_pr(v),
     }
+}
+
+/// `OWNER/REPO#N`, each name a word and N a number.
+fn is_pr(v: &str) -> bool {
+    let Some((repo, n)) = v.split_once('#') else {
+        return false;
+    };
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    v.len() <= VALUE_MAX
+        && sa::is_word(owner)
+        && sa::is_word(name)
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
 }
 
 /// The args with the empty ones dropped, or why they are refused: a name the row does not
@@ -229,7 +385,10 @@ mod tests {
 
     #[test]
     fn every_session_action_is_a_row_with_its_confirm() {
-        let t = table();
+        let t: Vec<Def> = table()
+            .into_iter()
+            .filter(|d| d.on == Record::Session)
+            .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
         assert_eq!(confirm("approve-plan"), Confirm::No);
@@ -305,6 +464,78 @@ mod tests {
             .unwrap_err()
             .contains("no live or parked session"));
         assert!(fake.0.borrow().is_empty());
+    }
+
+    fn ran(name: &str, a: &Args) -> (Result<String, String>, Vec<String>) {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            runner: &fake,
+            gather,
+        };
+        let r = run(&find(name).unwrap(), a, true, &ctx);
+        (r, fake.0.into_inner())
+    }
+
+    #[test]
+    fn each_sentinel_and_pager_row_runs_the_verb_the_human_would() {
+        let cases: [(&str, Args, &str); 5] = [
+            (
+                "recheck",
+                args(&[("target", "disk-full")]),
+                "watch-companion-loop recheck disk-full",
+            ),
+            ("recheck", args(&[]), "watch-companion-loop recheck"),
+            (
+                "resolve",
+                args(&[("target", "spend"), ("pr", "kb/dotfiles#4319")]),
+                "watch-companion-loop resolve spend --pr kb/dotfiles#4319",
+            ),
+            ("sentinel-run", args(&[]), "watch-companion-loop run"),
+            ("flush", args(&[]), "agent-notify flush"),
+        ];
+        for (name, a, want) in cases {
+            let (r, calls) = ran(name, &a);
+            assert!(r.is_ok(), "{name}: {r:?}");
+            assert_eq!(calls, [want], "{name}");
+        }
+        assert_eq!(audit_action(&find("recheck").unwrap()), "watch.rechecked");
+        assert_eq!(audit_action(&find("sentinel-run").unwrap()), "sentinel.ran");
+        assert_eq!(audit_action(&find("flush").unwrap()), "pager.flushed");
+        assert_eq!(find("resolve").unwrap().confirm, Confirm::Once);
+        assert_eq!(find("recheck").unwrap().confirm, Confirm::No);
+    }
+
+    #[test]
+    fn a_watch_or_pr_that_could_be_read_as_an_option_is_refused_before_anything_runs() {
+        for a in [
+            args(&[("target", "--all")]),
+            args(&[("target", "../x")]),
+            args(&[("target", "spend")]),
+            args(&[("target", "spend"), ("pr", "kb/dotfiles")]),
+            args(&[("target", "spend"), ("pr", "kb/dotfiles#")]),
+            args(&[("target", "spend"), ("pr", "-x/dotfiles#1")]),
+            args(&[("target", "spend"), ("pr", "kb/a/b#1")]),
+            args(&[("target", "spend"), ("pr", "kb/dotfiles#1 --why")]),
+        ] {
+            let (r, calls) = ran("resolve", &a);
+            assert!(r.is_err(), "{a:?}");
+            assert!(calls.is_empty(), "{a:?} ran {calls:?}");
+        }
+        let (r, calls) = ran("flush", &args(&[("target", "x")]));
+        assert!(r.unwrap_err().contains("no param 'target'"));
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn the_listing_is_every_row_with_its_confirm_and_record() {
+        let l = listing();
+        assert_eq!(l.len(), table().len());
+        let v = serde_json::to_value(l.iter().find(|r| r.name == "resolve").unwrap()).unwrap();
+        assert_eq!(v["confirm"], "once");
+        assert_eq!(v["on"], "watch");
+        assert_eq!(v["params"][1]["kind"], "pr");
+        let names: std::collections::BTreeSet<&str> = l.iter().map(|r| r.name).collect();
+        assert_eq!(names.len(), l.len(), "two rows share a name");
     }
 
     #[test]

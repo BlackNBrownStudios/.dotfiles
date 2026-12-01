@@ -121,6 +121,18 @@ async function apiKept(path, key = path.split("?")[0]) {
 // "2m ago" for a kept answer's `at`.
 const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// hub-core's action table (GET /api/action), read once a session: a page draws a row's button with
+// the row's own label and asks as many times as its `confirm` says (no, once, twice). A failed read
+// is tried again on the next ask.
+let actionRows = null, actionRead = null;
+const actionDef = (name) => actionRows?.find((r) => r.name === name);
+function actionTable() {
+  actionRead ||= api("/api/action").then((rows) => { actionRows = rows; return rows; }, (e) => { actionRead = null; throw e; });
+  return actionRead;
+}
+const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
+// Run one row with its params; a row that asks was asked by the page. The server's words come back.
+const actionRun = (name, params = {}) => post(`/api/action/${encodeURIComponent(name)}`, { ...params, confirm: ACTION_ASKS[actionDef(name)?.confirm] > 0 });
 // One write over the hash it was read at (`notes put --base`): { stale, doc }, the doc as saved
 // or, on a 409, as it is now. Any other refusal throws, naming `what` and the server's words.
 async function putBase(path, body, what, then = "") {
