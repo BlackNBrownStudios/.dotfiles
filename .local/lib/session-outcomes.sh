@@ -758,9 +758,11 @@ so_forgejo_git_env() {
 # A plain-text "Forbidden" is not Forgejo's (its API errors are JSON): the proxy in front refused the
 # request before Forgejo saw it, so even a write is sent again, SO_FORGEJO_GATE_TRIES in all, waits
 # doubling from SO_FORGEJO_GATE_WAIT seconds. On the home cluster that proxy is the CrowdSec bouncer (home-config
-# apps/crowdsec, a Traefik forwardAuth), which fails closed when its LAPI lookup times out (5 s): 239
-# such 403s on 2026-11-12/13, every one a timeout, in bursts of 0 to 31 s (Loki). A refused try's curl
-# line is dropped; still refused, it prints nothing and stderr names the proxy. Seams: SO_CURL SO_FORGEJO_GATE_WAIT.
+# apps/crowdsec, a Traefik forwardAuth). Until hc-440 (home-config #1666, 2026-11-28) it asked LAPI on
+# every request and answered 403 when that took over 5 s: 239 such 403s on 2026-11-12/13, in bursts of
+# 0 to 31 s (Loki). It now refuses only a banned IP, or every request after 90 s with no decision sync.
+# A refused try's curl line is dropped; still refused, it prints nothing and stderr names the proxy.
+# Seams: SO_CURL SO_FORGEJO_GATE_WAIT.
 SO_FORGEJO_GATE_TRIES=4
 SO_FORGEJO_GATE_WAIT=${SO_FORGEJO_GATE_WAIT:-5}
 so_forgejo_get() {
@@ -777,7 +779,7 @@ so_forgejo_get() {
   done
   rm -f "$err"
   # agent-land's net_error matches "the proxy in front of Forgejo refused": reword both together.
-  printf '%s: the proxy in front of Forgejo refused %s %d times with a plain-text 403 "Forbidden", not Forgejo'"'"'s (the CrowdSec bouncer in home-config apps/crowdsec fails closed when its LAPI is slow)\n' "${repo%%/*}" "${path%%\?*}" "$try" >&2
+  printf '%s: the proxy in front of Forgejo refused %s %d times with a plain-text 403 "Forbidden", not Forgejo'"'"'s (the CrowdSec bouncer in home-config apps/crowdsec: a banned IP, or no decision sync for 90 s)\n' "${repo%%/*}" "${path%%\?*}" "$try" >&2
   return 1
 }
 
