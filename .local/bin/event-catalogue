@@ -3,13 +3,15 @@
 #
 #   event-catalogue [build]       write ~/.agent/event-catalogue/<project>.json for every product
 #   event-catalogue show <p>      print one product's catalogue
-#   event-catalogue check <p>     exit 0 when the product has a catalogue with an event in it
+#   event-catalogue check <p>     exit 0 when the product has a catalogue with an event in it, or one that says it sends none
 #
 # The sources are the `analytics` file rows of departments.tsv (~/.config/agentctl/), each
 # `<repo-key>:<path>`, read as merged on that repo's default branch, never from its checkout's
 # working tree; a `.ts` file is read as the AnalyticsEvents const, a `.md` file as its
 # `## Usage events` table. A source that cannot be read gives no file and an error line, never an
-# empty catalogue. Readers, output and troubleshooting: docs/operations/event-catalogue.md.
+# empty catalogue; a `.md` source that carries the marker line NO_EVENTS_MARKER declares the product
+# sends nothing, which is a catalogue with no events and "sends_nothing": true.
+# Readers, output and troubleshooting: docs/operations/event-catalogue.md.
 set -uo pipefail
 
 LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh"
@@ -23,6 +25,7 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
 OUT_DIR="${EVENT_CATALOGUE_DIR:-$HOME/.agent/event-catalogue}"
+NO_EVENTS_MARKER='<!-- event-catalogue: sends no events -->'   # content: the one line a doc uses to declare it
 FETCH_TIMEOUT="${EVENT_CATALOGUE_FETCH_TIMEOUT:-60}"   # mechanism: seconds per repo fetch; a hung remote is no reason to skip the build
 
 die() { echo "event-catalogue: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2; }
@@ -124,7 +127,7 @@ catalogue_source() {
 # build_one <project> <source>...: write the product's file from its sources, in row order;
 # returns 1 and writes nothing when any source gave no events.
 build_one() {
-  local proj="$1" src text lines="" got bad=0 srcs=()
+  local proj="$1" src text lines="" got bad=0 srcs=() declared=0 listed=0
   shift
   for src in "$@"; do
     text="$(catalogue_source "$src")" || { echo "event-catalogue: $proj: cannot read $src" >&2; bad=1; continue; }
@@ -133,8 +136,12 @@ build_one() {
       *.md) got="$(parse_md <<<"$text")" ;;
       *) echo "event-catalogue: $proj: no reader for $src" >&2; bad=1; continue ;;
     esac
+    if [[ "$src" == *.md ]] && tr -d '\r' <<<"$text" | grep -qxE "[[:space:]]*${NO_EVENTS_MARKER}[[:space:]]*"; then
+      [ -z "$got" ] || { echo "event-catalogue: $proj: $src declares no events but lists some" >&2; bad=1; continue; }
+      declared=1; srcs+=("$src"); continue
+    fi
     [ -n "$got" ] || { echo "event-catalogue: $proj: no events in $src" >&2; bad=1; continue; }
-    lines+="$got"$'\n'
+    lines+="$got"$'\n'; listed=1
     srcs+=("$src")
   done
   # One unreadable source means a catalogue that is missing events: write none, and drop the last
@@ -143,8 +150,10 @@ build_one() {
   mkdir -p "$OUT_DIR" || die "cannot make $OUT_DIR"
   local tmp
   tmp="$(mktemp "$OUT_DIR/.$proj.XXXXXX")" || die "cannot write in $OUT_DIR"
-  printf '%s' "$lines" | jq -sc --arg p "$proj" --argjson now "$(date +%s)" --argjson s "$(printf '%s\n' "${srcs[@]}" | jq -Rsc 'split("\n")[:-1]')" \
-    '{project: $p, generated_epoch: $now, sources: $s, events: (unique_by(.name) | sort_by(.group, .name))}' >"$tmp" \
+  local nothing=false
+  [ "$declared" = 1 ] && [ "$listed" = 0 ] && nothing=true
+  printf '%s' "$lines" | jq -sc --arg p "$proj" --argjson none "$nothing" --argjson now "$(date +%s)" --argjson s "$(printf '%s\n' "${srcs[@]}" | jq -Rsc 'split("\n")[:-1]')" \
+    '{project: $p, generated_epoch: $now, sources: $s, events: (unique_by(.name) | sort_by(.group, .name))} + (if $none then {sends_nothing: true} else {} end)' >"$tmp" \
     && chmod 0644 "$tmp" && mv -f "$tmp" "$OUT_DIR/$proj.json" || { rm -f "$tmp"; return 1; }
 }
 
@@ -157,7 +166,7 @@ build() {
     [ -n "$proj" ] || continue
     mapfile -t srcs < <(awk -F'\t' -v p="$proj" '$1 == p { print $2 }' <<<"$rows")
     if build_one "$proj" "${srcs[@]}"; then
-      n=$((n + 1)); echo "event-catalogue: $proj: $(jq '.events | length' "$OUT_DIR/$proj.json") events"
+      n=$((n + 1)); echo "event-catalogue: $proj: $(jq -r 'if .sends_nothing then "sends no events (declared)" else "\(.events | length) events" end' "$OUT_DIR/$proj.json")"
     else
       fail+="${fail:+ }$proj"
     fi
@@ -177,7 +186,7 @@ project_arg() { [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "not a project name:
 case "${1:-build}" in
   build) [ "$#" -le 1 ] || usage; need_jq; build ;;
   show) [ "$#" -eq 2 ] || usage; project_arg "$2"; [ -f "$OUT_DIR/$2.json" ] || die "no catalogue for $2"; cat "$OUT_DIR/$2.json" ;;
-  check) [ "$#" -eq 2 ] || usage; project_arg "$2"; need_jq; jq -e '.events | length > 0' "$OUT_DIR/$2.json" >/dev/null 2>&1 ;;
+  check) [ "$#" -eq 2 ] || usage; project_arg "$2"; need_jq; jq -e '(.events | length > 0) or (.sends_nothing == true and (.events | length) == 0)' "$OUT_DIR/$2.json" >/dev/null 2>&1 ;;
   -h|--help|help) usage 0 ;;
   *) usage ;;
 esac
