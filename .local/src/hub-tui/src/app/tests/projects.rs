@@ -124,7 +124,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     let ran = fake.0.lock().unwrap().clone();
     assert!(
         ran.contains(
-            &"notes ptask demo --profile bnb --exact drop --why stale -- - [ ] fix the menu"
+            &"notes ptask demo --profile bnb --exact drop --why=stale -- - [ ] fix the menu"
                 .to_string()
         ),
         "{ran:?}"
