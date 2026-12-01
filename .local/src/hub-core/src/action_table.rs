@@ -16,7 +16,8 @@
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
 //! rows of `sessions`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
-//! P10: the intake view), each `do` row with the CLI it replaces in `cli`.
+//! P10 and P9: the intake view and the intake review's rows, `intake`), each `do` row with the CLI
+//! it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -27,6 +28,7 @@ use serde::Serialize;
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 use crate::settings_live::{self, Holds};
 
+mod intake;
 mod notes;
 mod sessions;
 pub use sessions::{snapshot_status, SnapshotStatus};
@@ -119,6 +121,11 @@ pub enum Kind {
     Line,
     /// A switch: present as `1`, else absent.
     Flag,
+    /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
+    /// lowercase hex digits.
+    Hash,
+    /// One or more `Hash`es, comma separated.
+    Hashes,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -261,22 +268,6 @@ fn session_def(a: Action) -> Def {
             Action::Interrupt | Action::Stop | Action::ApprovePlan => &[],
         },
         build: Build::Do(build_session),
-    }
-}
-
-fn intake_view() -> Def {
-    Def {
-        name: "intake",
-        label: "Intake",
-        describe: "The outbox, the lines waiting in each project's inbox, today's intake cap, the held adds and the inbox-* runners",
-        danger: false,
-        confirm: Confirm::No,
-        on: Record::Intake,
-        noun: "intake",
-        verb: "view",
-        params: &[],
-        cli: &[],
-        build: Build::View(|_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner)))),
     }
 }
 
@@ -790,6 +781,8 @@ const fn row(
         Record::Fleet => "fleet",
         Record::Setting => "setting",
         Record::Lease => "lease",
+        Record::Intake => "intake",
+        Record::Focus | Record::Daily => "note",
         _ => "project",
     };
     Def {
@@ -855,7 +848,7 @@ pub fn table() -> Vec<Def> {
     t.extend(shepherd_rows());
     t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
-    t.push(intake_view());
+    t.extend(intake::rows());
     t.extend(notes::rows());
     t
 }
@@ -888,6 +881,8 @@ fn valid(kind: Kind, v: &str) -> bool {
         }
         Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
+        Kind::Hash => is_hash(v),
+        Kind::Hashes => v.len() <= TEXT_MAX && v.split(',').all(is_hash),
         // Plain decimal hours; notes owns the range (`commit_window`).
         Kind::Hours => {
             v.len() <= 8
@@ -895,6 +890,10 @@ fn valid(kind: Kind, v: &str) -> bool {
                 && v.parse::<f64>().is_ok_and(|h| h > 0.0)
         }
     }
+}
+
+fn is_hash(v: &str) -> bool {
+    v.len() == 10 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `OWNER/REPO#N`, each name a word and N a number.
