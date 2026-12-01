@@ -100,7 +100,7 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
 # row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
-  | capture("Run the open phases of the approved plan (?<p>/\\S+?[.]md) in order") | .p;
+  | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
   def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .lane as $l | (first(row_plan) // null) as $p
   | any($items[]; ((.lane // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
       or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
