@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn intake_shows_the_caps_the_counts_and_each_paused_or_counted_project() {
         let s = text(&lines(
-            Some(&read_of(page())),
+            Some(&read_of(intake_page())),
             "intake",
             Palette::default(),
             120,
