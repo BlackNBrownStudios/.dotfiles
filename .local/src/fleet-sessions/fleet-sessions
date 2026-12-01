@@ -201,6 +201,12 @@ done
 # schedules-sync.timer syncs every 10 minutes, so the first pass after the reset needs up to that
 # long to make the ledger fresh again, and a limit that clears itself must not page (ar-230).
 : "${FLEET_LEDGER_GRACE_MIN:=15}"
+# Minutes from the start of a later run of a workflow red for one run, still open in the run ledger, that
+# its NIGHTLY row waits before it is the shepherd's (main_health's settle, the row's wait_until): the run
+# takes ~15, and the ledger shows its end up to ~20 later (the exporter re-reads finished runs every 10
+# minutes, schedules-sync its feed every 10). Why: 2026-12-01 a curl flake @e4efc6dd read due at 09:06Z
+# after the next run went green at 08:54Z (ar-7198). A second red is due at once.
+: "${FLEET_NIGHTLY_SETTLE_MIN:=40}"
 # The gates' per-test failures, one line each: epoch, worktree, branch (- when detached), test. The
 # local gate writes the first; pool-test-failures sync writes the runner pool's from its artifacts.
 TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/test-failures.tsv}"
