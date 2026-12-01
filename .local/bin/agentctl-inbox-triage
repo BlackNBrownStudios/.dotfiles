@@ -189,6 +189,13 @@ LINK_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), (.system | s), (.of | s), (.epic | s)] | join("\u001f")'
 
+# stop_word <runner>: why a call that exited 75 was not made, for the summary: "off" when the runner's
+# switch (runner.<id>.ENABLED, agentctl-run's refusal) is not yes, else "budget".
+stop_word() {
+  if [ "$(settings_runner_enabled "$1" "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$1.conf")" = yes ]; then echo budget
+  else echo off; fi
+}
+
 # inbox_off: the projects whose page carries #inbox/off (Settings -> Projects), one per line. A
 # project switched off keeps its lines waiting: no sweep reads or files them (an outbox line tagged #p:<it> still moves there, and waits). A failed
 # read stops the pass, never an empty list, so a broken `notes` cannot switch every inbox back on.
@@ -343,7 +350,7 @@ sweep() {
   verdict=NOOP
   local handled=$((FILED + ROUTED + ANSWERED + ASKED + LINES_DROPPED + IMPROVED))
   [ "$handled" -gt 0 ] && verdict=WORKED
-  [ "$rc" = "$EX_BUDGET" ] && { verdict=BLOCKED; SUMMARY="budget: $SUMMARY"; }
+  [ "$rc" = "$EX_BUDGET" ] && { verdict=BLOCKED; SUMMARY="$(stop_word inbox-triage): $SUMMARY"; }
   [ "$rc" = 1 ] && verdict=FAILED
   # A sweep that handled a line says so in the record, stopped or not, so its moves and filings
   # read as one run.
@@ -403,7 +410,8 @@ watch_sweep() {
   if [ "$rc" = 0 ]; then WAIT=0; return 0; fi
   if [ "$WAIT" = 0 ]; then WAIT=$INBOX_RETRY_S; else WAIT=$((WAIT * 2)); fi
   [ "$WAIT" -le "$INBOX_RETRY_MAX_S" ] || WAIT=$INBOX_RETRY_MAX_S
-  if [ "$rc" = "$EX_BUDGET" ]; then say "the sweep stopped at its budget; it runs again in ${WAIT}s unless a save comes first"
+  if [ "$rc" = "$EX_BUDGET" ] && [ "$(stop_word inbox-triage)" = off ]; then say "the sweep stopped: runner.inbox-triage.ENABLED is not yes (agentctl enable inbox-triage); it runs again in ${WAIT}s unless a save comes first"
+  elif [ "$rc" = "$EX_BUDGET" ]; then say "the sweep stopped at its budget; it runs again in ${WAIT}s unless a save comes first"
   else say "the sweep failed; it runs again in ${WAIT}s unless a save comes first"; fi
   local at; at=$(($(date +%s) + WAIT))
   agentctl report --name "$NAME" "detail=$SUMMARY; retry $(date -d "@$at" +%H:%M)" "next=$at" >/dev/null 2>&1 || true
@@ -447,14 +455,14 @@ watch() {
   done
 }
 
-# pass_done <rc> <done count> <summary>: a --backlog pass's end: its summary said and, outside a
-# dry run, its verdict reported (NOOP, WORKED, BLOCKED at its budget, FAILED). Returns <rc>.
+# pass_done <rc> <done count> <runner> <summary>: a --backlog pass's end: its summary said and, outside a
+# dry run, its verdict reported (NOOP, WORKED, BLOCKED at its budget or with <runner> off, FAILED). Returns <rc>.
 pass_done() {
-  local verdict=NOOP summary="$3"
+  local verdict=NOOP summary="$4"
   say "$summary"
   [ "$DRY" = 1 ] && return "$1"
   [ "$2" -gt 0 ] && verdict=WORKED
-  [ "$1" = "$EX_BUDGET" ] && { verdict=BLOCKED; summary="budget: $summary"; }
+  [ "$1" = "$EX_BUDGET" ] && { verdict=BLOCKED; summary="$(stop_word "$3"): $summary"; }
   [ "$1" = 1 ] && verdict=FAILED
   proof_report "$NAME" "$verdict" "$summary"
   return "$1"
@@ -499,13 +507,13 @@ main() {
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
   # A plain --backlog pass reports as its own agent, so its BLOCKED or batch size never lands on the intake sweep.
   [ -z "${AGENTCTL_NAME:-}" ] && [ "$BACKLOG$PRIORITY$LINK$SIZE" = 1000 ] && NAME=inbox-backlog
-  if [ "$SIZE" = 1 ]; then size_pass; pass_done $? "$SCORED" "size: scored $SCORED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
+  if [ "$SIZE" = 1 ]; then size_pass; pass_done $? "$SCORED" inbox-size "size: scored $SCORED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
   if [ "$LINK" = 1 ]; then
-    link_pass; pass_done $? $((LINKED + STANDING)) "link: feature $LINKED, standing $STANDING, new epics $NEW_EPICS, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
+    link_pass; pass_done $? $((LINKED + STANDING)) inbox-priority "link: feature $LINKED, standing $STANDING, new epics $NEW_EPICS, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
   fi
-  if [ "$PRIORITY" = 1 ]; then priority_pass; pass_done $? "$TAGGED" "priority: tagged $TAGGED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
+  if [ "$PRIORITY" = 1 ]; then priority_pass; pass_done $? "$TAGGED" inbox-priority "priority: tagged $TAGGED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
   if [ "$BACKLOG" = 1 ]; then
-    backlog_pass; pass_done $? $((REWROTE + MOVED + DROPPED + RAISED + IMPROVED + CLOSED_DONE)) "backlog: rewrote $REWROTE, moved $MOVED, dropped $DROPPED, kept $KEPT, refused $FAILED, raised $RAISED, improvements $IMPROVED, done $CLOSED_DONE, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
+    backlog_pass; pass_done $? $((REWROTE + MOVED + DROPPED + RAISED + IMPROVED + CLOSED_DONE)) inbox-backlog "backlog: rewrote $REWROTE, moved $MOVED, dropped $DROPPED, kept $KEPT, refused $FAILED, raised $RAISED, improvements $IMPROVED, done $CLOSED_DONE, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
   fi
   cfg="$(notes config 2>/dev/null)"
   # `key   value`, the value to the end of the line: a path may hold a space.

@@ -154,8 +154,9 @@
 # can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
 # the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
 # whose resume failed to start, and `resumed_at` empty on an answered ask is still the "your answer went nowhere" signal.
-# AGENT_ASK_NO_RESUME=1 records the answer only (the test sandbox sets it, so no test
-# can start a real run by answering a gate).
+# With runner.ask-resume.ENABLED no (agentctl disable ask-resume) an answer starts no model resume; it is
+# still typed into a live asker and still wakes dispatch for held items. The test sandbox switches it off, so no test
+# can start a real run by answering a gate.
 #
 # A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
 # e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
@@ -198,9 +199,9 @@
 # judge`, see "live answers" below), at once or after its wait, and the human's messages review
 # those answers; every other rule is shadow, and the human answers. An approval
 # is never sent to the model, and an ask flagged `judge_human_only` is never answered live; both
-# are the human's by rule. AGENT_ASK_NO_JUDGE=1 skips the call (the
-# test sandbox sets it), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES replaces the
-# conf's table (tests).
+# are the human's by rule. With runner.ask-judge.ENABLED no (agentctl disable ask-judge) post skips the
+# call (the test sandbox switches it off), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES
+# replaces the conf's table (tests).
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -250,10 +251,10 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_ACTIONS_CONF:=$HOME/.config/agent-ask/human-actions.conf}"
 # shellcheck source=../lib/exit-codes.sh
 . "$ASK_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a pane another send holds
+# shellcheck source=../lib/settings.sh
+. "$ASK_BIN/../lib/settings.sh"   # settings_runner_enabled: ask_runner_off; settings_require: runner.ask-judge.PRECEDENTS and PROMOTE_BAR_<LEVEL>
 # shellcheck source=../lib/judge.sh
 . "$ASK_BIN/../lib/judge.sh"
-# shellcheck source=../lib/settings.sh
-declare -F settings_require >/dev/null || . "$ASK_BIN/../lib/settings.sh"   # runner.ask-judge.PRECEDENTS and PROMOTE_BAR_<LEVEL>
 # shellcheck source=../lib/fmt.sh
 . "$ASK_BIN/../lib/fmt.sh"
 # shellcheck source=../lib/frontmatter.sh

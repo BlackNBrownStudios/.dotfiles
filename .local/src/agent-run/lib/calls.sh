@@ -23,6 +23,10 @@ CALLS_RC_CAPPED=76
 # A call budget_stop refused exits this: it was not made at all.
 # shellcheck disable=SC2034 # read by budget.sh and each caller of a named call
 EX_BUDGET=$EX_TEMPFAIL
+# A call agent_enabled_check refused (runner.<name>.ENABLED is no) exits this, the same code: callers
+# read both as "not called".
+# shellcheck disable=SC2034 # read by agent.sh
+EX_OFF=$EX_TEMPFAIL
 
 # calls_name -> the name a call is recorded (and budgeted) under, empty for a hand run
 calls_name() { printf '%s' "${AGENTCTL_AGENT:-${AGENTCTL_NAME:-}}"; }

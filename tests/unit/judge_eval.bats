@@ -376,11 +376,11 @@ cell() {
   assert_line --regexp '^nar +repo .* held: the row would also open self \(low bound 23.7%\), under its bar$'
   # a bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>: an override moves it over the conf line
   mkdir -p "$HOME/.agent/settings"
-  echo "runner.ask-judge.PROMOTE_BAR_REPO|90|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  sed -i "/^runner.ask-judge.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PROMOTE_BAR_REPO|90|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$JUDGE_EVAL" promote --json
   assert_success
   assert_equal "$(jq -c '[.[] | select(.type == "wide" and .level == "repo") | .bar, .status]' <<<"$output")" '[90,"below"]'
-  rm "$HOME/.agent/settings/overrides"
+  sed -i "/^runner\.ask-judge\.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"
   # negative control: a bar the conf no longer sets stops the read, naming the key, instead of promoting nothing
   sed -i '/^PROMOTE_BAR_/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
   run --separate-stderr "$JUDGE_EVAL" promote --json
@@ -408,7 +408,7 @@ cell() {
   bars
   cell slow self 10
   cell wide_scope repo 25
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "$BATS_TEST_TMPDIR/judged" > "$BATS_TEST_TMPDIR/judge"; chmod +x "$BATS_TEST_TMPDIR/judge"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge" CLAUDE_CODE_SESSION_ID=the-briefing-caller
   run "$JUDGE_EVAL" promote --ask
@@ -814,11 +814,11 @@ prompts_fixture() {
   prompts_fixture
   printf 'SCORE=ask-answers\nPROMPT="%s"\nPRECEDENTS=7\n' "$HOME/tpl/policy.md" > "$AGENTCTL_CONF_DIR/ask-judge.conf"; bars
   mkdir -p "$HOME/.agent/settings"
-  echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$JUDGE_EVAL" prompts ask-judge
   assert_success
   assert_line 'PRECEDENTS="9"'
-  echo "runner.ask-judge.PRECEDENTS|lots|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|lots|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run --separate-stderr "$JUDGE_EVAL" prompts ask-judge
   assert_failure
   [[ "$stderr" == *runner.ask-judge.PRECEDENTS* ]] || fail "stderr: $stderr"

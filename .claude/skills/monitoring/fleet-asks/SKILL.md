@@ -85,4 +85,4 @@ A fact settles a pending ask (the tool is installed, the PR merged, the run rebu
 - Do not answer an ask on the human's behalf, or file one to get approval you already have.
 - Do not ask the human for a credential to a service we run: mint it through its admin path into SOPS, by its row in home-config `docs/credentials.md`; a service with no row yet gets its steps written into its README and a row. Ask only for an outside account (GitHub, stores, brokers, SaaS) or the human's own login.
 - Do not edit files under `~/.agent/asks/` by hand; use the verbs.
-- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. `AGENT_ASK_NO_RESUME` and `AGENT_ASK_NO_JUDGE` are for test sandboxes only.
+- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. The switches `runner.ask-resume.ENABLED` and `runner.ask-judge.ENABLED` (`agentctl disable ask-resume`) stop the resume and the judge; the test sandbox sets both off.

@@ -119,12 +119,11 @@ classes_keys() {
   assert_output ''
 }
 
-@test "every non-call runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+@test "every runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
   for c in "$dir"/*.conf; do
     id=$(basename "$c" .conf)
-    grep -q '^KIND=call' "$c" && continue
     jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
     if grep -q '^ENABLED=' "$c"; then
       [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
