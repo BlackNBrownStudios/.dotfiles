@@ -46,7 +46,6 @@ ask_of() { "$MKT" show "$1" | jq -r .ask; }
   [ "$(cut -f32 <<<"$output")" = "$files/shot.png" ]
   # the answer reaches mkt through the ask's resume
   "$AGENT_ASK" answer "$(ask_of "$id")" 'https://reddit.com/r/x/1' >/dev/null
-  sandbox_runner_on ask-resume
   run "$ASK_RESUME" --dry-run
   assert_output --partial "would run:  mkt answer $id $(ask_of "$id")"
 }

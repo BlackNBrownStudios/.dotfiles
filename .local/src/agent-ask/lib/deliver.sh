@@ -44,7 +44,8 @@ start_resume() {
     echo "agent-ask: $1's resume did not start: $2 has the answer and carries on with it" >&2
     return 0
   fi
-  if ! ask_runner_off ask-resume && command -v ask-resume >/dev/null 2>&1; then
+  # ask-resume itself refuses a model resume while the runner is off; a run: resume goes through.
+  if command -v ask-resume >/dev/null 2>&1; then
     ask-resume "$1" >&2 || true
   fi
 }

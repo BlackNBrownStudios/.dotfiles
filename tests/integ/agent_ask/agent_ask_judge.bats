@@ -93,7 +93,7 @@ human_hold() {
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'open the PR?')"
   run "$AGENT_ASK" judge "$id"
   assert_success
-  printf '#!/usr/bin/env bash\nexit 75\n' > "$BATS_TEST_TMPDIR/judge"
+  sandbox_runner_off ask-judge
   run --separate-stderr "$AGENT_ASK" judge "$id"
   assert_failure 75
   assert_equal "$stderr" "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)"
@@ -183,6 +183,7 @@ esac
 SH
   chmod +x "$BATS_TEST_TMPDIR/judge"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  sandbox_runner_on ask-judge
   run "$AGENT_ASK" sweep --all
   assert_success
   assert_line "demo	$live	answered fix	ship_deploy	rules say fix failing CI yourself."

@@ -350,6 +350,30 @@ EOF
   assert_output "consumer --answer $id"
 }
 
+@test "with runner.ask-resume off a run: resume still runs, --all and --dry-run succeed, and a model resume is refused" {
+  printf '#!/usr/bin/env bash\necho "consumer $*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/consumer"
+  chmod +x "$SANDBOX/bin/consumer"
+  sandbox_runner_off ask-resume
+  local rid mid
+  rid="$("$AGENT_ASK" post --project alpha --kind gate --options 'a=yes|b=no' --resume 'run:consumer --answer' 'Which run?')"
+  mid="$("$AGENT_ASK" post --project alpha --kind gate --options 'a=yes|b=no' --resume 'carry on with it' 'Which model?')"
+  "$AGENT_ASK" answer "$rid" a >/dev/null 2>&1
+  "$AGENT_ASK" answer "$mid" a >/dev/null 2>&1
+  run ask-resume --dry-run
+  assert_success
+  assert_output --partial "would run: consumer --answer $rid"
+  run ask-resume "$mid"
+  assert_failure 75
+  assert_output --partial "runner.ask-resume.ENABLED is not yes"
+  run ask-resume --all
+  assert_success
+  run grep -c '^consumer ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run "$AGENT_ASK" resumable --all
+  assert_output --partial "$mid"
+  refute_output --partial "$rid"
+}
+
 # -- its queue item --
 # A model resume used to run with no queue item (QUEUE.md "Intake channels", ar-4154): its work
 # and its adds were nobody's, and a session that had answered the ask lent it its own identity.

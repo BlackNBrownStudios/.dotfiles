@@ -46,14 +46,12 @@ done
 
 command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PATH" >&2; exit 1; }
 
-# A switched-off runner starts no resume and marks no ask resumed: `agentctl-run` would refuse the call
-# after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone.
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/settings.sh"
-if [ "$(settings_runner_enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" != yes ]; then
-  echo "ask-resume: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
-  exit 75   # EX_TEMPFAIL: not run, try again once it is on (agent-ask's start_resume does not call it while off)
-fi
+# A switched-off runner starts no MODEL resume and marks none resumed: `agentctl-run` would refuse the call
+# after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone. A `run:`
+# resume makes no model call, never reaches agentctl-run, and runs with the runner off.
+model_resume_off() { [ "$(settings_runner_enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" != yes ]; }
 
 # Run one resume command, headless as the ask-resume agent (its conf: build role, its own
 # budget, never the answering runner's). agentctl-run
@@ -76,6 +74,10 @@ run_resume() { # $1=id $2=project $3=command
          return 0 ;;
       *) echo "ask-resume: $id: the queue could not be read for its start target; ask-resume --all retries it" >&2; return 1 ;;
     esac
+  fi
+  if [[ "$cmd" != run:* ]] && model_resume_off; then
+    echo "ask-resume: $id: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
+    return 75   # EX_TEMPFAIL: not run, try again once it is on
   fi
   if [ "$DRY" = 1 ]; then
     if [[ "$cmd" == run:* ]]; then echo "would run: ${cmd#run:} $id   (ask $id)"; else echo "would run: agentctl-run --agent ask-resume -p '$cmd'   (ask $id, item $slug)"; fi
@@ -192,8 +194,8 @@ fi
 n=0
 while IFS=$'\t' read -r id project cmd _answer; do
   [ -n "$id" ] || continue
-  run_resume "$id" "$project" "$cmd" || true
-  n=$((n + 1))
+  rc=0; run_resume "$id" "$project" "$cmd" || rc=$?
+  [ "$rc" = 75 ] || n=$((n + 1))
 done < <(agent-ask resumable --all 2>/dev/null)
 [ "$n" -gt 0 ] && echo "ask-resume: resumed $n" >&2
 exit 0

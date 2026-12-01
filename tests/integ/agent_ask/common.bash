@@ -82,6 +82,7 @@ printf '%s\n' '$1'
 SH
   chmod +x "$BATS_TEST_TMPDIR/judge"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  sandbox_runner_on ask-judge   # a fake judge models a judge that is on; a test of the off judge switches it off after
 }
 
 # the_ask [project]: the path of the one ask file a test posted.

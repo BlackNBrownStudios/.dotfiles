@@ -58,25 +58,28 @@ cmd_judge() {
   # A pending ask is scored every time: a verdict made under an older policy must not pin it.
   # An answered one keeps the verdict judge-eval scores it on.
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
-  # A switched-off judge (runner.ask-judge.ENABLED not yes) is refused by agentctl-run with EX_OFF: the
-  # verdict the ask already has stands, so it is kept to put back below.
-  local kept=() k v off=""
-  if ask_runner_off ask-judge; then
-    off=1
-    for k in $VERDICT_KEYS; do v="$(field "$f" "$k")"; [ -z "$v" ] || kept+=("$k" "$v"); done
-  fi
-  # shellcheck disable=SC2086 # a word list
-  drop_field "$f" $VERDICT_FIELDS
   if [ "$(field "$f" kind)" = approval ]; then
+    # shellcheck disable=SC2086 # a word list
+    drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
     return 0
   fi
   # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
   local policy floor; policy="$(judge_conf PROMPT "")"
   if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+    # shellcheck disable=SC2086 # a word list
+    drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
     return 0
   fi
+  # A switched-off judge (runner.ask-judge.ENABLED not yes) makes no call: the verdict the ask already
+  # has stands, and nothing is dropped. The two rules above need no call and apply either way.
+  if ask_runner_off ask-judge; then
+    echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2
+    return "$EX_BUDGET"   # 75, as agentctl-run exits for an off runner
+  fi
+  # shellcheck disable=SC2086 # a word list
+  drop_field "$f" $VERDICT_FIELDS
   local prompt precedents older out wd rc verdict call rule answer cid settled said_in="${AGENT_ASK_SAID:-}"
   # An ask once judged with what the human already said is judged with it on every pass, in one call.
   [ -n "$said_in" ] || [ -z "$(field "$f" judge_human_said)" ] || said_in="$(human_said "$f")"
@@ -120,17 +123,9 @@ Return the verdict in the structured output."
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$cid" $AGENT_ASK_JUDGE_CMD -p "$prompt" 2>"$wd/err")
   rc=$?
   # A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep asks
-  # again. A switched-off judge (EX_OFF, the same code) keeps the verdict it had. Neither is an error
-  # for judge_errors to count.
+  # again, and is not an error for judge_errors to count.
   if [ "$rc" = "$EX_BUDGET" ]; then
     rm -rf -- "$wd"
-    if [ -n "$off" ]; then
-      # shellcheck disable=SC2086 # a word list
-      drop_field "$f" $VERDICT_KEYS
-      [ "${#kept[@]}" -eq 0 ] || fm_set "$f" "${kept[@]}"
-      queue_changed
-      echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2; return "$rc"
-    fi
     drop_field "$f" judge judge_reason judged_at
     queue_changed
     echo "agent-ask: judge stopped at its budget for $id" >&2; return "$rc"
