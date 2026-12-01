@@ -64,7 +64,9 @@ pub enum Kind {
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
     /// Free text a command takes as one positional argument (a reason, a fact): one line, no
-    /// control characters, and not starting with `-`, so it is never read as an option.
+    /// control characters, not starting with `-` and no word starting with `--`, so neither the
+    /// command nor a script that globs its whole argv (`session-snapshot`'s ` --dry-run `) reads
+    /// an option in it.
     Line,
 }
 
@@ -195,6 +197,7 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Line => {
             v.chars().count() <= VALUE_MAX
                 && !v.starts_with('-')
+                && !v.split_whitespace().any(|w| w.starts_with("--"))
                 && !v.chars().any(char::is_control)
         }
     }

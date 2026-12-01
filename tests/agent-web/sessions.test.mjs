@@ -502,7 +502,7 @@ const ACT_ROWS = [
 ].map(([name, label, confirm, danger, params]) => ({ name, label, describe: `do ${name}`, confirm, danger, on: name.startsWith("spin") ? "fleet" : "session", params: params.map(([n, required]) => ({ name: n, kind: "word", required })) }));
 
 // act.js as freshly loaded with the table read: no prompt open, nothing said.
-run(`function actReset(rows) { actT.rows = rows; actT.said = {}; actT.arm = null; actT.busy = null; }`);
+run(`function actReset(rows) { actT.rows = rows; actT.err = null; actT.said = {}; actT.arm = null; actT.busy = null; }`);
 const tick = () => new Promise(setImmediate);
 
 // A click on a drawn button, through act.js's one handler; `typed` is what its input holds.
@@ -553,6 +553,10 @@ test("Mark nudged asks once in place and posts the fact it was drawn on; a refus
   await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(run("__posted"))), [["/api/action/mark", { target: "hub/a:1", fact: "STALLED idle 40m", confirm: true }]]);
   assert.match(boxes.scroll.innerHTML, /msg err">Mark nudged failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
+  ctx.PAGE_STUB = { ...PAGE, live: false };
+  run(`st.sel = { target: "s9", session: "s9", paneless: true, actions: [] }`);
+  await run(`loadPage()`);
+  assert.doesNotMatch(boxes.scroll.innerHTML, /Mark nudged failed/, "another session's page starts with nothing said");
 });
 
 test("the header says whether the fleet is spun down; Spin down asks twice and posts the reason typed, Spin up once", async () => {

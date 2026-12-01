@@ -24,6 +24,7 @@ const refreshCapacity = coalesce(async () => {
 // after a spin here, never on the table's events (each read runs `session-snapshot status`).
 const refreshSnap = coalesce(async () => {
   try { sst.snap = await api("/api/sessions/snapshot"); sst.snapErr = null; } catch (e) { sst.snapErr = e.message; }
+  if (!actT.rows.length) actLoad();
   sst.render();
 });
 actBar("fleet", () => sst.render(), () => { refreshSnap(); refreshCapacity(); });
@@ -32,7 +33,9 @@ actBar("fleet", () => sst.render(), () => { refreshSnap(); refreshCapacity(); })
 // flips it: Spin down asks twice and takes an optional reason, Spin up asks once.
 function snapLine() {
   const v = sst.snap;
-  if (!v) return "";
+  if (!actT.rows.length) return actUnread();
+  // Never read: both, so a fleet left down can still be brought up (snapErr says why in the head).
+  if (!v) return sst.snapErr ? `<div class="capline"><span class="capwarn">Spin state unread</span> ${actBtn("fleet", "spin-down", {}, { ask: "reason" })} ${actBtn("fleet", "spin-up")}</div>` + actSaid("fleet") : "";
   const btn = v.down ? actBtn("fleet", "spin-up") : actBtn("fleet", "spin-down", {}, { ask: "reason" });
   return `<div class="capline"><span class="${v.down ? "capwarn" : "muted"}" title="${esc(v.text)}">${esc(v.down ? "Spun down for a reboot" : "Fleet up")}</span> ${btn}</div>` + actSaid("fleet");
 }
@@ -231,7 +234,7 @@ function pageHtml(p) {
 // labels, a mark or page on the fact this page read (the server refuses one the state has moved
 // past) and a park that cancels its CI; an ended one with a transcript reopens.
 function pageActs(p) {
-  if (!actT.rows.length) return "";
+  if (!actT.rows.length) return actUnread();
   const t = { target: p.target };
   const labels = (p.labels || []).map((l) => `<span class="chip">${esc(l)} ${actBtn("page", "label-clear", { ...t, label: l }, { text: "x" })}</span>`).join(" ");
   const body = p.live
@@ -253,9 +256,10 @@ const loadPage = coalesce(async () => {
       Object.assign(st.sel, { name: p.name, summary: { text: p.task }, target: p.session_id || st.sel.target });
       renderHead();
     }
+    if (still()) { if (sst.page?.id !== id) actForget("page"); sst.page = { id, p }; }
     html = pageHtml(p);
-    if (still()) sst.page = { id, p };
-  } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; }
+  } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; if (still()) sst.page = null; }
+  if (!actT.rows.length) actLoad();
   if (still()) paint($("scroll"), html, wst.open);
 });
 // An action's arming and answer repaint the page as read; once it ran, the page is read again.

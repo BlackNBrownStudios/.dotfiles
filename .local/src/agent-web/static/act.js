@@ -7,8 +7,21 @@
 // re-reads the record. The words, the confirm and the danger are the table's: one place names
 // each action, and this page adds no write path of its own.
 
-const actT = { rows: [], arm: null, busy: null, said: {}, bars: {} };
-api("/api/action").then((r) => { actT.rows = r; Object.values(actT.bars).forEach((b) => b.redraw()); }).catch((e) => console.warn(e));
+const actT = { rows: [], err: null, arm: null, busy: null, said: {}, bars: {} };
+// The table, read at load and again by a record's own read while it is unread (actLoad from a
+// read, never from a draw: a draw that read would loop on a server that keeps failing).
+const actLoad = coalesce(async () => {
+  try { actT.rows = await api("/api/action"); actT.err = null; } catch (e) { actT.err = e.message; }
+  Object.values(actT.bars).forEach((b) => b.redraw());
+});
+actLoad();
+// What a bar draws while the table is unread: why, once a read failed.
+const actUnread = () => (actT.err ? errPanel(`Actions unread: ${actT.err}`, { cls: "msg" }) : "");
+// A bar now on another record: its prompt and its last answer were the old record's.
+function actForget(bar) {
+  delete actT.said[bar];
+  if (actT.arm?.key.startsWith(bar + "|")) actT.arm = null;
+}
 
 const actRow = (name) => actT.rows.find((r) => r.name === name);
 // The open prompt, when it is this button's.

@@ -516,9 +516,13 @@ mod tests {
         let (r, ran) = go("spin-down", &[]);
         r.unwrap();
         assert_eq!(ran, ["session-snapshot down"]);
-        let (r, ran) = go("spin-down", &[("reason", "--dry-run")]);
-        assert!(r.is_err());
-        assert!(ran.is_empty());
+        for reason in ["--dry-run", "kernel --dry-run upgrade"] {
+            let (r, ran) = go("spin-down", &[("reason", reason)]);
+            assert!(r.is_err(), "{reason}");
+            assert!(ran.is_empty());
+        }
+        let (r, _) = go("spin-down", &[("reason", "re-run the -rc1 kernel")]);
+        r.unwrap();
         let (r, ran) = go("spin-up", &[]);
         r.unwrap();
         assert_eq!(ran, ["session-snapshot up"]);
