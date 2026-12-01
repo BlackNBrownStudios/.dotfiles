@@ -83,12 +83,12 @@ pub fn read(runner: &dyn Runner) -> Intake {
     Intake {
         waiting: crate::outbox::doc(runner).map(|d| d.waiting),
         inbox: crate::tasks::feed(runner).map(|f| {
-            let mut v: Vec<(String, usize)> = f
-                .projects
-                .into_iter()
-                .filter(|p| p.inbox > 0)
-                .map(|p| (p.project, p.inbox))
-                .collect();
+            // A project on two notes profiles is one project here: its lines are summed.
+            let mut by: BTreeMap<String, usize> = BTreeMap::new();
+            for p in f.projects.into_iter().filter(|p| p.inbox > 0) {
+                *by.entry(p.project).or_default() += p.inbox;
+            }
+            let mut v: Vec<(String, usize)> = by.into_iter().collect();
             v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             v
         }),
@@ -213,7 +213,8 @@ mod tests {
     const OUTBOX: &str =
         r#"{"path":"/n/outbox.md","hash":"h","text":"- a\n","waiting":3,"tags":[]}"#;
     const BOARD: &str = r#"{"today":"2026-11-30","projects":[
-        {"profile":"home","project":"trader","inbox":2},
+        {"profile":"home","project":"trader","inbox":1},
+        {"profile":"work","project":"trader","inbox":1},
         {"profile":"home","project":"quiet","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":42}],"rows":[],"done":[]}"#;
     const CAPS: &str = "{\"date\":\"2026-11-30\",\"project\":\"agent-runtime\",\"cap\":10,\"admitted\":4,\"refused\":1}\n{\"date\":\"2026-11-30\",\"project\":\"gungan\",\"cap\":10,\"admitted\":10,\"refused\":0}\n";

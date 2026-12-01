@@ -10,10 +10,11 @@
 //!
 //! A `view` row prints its status. A `do` row that asks for a confirm prompts on a terminal (a
 //! `Twice` row twice) unless `--yes` is given; with no terminal and no `--yes` it is refused. Each
-//! `do` run is one line on the operator audit log (`hub_core::audit`, `via: cli`).
+//! `do` run that was confirmed is one line on the operator audit log (`hub_core::audit`, `via:
+//! cli`); one declined or refused for want of a confirm ran nothing and writes none.
 //!
 //! Exit 0 on success, 1 when the row refused or its command failed (the reason on stderr), 2 on a
-//! name the table does not have or a malformed argument (the rows on stderr).
+//! name the table does not have or a malformed argument.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -163,66 +164,28 @@ fn ask(d: &Def) -> bool {
     })
 }
 
-fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = match parse(&argv) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
-    };
-    let (name, args, yes) = match cmd {
-        Cmd::List(record) => {
-            return match list(record.as_deref()) {
-                Ok(t) => {
-                    println!("{t}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("agent-action: {e}");
-                    ExitCode::from(2)
-                }
-            };
-        }
-        Cmd::Help(name) => match action_table::find(&name) {
-            Some(d) => {
-                println!("{}", help(&d));
-                return ExitCode::SUCCESS;
-            }
-            None => (name, Args::new(), false),
-        },
-        Cmd::Run { name, args, yes } => (name, args, yes),
-    };
-    let Some(def) = action_table::find(&name) else {
-        eprintln!(
-            "agent-action: no action {name}\n{}",
-            list(None).unwrap_or_default()
-        );
-        return ExitCode::from(2);
-    };
-    let confirmed = def.confirm == Confirm::No
-        || yes
-        || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && ask(&def));
-    let r = action_table::run(&def, &args, confirmed, &Ctx::new(&System));
-    if !def.is_view() {
-        let target = args.get("target").map_or("", String::as_str);
-        let to: serde_json::Map<String, serde_json::Value> = args
-            .iter()
-            .filter(|(k, _)| k.as_str() != "target")
-            .map(|(k, v)| (k.clone(), v.clone().into()))
-            .collect();
-        audit::record(
-            &audit::Entry::new(
-                &audit::local_actor(),
-                &action_table::audit_action(&def),
-                target,
-                "cli",
-            )
-            .to(to.into())
-            .outcome_of(&r),
-        );
-    }
+/// One audit line for a `do` row that ran. A row refused before it ran (no confirm) writes none.
+fn audit(def: &Def, args: &Args, r: &Result<String, String>) {
+    let target = args.get("target").map_or("", String::as_str);
+    let to: serde_json::Map<String, serde_json::Value> = args
+        .iter()
+        .filter(|(k, _)| k.as_str() != "target")
+        .map(|(k, v)| (k.clone(), v.clone().into()))
+        .collect();
+    audit::record(
+        &audit::Entry::new(
+            &audit::local_actor(),
+            &action_table::audit_action(def),
+            target,
+            "cli",
+        )
+        .to(to.into())
+        .outcome_of(r),
+    );
+}
+
+/// Print `r` (stdout on success, stderr on failure) and exit 0 or `fail`.
+fn report(r: Result<String, String>, fail: u8) -> ExitCode {
     match r {
         Ok(out) => {
             if !out.is_empty() {
@@ -232,8 +195,43 @@ fn main() -> ExitCode {
         }
         Err(e) => {
             eprintln!("agent-action: {e}");
-            ExitCode::from(1)
+            ExitCode::from(fail)
         }
+    }
+}
+
+fn run(name: &str, args: &Args, yes: bool) -> ExitCode {
+    let Some(def) = action_table::find(name) else {
+        return report(
+            Err(format!(
+                "no action {name} (agent-action list shows the rows)"
+            )),
+            2,
+        );
+    };
+    let confirmed = def.confirm == Confirm::No
+        || yes
+        || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && ask(&def));
+    let r = action_table::run(&def, args, confirmed, &Ctx::new(&System));
+    if !def.is_view() && confirmed {
+        audit(&def, args, &r);
+    }
+    report(r, 1)
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match parse(&argv) {
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
+        Ok(Cmd::List(record)) => report(list(record.as_deref()), 2),
+        Ok(Cmd::Help(name)) => match action_table::find(&name) {
+            Some(d) => report(Ok(help(&d)), 1),
+            None => run(&name, &Args::new(), false),
+        },
+        Ok(Cmd::Run { name, args, yes }) => run(&name, &args, yes),
     }
 }
 

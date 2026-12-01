@@ -45,3 +45,10 @@ EOF
   assert_output --partial 'unknown subcommand: intake'
   assert_output --partial 'agent-action'
 }
+
+@test "negative control: with no agent-action on PATH help still succeeds" {
+  rm "$SANDBOX/bin/agent-action"
+  PATH="$SANDBOX/bin:/usr/local/bin:/usr/bin:/bin" run "$AGENTCTL_BIN" help
+  assert_success
+  assert_output --partial 'agentctl <action> [k=v ...]'
+}

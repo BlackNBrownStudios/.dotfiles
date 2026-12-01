@@ -1398,7 +1398,7 @@ The status contract (what a headless runner publishes, and readers consume):
   already reported for you by agentctl@.service — a runner only adds the
   semantics systemd cannot know.
 EOF
-    command -v agent-action >/dev/null && { echo; agent-action list; }
+    if command -v agent-action >/dev/null; then echo; agent-action list || true; fi
 }
 
 # budget [<name> raise <usd> [calls]]: spend against each runner's caps (lib/budget.sh), or
