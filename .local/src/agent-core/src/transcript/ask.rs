@@ -431,6 +431,7 @@ mod tests {
             open_dialog_at(&p).map(|(n, _)| n),
             Some("AskUserQuestion".into())
         );
+        fs::remove_file(&p).ok();
         lines.push(r#"{"type":"user","message":{"content":"go"}}"#);
         let p = tmpfile("turn-tail", &lines);
         let tail = read_turn_end(&p);

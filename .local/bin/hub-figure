@@ -36,7 +36,7 @@ HUB="${HUB_FIGURE_HUB:-hub}"
 CACHE="${HUB_FIGURE_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/hub-figure.$(id -u).json}"
 TTL="${HUB_FIGURE_TTL:-60}"
 MAX_AGE="${HUB_FIGURE_MAX_AGE:-900}"
-BACKOFF="${HUB_FIGURE_BACKOFF:-30}"   # seconds after a failed hub read before another is started
+BACKOFF="${HUB_FIGURE_BACKOFF:-30}"   # mechanism: seconds after a failed hub read before another is started
 LOCK_WAIT="${HUB_FIGURE_LOCK_WAIT:-30}"   # the longest a caller waits on another caller's hub read
 
 fresh=0

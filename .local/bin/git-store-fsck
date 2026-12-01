@@ -19,7 +19,7 @@ set -uo pipefail
 
 # One repo's fsck must not hold the boot unit forever: ucp, the largest, takes about 2 s, and the
 # unit's TimeoutStartSec (1 h) covers this for every store in the map (22 on 2026-11-21).
-FSCK_TIMEOUT=${GIT_STORE_FSCK_TIMEOUT:-120}
+FSCK_TIMEOUT=${GIT_STORE_FSCK_TIMEOUT:-120} # mechanism: a guard on a hung fsck
 # The repos the last check found damaged, one a line. A clean boot re-checks them, so a store still
 # damaged after a clean reboot keeps the unit failed; a passing check takes a repo off.
 DAMAGED=${GIT_STORE_FSCK_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/git-store-fsck}/damaged
