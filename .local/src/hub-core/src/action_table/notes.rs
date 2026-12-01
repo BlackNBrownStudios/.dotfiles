@@ -129,6 +129,7 @@ fn focus(
         confirm,
         on: Record::Focus,
         noun: "note",
+        verb: name,
         params,
         cli,
         build: Build::Do(build),
@@ -225,6 +226,7 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            kind: |_| None,
         };
         let a: Args = kv
             .iter()
@@ -311,6 +313,7 @@ mod tests {
         let ctx = Ctx {
             runner: &fake,
             gather,
+            kind: |_| None,
         };
         let a: Args = [("target".to_string(), "- [ ] a".to_string())].into();
         assert_eq!(
