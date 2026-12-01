@@ -394,6 +394,7 @@ door_filed() {
 }
 
 @test "a filed want is stamped #requested by the writer on the agent board, and its channel is recorded" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   sheet '- the gun sound is off\n- the menu is slow\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent", "why": "names the gun"}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu is slow #high #size/s"]}'
@@ -1500,6 +1501,7 @@ ask_stub() {
 }
 
 @test "a new capability files its epic #new first and the rows under it; a bad epic is dropped, never the rows" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   systems ui docs
   sheet '- a pause menu i can open mid match\n- make the credits roll\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #size/m"], "epic": "epic(ui): a pause menu the player can open mid-match"}' \
@@ -1531,6 +1533,7 @@ ask_stub() {
 }
 
 @test "--backlog --priority: each untagged row gets the model's priority through ptask tag, a tagged row is not asked, a bad answer writes nothing" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers #requested <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n'
   # a profile with automation = false: its rows never reach the model
@@ -1631,6 +1634,7 @@ ask_stub() {
 }
 
 @test "--backlog --size: each row with no points gets the model's points and their size band, a pointed row or an epic is not asked, an off-scale answer writes nothing" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   export INBOX_SIZE_CMD=model-stub
   sheet '' '- [ ] epic(ui): menus #epic <!-- id:sc-3 -->\n- [ ] the save is slow #size/s <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #pts/2 #size/s <!-- id:sc-7 -->\n  - [ ] a child step <!-- id:sc-8 -->\n'
   # rows reach the model in sheet order: sc-4, sc-5, sc-6; a second answer for n 1 is ignored
@@ -2387,6 +2391,7 @@ events() { jq -r 'select(.action == "dup" or .action == "filed" or .action == "d
 }
 
 @test "epic proposal: one an open epic already covers joins its twin, and a system that is none of the project's is refused and stays" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   systems ui
   sheet '' '- [ ] epic(ui): a pause menu the player can open mid-match <!-- id:sc-7 -->\n'
   propose 'epic(ui): stop a running game to rest #plan/again'

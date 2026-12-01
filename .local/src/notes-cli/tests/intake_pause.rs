@@ -5,6 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+#[path = "support/caller.rs"]
+mod caller;
+use caller::as_writer;
+
 struct Home(PathBuf);
 
 impl Drop for Home {
@@ -83,9 +87,7 @@ impl Home {
             .env_remove("AGENT_QUEUE_ITEM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("AGENTCTL_NAME");
-        for (k, v) in env {
-            c.env(k, v);
-        }
+        as_writer(&mut c, env);
         c.output().unwrap()
     }
 
