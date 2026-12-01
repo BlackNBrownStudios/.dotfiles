@@ -106,13 +106,13 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
 
 @test "a session that joins a blocker ask during the judge's call has the judge's live answer delivered" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
-  unset AGENT_ASK_NO_JUDGE AGENT_ASK_NO_RESUME
+  runner_on ask-judge; runner_on ask-resume
   printf '{"session_id":"sid-1","pane":"%%1","status":"idle"}\n{"session_id":"sid-2","pane":"%%2","status":"idle"}\n' \
     > "$NOTES_FIXTURE/agent-panel.list"
   # The judge's call is where the second session joins: it posts the same blocker mid-call.
   cat > "$BATS_TEST_TMPDIR/judge" <<SH
 #!/usr/bin/env bash
-CLAUDE_CODE_SESSION_ID=sid-2 AGENT_ASK_NO_JUDGE=1 "$AGENT_ASK" post --project other \
+CLAUDE_CODE_SESSION_ID=sid-2 SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project other \
   --blocker kblack0610/.dotfiles-private:billing 'GitHub billing blocks the private checks: fix it?' >/dev/null 2>&1
 printf '%s\n' '$(score ship_deploy)'
 SH
@@ -130,7 +130,7 @@ SH
 }
 
 @test "a shared blocker ask's answer is typed into every live session waiting on it" {
-  unset AGENT_ASK_NO_RESUME
+  runner_on ask-resume
   printf '{"session_id":"sid-1","pane":"%%1","status":"idle"}\n{"session_id":"sid-2","pane":"%%2","status":"idle"}\n' \
     > "$NOTES_FIXTURE/agent-panel.list"
   local id; id="$(blocked sid-1 demo kblack0610/.dotfiles-private:billing 2>/dev/null)"

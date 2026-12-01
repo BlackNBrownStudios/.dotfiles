@@ -86,7 +86,7 @@ agent_board() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
 # test reads the posted ask and answers it by hand.
 ask_setup() {
   ln -sf "$AGENT_ASK" "$SANDBOX/bin/agent-ask"
-  export AGENT_ASK_NO_JUDGE=1 AGENT_ASK_NO_RESUME=1
+  runner_off ask-judge; runner_off ask-resume
 }
 
 # the_ask: the one posted ask's file.

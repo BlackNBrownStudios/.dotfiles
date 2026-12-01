@@ -397,7 +397,7 @@ cell() {
   echo 'PROMOTE_BARS="self=70 repo=85"' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
   cell slow self 10
   cell wide_scope repo 25
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "$BATS_TEST_TMPDIR/judged" > "$BATS_TEST_TMPDIR/judge"; chmod +x "$BATS_TEST_TMPDIR/judge"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge" CLAUDE_CODE_SESSION_ID=the-briefing-caller
   run "$JUDGE_EVAL" promote --ask

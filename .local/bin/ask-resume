@@ -17,7 +17,7 @@
 # refuses a bare fleet command, which would reach the model as a prompt.
 #
 # `agent-ask answer` calls it with an id, so answering IS starting from any surface.
-# `--all` is the manual backstop for an answer recorded with AGENT_ASK_NO_RESUME or
+# `--all` is the manual backstop for an answer recorded while runner.ask-resume.ENABLED was no or
 # whose resume could not start.
 #
 # Marking happens BEFORE running (`agent-ask mark-resumed`), so a resume that dies part

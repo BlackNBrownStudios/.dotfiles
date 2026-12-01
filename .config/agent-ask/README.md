@@ -197,7 +197,7 @@ A pending ask is judged again whenever `judge` runs on it, so a verdict made und
 
 Scores come only from `judge-eval` (every judge lane against its ground truth, per rule, under the current prompt; the standard is `~/.local/src/docs/judges.md`), which also counts assumed answers and how many were overridden. A type, its level ceiling and its wait are the human's call, by a PR to `DELAY_RULES`; `judge-eval cells` shows each type at each level with its precision interval to inform it, and `judge-eval promote` weighs each shadow cell against the bar for its level (`PROMOTE_BARS` in `ask-judge.conf`); on Mondays the briefing posts one approval ask per candidate (`judge-eval promote --ask`).
 
-`AGENT_ASK_NO_JUDGE=1` skips the call, and `AGENT_ASK_<key>` replaces the conf's `DELAY_RULES` or `PRECEDENTS`; the test sandbox sets the first.
+`runner.ask-judge.ENABLED` no (`agentctl disable ask-judge`, or Settings > Runners) skips the call, and `AGENT_ASK_<key>` replaces the conf's `DELAY_RULES` or `PRECEDENTS`; the test sandbox switches the judge and the resume off.
 
 ## The daily Decisions batch
 

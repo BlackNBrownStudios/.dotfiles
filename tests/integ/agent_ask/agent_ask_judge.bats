@@ -15,7 +15,7 @@ human_hold() {
 
 @test "a hold the human set is no judge input, and a verdict naming one settles nothing" {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   human_hold release-cut human 'No playground release until epic ucp-2709 lands'
   local opts='tag=cut the tag now|wait=wait for the release cleanup' id
   # A hold narrows by agent-hold grant, which the queue's gate reads, never by its reason text.
@@ -32,9 +32,9 @@ human_hold() {
 
 @test "a verdict naming an older ask on the same question joins it and cancels the new one" {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   local first second third opts='done=I logged it in|later=not now'
-  first="$(AGENT_ASK_NO_JUDGE=1 CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --options "$opts" 'log Codex in on razer?')"
+  first="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --options "$opts" 'log Codex in on razer?')"
   aged "$first" '-1 hour'
   fake_judge "$(score knowledge "" | jq -c --arg t "ask:$first" '.settled_by = $t')"
   run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-b "$AGENT_ASK" post --project other --options "$opts" 'sign Codex in on razer?'
@@ -48,7 +48,7 @@ human_hold() {
   grep -qx 'status: cancelled' "$second"
   grep -qx "closed_reason: joined $first: the same question" "$second"
   # sweep: a session that closed over its ask (reopen-on-answer) is reopened by the one it joined.
-  third="$(AGENT_ASK_NO_JUDGE=1 CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --project third --options "$opts" 'codex login on razer?')"
+  third="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --project third --options "$opts" 'codex login on razer?')"
   CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" reopen-on-answer "$third" 2>/dev/null
   run "$AGENT_ASK" sweep third
   assert_line --regexp "^third	$third	joined $first	"
@@ -209,7 +209,7 @@ SH
 }
 
 @test "a judge answer typed into a live session names the judge, its rule and its reason" {
-  unset AGENT_ASK_NO_RESUME
+  runner_on ask-resume
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   printf '{"session_id":"sid-7","pane":"%%7","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   local id; id="$(CLAUDE_CODE_SESSION_ID=sid-7 "$AGENT_ASK" post --project demo --options 'fix=fix it|wait=wait' --recommend fix 'fix it here?')"
@@ -243,7 +243,7 @@ SH
 ASK-JUDGE-START
 {"call":"human","rule":"taste","answer":"","reason":"x"}
 ASK-JUDGE-END'
-  id="$(AGENT_ASK_NO_JUDGE=1 post demo 'wrapped?')"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" post demo 'wrapped?')"
   run "$AGENT_ASK" judge "$id"
   assert_failure
   run "$AGENT_ASK" show "$id"
@@ -298,7 +298,7 @@ ASK-JUDGE-END'
 
 @test "judge: every human criterion beats the type, however safe the type looks" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   fake_judge "$(SCORE_TYPE=ship_deploy score external)"
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'ship it?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
@@ -316,7 +316,7 @@ ASK-JUDGE-END'
 
 @test "judge: grounded is noted, never a stop: a live type answers, a shadow type only says so" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   fake_judge "$(SCORE_TYPE=ship_deploy score not-grounded)"
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'ship it?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
@@ -333,7 +333,7 @@ ASK-JUDGE-END'
 
 @test "judge: the hour-gate rule is in the policy; a repo-level ci_capacity_ops ask is answered, a fleet-level one is not" {
   export AGENT_ASK_DELAY_RULES=ci_capacity_ops@repo=0
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   local policy="$REPO_ROOT/.config/agent-ask/policy.md"
   # the model reads this text, so the test pins only its anchors: the hour, the cause fix, the doc, the young and unstated gate
   run grep -E '^- A merge gate the ask states has queued or run past about an hour' "$policy"
@@ -360,7 +360,7 @@ ASK-JUDGE-END'
 
 @test "judge: other is never live, even when DELAY_RULES names it" {
   export AGENT_ASK_DELAY_RULES='other@self=0 ship_deploy@repo=0'
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   fake_judge "$(score other)"
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'no type fits?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
@@ -470,7 +470,7 @@ ASK-JUDGE-END'
 }
 
 @test "judge: a human_fact verdict is judged once more with what the human already said; no hits, one call" {
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   printf '#!/usr/bin/env bash\necho "the razer monitor runs at 144 Hz"\n' > "$BATS_TEST_TMPDIR/mem0"
   chmod +x "$BATS_TEST_TMPDIR/mem0"
   export AGENT_ASK_MEM0_CMD="$BATS_TEST_TMPDIR/mem0"
@@ -532,9 +532,9 @@ SH
   assert_output '1'
 }
 
-@test "post runs the judge before it returns, unless AGENT_ASK_NO_JUDGE is set" {
+@test "post runs the judge before it returns, unless runner.ask-judge.ENABLED is no" {
   fake_judge "$(score taste "" taste)"
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   local id; id="$(post demo 'pick a colour?')"
   run grep -c 'pick a colour?' "$BATS_TEST_TMPDIR/judge.calls"
   assert_output '1'
@@ -543,7 +543,7 @@ SH
   assert_line 'status: pending'
   # negative control: with the guard, no call
   rm -f "$BATS_TEST_TMPDIR/judge.calls"
-  export AGENT_ASK_NO_JUDGE=1
+  runner_off ask-judge
   id="$(post demo 'pick a shape?')"
   assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
   run "$AGENT_ASK" show "$id"
@@ -623,7 +623,7 @@ SH
 @test "post: an ask that would cancel work the human asked for goes to the judge like any ask" {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue" AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
   "$AGENT_ASK_QUEUE_CMD" add --project demo --slug theirs --from human "chore(x): the human's" >/dev/null
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   fake_judge "$(score cleanup_restructure)"
   run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=cancel theirs|b=keep it' --recommend a 'cut the queue back?'
   assert_success
@@ -638,7 +638,7 @@ SH
 
 @test "post: an ask naming the judge's own authority is an approval and never reaches the judge" {
   export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   fake_judge "$(score agent_policy)"
   run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=add ship_deploy=0 to DELAY_RULES|b=leave it' --recommend a --context 'ship_deploy is the type of ask that ships a change; DELAY_RULES lists the types the judge answers' 'let the judge answer more?'
   assert_success
@@ -659,7 +659,7 @@ SH
   assert [ -e "$BATS_TEST_TMPDIR/judge.calls" ]
   # a question posted before the floor existed is held to it when judged again
   rm "$BATS_TEST_TMPDIR/judge.calls"
-  id="$(AGENT_ASK_PROMPT=/nonexistent AGENT_ASK_NO_JUDGE=1 "$AGENT_ASK" post --project demo --options 'a=raise JUDGE_HARD_STOPS|b=leave it' --recommend a --context 'JUDGE_HARD_STOPS lists the asks the judge never answers' 'trim the hard stops?')"
+  id="$(AGENT_ASK_PROMPT=/nonexistent SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --options 'a=raise JUDGE_HARD_STOPS|b=leave it' --recommend a --context 'JUDGE_HARD_STOPS lists the asks the judge never answers' 'trim the hard stops?')"
   run "$AGENT_ASK" show "$id"; assert_line 'kind: question'
   "$AGENT_ASK" judge "$id"
   run "$AGENT_ASK" show "$id"
@@ -683,7 +683,7 @@ drop_items() {
 
 @test "post: an ask that could take the human's work off the queue is an approval the judge never answers; other work is judged (ar-5962)" {
   drop_items
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge "$(score ship_deploy "" "the lending code is gone.")"
   # The 67SUbf case: the resume cancels a #requested row.
@@ -735,7 +735,7 @@ drop_items() {
 
 @test "assume-due and sweep hold for the human an older ask that could take their work off the queue (ar-5962)" {
   drop_items
-  unset AGENT_ASK_NO_JUDGE
+  runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=30
   fake_judge "$(score ship_deploy "" "the lending code is gone.")"
   # Posted before the rule, which found no human work: a question, armed.

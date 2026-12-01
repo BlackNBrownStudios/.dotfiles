@@ -261,7 +261,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/notes"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
-  AGENT_ASK_NO_RESUME='' "$AGENT_ASK" deliver "$a" 2>/dev/null
+  SETTINGS_OVERRIDES=/dev/null "$AGENT_ASK" deliver "$a" 2>/dev/null
   run "$AGENT_ASK" show "$a"
   assert_line 'delivery: failed'
   assert_line "delivery_note: it did not submit in dotfiles; the answer is in that session's input box; the demo board refused its row (notes exit 1)"
@@ -274,7 +274,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   resumed="$("$AGENT_ASK" post --project demo --resume '/captain resume' 'two?')"
   dropped="$("$AGENT_ASK" post --project demo 'three?')"
   "$AGENT_ASK" answer "$live" yes 2>/dev/null
-  AGENT_ASK_NO_RESUME=1 "$AGENT_ASK" answer "$resumed" yes 2>/dev/null
+  "$AGENT_ASK" answer "$resumed" yes 2>/dev/null
   "$AGENT_ASK" cancel "$dropped" 'on the human sheet' 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_not_called 'ptask'
@@ -285,9 +285,9 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   printf '{"session_id":"sid-1","pane":"lab/%%1","status":"idle"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
-  # The sandbox sets AGENT_ASK_NO_RESUME, which also skips typing into the session.
+  # The sandbox switches ask-resume off, which also skips typing into the session.
   assert_not_called "agent-panel send"
-  AGENT_ASK_NO_RESUME='' run "$AGENT_ASK" deliver "$a"
+  SETTINGS_OVERRIDES=/dev/null run "$AGENT_ASK" deliver "$a"
   assert_success
   assert_called "agent-panel send --pane lab/%1 Answer to ask $a: yes"
   refute_output --partial 'did not submit'
@@ -301,8 +301,8 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   : > "$NOTES_FIXTURE/agent-panel.unsent"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
-  # The sandbox sets AGENT_ASK_NO_RESUME, which also skips typing into the session.
-  AGENT_ASK_NO_RESUME='' run "$AGENT_ASK" deliver "$a"
+  # The sandbox switches ask-resume off, which also skips typing into the session.
+  SETTINGS_OVERRIDES=/dev/null run "$AGENT_ASK" deliver "$a"
   assert_success
   assert_output --partial "did not submit in dotfiles"
   run "$AGENT_ASK" show "$a"
@@ -318,7 +318,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   : > "$NOTES_FIXTURE/agent-panel.busy"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
-  AGENT_ASK_NO_RESUME='' run "$AGENT_ASK" deliver "$a"
+  SETTINGS_OVERRIDES=/dev/null run "$AGENT_ASK" deliver "$a"
   assert_success
   refute_output --partial 'input box'
   run "$AGENT_ASK" show "$a"
@@ -333,7 +333,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" 'yes; ship' 2>/dev/null
   # As the lease holder's delivery unit runs it.
-  AGENT_ASK_NO_RESUME='' run "$AGENT_ASK" deliver "$a"
+  SETTINGS_OVERRIDES=/dev/null run "$AGENT_ASK" deliver "$a"
   assert_success
   grep -qF "agent-panel send --pane lab/%1 Answer to ask $a: yes; ship" "$SANDBOX/hp/calls.log" || fail "not typed on hp: $(cat "$SANDBOX/hp/calls.log")"
   ! grep -q '^agent-panel send' "$NOTES_FIXTURE/calls.log" || fail 'typed into a pane here'
@@ -350,7 +350,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
   # The send's own words as ssh carries them: the read's script text says "sends" too.
   echo "'agent-panel' 'send'" > "$SANDBOX/hp/down"
-  AGENT_ASK_NO_RESUME='' run "$AGENT_ASK" deliver "$a"
+  SETTINGS_OVERRIDES=/dev/null run "$AGENT_ASK" deliver "$a"
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'; assert_line 'delivery: failed'
   assert_line 'delivery_note: hp did not answer, so the answer was not typed into dotfiles; a board row carries it'
@@ -358,7 +358,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   : > "$SANDBOX/hp/down"
   b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'two?')"
   "$AGENT_ASK" answer "$b" now 2>/dev/null
-  AGENT_ASK_NO_RESUME='' "$AGENT_ASK" deliver "$b" 2>/dev/null
+  SETTINGS_OVERRIDES=/dev/null "$AGENT_ASK" deliver "$b" 2>/dev/null
   assert_called "ptask demo --agent add chore(ask): two? -> answered: now (ask $b)"
 }
 
@@ -419,7 +419,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
   printf '{"session_id":"sid-1","pane":"lab/%%1","status":"waiting"}\n' > "$NOTES_FIXTURE/agent-panel.list"
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session dotfiles 'one?')"
   "$AGENT_ASK" answer "$a" yes 2>/dev/null
-  AGENT_ASK_NO_RESUME='' "$AGENT_ASK" deliver --all 2>/dev/null
+  SETTINGS_OVERRIDES=/dev/null "$AGENT_ASK" deliver --all 2>/dev/null
   assert_not_called 'agent-panel send'
   assert_equal "$(delivery "$a")" failed
   run "$AGENT_ASK" show "$a"; assert_line 'delivery_note: its session is in a dialog, so the answer was not typed into it; a board row carries it'
