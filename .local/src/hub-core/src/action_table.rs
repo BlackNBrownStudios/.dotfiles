@@ -79,7 +79,9 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// One action.
+/// One action. It serializes as a page reads it (`GET /api/action`): what it asks and records,
+/// without the audit noun, the CLI it stands for or how it is built.
+#[derive(Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -88,10 +90,13 @@ pub struct Def {
     pub confirm: Confirm,
     pub on: Record,
     /// The audit noun: the action is logged as `<noun>.<past tense of name>`.
+    #[serde(skip)]
     pub noun: &'static str,
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
+    #[serde(skip)]
     pub cli: &'static [&'static str],
+    #[serde(skip)]
     build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
 }
 
@@ -252,34 +257,6 @@ pub fn table() -> Vec<Def> {
         .into_iter()
         .map(session_def)
         .chain(sentinel_rows())
-        .collect()
-}
-
-/// A row as a page reads it (`GET /api/action`), so the page asks the confirm the row words.
-#[derive(Debug, Serialize)]
-pub struct Listed {
-    pub name: &'static str,
-    pub label: &'static str,
-    pub describe: &'static str,
-    pub danger: bool,
-    pub confirm: Confirm,
-    pub on: Record,
-    pub params: &'static [Param],
-}
-
-/// Every row, as a page reads it.
-pub fn listing() -> Vec<Listed> {
-    table()
-        .into_iter()
-        .map(|d| Listed {
-            name: d.name,
-            label: d.label,
-            describe: d.describe,
-            danger: d.danger,
-            confirm: d.confirm,
-            on: d.on,
-            params: d.params,
-        })
         .collect()
 }
 
@@ -528,12 +505,12 @@ mod tests {
 
     #[test]
     fn the_listing_is_every_row_with_its_confirm_and_record() {
-        let l = listing();
-        assert_eq!(l.len(), table().len());
+        let l = table();
         let v = serde_json::to_value(l.iter().find(|r| r.name == "resolve").unwrap()).unwrap();
         assert_eq!(v["confirm"], "once");
         assert_eq!(v["on"], "watch");
         assert_eq!(v["params"][1]["kind"], "pr");
+        assert!(v.get("cli").is_none() && v.get("noun").is_none() && v.get("build").is_none());
         let names: std::collections::BTreeSet<&str> = l.iter().map(|r| r.name).collect();
         assert_eq!(names.len(), l.len(), "two rows share a name");
     }

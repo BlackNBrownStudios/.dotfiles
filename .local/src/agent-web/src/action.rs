@@ -29,8 +29,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/action/{name}", post(run))
 }
 
-async fn list() -> Json<Vec<action_table::Listed>> {
-    Json(action_table::listing())
+async fn list() -> Json<Vec<action_table::Def>> {
+    Json(action_table::table())
 }
 
 async fn run(

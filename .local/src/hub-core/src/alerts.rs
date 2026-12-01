@@ -904,14 +904,7 @@ pub fn join(
         red_now: if infra_ok { red_now(infra).len() } else { 0 },
         ..counted(&firing, fixes.as_ref(), &watches)
     };
-    let strip = BTreeMap::from([
-        ("firing", counts.firing),
-        ("fixes", counts.fixes_open),
-        (
-            "watches",
-            counts.watches_tripped + counts.watches_error + counts.watches_new,
-        ),
-    ]);
+    let strip = strip(&counts);
     let hue = |l: Level| firing.iter().any(|a| a.hue() == l);
     let level = if hue(Level::Red) {
         Level::Red
@@ -939,6 +932,18 @@ pub fn join(
         errors,
         pending: vec![],
     }
+}
+
+/// Each inner tab's count needing a look, for its label.
+fn strip(c: &Counts) -> BTreeMap<&'static str, usize> {
+    BTreeMap::from([
+        ("firing", c.firing),
+        ("fixes", c.fixes_open),
+        (
+            "watches",
+            c.watches_tripped + c.watches_error + c.watches_new,
+        ),
+    ])
 }
 
 /// The tab over the caller's `infra` and `fixes` (`reds::read`, about 6s: each surface keeps
