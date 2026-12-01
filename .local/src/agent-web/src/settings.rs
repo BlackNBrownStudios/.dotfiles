@@ -16,7 +16,9 @@ use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::projects;
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
-use hub_core::settings_live::{self, HoldReq, Live, ModeReq, PauseReq, ReleaseReq, WatchReq};
+use hub_core::settings_live::{
+    self, HoldReq, Live, ModeReq, PauseReq, QuarantineReq, ReleaseReq, UnquarantineReq, WatchReq,
+};
 use hub_core::settings_page::{self, Event, Page};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -59,6 +61,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/resume", routing::post(resume))
         .route("/api/settings/mode", routing::post(mode))
         .route("/api/settings/watch", routing::post(watch))
+        .route("/api/settings/quarantine", routing::post(quarantine))
+        .route("/api/settings/unquarantine", routing::post(unquarantine))
         .route("/api/settings/apps", routing::get(apps))
         .route("/api/settings/apps/set", routing::post(flip))
 }
@@ -177,6 +181,16 @@ pub async fn mode(Json(b): Json<ModeReq>) -> ApiResult<StatusCode> {
 /// Pause or resume one Sentinel watch.
 pub async fn watch(Json(b): Json<WatchReq>) -> ApiResult<StatusCode> {
     live_act(move || settings_live::watch(&System, &b)).await
+}
+
+/// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
+pub async fn quarantine(Json(b): Json<QuarantineReq>) -> ApiResult<StatusCode> {
+    live_act(move || settings_live::quarantine(&System, &b)).await
+}
+
+/// End a quarantine early (`watch-companion-loop unquarantine`).
+pub async fn unquarantine(Json(b): Json<UnquarantineReq>) -> ApiResult<StatusCode> {
+    live_act(move || settings_live::unquarantine(&System, &b)).await
 }
 
 /// A live write; the switches are read afresh whether it worked or not, since a refusal can come from

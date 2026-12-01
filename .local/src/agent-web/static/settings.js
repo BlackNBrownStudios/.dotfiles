@@ -13,7 +13,7 @@
 // Switches and Watches are the live state that has a writer of its own, from /api/settings/live
 // (hub_core::settings_live): the fleet pause, the machine mode, the dispatch hold and every hold in
 // force, and each Sentinel watch with its pause. Each button posts its route (hold, release, pause,
-// resume, mode, watch), which calls that writer and audits the click. What stops work (pause, a
+// resume, mode, watch, quarantine), which calls that writer and audits the click. What stops work (pause, a
 // release, a watch's pause) asks a second click first, since the page has no confirm dialog.
 
 // The overrides file pushes (main.rs SETTINGS_EVENT), so the poll is only the stale-days clock.
@@ -38,7 +38,9 @@ const sset = {
   hist: {},
   // The live switches from /api/settings/live, the last refusal per section, the action waiting on its second click ("kind:arg"), the one write in flight, and the hold and pause forms.
   live: null, liveErr: null, lmsg: {}, ask: "", lbusy: "",
-  ldraft: { hours: "4", holdReason: "", pauseReason: "" },
+  ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" },
+  // The watch whose quarantine form is open.
+  qopen: "",
 };
 
 const settingsEpoch = (minute) => (minute ? `@${Math.floor(new Date(minute).getTime() / 1000)}` : "");
@@ -124,6 +126,12 @@ function settingsSwitch(r, field, words) {
   const pick = `<select data-pp="${esc(key)}" data-pf="${field}"${busy ? " disabled" : ""}>${words.map(([w, l]) => `<option value="${w}"${String(v) === w ? " selected" : ""}>${l}</option>`).join("")}</select>`;
   return `<td>${pick}</td>`;
 }
+// A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
+function settingsPrio(r, hours) {
+  const key = `${r.profile}/${r.name}`, busy = sset.busy === "p:" + key, on = r.prio === "focus";
+  const opts = [["normal", "normal"], [on ? "keep" : "focus", on ? `focus until ${r.focus_until || "?"}` : "focus"], ...hours.map((h) => [`focus:${h}`, `focus ${h}h`])];
+  return `<td><select data-pp="${esc(key)}" data-pf="prio"${busy ? " disabled" : ""}>${opts.map(([w, l]) => `<option value="${w}"${(w === "normal" && !on) || w === "keep" ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>`;
+}
 const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
 
 function settingsProjects(g) {
@@ -137,7 +145,7 @@ function settingsProjects(g) {
       settingsSwitch(r, "intake", [["open", "open"], ["paused", "paused"]]) +
       settingsSwitch(r, "inbox", [["on", "on"], ["off", "off"]]) +
       settingsSwitch(r, "dispatch", [["on", "on"], ["off", "off"]]) +
-      settingsSwitch(share, "share", shares) + `</tr>`;
+      settingsSwitch(share, "share", shares) + settingsPrio(r, g.focus_hours || []) + `</tr>`;
   }).join("");
   const msg = sset.msg["p:"];
   return secHead("settings-projects", "Projects", g.rows.length) +
@@ -145,13 +153,13 @@ function settingsProjects(g) {
     `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
     `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
     `<th title="off: dispatch starts none of its rows">dispatch</th>` +
-    `<th title="the most of the starts dispatch gives it">share</th></tr>${rows}</table>` +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>, <code>#dispatch/off</code>, <code>#dispatch/share/N</code>); <code>notes projects --switches</code> lists them.</div></div>`;
+    `<th title="the most of the starts dispatch gives it">share</th><th title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>${rows}</table>` +
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>, <code>#dispatch/off</code>, <code>#dispatch/share/N</code>); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div></div>`;
 }
 
 // ---- Switches and Watches: the live state, each through its own writer ----
 
-const LIVE_ROUTES = { hold: "hold", release: "release", pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch" };
+const LIVE_ROUTES = { hold: "hold", release: "release", pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
 // What stops work or silences a check asks twice.
 const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
 const liveReq = (kind, arg) => ({
@@ -162,9 +170,11 @@ const liveReq = (kind, arg) => ({
   mode: () => ({ mode: arg }),
   "watch-pause": () => ({ name: arg, paused: true }),
   "watch-resume": () => ({ name: arg, paused: false }),
+  quarantine: () => ({ name: arg, hours: Number(sset.ldraft.qHours), why: sset.ldraft.qWhy.trim() }),
+  unquarantine: () => ({ name: arg }),
 })[kind]();
 // The section a write's refusal shows under.
-const liveSection = (kind) => (kind.startsWith("watch") ? "watch" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
+const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
 
 // A button, or for a dangerous one its second click: "Sure?" with a way out.
 function liveButton(kind, arg, label, cls = "btn") {
@@ -230,20 +240,32 @@ function settingsSwitches(d) {
   return head + settingsPause(d.pause) + settingsMode(d.mode) + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
+// A red watch's quarantine, held by its owner until a time, or the form to take one: how long, and what the red waits on (the CLI refuses one with no reason).
+function watchQuarantine(r, hours) {
+  const q = r.quarantine;
+  if (q) {
+    return `<span class="warn">quarantined until ${esc(q.until)} by ${esc(q.owner)}</span> <span class="muted">${esc(shownFull(q.why))}</span> ${liveButton("unquarantine", r.name, "End quarantine")}`;
+  }
+  if (!r.can_quarantine) return "";
+  if (sset.qopen !== r.name) return `<button class="btn" data-qopen="${esc(r.name)}">Quarantine</button>`;
+  return `<span class="set-row"><label class="muted">for <select data-lf="qHours">${hours.map((n) => `<option value="${n}"${String(n) === sset.ldraft.qHours ? " selected" : ""}>${n < 48 ? `${n} hours` : `${n / 24} days`}</option>`).join("")}</select></label>` +
+    `<input type="text" data-lf="qWhy" value="${esc(sset.ldraft.qWhy)}" placeholder="what the red waits on" maxlength="200">${liveButton("quarantine", r.name, "Quarantine")} <button class="btn" data-qopen="">Cancel</button></span>`;
+}
+
 function settingsWatches(d) {
   const w = d.watches;
   if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
   const rows = w.rows.map((r) => {
     const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
-    const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}</span>`;
+    const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}${r.quarantine ? "/Q" : ""}</span>`;
     return `<tr>${labelCell("watch", esc(r.name), "n")}${labelCell("state", state)}${labelCell("severity", esc(r.severity), "muted")}` +
-      `${labelCell("system", esc(r.system), "muted")}${labelCell("checks", esc(shownFull(r.what)), "wrap")}${labelCell("", act)}</tr>`;
+      `${labelCell("system", esc(r.system), "muted")}${labelCell("checks", esc(shownFull(r.what)), "wrap")}${labelCell("quarantine", watchQuarantine(r, w.hours), "wrap")}${labelCell("", act)}</tr>`;
   }).join("");
   const table = w.rows.length
-    ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">watch</th><th data-role="glance">state</th><th data-role="glance">severity</th><th data-role="glance">system</th><th>checks</th><th></th></tr>${rows}</table></div>`
+    ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">watch</th><th data-role="glance">state</th><th data-role="glance">severity</th><th data-role="glance">system</th><th>checks</th><th>quarantine</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">No watch is set.</div>`;
-  const note = `<div class="panel"><div>${w.rows.length} watches, ${w.tripped} tripped, ${w.paused} paused</div>${liveMsg("watch")}` +
-    `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. Only the machine holding the fleet lease runs Sentinel.</div></div>`;
+  const note = `<div class="panel"><div>${w.rows.length} watches, ${w.tripped} tripped, ${w.paused} paused, ${w.quarantined} quarantined</div>${liveMsg("watch")}` +
+    `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>). Only the machine holding the fleet lease runs Sentinel.</div></div>`;
   return secHead("settings-watches", "Watches", w.rows.length, w.tripped ? "bad" : w.paused ? "warn" : "") + note + table;
 }
 
@@ -260,7 +282,7 @@ async function settingsLiveAct(kind, arg) {
   sset.lbusy = `${kind}:${arg || ""}`; sset.lmsg[sec] = ""; sset.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; }
+  try { await post(`/api/settings/${LIVE_ROUTES[kind]}`, liveReq(kind, arg)); if (kind === "hold") sset.ldraft.holdReason = ""; if (kind === "pause") sset.ldraft.pauseReason = ""; if (kind === "quarantine") { sset.ldraft.qWhy = ""; sset.qopen = ""; } }
   catch (e) { sset.lmsg[sec] = e.message; }
   sset.lbusy = "";
   settingsRender();
@@ -371,13 +393,18 @@ async function settingsAct(key, path, body, done) {
   settingsRefresh();
 }
 
+// The pick's words as the route takes them: `normal` clears the focus, `focus` takes notes' default length, `focus:H` sets H hours.
+const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsWith("focus:") ? { prio: "focus", hours: Number(v.slice(6)) } : { prio: "focus" });
+
 // A project switch: busy for its write, then the page is read again; a refusal is shown above the table.
 async function settingsProjectSet(key, field, value) {
   const [profile, name] = key.split("/");
   sset.busy = "p:" + key; sset.msg["p:"] = "";
   settingsRender();
-  try { await post("/api/settings/project", { profile, name, field, value }); }
-  catch (e) { sset.msg["p:"] = `${key} ${field}: ${e.message}`; }
+  try {
+    if (field === "prio") await post("/api/projects/prio", { profile, name, ...settingsPrioBody(value) });
+    else await post("/api/settings/project", { profile, name, field, value });
+  } catch (e) { sset.msg["p:"] = `${key} ${field}: ${e.message}`; }
   sset.busy = "";
   settingsRender();
   settingsRefresh();
@@ -417,7 +444,8 @@ $("settings").addEventListener("change", settingsOnEdit);
 $("settings").addEventListener("click", (e) => {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
-  if (b.dataset.lk) settingsLiveClick(b);
+  if (b.dataset.qopen !== undefined) { sset.qopen = b.dataset.qopen; settingsRender(); }
+  else if (b.dataset.lk) settingsLiveClick(b);
   else if (b.dataset.keep !== undefined) { sset.ask = ""; settingsRender(); }
   else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
   else if (b.dataset.set) settingsSend(b.dataset.set);

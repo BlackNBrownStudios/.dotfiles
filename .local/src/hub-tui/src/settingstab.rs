@@ -94,7 +94,11 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
         )];
     }
     let set = |r: &&ProjectRow| {
-        r.intake == "paused" || r.inbox == "off" || r.dispatch == "off" || r.share.is_some()
+        r.intake == "paused"
+            || r.inbox == "off"
+            || r.dispatch == "off"
+            || r.share.is_some()
+            || r.prio == "focus"
     };
     let rows: Vec<_> = g.rows.iter().filter(set).collect();
     let mut out = vec![clip_line(
@@ -110,7 +114,7 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     )];
     out.extend(
         Table {
-            header: vec!["PROJECT", "INTAKE", "INBOX", "DISPATCH", "SHARE"],
+            header: vec!["PROJECT", "INTAKE", "INBOX", "DISPATCH", "SHARE", "FOCUS"],
             rows: rows
                 .iter()
                 .map(|r| {
@@ -120,10 +124,15 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
                         r.inbox.to_string().into(),
                         r.dispatch.to_string().into(),
                         r.share.map_or("-".into(), |n| format!("{n}%")).into(),
+                        if r.prio == "focus" {
+                            format!("until {}", r.focus_until).into()
+                        } else {
+                            "-".into()
+                        },
                     ]
                 })
                 .collect(),
-            keep: vec![0, 1, 2, 3, 4],
+            keep: vec![0, 1, 2, 3, 4, 5],
             ..Default::default()
         }
         .fit(w, p.head()),
@@ -325,7 +334,14 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     } else {
         out.extend(
             Table {
-                header: vec!["WATCH", "STATE", "SEVERITY", "SYSTEM", "PAUSED"],
+                header: vec![
+                    "WATCH",
+                    "STATE",
+                    "SEVERITY",
+                    "SYSTEM",
+                    "PAUSED",
+                    "QUARANTINE",
+                ],
                 rows: ws
                     .rows
                     .iter()
@@ -340,10 +356,17 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
                             } else {
                                 "".into()
                             },
+                            match &r.quarantine {
+                                Some(q) => cell(
+                                    format!("until {} ({}): {}", q.until, q.owner, q.why.text()),
+                                    p.warn(),
+                                ),
+                                None => "".into(),
+                            },
                         ]
                     })
                     .collect(),
-                keep: vec![0, 1, 2, 3, 4],
+                keep: vec![0, 1, 2, 3, 4, 5],
                 ..Default::default()
             }
             .fit(w, p.head()),
@@ -364,7 +387,10 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(Line::raw(""));
     let ws = &l.watches;
     out.push(heading(
-        format!("WATCHES  {} tripped, {} paused", ws.tripped, ws.paused),
+        format!(
+            "WATCHES  {} tripped, {} paused, {} quarantined",
+            ws.tripped, ws.paused, ws.quarantined
+        ),
         p,
         w,
     ));
@@ -372,7 +398,7 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(Line::raw(""));
     out.push(clip_line(
         Line::styled(
-            "Change these in agent-web's Settings, or with agent-hold, agentctl pause, machine-mode and watch-companion-loop pause.",
+            "Change these in agent-web's Settings, or with agent-hold, agentctl pause, machine-mode and watch-companion-loop pause and quarantine.",
             p.dim(),
         ),
         w,
@@ -434,6 +460,8 @@ mod tests {
                         inbox: "on",
                         dispatch: "off",
                         share: Some(30),
+                        prio: "focus",
+                        focus_until: "12-01 14:30".into(),
                         ..ProjectRow::default()
                     },
                     ProjectRow {
@@ -445,6 +473,7 @@ mod tests {
                         ..ProjectRow::default()
                     },
                 ],
+                ..ProjectsGroup::default()
             },
         }
     }
@@ -500,7 +529,7 @@ mod tests {
         );
     }
     fn live() -> Live {
-        use hub_core::settings_live::{HoldRow, Holds, Mode, Pause, WatchRow, Watches};
+        use hub_core::settings_live::{HoldRow, Holds, Mode, Pause, Quarantine, WatchRow, Watches};
         Live {
             holds: Holds {
                 rows: vec![HoldRow {
@@ -538,10 +567,16 @@ mod tests {
                     state: "TRIP".into(),
                     severity: "high".into(),
                     paused: true,
+                    quarantine: Some(Quarantine {
+                        until: "Tue 1 Dec 14:30".into(),
+                        owner: "human".into(),
+                        why: Shown::note("waits on the vendor"),
+                    }),
                     ..WatchRow::default()
                 }],
                 tripped: 1,
                 paused: 1,
+                quarantined: 1,
                 ..Watches::default()
             },
         }
@@ -562,9 +597,11 @@ mod tests {
         assert!(s.contains("the clock wants full"), "{s}");
         assert!(s.contains("HOLDS  1") && s.contains("deploy window"), "{s}");
         assert!(
-            s.contains("WATCHES  1 tripped, 1 paused") && s.contains("disk-full"),
+            s.contains("WATCHES  1 tripped, 1 paused, 1 quarantined") && s.contains("disk-full"),
             "{s}"
         );
+        assert!(s.contains("waits on the vendor"), "{s}");
+        assert!(s.contains("until 12-01 14:30"), "{s}");
         // Negative control: a fleet that runs, with nothing held, says so.
         let r = Read {
             page: page(),
