@@ -124,13 +124,20 @@ _test_pick_fanout() {
 }
 
 # _test_pick_sourced <files>: the tracked .sh files whose basename an uncommented source line of one
-# of <files> names. Limit: a file sourced through a variable name or a glob is not seen.
+# of <files> names, and the ones those name, to any depth (a function of a file two sources away
+# still shares the process). Limit: a file sourced through a variable name or a glob is not seen.
 _test_pick_sourced() {
-  local f names
-  names="$(while read -r f; do [ -f "$_TEST_PICK_REPO/$f" ] && uncomment <"$_TEST_PICK_REPO/$f"; done <<<"$1" |
-    grep -E "$_TEST_PICK_SOURCE_RE" | grep -oE '[A-Za-z0-9_.-]+\.sh' | sort -u)" || true
-  [ -n "$names" ] || return 0
-  git -C "$_TEST_PICK_REPO" ls-files -- '*.sh' 2>/dev/null | awk -F/ 'NR == FNR { n[$0]; next } $NF in n' <(printf '%s\n' "$names") - || true
+  local f names new=$1 seen="" out=""
+  while [ -n "$new" ]; do
+    seen+=$new$'\n'
+    names="$(while read -r f; do [ -f "$_TEST_PICK_REPO/$f" ] && uncomment <"$_TEST_PICK_REPO/$f"; done <<<"$new" |
+      grep -E "$_TEST_PICK_SOURCE_RE" | grep -oE '[A-Za-z0-9_.-]+\.sh' | sort -u)" || true
+    [ -n "$names" ] || break
+    new="$(git -C "$_TEST_PICK_REPO" ls-files -- '*.sh' 2>/dev/null | awk -F/ 'NR == FNR { n[$0]; next } $NF in n' <(printf '%s\n' "$names") -)" || true
+    out+=$new$'\n'
+    new="$(grep -v '^$' <<<"$new" | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
+  done
+  grep -v '^$' <<<"$out" | sort -u || true
 }
 
 # _test_pick_sourcers <lib basenames, one a line>: the tracked files with an uncommented `. <path>`
@@ -160,8 +167,10 @@ _test_pick_sourcers() {
 # its function spans. sid[file, line] is the span the line sits in, fname[span] the names defined
 # there (a nested definition's name joins its outer one's), and bad[file] marks a file it cannot
 # read that way: a column-0 definition inside an open one (a body closed by an indented brace), or
-# a definition or a heredoc left open at the end (finish()). H[file, line] marks a heredoc's body
-# line, where a `#` line is data; a `<<` inside `((` is a shift, not a heredoc.
+# a definition, a heredoc or a quote left open at the end (finish()), two heredocs opened on one
+# line. lex() carries the open quotes across lines, so H[file, line] marks a line that starts in a
+# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts; a
+# `<<` inside `((` is a shift, not a heredoc.
 # A definition starts at column 0; one indented outside a function (inside an `if`) is top-level code.
 _TEST_PICK_SPAN_AWK='
   function hdr(s,   m) {
@@ -173,16 +182,44 @@ _TEST_PICK_SPAN_AWK='
     sub(/^[[:space:]]*(function[[:space:]]+)?/, "", m); sub(/[[:space:]]*\(\)$/, "", m)
     return m
   }
-  function span(f, n, s,   h, r, w) {
+  # lex(f, s): the quote stack qs[f] after the line, one character a level: the quote, "a" for an
+  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line; a `<<word` in code
+  # opens a heredoc.
+  function lex(f, s,   q, i, n, c, t, w) {
+    q = qs[f]; n = length(s)
+    for (i = 1; i <= n; i++) {
+      c = substr(s, i, 1); t = substr(q, length(q))
+      if (t == "\047") { if (c == "\047") q = substr(q, 1, length(q) - 1); continue }
+      if (c == "\\") { i++; continue }
+      if (t == "a") { if (c == "\047") q = substr(q, 1, length(q) - 1); continue }
+      if (c == "$" && substr(s, i + 1, 1) == "(") { q = q "("; i++; continue }
+      if (t == "\"") { if (c == "\"") q = substr(q, 1, length(q) - 1); continue }
+      if (c == "\"") q = q c
+      else if (c == "\047") q = q (substr(s, i - 1, 1) == "$" ? "a" : c)
+      else if (t == "(" && c == "(") q = q c
+      else if (t == "(" && c == ")") q = substr(q, 1, length(q) - 1)
+      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) break
+      else if (c == "<" && substr(s, i - 1, 1) != "<" && s !~ /\(\(/ &&
+        match(substr(s, i), /^<<-?[[:space:]]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
+        if (hw[f] != "") bad[f] = 1
+        w = substr(s, i + 2, RLENGTH - 2); i += RLENGTH - 1; hs[f] = w ~ /^-/
+        sub(/^-?[[:space:]]*["\047\\]?/, "", w); sub(/["\047]$/, "", w); hw[f] = w
+      }
+    }
+    qs[f] = q
+  }
+  function span(f, n, s,   h, r, w, q) {
     if (hw[f] != "") {
       H[f, n] = 1; w = s; if (hs[f]) sub(/^\t+/, "", w)
       if (w == hw[f]) hw[f] = ""
       if (cur[f]) sid[f, n] = cur[f]
       return
     }
-    if (s !~ /\(\(/ && match(s, /(^|[^<])<<-?[[:space:]]*["\047]?[A-Za-z_][A-Za-z0-9_]*/)) {
-      w = substr(s, RSTART, RLENGTH); sub(/^[^<]?<</, "", w); hs[f] = w ~ /^-/
-      sub(/^-?[[:space:]]*["\047]?/, "", w); hw[f] = w
+    q = qs[f]; lex(f, s)
+    if (q != "") {
+      if (substr(q, length(q)) != "(") H[f, n] = 1
+      if (cur[f]) sid[f, n] = cur[f]
+      return
     }
     h = hdr(s)
     if (cur[f]) {
@@ -197,7 +234,11 @@ _TEST_PICK_SPAN_AWK='
     r = hrest; sub(/[[:space:]]+#.*$/, "", r)
     cur[f] = r ~ /^[[:space:]]*[{(].*[})][[:space:]]*;?[[:space:]]*$/ ? 0 : ids
   }
-  function finish(   f) { for (f in cur) if (cur[f]) bad[f] = 1; for (f in hw) if (hw[f] != "") bad[f] = 1 }
+  function finish(   f) {
+    for (f in cur) if (cur[f]) bad[f] = 1
+    for (f in hw) if (hw[f] != "") bad[f] = 1
+    for (f in qs) if (qs[f] != "") bad[f] = 1
+  }
 '
 
 # _test_pick_touched <lib>: the functions the change from $TEST_PICK_BASE to HEAD touches in <lib>,
@@ -227,14 +268,18 @@ _test_pick_touched() {
 
 # The awk the call readers share. scan(<text>, <calls>, <built>) adds each word of the text that can
 # call a function to <calls>: a run of name characters not after a `/` or `$` (a path, a variable)
-# and not before a `/` or `=` (a path, an assignment); a word just before a `$` also goes in <built>,
-# a name built at run time (`"cmd_$v"`). prefixes(<name>, <arr>) adds each prefix of the name that
-# ends in `_` or `-` after a letter, so a touched cmd_effect is called by `"cmd_$v"`.
+# and not before a `/` or `=` (a path, an assignment), or the word of a `${name:-word}`; a word just
+# before a `$` also goes in <built>, a name built at run time (`"cmd_$v"`). prefixes(<name>, <arr>)
+# adds each prefix of the name that ends in `_` or `-` after a letter, so a touched cmd_effect is
+# called by `"cmd_$v"`.
 _TEST_PICK_TOK_AWK='
-  function scan(s, calls, built,   t, b, a) {
+  function scan(s, calls, built,   t, b, p, a) {
     while (match(s, /[A-Za-z0-9_:.-]+/)) {
       t = substr(s, RSTART, RLENGTH); b = RSTART > 1 ? substr(s, RSTART - 1, 1) : ""
+      p = RSTART > 2 ? substr(s, RSTART - 2, 1) : ""
       a = substr(s, RSTART + RLENGTH, 1); s = substr(s, RSTART + RLENGTH)
+      # ${name:-word} and its kin: the word after the operator is a name the expansion can run.
+      if (b == "{" && p == "$") { if (!match(t, /^[A-Za-z0-9_]+:?[-=+?]/)) continue; t = substr(t, RLENGTH + 1) }
       if (b == "/" || b == "$" || t !~ /^[A-Za-z_]/) continue
       if (a != "/" && a != "=") calls[t] = 1
       if (a == "$") built[t] = 1
@@ -292,7 +337,7 @@ _test_pick_close() {
     function hitlist(l,   m, ks, j) { m = split(l, ks, SUBSEP); for (j = 2; j <= m; j++) hitkey(ks[j]) }
     BEGIN { k = split(ENVIRON["PICK_TOUCHED"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") add(a[i]) }
     { span(FILENAME, FNR, $0) }
-    $0 !~ /^[[:space:]]*#/ { index_line(((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0) }
+    $0 !~ /^[[:space:]]*#/ || (FILENAME, FNR) in H { index_line(((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0) }
     END {
       finish()
       for (qi = 1; qi <= qn; qi++) {
