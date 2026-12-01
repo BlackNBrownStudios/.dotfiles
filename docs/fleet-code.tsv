@@ -157,6 +157,7 @@ agent-queue	plan_item_rows	.local/src/agent-queue/lib/plan.sh
 agent-queue	phase_hold	.local/src/agent-queue/lib/plan.sh
 agent-queue	kept_queued	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_lock_short	.local/src/agent-queue/lib/plan.sh
+agent-queue	plan_inboxed_short	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_add_waiting	.local/src/agent-queue/lib/plan.sh
 agent-queue	cmd_add_one	.local/src/agent-queue/lib/plan.sh
 agent-queue	admission_now	.local/src/agent-queue/lib/admission.sh
