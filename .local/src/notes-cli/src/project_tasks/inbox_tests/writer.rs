@@ -250,7 +250,7 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
 }
 
 #[test]
-fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_files_with_that_origin() {
+fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_tag() {
     let v = vault("origin-carry", "", "");
     let s = |x: &str| Some(x.to_string());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
@@ -289,7 +289,10 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_files_with_that_origin() 
     );
     assert!(!open[1].contains("#origin/"), "{open:?}");
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
-    // Triage files the line: the event keeps the origin, the row on the board never carries it.
+}
+
+#[test]
+fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on_the_row() {
     let v = vault(
         "origin-filed",
         "- feat(x): P2 the switch #origin/plan\n- fix(bench): plain\n",

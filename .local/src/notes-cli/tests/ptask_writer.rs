@@ -1174,6 +1174,12 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
         )),
         Some(4)
     );
+}
+
+#[test]
+fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
+    let h = Home::new("direct-runner");
+    let code = |o: Output| o.status.code();
     // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass; its row waits too.
     for flags in [vec![], vec!["--origin", "ask-sweep"]] {
         let o = add_as(
@@ -1251,8 +1257,14 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
             && !ob.contains("#agent #p:demo #from/abcdef01 epic(ui)"),
         "{ob}"
     );
+}
+
+#[test]
+fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files_an_epic() {
+    let h = Home::new("human-lane-raw");
+    let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
     // A session's raw words still wait in the sheet's own inbox, and a script's epic is a proposal.
-    ok(&human(&[], "the menu flickers"));
+    ok(&add_human(&h, &[sess], "the menu flickers"));
     assert!(
         h.sheet().contains("## Inbox\n- [ ] the menu flickers"),
         "{}",

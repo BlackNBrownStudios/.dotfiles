@@ -309,15 +309,8 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     assert!(!ingest().contains(r#""origin""#), "{}", ingest());
     // A named writer is recorded as the row's origin, so a reader tells a story row apart.
     let story = Writer {
-        automated: false,
-        hand: false,
-        checked: Vec::new(),
-        key: None,
-        person: false,
         name: Some(crate::ingest::ORIGIN_STORY.into()),
-        refused: None,
-        ingest: false,
-        runner: false,
+        ..Writer::human()
     };
     add(
         &v.p,

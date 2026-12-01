@@ -637,26 +637,15 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
     // An ingest runner: the automated writer whose row is filed, not inboxed.
     let session = Writer {
         automated: true,
-        hand: false,
         ingest: true,
         runner: true,
-        checked: Vec::new(),
-        key: None,
-        person: false,
         name: Some("inbox-plan".into()),
-        refused: None,
+        ..Writer::human()
     };
     // `from_env` with no session, runner or --origin: a person at a terminal.
     let person = Writer {
-        automated: false,
-        hand: false,
-        checked: Vec::new(),
-        key: None,
         person: true,
-        name: None,
-        refused: None,
-        ingest: false,
-        runner: false,
+        ..Writer::human()
     };
     let add_as = |text: &str, want: Option<&str>, w: &Writer| {
         add_via(
