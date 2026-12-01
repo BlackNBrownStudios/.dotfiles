@@ -14,9 +14,9 @@
 //! batch take, holds (any resource) and a runner's budget raise, then each later
 //! phase of the agent-web epic's rows (P4: [`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
-//! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P7: the project, setting
-//! and lease rows; P8: the notes capture rows, `notes`; P10: the intake view), each `do` row with
-//! the CLI it replaces in `cli`.
+//! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
+//! rows of `sessions`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
+//! P10: the intake view), each `do` row with the CLI it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -28,6 +28,8 @@ use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 use crate::settings_live::{self, Holds};
 
 mod notes;
+mod sessions;
+pub use sessions::{snapshot_status, SnapshotStatus};
 
 /// What a request carries: param name to value. An empty value is the same as an absent one.
 pub type Args = BTreeMap<String, String>;
@@ -63,6 +65,8 @@ pub enum Record {
     Setting,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
+    /// The fleet as a whole: the Sessions tab's head (a spin-down and back up).
+    Fleet,
     /// The Daily tab's capture bar.
     Daily,
     /// One open task row of today's `## Focus`.
@@ -104,6 +108,8 @@ pub enum Kind {
     /// Words the human types (a why, a nudge) or a line as a tool printed it: one line, no
     /// control characters, not read as an option.
     Text,
+    /// A positional argument (a reason, a fact): a short line, no `--` word (`sessions::is_arg`).
+    Arg,
     /// A pull request as `OWNER/REPO#N`, the form `watch-companion-loop resolve --pr` takes.
     Pr,
     /// A positive number of hours, a fraction allowed (`notes projects --hours` reads an f64).
@@ -122,8 +128,8 @@ pub struct Param {
     pub required: bool,
 }
 
-/// What a row's build reads: the runner, the read of the sessions it plans against, the KIND of a
-/// runner's conf, the clock and the holds in force (a test, or the hub's own fake, swaps each).
+/// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
+/// holds, the fleet state's sessions and a session's cwd (a test, or the hub's fake, swaps each).
 pub struct Ctx<'a> {
     pub runner: &'a dyn Runner,
     pub gather: fn(&dyn Runner) -> Snapshot,
@@ -131,6 +137,8 @@ pub struct Ctx<'a> {
     pub kind: fn(&str) -> Option<String>,
     pub now: fn() -> i64,
     pub holds: fn() -> Holds,
+    pub state: fn() -> Vec<serde_json::Value>,
+    pub cwd_of: fn(&str) -> Option<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -141,6 +149,8 @@ impl<'a> Ctx<'a> {
             kind: conf_kind,
             now: || chrono::Utc::now().timestamp(),
             holds: settings_live::holds_now,
+            state: sessions::fleet_state,
+            cwd_of: sessions::cwd_of,
         }
     }
 }
@@ -156,8 +166,8 @@ pub enum Build {
 }
 
 /// One action. It serializes as a page reads it (`GET /api/action`): what it asks and records,
-/// without the audit noun, the CLI it stands for or how it is built.
-#[derive(Serialize)]
+/// without the CLI it stands for or how it is built.
+#[derive(Clone, Copy, Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -767,8 +777,8 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     ])
 }
 
-/// A row on a project, a setting or the lease: one CLI, asked once unless it says otherwise.
-fn row(
+/// A row on any record: one CLI, asked once unless it says otherwise (`Def { .., ..row(..) }`).
+const fn row(
     (name, label, describe): (&'static str, &'static str, &'static str),
     on: Record,
     params: &'static [Param],
@@ -776,6 +786,8 @@ fn row(
     build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
 ) -> Def {
     let noun = match on {
+        Record::Session => "session",
+        Record::Fleet => "fleet",
         Record::Setting => "setting",
         Record::Lease => "lease",
         _ => "project",
@@ -836,6 +848,7 @@ mod hold_rows;
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
+    t.extend(sessions::ROWS.iter().copied());
     t.extend(hold_rows::rows());
     t.extend(agentctl_rows());
     t.extend(dispatch_rows());
@@ -869,6 +882,7 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
         Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
         Kind::Number => hold_rows::is_amount(v),
+        Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
         }
@@ -941,6 +955,7 @@ pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    mod hints;
     mod hold_rows;
 
     use super::*;
@@ -994,7 +1009,7 @@ mod tests {
     fn every_session_action_is_a_row_with_its_confirm() {
         let t: Vec<Def> = table()
             .into_iter()
-            .filter(|d| d.on == Record::Session && d.name != "shepherd-say")
+            .filter(|d| Action::parse(d.name).is_some())
             .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
@@ -1373,123 +1388,5 @@ mod tests {
         );
         assert_eq!(find("renew").unwrap().confirm, Confirm::Once);
         assert!(ran("renew", &[("target", "x")]).is_err());
-    }
-
-    /// The CLI verbs that change something and that the human may be told to run: a hint naming
-    /// one needs a row in [`table`] (its `cli`) or an entry in `PENDING`. A tool or verb the human
-    /// is newly handed is added here. Reads (`show`, `list`, `logs`, `status`) are not controls.
-    const CONTROLS: &[&str] = &[
-        "agent-ask batch",
-        "agent-hold set",
-        "agent-hold release",
-        "agentctl budget",
-        "agentctl start",
-        "agentctl stop",
-        "agentctl restart",
-        "agentctl reload",
-        "fleet-dispatch run",
-        "fleet-dispatch start",
-        "fleet-dispatch reap",
-        "fleet-dispatch restore",
-        "fleet-shepherd run",
-        "fleet-shepherd skip",
-        "fleet-shepherd say",
-        "watch-companion-loop recheck",
-        "watch-companion-loop resolve",
-        "watch-companion-loop quarantine",
-        "watch-companion-loop run",
-        "agent-notify flush",
-        "session-snapshot down",
-        "session-snapshot up",
-        "fleet-sessions label",
-        "fleet-sessions mark",
-        "fleet-sessions escalate",
-        "fleet-lease renew",
-        "agent-queue add",
-        "notes projects --commit",
-        "notes projects --stage ",
-        "notes projects --target",
-        "notes projects --release",
-        "settings promote",
-        "agent-queue cancel",
-        "agent-queue bump",
-        "claude-acct park",
-        "claude-acct unpark",
-        "claude-acct move",
-        "sessions resume",
-        "notes inbox add",
-        "notes backlog --add",
-        "notes zettel new",
-        "notes meeting new",
-        "notes focus start",
-        "notes focus mv",
-        "notes focus ingest",
-    ];
-
-    /// The controls a hint still names with no row, each with the phase of the agent-web epic
-    /// (`~/.agent/plans/_live/pasted-content-id-3a2d-s-ctrl-o-purrfect-peach.md`) whose row
-    /// replaces the hint. A phase deletes its entries when it lands; the test also fails on an
-    /// entry no hint names any more.
-    const PENDING: &[(&str, &str)] = &[];
-
-    /// The controls the live (non-test, non-comment) string lines of `src` name.
-    fn hints(src: &str) -> Vec<&'static str> {
-        let live = src.split("#[cfg(test)]\nmod ").next().unwrap_or(src);
-        let mut out = Vec::new();
-        for line in live.lines().map(str::trim) {
-            if line.starts_with("//") || !line.contains('"') {
-                continue;
-            }
-            out.extend(CONTROLS.iter().filter(|c| line.contains(*c)));
-        }
-        out
-    }
-
-    fn sources(dir: &std::path::Path, out: &mut Vec<String>) {
-        for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let p = e.path();
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if p.is_dir() && name != "tests" {
-                sources(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs") && name != "tests.rs" {
-                out.push(std::fs::read_to_string(&p).unwrap());
-            }
-        }
-    }
-
-    #[test]
-    fn the_hint_scan_reads_live_strings_only() {
-        let src = "let a = \"Run agent-ask batch --take\";\n// \"agent-hold release x\"\nlet b = 1;\n#[cfg(test)]\nmod tests { \"agentctl budget\" }\n";
-        assert_eq!(hints(src), ["agent-ask batch"]);
-        assert!(hints("let c = \"agent-queue show x\";").is_empty());
-    }
-
-    #[test]
-    fn every_hint_that_names_a_cli_has_a_row() {
-        let mut files = Vec::new();
-        sources(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut files,
-        );
-        let named: std::collections::BTreeSet<&str> = files.iter().flat_map(|f| hints(f)).collect();
-        let rows: Vec<&str> = table().iter().flat_map(|d| d.cli.iter().copied()).collect();
-        let unowned: Vec<&&str> = named
-            .iter()
-            .filter(|c| !rows.contains(c) && !PENDING.iter().any(|(p, _)| p == *c))
-            .collect();
-        assert!(
-            unowned.is_empty(),
-            "a hint tells the human to run {unowned:?}, which has no row in action_table::table: add the row and its button (dashboards.md rule 7)"
-        );
-        for (p, phase) in PENDING {
-            assert!(
-                named.contains(p),
-                "PENDING names `{p}` ({phase}) but no hint does: delete the entry"
-            );
-            assert!(
-                !rows.contains(p),
-                "`{p}` has a row now: delete its PENDING entry"
-            );
-        }
     }
 }

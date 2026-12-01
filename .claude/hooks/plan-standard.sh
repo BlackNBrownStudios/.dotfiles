@@ -11,6 +11,11 @@
 DOC="$HOME/.local/src/docs/planning.md"
 
 INPUT=$(cat)
+# hook.plan-standard.MODE: off does nothing, report logs the gaps it would have denied on and allows
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
+MODE=$(hook_mode plan-standard)
+[ "$MODE" != off ] || exit 0
 event=$(jq -r '.hook_event_name // empty' <<<"$INPUT" 2>/dev/null)
 case "$event" in
   UserPromptSubmit) [ "$(jq -r '.permission_mode // empty' <<<"$INPUT")" = plan ] || exit 0 ;;
@@ -39,7 +44,9 @@ if [ "$event" = UserPromptSubmit ]; then
   rules=$(grep -E '^(Chain|Phases|Owners): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
-  jq -nc --arg c "Plan standard for $label. ExitPlanMode is denied unless the plan meets these rules:
+  verb="ExitPlanMode is denied unless the plan meets these rules:"
+  [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
+  jq -nc --arg c "Plan standard for $label. $verb
 $rules
 Full text and where to look: $DOC" \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
@@ -196,6 +203,7 @@ fi
 reason="plan-standard: ${#gaps[@]} gap(s) for $label. Fix the plan file and call ExitPlanMode again."
 for g in "${gaps[@]}"; do reason+=$'\n'"- $g"; done
 reason+=$'\n'"Standard: $DOC"
+[ "$MODE" != report ] || { hook_report plan-standard "$reason"; exit 0; }
 # gate: hook-plan-standard
 jq -nc --arg r "$reason" \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
