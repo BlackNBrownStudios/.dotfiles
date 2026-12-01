@@ -129,6 +129,9 @@ pub struct Page {
     /// Next stage's head: `beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet`, or
     /// `no stage after this one` at the top.
     pub next_says: String,
+    /// The maturity ladder, least to most real (`notes projects --stages`), the stages agent-web's
+    /// Set stage offers; empty when it could not be read.
+    pub ladder: Vec<String>,
     /// None at the top stage or when the check could not be read.
     pub gate: Option<Gate>,
     pub next_rows: Vec<Requirement>,
@@ -618,7 +621,7 @@ pub fn read_with(
             None
         }
     };
-    let ladder = match runner.run(&["notes".into(), "projects".into(), "--stages".into()]) {
+    p.ladder = match runner.run(&["notes".into(), "projects".into(), "--stages".into()]) {
         Ok(o) => o
             .lines()
             .next()
@@ -632,16 +635,16 @@ pub fn read_with(
         }
     };
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
-    p.next_says = if ladder.iter().any(|s| s == stage) {
+    p.next_says = if p.ladder.iter().any(|s| s == stage) {
         NO_NEXT.into()
     } else {
-        if !ladder.is_empty() {
+        if !p.ladder.is_empty() {
             p.errors
                 .push(format!("notes projects --stages: no stage {stage}"));
         }
         "next stage  not read".into()
     };
-    if let Some(next) = next_on(&ladder, stage) {
+    if let Some(next) = next_on(&p.ladder, stage) {
         p.next_says = format!("{next}  not read");
         match stage_json::<StageOut>(
             runner,
@@ -1193,6 +1196,11 @@ mod tests {
         assert!(p.next_says.starts_with("beta  4 of 12 met"));
         let p = read(&fake(2), "game", "alpha", NOW);
         assert_eq!(p.next_says, "beta  not read", "never the top stage's words");
+        assert_eq!(
+            p.ladder,
+            ["draft", "dev", "alpha", "beta", "prod"],
+            "the stages Set stage offers"
+        );
         assert_eq!(p.systems.len(), 2);
         assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
         assert!(p.errors.iter().all(|e| e.contains("exited 2")));

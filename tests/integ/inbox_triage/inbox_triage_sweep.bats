@@ -905,10 +905,10 @@ keyed_row_left() {
   assert_output --partial 'Open rows read: 0 (agent 0, human 0) on 0 projects. Judged: 0. Not judged yet: 0.'
 }
 
-@test "--report without --backlog, or with --priority, is refused and asks no model" {
+@test "a bare --report is the intake report, --report with --priority is refused, and neither asks a model" {
   run "$TRIAGE" --report
-  assert_failure 2
-  assert_output --partial '--report goes with --backlog'
+  assert_success
+  assert_output --partial '# Intake answers'
   run "$TRIAGE" --backlog --report --priority
   assert_failure 2
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a model was asked"
