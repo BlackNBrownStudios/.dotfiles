@@ -657,6 +657,7 @@ for want, r in [
     ("release", row("o/game", ".github/workflows/release.yml", "workflow_dispatch", "Release builds of v0.5.4")),
     ("maintenance", row("o/other", ".github/workflows/release-drift.yml", "schedule")),
     ("checks", row("o/dot", ".github/workflows/tests.yml", "push")),
+    ("full", row("o/dot", ".github/workflows/tests.yml", "schedule")),
     ("unclassed", row("o/dot", ".github/workflows/tests.yml", "workflow_dispatch")),
 ]:
     got = m.run_classes().of(r)

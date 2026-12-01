@@ -63,6 +63,12 @@ class = "gate"
 event = "pull_request"
 file = ["checks.yml", "tests.yml", "test.yml", "checks.yaml", "validate.yml", "task-pr-gate.yml", "vikunja-pr-gate.yml", "ci.yml"]
 
+# ---- main's full suite: dotfiles' tests.yml has no push run, its schedule run is the suite ----
+[[rule]]
+class = "full"
+file = "tests.yml"
+event = "schedule"
+
 # ---- housekeeping that runs on any trigger ----
 [[rule]]
 class = "maintenance"

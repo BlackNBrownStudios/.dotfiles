@@ -49,8 +49,9 @@ on:
   # moment, and main's full suite is the daily schedule (~/.local/src/docs/ci.md: every push to
   # main, or a nightly on main, runs the full suite). A push run per merge was 12% of dotfiles'
   # runner-hours (138 of 1,154 in the 24 hours to 2026-12-01 05:30 UTC; plan ar-7175, P2). A red
-  # on main shows in the next pull request run (its fail-before job runs a fix's tests on the
-  # base) and in the schedule run, which also saves the caches and the shard weights table.
+  # on main shows first in the schedule run, which also saves the caches and the shard weights
+  # table (a fix pull request's fail-before job sees it sooner, for its own tests only). A change
+  # to a cache key runs cold until that run: dispatch this workflow on main to warm it.
   # `labeled` is here for one label: agent-queue puts `ci-front` on an urgent item's PR, and the
   # run that starts is the PR's own run again, now on GitHub-hosted runners (the concurrency group
   # below cancels the pool run it replaces). Any other label gets a run of its own that cancels
