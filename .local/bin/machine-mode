@@ -157,7 +157,7 @@ record_undo() {
 
 # undo -- restore the state before the last hand switch. Refused once the state is not the one that
 # switch wrote (the clock moved it, or another switch did), so an old Undo never reverts a newer change.
-undo() {
+undo_switch() {
   local tmp prev
   [ -f "$UNDO" ] || die "nothing to undo"
   if [ "$(sed 's/^/NOW:/' "$STATE" 2>/dev/null)" != "$(grep '^NOW:' "$UNDO")" ]; then
@@ -184,7 +184,7 @@ case "${1:-}" in
   -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
   next) MM_RECORD_UNDO=1 switch "$(next_mode)" ;;
   clock) clock ;;
-  undo) undo ;;
+  undo) undo_switch ;;
   auto) read -r part want <<< "$(clock_target)"; [ -n "$part" ] || exit 1; MM_RECORD_UNDO=1 switch "$want" clock "$part" ;;
   *)
     mode_row "$1" >/dev/null || die "no mode '$1' (modes: $(mode_names | paste -sd' '))"
