@@ -129,6 +129,9 @@ pub struct Page {
     /// Next stage's head: `beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet`, or
     /// `no stage after this one` at the top.
     pub next_says: String,
+    /// The maturity ladder, least to most real (`notes projects --stages`), the stages agent-web's
+    /// Set stage offers; empty when it could not be read.
+    pub ladder: Vec<String>,
     /// None at the top stage or when the check could not be read.
     pub gate: Option<Gate>,
     pub next_rows: Vec<Requirement>,
@@ -641,6 +644,7 @@ pub fn read_with(
         }
         "next stage  not read".into()
     };
+    p.ladder = ladder.clone();
     if let Some(next) = next_on(&ladder, stage) {
         p.next_says = format!("{next}  not read");
         match stage_json::<StageOut>(
@@ -1193,6 +1197,11 @@ mod tests {
         assert!(p.next_says.starts_with("beta  4 of 12 met"));
         let p = read(&fake(2), "game", "alpha", NOW);
         assert_eq!(p.next_says, "beta  not read", "never the top stage's words");
+        assert_eq!(
+            p.ladder,
+            ["draft", "dev", "alpha", "beta", "prod"],
+            "the stages Set stage offers"
+        );
         assert_eq!(p.systems.len(), 2);
         assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
         assert!(p.errors.iter().all(|e| e.contains("exited 2")));

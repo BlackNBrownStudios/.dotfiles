@@ -250,10 +250,62 @@ function pOpened(c) {
     if (pg.flow_line) html += `<div class="cline">flow: ${esc(pg.flow_line)}</div>`;
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
     html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
+    html += pActions(c, pg);
     html += pg.errors.map((e) => `<div class="panel down">${esc(e)}</div>`).join("");
   } else if (got && got.err) html += `<div class="panel down">${esc(got.err)}</div>`;
   const counts = { departments: deptTotal(pKey(c)), ...(pg ? { overview: pg.need_count, stage: pg.gate ? pg.gate.fail : 0 } : {}) };
   return html + `</div>` + stripHtml(pPage(c), pst.inner, "ptab", [], counts);
+}
+
+// The project's own controls, rows of the action table (hub_core::action_table, POST /api/action):
+// lock the open window as a sprint of N hours (or queue one behind it), set the stage (a move up
+// runs project-stage-check first), promise a target version by a day or clear it, and close the
+// open version, which asks twice. Each is the `notes projects` verb the CLI runs; the card and the
+// page read again after one. The drafts are per project, kept across a re-draw.
+pst.acts = {};
+const pActOf = (c) => (pst.acts[pKey(c)] ||= {
+  hours: "", queue: false, stage: c.stage || "", promise: c.on_time ? `${c.on_time.version} ${c.on_time.target_on}` : "",
+  busy: false, msg: "", bad: false,
+});
+function pActions(c, pg) {
+  const a = pActOf(c), key = esc(pKey(c)), dis = a.busy ? " disabled" : "";
+  const btn = (name, label) => `<button class="btn sm" data-pact="${name}" data-pkey="${key}"${dis}>${label}</button>`;
+  const field = (f, attrs) => `data-pa="${f}" data-pkey="${key}" ${attrs}`;
+  const stages = (pg.ladder || []).map((v) => `<option${v === a.stage ? " selected" : ""}>${esc(v)}</option>`).join("");
+  return `<div class="set-row">` +
+    `<label class="muted">sprint <input type="number" min="1" step="1" ${field("hours", `value="${esc(a.hours)}" placeholder="hours" style="width:5em"`)}></label>` +
+    `<label class="muted"><input type="checkbox" ${field("queue", a.queue ? "checked" : "")}> behind the open one</label> ${btn("sprint-lock", "Lock sprint")}` +
+    (stages ? ` <label class="muted">stage <select ${field("stage", "")}>${stages}</select></label> ${btn("stage", "Set stage")}` : "") +
+    ` <label class="muted">target <input type="text" ${field("promise", `value="${esc(a.promise)}" placeholder="v0.6.0 2026-12-20" style="width:11em"`)}></label> ${btn("target", "Promise")}` +
+    (c.on_time ? ` ${btn("target-clear", "Clear target")}` : "") +
+    ` ${btn("version-release", `Release ${esc(c.version || "version")}`)}</div>` +
+    (a.msg ? (a.bad ? errPanel(a.msg) : `<div class="cline muted wrap">${esc(a.msg)}</div>`) : "");
+}
+
+// One project control: the row's params and its confirm, then the card and the page read again.
+async function pAct(name, key) {
+  const c = pCard(key);
+  if (!c) return;
+  const a = pActOf(c), on = { target: c.name, profile: c.profile };
+  const run = {
+    "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, ...(a.queue ? { queue: "next" } : {}) },
+      a.queue ? `Queue a ${a.hours}-hour sprint of ${c.name} behind the open one?` : `Lock ${c.name}'s open window as a ${a.hours}-hour sprint from now?`] : "Type the sprint's hours."),
+    stage: () => ["stage", { ...on, stage: a.stage }, `Set ${c.name}'s stage to ${a.stage}?`],
+    target: () => (a.promise.trim() ? ["target", { ...on, promise: a.promise.trim() }, `Promise ${c.name} ${a.promise.trim()}?`] : "Type the target as vX.Y.Z YYYY-MM-DD."),
+    "target-clear": () => ["target", { ...on, promise: "none" }, `Clear ${c.name}'s target?`],
+    "version-release": () => ["version-release", on, [`Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens?`, `Release ${c.version || "the version"} of ${c.name} now? It is not undone from here.`]],
+  }[name]();
+  if (typeof run === "string") { a.msg = run; a.bad = true; renderProjects(); return; }
+  a.busy = true; a.msg = ""; a.bad = false;
+  renderProjects();
+  try {
+    const r = await actRun(...run);
+    if (r) a.msg = r.output || "Done.";
+  } catch (e) { a.msg = e.message; a.bad = true; }
+  a.busy = false;
+  renderProjects();
+  refreshProjects();
+  pReadPage(c.name);
 }
 
 // What needs the human, grouped by kind: the work's (hub_core::page::need_groups, the next stage's
@@ -582,8 +634,17 @@ function renderProjects() {
   if (spgShown()) spg.render();
 }
 
+// A project control's draft: kept as typed, never re-drawn, so the field keeps its focus.
+const pActEdit = (e) => {
+  const t = e.target, f = t.dataset?.pa, c = f && pCard(t.dataset.pkey);
+  if (c) pActOf(c)[f] = t.type === "checkbox" ? t.checked : t.value;
+};
+$("projects").addEventListener("input", pActEdit);
+$("projects").addEventListener("change", pActEdit);
 $("projects").addEventListener("click", (e) => {
   if (e.target.id === "p-back") { e.preventDefault(); pGo(null); return; }
+  const act = e.target.closest("[data-pact]");
+  if (act) { pAct(act.dataset.pact, act.dataset.pkey); return; }
   if (e.target.dataset.pfclear) { pFocusClear(e.target.dataset.pfclear); return; }
   const tab = e.target.closest("[data-ptab]");
   if (tab) { pInner(tab.dataset.ptab); return; }

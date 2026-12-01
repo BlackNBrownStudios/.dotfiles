@@ -106,8 +106,8 @@ pub const ROUTES: &[Route] = &[
                 |d| action_table::audit_action(&d),
             )
         },
-        &["target"],
-        &["account"],
+        &["profile", "target"],
+        &["account", "hours", "queue", "stage", "promise", "level"],
     ),
     route(
         "POST",
@@ -173,7 +173,7 @@ pub const ROUTES: &[Route] = &[
         "/api/queue",
         |_| "queue.added".into(),
         &["project"],
-        &["task", "priority", "mode", "tags"],
+        &["task", "priority", "mode", "tags", "after", "row"],
     ),
     route(
         "POST",
@@ -575,6 +575,17 @@ mod tests {
             ("session.moved", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/sprint-lock",
+            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("project.sprint-locked", "personal dotfiles")
+        );
+        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
         let e = entry(
             "ken",
             &Method::POST,
