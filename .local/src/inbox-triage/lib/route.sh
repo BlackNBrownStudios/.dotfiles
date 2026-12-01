@@ -155,9 +155,9 @@ route_ask() {
   [ "$DRY" = 0 ] || intake_keep "$lines" "$out"
 }
 
-# route <lines json> <board json> [replay <answer lines>]: a sweep's untyped lines, each {from, raw,
+# route <lines json> <board json> [<answer lines>]: a sweep's untyped lines, each {from, raw,
 # text, details}, `from` being `outbox` or the project whose inbox holds it, filed by the one model
-# call's answers, or by the answers given (replay: a dry run's kept ones, intake_replayed).
+# call's answers, or by the answers given (a dry run's kept ones, intake_replayed).
 route() {
   local lines="$1" board="$2" epics out
   local -a froms=() raws=() texts=() nears=()
@@ -166,7 +166,7 @@ route() {
   mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$lines")
   mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
   epics="$(epics_open "$board")"
-  if [ "${3:-}" = replay ]; then out="$4"; else route_ask "$lines" "$board" || return; fi
+  if [ $# -ge 3 ]; then out="$3"; else route_ask "$lines" "$board" || return; fi
   local n action id of dest lane plan why how epic rows cands by r from raw text src ctx k near go own_plan
   local -a cv
   local -a args rowv asv

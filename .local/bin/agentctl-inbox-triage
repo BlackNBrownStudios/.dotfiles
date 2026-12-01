@@ -215,6 +215,14 @@ unattended_projects() {
   fleet-dispatch covered 2>/dev/null | paste -sd, - | sed 's/,/, /g'
 }
 
+# inbox_lines <project>: its `## Inbox` lines as a sweep reads them, {from, raw, text, details,
+# typed}; fails, saying so, when notes cannot read it.
+inbox_lines() {
+  local got
+  got="$(notes ptask "$1" inbox --json 2>/dev/null)" || { say "$1: cannot read the inbox"; proof_why "$1: cannot read the inbox"; return 1; }
+  jq -c --arg p "$1" '[.[] | {from: $p, raw, text, details, typed}]' <<<"$got"
+}
+
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
   local ob board all seen near rc=0 mrc p lines from raw text size r details off
@@ -269,8 +277,8 @@ pass() {
   while IFS= read -r p; do
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
-    lines="$(notes ptask "$p" inbox --json 2>/dev/null)" || { say "$p: cannot read the inbox"; proof_why "$p: cannot read the inbox"; rc=1; continue; }
-    all="$(jq -c --arg p "$p" --argjson all "$all" '$all + [.[] | {from: $p, raw, text, details, typed}]' <<<"$lines")"
+    lines="$(inbox_lines "$p")" || { rc=1; continue; }
+    all="$(jq -c --argjson all "$all" '$all + .' <<<"$lines")"
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re))]" <<<"$all")"
 
@@ -457,8 +465,8 @@ main() {
       --size) SIZE=1; shift ;;
       --report) REPORT=1; shift ;;
       apply) APPLY=1; shift ;;
-      --only) [[ "${2:-}" =~ ^[0-9a-f]{10}$ ]] || { say "--only takes a line hash (--report lists them)"; return 2; }; ONLY_HASHES+=" $2"; shift 2 ;;
-      --change) [ -n "${3:-}" ] || { say "--change takes a line hash and a JSON answer"; return 2; }; CHANGE_H="$2" CHANGE_J="$3"; shift 3 ;;
+      --only) is_hash "${2:-}" || { say "--only takes a line hash (--report lists them)"; return 2; }; ONLY_HASHES+=" $2"; shift 2 ;;
+      --change) is_hash "${2:-}" && [ -n "${3:-}" ] || { say "--change takes a line hash and a JSON answer"; return 2; }; CHANGE_H="$2" CHANGE_J="$3"; shift 3 ;;
       --watch) WATCH=1; shift ;;
       --answer) [ -n "${2:-}" ] || { say "--answer takes an ask id"; return 2; }; ANSWER_ID="$2"; shift 2 ;;
       -h|--help) sed -n '2,6p' "$0"; return 0 ;;
@@ -474,8 +482,8 @@ main() {
   [ "$REPORT" = 0 ] || [ "$PRIORITY$LINK$SIZE" = 000 ] || { say "--report goes without --priority, --link or --size"; return 2; }
   [ -z "$ONLY_HASHES" ] || [ "$APPLY" = 1 ] || { say "--only goes with apply"; return 2; }
   # The intake review verbs (lib/intake.sh): --report (without --backlog), --change and apply, each alone but for --project.
-  local verbs; verbs="$APPLY${CHANGE_H:+1}$([ "$BACKLOG" = 1 ] || echo "$REPORT")"
-  [ -z "${verbs//0/}" ] || { [ "${verbs//0/}" = 1 ] && [ "$BACKLOG$WATCH$DRY" = 000 ] && [ -z "$ANSWER_ID" ]; } \
+  local verbs=$((APPLY + (${#CHANGE_H} > 0) + (BACKLOG == 0 ? REPORT : 0)))
+  [ "$verbs" = 0 ] || { [ "$verbs" = 1 ] && [ "$BACKLOG$WATCH$DRY" = 000 ] && [ -z "$ANSWER_ID" ]; } \
     || { say "--report, --change and apply go alone, with --project at most"; return 2; }
   if [ "$REPORT" = 1 ]; then if [ "$BACKLOG" = 1 ]; then backlog_report; else intake_report; fi; return; fi
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
