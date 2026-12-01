@@ -13,6 +13,9 @@ set -euo pipefail
 SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/settings.sh"
+# proof_report: the STALLED promotion writes its verdict through the one writer runners use.
+# shellcheck source=../lib/agent-proof.sh
+. "$(dirname "$SETTINGS_BIN")/../lib/agent-proof.sh"
 
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-${HOME}/.config/agentctl/agents}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
@@ -43,6 +46,11 @@ PAUSE_FILE="$STATE_DIR/PAUSED"
 # reports one older than this, because a forgotten pause stops every scheduled runner
 # without a single red.
 LIVENESS_PAUSE_MAX_S=86400
+
+# A FAILED or STALLED verdict is a liveness fault only from this many bad passes in a row
+# (proof_report's bad_streak). last-outcome changes only on the runner's next pass, so one bad
+# pass whose fault was fixed after it paged until that pass, up to a day for a daily runner.
+LIVENESS_BAD_STREAK=2
 
 die() { printf 'agentctl: %s\n' "$*" >&2; exit 1; }
 
@@ -410,6 +418,7 @@ _outcome_file() { printf '%s/%s/last-outcome' "$STATE_DIR" "$1"; }
 _outcome_seed() {
     local f; f="$(_outcome_file "$1")"
     mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
+    proof_streak_carry "$1"
     printf 'PENDING' > "$f" 2>/dev/null || true
 }
 
@@ -417,12 +426,21 @@ _outcome_promote() {
     local f; f="$(_outcome_file "$1")"
     [ -r "$f" ] || return 0
     [ "$(cat "$f" 2>/dev/null)" = PENDING ] || return 0
-    printf 'STALLED' > "$f" 2>/dev/null || true
-    # The line proof_report would have written, so a reader of activity.log (fleet-bench triage's
-    # row, fleet-runners step 3) has a reason, not "no detail" (ar-6922).
-    printf '[%s] outcome=STALLED why: exited without reporting an outcome (result=%s exit=%s)\n' \
-        "$(date -Is)" "${SERVICE_RESULT:-unknown}" "${EXIT_STATUS:-?}" \
-        >> "$(dirname "$f")/activity.log" 2>/dev/null || true
+    # Through proof_report, so the activity.log line has a reason for a reader (fleet-bench
+    # triage's row, fleet-runners step 3; ar-6922) and the pass counts toward the bad streak.
+    proof_why "exited without reporting an outcome (result=${SERVICE_RESULT:-unknown} exit=${EXIT_STATUS:-?})"
+    proof_report "$1" STALLED
+}
+
+# _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
+# row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
+# than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is
+# no fault itself, so cmd_liveness falls through to its fire check for it on purpose.
+_outcome_standing() {
+    local s
+    s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
+    [[ "$s" =~ ^[0-9]+$ ]] || return 0
+    [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
 
 # The run ledger: one JSON line per finished run in $STATE_DIR/runs.jsonl, read by hub-core's
@@ -941,7 +959,10 @@ timer_seed() {
 #   - no last-outcome, unless it is mid-first-run, or its timer was armed in the last 8 days
 #     (the longest cadence is weekly) and nothing has fired or started it (timer_seed: a
 #     LastTriggerUSec systemd read back from the stamp of its first arming is not a fire)
-#   - last-outcome STALLED or FAILED, or PENDING with the unit not running
+#   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
+#     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
+#     next start's proof_streak_carry records it as one pass), or
+#     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
 #   - a pause older than LIVENESS_PAUSE_MAX_S
@@ -1018,7 +1039,7 @@ cmd_liveness() {
         reported=$((reported + 1))
         case "$(cat "$f")" in
             # FAILED is delivery-loop's word for a pass that ran and failed.
-            STALLED|FAILED) printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue ;;
+            STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { printf '%s: PENDING but not running\n' "$n"; rc=1; }; continue ;;

@@ -139,3 +139,18 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   assert_failure 2
   assert_output --partial "STEP_TIMEOUT='soon' is not a whole number of seconds"
 }
+
+@test "a step's bad streak spans the runner's passes, and a FAILED with no count on file carries as one" {
+  export AGENTCTL_NAME=feeds
+  run "$STEPS_BIN" 'one=say FAILED key-locked 1'
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/one/bad_streak")" 1
+  run "$STEPS_BIN" 'one=say FAILED key-locked 1'
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/one/bad_streak")" 2
+  # A FAILED from before the count existed: the step's PENDING seed carries it as one bad pass.
+  rm "$AGENTCTL_STATE_DIR/one/bad_streak"
+  run "$STEPS_BIN" 'one=say FAILED key-locked 1'
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/one/bad_streak")" 2
+  # Negative control: a WORKED pass ends it.
+  run "$STEPS_BIN" 'one=say WORKED ok'
+  assert [ ! -e "$AGENTCTL_STATE_DIR/one/bad_streak" ]
+}
