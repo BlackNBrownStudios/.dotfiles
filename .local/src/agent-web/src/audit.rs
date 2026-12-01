@@ -107,7 +107,9 @@ pub const ROUTES: &[Route] = &[
             )
         },
         &["profile", "target", "session_id"],
-        &["account", "hours", "queue", "stage", "promise", "level", "label", "fact", "reason"],
+        &[
+            "account", "hours", "queue", "stage", "promise", "level", "label", "fact", "reason",
+        ],
     ),
     route(
         "POST",

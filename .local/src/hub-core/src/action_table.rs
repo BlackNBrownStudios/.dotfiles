@@ -341,8 +341,8 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     ])
 }
 
-/// A row on a project, a setting or the lease: one CLI, asked once unless it says otherwise.
-fn row(
+/// A row on any record: one CLI, asked once unless it says otherwise (`Def { .., ..row(..) }`).
+const fn row(
     (name, label, describe): (&'static str, &'static str, &'static str),
     on: Record,
     params: &'static [Param],

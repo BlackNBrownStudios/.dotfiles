@@ -60,15 +60,8 @@ const fn row(
     build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
 ) -> Def {
     Def {
-        name,
-        label,
-        describe,
-        danger: false,
         confirm,
-        on: Record::Session,
-        params,
-        cli,
-        build,
+        ..super::row((name, label, describe), Record::Session, params, cli, build)
     }
 }
 
