@@ -102,6 +102,23 @@ test("each key is edited by its registry type: a number in its range, a bool or 
   assert.match(h, /A window is at most 7 days\./);
 });
 
+test("a locked row shows its reason, file and rule and no editor; a who: human row says who sets it", () => {
+  const lock = item({ key: "hook.release-guard.MODE", label: "Release guard", kind: "locked", value: null, value_text: "-", source: "locked", source_text: "locked",
+    range: "PR to .claude/hooks/release-guard.py", who: "", rule: "hook-release-guard", file: ".claude/hooks/release-guard.py", reason: "A pushed tag cannot be taken back.", schedule: [] });
+  const human = item({ who: "human", rule: "settings-who-human" });
+  const h = show(page([human, lock]));
+  assert.match(h, /<span class="sname">Release guard<\/span> <span class="muted">hook\.release-guard\.MODE<\/span> <span class="cchip state">Locked<\/span>/);
+  assert.match(h, /A pushed tag cannot be taken back\./);
+  assert.match(h, /a PR to <code>\.claude\/hooks\/release-guard\.py<\/code>/);
+  assert.match(h, /<code>hook-release-guard<\/code>/);
+  assert.doesNotMatch(h, /data-sk="hook\.release-guard\.MODE"/, "a locked row has no editor");
+  // negative control: the settable row keeps its editor and says who sets it
+  assert.match(h, /data-sk="pace\.PACE_SLACK_PCT" data-sf="value"/);
+  assert.match(h, /pace\.PACE_SLACK_PCT<\/span> <b>9<\/b> <span class="ok">override since Mon 09:00<\/span> <span class="cchip state">Human<\/span>/);
+  assert.match(h, /the human, here: the CLI refuses an agent session \(rule <code>settings-who-human<\/code>\)/);
+  assert.doesNotMatch(show(page([item({ who: "any" })])), /state">Human/, "an any key has no human pill");
+});
+
 test("the schedule lists each window with an End by its start, the standing override with none, and the default with no End", () => {
   const w = item({ schedule: [sched({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 }), sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })] });
   const h = show(page([w]));
