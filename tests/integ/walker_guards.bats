@@ -111,3 +111,21 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   assert_failure 1
   refute_output --partial '"deny"'
 }
+
+@test "hook.<guard>.MODE: report logs the denial under the guard's name and allows, off skips the guard, and a locked guard ignores an override" {
+  export SETTINGS_REGISTRY="$ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$T/overrides" SETTINGS_HOOK_REPORT="$T/hook-report.jsonl"
+  printf 'hook.block-pip.MODE|report|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run at /tmp 'pip install x'
+  assert_success; assert_output ''
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = block-pip ]
+  run at "$T/game" 'git tag v0.5.5'
+  denied_by release-guard
+  printf 'hook.block-pip.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  rm -f "$SETTINGS_HOOK_REPORT"
+  run at /tmp 'pip install x'
+  assert_success; assert_output ''
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  rm -f "$SETTINGS_OVERRIDES"
+  run at /tmp 'pip install x'
+  denied_by block-pip
+}

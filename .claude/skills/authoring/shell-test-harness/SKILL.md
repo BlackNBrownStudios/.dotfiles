@@ -19,21 +19,21 @@ metadata:
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?g?make(?=\s)[^;&|()`\n]{0,300}?\stest(?:-(?!files(?=[\s;&|)]|$))[\w-]+)?(?=[\s;&|)]|$)
       use: &ci "push the branch and let the PR's CI run the suite. To iterate here, name one test file, which passes, and so does lint: `bats <file>.bats`, `tests/run-bats.sh <file>.bats`, `make -C tests test-files FILES=<file>.bats` (unquoted: the guard cannot count files inside quotes), `vitest <file>.test.ts`, `pytest <file>.py`, `cargo test -p <crate> <name>`, `make -C tests lint`, and in the private repo `bash tests/<name>.sh` or `tests/ci-uncovered.sh --list`. In dotfiles `tests/pick.sh unit origin/main` (and `integ`, `rust`) lists what the PR's `shell tests` job will pick, and agent-land waits for those checks. A negative control is a pushed commit that breaks the subject, read red in CI, then reverted (shell-test-harness section 3)"
-      mode: deny
+      setting: test-suite
       where: &has_ci '^(?!.*/playtest-bot(?:-[^/]*)?(?:/|$))'
       why: &load "agent test-suite runs held the workstation at load 40 on 28 cores, about 500% CPU of bats in dotfiles worktrees, which holds dispatch (2026-11-23, epic ar-4846); CI runs the same suites off it, and one named file takes seconds of one core"
     # test-files passes with one unquoted FILES=<file>.bats, given once.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?g?make(?=\s)(?!(?=[^;&|()`\n]*\sFILES=[^\s;&|()`\n*?'\"]*\.bats(?=[\s;&|)]|$))(?![^;&|()`\n]*\sFILES=[^;&|()`\n]*\sFILES=))[^;&|()`\n]{0,300}?\stest-files(?=[\s;&|)]|$)
       use: *ci
-      mode: deny
+      setting: test-suite
       where: *has_ci
       why: *load
     # a bats or run-bats.sh run passes when every argument is a .bats file (no glob), a flag but -r, a flag's value or a redirection.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?(?:bats|run-bats\.sh)(?=[\s;&|)]|$)(?!(?=(?:\s+(?:(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.bats(?=[\s;&|)]|$)))*?\s+[^\s;&|()`\n*?<>]*\.bats(?=[\s;&|)]|$))(?:\s+(?:(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-f|--filter|-j|--jobs|-F|--formatter|-o|--output|--report-formatter|--filter-tags|--filter-status|--gather-test-outputs-in|--setup-suite-file|--code-quote-style|--line-reference-format)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.bats(?=[\s;&|)]|$)))*\s*(?=[;&|)`\n]|$))
       use: *ci
-      mode: deny
+      setting: test-suite
       where: *has_ci
       why: *load
     # the dotfiles harness scripts that run suites, by a tests/ path or after a cd into tests, the
@@ -41,34 +41,34 @@ metadata:
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:[^\s=]*/)?tests/|cd\s+\S*tests/?\s*(?:&&|;)\s*(?:\./)?)(?:docker\.sh(?=[\s;&|)]|$)(?!\s+(?:lint|--image|--build|--shell)(?=[\s;&|)]|$))|(?:rust|rust-crates|fleet-agent-smoke)\.sh(?=[\s;&|)]|$)|ci-uncovered\.sh(?=[\s;&|)]|$)(?!\s+--list(?=[\s;&|)]|$)))
       use: *ci
-      mode: deny
+      setting: test-suite
       where: *has_ci
       why: *load
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:\./)?(?:docker\.sh(?=[\s;&|)]|$)(?!\s+(?:lint|--image|--build|--shell)(?=[\s;&|)]|$))|(?:rust|rust-crates|fleet-agent-smoke)\.sh(?=[\s;&|)]|$)|ci-uncovered\.sh(?=[\s;&|)]|$)(?!\s+--list(?=[\s;&|)]|$)))
       use: *ci
-      mode: deny
+      setting: test-suite
       where: '(?:^|/)tests/?$'
       why: *load
     # cargo test with no name filter, no --test target and no --no-run.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?cargo(?:\s+[-+][^\s;&|()`\n]+)*\s+(?:test|nextest\s+run)(?=[\s;&|)]|$)(?!(?:\s+(?:(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?=[\s=;&|)]|$))-[^\s;&|()`\n]*))*\s+(?:(?![-<>]|\d*[<>])[^\s;&|()`\n]+|--no-run(?=[\s;&|)]|$)))
       use: *ci
-      mode: deny
+      setting: test-suite
       where: *has_ci
       why: *load
     # vitest or jest passes the same way with *.test.*, *.spec.* or __tests__/ files.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:pnpm|npx|yarn|bunx|(?:pnpm|npm|yarn)\s+(?:exec|dlx))\s+)?(?:[^\s=]*/)?(?:vitest|jest)(?=[\s;&|)]|$)(?!(?=(?:\s+(?:(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^\s;&|()`\n*?<>]+)(?=[\s;&|)]|$)|run(?=[\s;&|)]|$)))*?\s+[^\s;&|()`\n*?<>]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^\s;&|()`\n*?<>]+)(?=[\s;&|)]|$))(?:\s+(?:(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-c|--config|--project|--reporter|-t|--testNamePattern|--root|-r|--dir|--environment|--pool|--shard|--selectProjects)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^\s;&|()`\n*?<>]+)(?=[\s;&|)]|$)|run(?=[\s;&|)]|$)))*\s*(?=[;&|)`\n]|$))
       use: *ci
-      mode: deny
+      setting: test-suite
       where: *has_ci
       why: *load
     # pytest passes the same way with .py files.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:python3?(?:\.\d+)?|uv\s+run|poetry\s+run|pipenv\s+run)\s+(?:-m\s+)?)?(?:[^\s=]*/)?(?:pytest|py\.test)(?=[\s;&|)]|$)(?!(?=(?:\s+(?:(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.py(?:::[^\s;&|()`\n*?<>]*)?(?=[\s;&|)]|$)))*?\s+[^\s;&|()`\n*?<>]*\.py(?:::[^\s;&|()`\n*?<>]*)?(?=[\s;&|)]|$))(?:\s+(?:(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-k|-m|-p|-c|-o|-n|-W|--rootdir|--maxfail|--deselect|--ignore|--junitxml|--basetemp|--confcutdir)(?=[\s=;&|)]|$))-(?!(?:r|-recursive)(?=[\s;&|)]|$))[^\s;&|()`\n]*|\d*[<>]+(?:&\d*|\s*[^\s;&|()`\n<>]+)|[^\s;&|()`\n*?<>]*\.py(?:::[^\s;&|()`\n*?<>]*)?(?=[\s;&|)]|$)))*\s*(?=[;&|)`\n]|$))
       use: *ci
-      mode: deny
+      setting: test-suite
       where: *has_ci
       why: *load
 ---

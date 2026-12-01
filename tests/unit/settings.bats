@@ -655,3 +655,49 @@ runner_registry() {
   SETTINGS_REGISTRY=$reg settings_covers runner.dream.SCHEDULE
   SETTINGS_REGISTRY=$reg run ! settings_covers runner.dream.COMMAND
 }
+
+@test "hook_mode is deny unless a row of its own says report or off, in force now; a locked row, a missing row and a bad value are deny" {
+  export SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+  run hook_mode plan-standard
+  assert_output deny
+  printf 'hook.plan-standard.MODE|report|0||t\nhook.release-guard.MODE|off|0||t\nhook.nope.MODE|off|0||t\nhook.ask-filed.MODE|bogus|0||t\n' > "$SETTINGS_OVERRIDES"
+  run hook_mode plan-standard
+  assert_output report
+  run hook_mode release-guard
+  assert_output deny
+  run hook_mode nope
+  assert_output deny
+  run hook_mode ask-filed
+  assert_output deny
+  # a window runs only between its bounds, then the standing value comes back by itself
+  printf 'hook.plan-standard.MODE|off|%s|%s|t\n' $((SETTINGS_NOW - 10)) $((SETTINGS_NOW + 10)) > "$SETTINGS_OVERRIDES"
+  run hook_mode plan-standard
+  assert_output off
+  SETTINGS_NOW=$((SETTINGS_NOW + 20)) run hook_mode plan-standard
+  assert_output deny
+}
+
+@test "hook_report appends one json line naming the hook, its mode and the text, and never fails the hook" {
+  export SETTINGS_HOOK_REPORT="$SANDBOX/state/hook-report.jsonl" CLAUDE_CODE_SESSION_ID=sid-9
+  run hook_report ask-filed 'would block: no ask'
+  assert_success
+  run jq -r '[.hook, .mode, .session, .text, (.at | type)] | join(",")' "$SETTINGS_HOOK_REPORT"
+  assert_output 'ask-filed,report,sid-9,would block: no ask,number'
+  SETTINGS_HOOK_REPORT=/proc/nope/x run hook_report ask-filed x
+  assert_success
+}
+
+@test "hooklib reads the same rows as settings_get: mode, a number, a window and a locked or missing row" {
+  export SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+  py() { python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print($1)"; }
+  run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
+  assert_output 'deny 2000'
+  printf 'hook.block-pip.MODE|report|0||t\nhook.large-read-guard.MAX_LINES|1500|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES"), hooklib.hook_mode("release-guard"), hooklib.hook_mode("nope")'
+  assert_output 'report 1500 deny deny'
+  printf 'hook.block-pip.MODE|off|%s|%s|t\n' $((SETTINGS_NOW - 10)) $((SETTINGS_NOW + 10)) > "$SETTINGS_OVERRIDES"
+  run env SETTINGS_NOW=$((SETTINGS_NOW + 20)) python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print(hooklib.hook_mode('block-pip'))"
+  assert_output deny
+  SETTINGS_REGISTRY=/nonexistent run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
+  assert_output 'deny None'
+}

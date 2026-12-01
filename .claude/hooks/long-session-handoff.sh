@@ -9,13 +9,13 @@
 #
 # Fires in the main thread (no agent_id: a subagent's call is not the session's) of a dispatched session
 # ($AGENT_QUEUE_ITEM, its item running and naming this session) in a checkout of a pilot repo
-# (AGENT_HANDOFF_REPOS, default unity-core-playground), once the transcript holds AGENT_HANDOFF_TURNS (150)
-# main-thread responses or a compaction, while the item has handed off fewer than AGENT_HANDOFF_MAX (2)
-# times. It tells the session once (a marker per session) how to hand off at its next clean point through
+# (AGENT_HANDOFF_REPOS, default unity-core-playground), once the transcript holds hook.long-session-handoff.TURNS (150)
+# main-thread responses or a compaction, while the item has handed off fewer than hook.long-session-handoff.MAX (2)
+# times (registry rows; the AGENT_HANDOFF_* variables win for one run). It tells the session once (a marker per session) how to hand off at its next clean point through
 # `agent-queue handoff`; it never stops the session itself. A hand session has no $AGENT_QUEUE_ITEM and is
 # never told: the human's own work is not cut (repo CLAUDE.md, "Hard limits on budgets").
 #
-# Counting the transcript costs up to half a second on a 100 MB one, so it runs every AGENT_HANDOFF_EVERY
+# Counting the transcript costs up to half a second on a 100 MB one, so it runs every hook.long-session-handoff.EVERY
 # (10) calls, counted per session; no event says "the session passed N responses". Always exits 0: the
 # message is PostToolUse's hookSpecificOutput.additionalContext on stdout.
 
@@ -37,7 +37,9 @@ mark="$state/$sid"
 # Touched on each call, so the week-old prune below never takes the marker of a session still running.
 [ ! -e "$mark.told" ] || { touch "$mark.told"; exit 0; }
 
-every="${AGENT_HANDOFF_EVERY:-10}"; [[ "$every" =~ ^[1-9][0-9]*$ ]] || every=10
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" || exit 0
+every="${AGENT_HANDOFF_EVERY:-}"; [[ "$every" =~ ^[1-9][0-9]*$ ]] || every=$(settings_get hook.long-session-handoff.EVERY) || exit 0
 n=$(cat "$mark.calls" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
 n=$((n + 1))
 echo "$n" >"$mark.calls"
@@ -49,7 +51,7 @@ common=$(git -C "${cwd:-$PWD}" rev-parse --path-format=absolute --git-common-dir
 repo=$(basename "$(dirname "$common")")
 case " ${AGENT_HANDOFF_REPOS:-unity-core-playground} " in *" $repo "*) ;; *) : >"$mark.told"; exit 0 ;; esac
 
-turns_max="${AGENT_HANDOFF_TURNS:-150}"
+turns_max="${AGENT_HANDOFF_TURNS:-}"; [[ "$turns_max" =~ ^[1-9][0-9]*$ ]] || turns_max=$(settings_get hook.long-session-handoff.TURNS) || exit 0
 # One response is one message id with usage (burn counts it so, agent-usage-burn.py scan); a compaction
 # is a system line whose subtype names it.
 read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSidechain != true)) as $d ({ids: {}, c: 0};
@@ -61,7 +63,7 @@ read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSi
 [ "$turns" -ge "$turns_max" ] || [ "$compactions" -ge 1 ] || exit 0
 
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
-max="${AGENT_HANDOFF_MAX:-2}"; [[ "$max" =~ ^[0-9]+$ ]] || max=2
+max="${AGENT_HANDOFF_MAX:-}"; [[ "$max" =~ ^[0-9]+$ ]] || max=$(settings_get hook.long-session-handoff.MAX) || exit 0
 jq -e --arg s "$sid" --argjson max "$max" '.state == "running"
   and ((.sessions // "") | split(" ") | index($s) != null)
   and (((.handoffs // "0") | tonumber? // 0) < $max)' <<<"$show" >/dev/null || { : >"$mark.told"; exit 0; }

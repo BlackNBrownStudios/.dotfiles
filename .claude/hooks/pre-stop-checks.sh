@@ -60,12 +60,30 @@ VERBOSE="${CLAUDE_STOP_VERBOSE:-0}"
 REPLAY_LINES="${CLAUDE_STOP_REPLAY_LINES:-40}"
 # Guard per check (seconds). A hung check would otherwise run until Claude Code kills the
 # whole hook, and the post phase (session register, wind-down) would never run.
-CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-300}"
+# The number is hook.stop.TIMEOUT (settings_get); with the registry unreadable there is no guard (0).
+# The settings lib is sourced by its stowed path, as project-name.sh is: it holds each script's switch,
+# hook.<name>.MODE, and an unreadable one runs every script (script_mode).
+# shellcheck source=/dev/null
+. "$HOME/.local/lib/settings.sh" 2>/dev/null || { hook_mode() { echo deny; }; settings_get() { :; }; hook_report() { :; }; }
+CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-$(settings_get hook.stop.TIMEOUT 2>/dev/null)}"
+TIMEOUT_UNREAD=""
+[[ "$CHECK_TIMEOUT" =~ ^[0-9]+$ ]] || { CHECK_TIMEOUT=0; TIMEOUT_UNREAD=1; }
 
 note() {
   printf '%s\n' "$*" >>"$LOG" 2>/dev/null || true
   [ "$VERBOSE" = "1" ] && printf '%s\n' "$*" >&2
   return 0
+}
+[ -z "$TIMEOUT_UNREAD" ] || note "pre-stop-checks: hook.stop.TIMEOUT is unreadable, so no per-check timeout"
+
+# script_mode FILE -> deny, report or off for the stop script FILE: its name less the NN- prefix and
+# .sh, as hook.<name>.MODE (10-git-workflow.sh is hook.git-workflow.MODE). Off skips it; report runs it
+# and logs the block it would have made (hook_report) instead of making it. The old off switch, chmod -x,
+# is gone: bash runs a file whatever its mode.
+script_mode() {
+  local n
+  n=$(basename "$1" .sh)
+  hook_mode "${n#[0-9][0-9]-}"
 }
 
 emit() {
@@ -110,11 +128,13 @@ POST_DIR="$HOOK_DIR/stop-post.d"
 # fresh verdict, as 88 blocks only once a turn. Stdout goes through a file, not $(...), so a
 # background child holding the pipe cannot stall the hook.
 run_post() {
-  local dir="$1" worst=0 rc out blocked="" decided=""
+  local dir="$1" worst=0 rc out blocked="" decided="" mode
   [ -d "$dir" ] || return 0
   out=$(mktemp "$CACHE_DIR/post-out.XXXXXX" 2>/dev/null) || out=""
   for s in "$dir"/*.sh; do
-    [ -x "$s" ] || continue
+    [ -e "$s" ] || continue
+    mode=$(script_mode "$s")
+    [ "$mode" != off ] || continue
     if [ "${s##*/}" = 95-wind-down.sh ]; then
       [ -z "$blocked" ] || { note "wind-down held: a post script blocked this Stop"; continue; }
     else
@@ -125,6 +145,10 @@ run_post() {
     if [ -n "$out" ]; then
       bash "$s" < <(printf '%s' "$PAYLOAD") >"$out"
       rc=$?
+      if [ "$mode" = report ] && { [ "$rc" -ge 2 ] || grep -q '"decision": *"block"' "$out"; }; then
+        hook_report "$(basename "$s" .sh | sed 's/^[0-9][0-9]-//')" "exit $rc: $(head -c 300 "$out")"
+        : >"$out"; rc=0
+      fi
       # One decision per Stop: Claude Code parses stdout as one JSON document, so a second block
       # printed after the first (86 and 89 both block a coordinator on an expired Monitor) would
       # void both. Its script still ran; its text goes to the log.
@@ -137,6 +161,10 @@ run_post() {
     else
       bash "$s" < <(printf '%s' "$PAYLOAD")
       rc=$?
+      if [ "$mode" = report ] && [ "$rc" -ge 2 ]; then
+        hook_report "$(basename "$s" .sh | sed 's/^[0-9][0-9]-//')" "exit $rc"
+        rc=0
+      fi
     fi
     [ "$rc" -lt 2 ] || blocked=1
     [ "$rc" -gt "$worst" ] && worst=$rc
@@ -171,7 +199,7 @@ fi
 # --- unchanged-since-last-pass early exit ---
 # A tree left dirty across turns would otherwise re-run cargo/turbo/bats on every Stop,
 # including Q&A turns that touched nothing. The fingerprint is HEAD plus every changed or
-# untracked path with its size and mtime, plus the check scripts themselves; an edit moves
+# untracked path with its size and mtime, plus the check scripts themselves and their modes; an edit moves
 # the mtime, and stat is cheap where hashing a Unity tree's untracked binaries is not.
 # Empty output means "cannot tell" (no GNU stat / sha256sum), and the checks run.
 dirty_fingerprint() {
@@ -184,7 +212,8 @@ dirty_fingerprint() {
     git diff HEAD --name-status 2>/dev/null
     { git diff HEAD --name-only -z; git ls-files --others --exclude-standard -z; } 2>/dev/null \
       | xargs -0 -r stat -c '%n %s %y' 2>/dev/null
-    for s in "$CHECKS_DIR"/*.sh; do [ -f "$s" ] && stat -c '%n %s %y' "$s"; done
+    # each check's mode too: a pass under report or off must not stand for a deny run once the mode flips
+    for s in "$CHECKS_DIR"/*.sh; do [ -f "$s" ] && { stat -c '%n %s %y' "$s"; script_mode "$s"; }; done
   } | sha256sum | cut -d' ' -f1
 }
 
@@ -220,11 +249,14 @@ trap 'rm -rf "$OUT_DIR"' EXIT
 # Assigned empty, not merely declared: under `set -u` this bash throws "unbound variable"
 # on ${#pids[@]} for a declared-but-unassigned array, so an empty stop-checks.d killed the
 # hook on line 1 of the tally instead of reaching its "no executable checks" branch.
-declare -a pids=() names=()
+declare -a pids=() names=() modes=()
 if [ -d "$CHECKS_DIR" ]; then
   for s in "$CHECKS_DIR"/*.sh; do
-    [ -x "$s" ] || continue
+    [ -e "$s" ] || continue
+    mode=$(script_mode "$s")
+    [ "$mode" != off ] || continue
     name=$(basename "$s" .sh)
+    modes+=("$mode")
     timeout "$CHECK_TIMEOUT" bash "$s" >"$OUT_DIR/$name.out" 2>"$OUT_DIR/$name.err" &
     pids+=("$!")
     names+=("$name")
@@ -255,12 +287,16 @@ replay() {
 }
 
 if [ "${#pids[@]}" -eq 0 ]; then
-  write_result "SKIPPED" "no executable checks"
+  write_result "SKIPPED" "no checks to run"
 else
   for i in "${!pids[@]}"; do
     wait "${pids[$i]}"
     rc=$?
     name="${names[$i]}"
+    if [ "${modes[$i]}" = report ] && [ "$rc" -ne 0 ]; then
+      hook_report "${name#[0-9][0-9]-}" "exit $rc: $(head -c 300 "$OUT_DIR/$name.err" "$OUT_DIR/$name.out" 2>/dev/null)"
+      rc=0
+    fi
     case $rc in
       0) ;;
       # A warn does not block, so its stderr would be discarded by the hook contract
