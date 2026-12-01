@@ -490,7 +490,8 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     ])
 }
 
-/// A row on a project, a setting, the lease or the intake: one CLI, asked once unless it says otherwise.
+/// A row on a project, a setting, the lease, the intake or a note: one CLI, asked once unless it
+/// says otherwise.
 fn row(
     (name, label, describe): (&'static str, &'static str, &'static str),
     on: Record,
@@ -502,6 +503,7 @@ fn row(
         Record::Setting => "setting",
         Record::Lease => "lease",
         Record::Intake => "intake",
+        Record::Focus | Record::Daily => "note",
         _ => "project",
     };
     Def {

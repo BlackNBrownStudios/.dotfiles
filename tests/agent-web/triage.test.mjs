@@ -19,17 +19,15 @@ const on = {};
 const panel = Object.assign(el(), { innerHTML: "", addEventListener: (ev, f) => { (on[ev] ??= []).push(f); } });
 const doc = { getElementById: (id) => (id === "o-intake" ? panel : el()), addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
 
-const ROWS = [["intake-propose", "once"], ["intake-change", "no"], ["intake-apply", "once"], ["outbox-move", "once"], ["outbox-drop", "once"]]
-  .map(([name, confirm]) => ({ name, label: name, confirm }));
 const REVIEW = {
   runner_on: true,
   projects: ["agent-runtime", "dotfiles", "game"],
   errors: [],
   lines: [
-    { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", hash: "0123456789", action: "file", says: "file on dotfiles: fix(waybar): x", off: false },
-    { from: "outbox", raw: "- new idea", text: "new idea", hash: null, action: null, says: null, off: false },
-    { from: "agent-runtime", raw: "- [ ] P6 review", text: "P6 review", hash: "abcdefabcd", action: "skip", says: "skip", off: false },
-    { from: "game", raw: "- jump", text: "jump", hash: null, action: null, says: null, off: true },
+    { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
+    { from: "outbox", raw: "- new idea", text: "new idea", hash: null, says: null, off: false },
+    { from: "agent-runtime", raw: "- [ ] P6 review", text: "P6 review", hash: "abcdefabcd", says: "skip", off: false },
+    { from: "game", raw: "- jump", text: "jump", hash: null, says: null, off: true },
   ],
 };
 
@@ -41,7 +39,7 @@ const ctx = vm.createContext({
   confirm: (q) => { asks.push(q); return true; },
   fetch: async (path, opts) => {
     if (opts && opts.method === "POST") posts.push([path, JSON.parse(opts.body)]);
-    const body = path === "/api/action" ? ROWS : path === "/api/outbox/review" ? REVIEW : { action: "x", output: "answer changed" };
+    const body = path === "/api/outbox/review" ? REVIEW : { action: "x", output: "answer changed" };
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
@@ -121,7 +119,7 @@ test("Move and Drop route an outbox line by its raw words through notes outbox",
   await click("drop", 1);
   assert.deepEqual(posts, [
     ["/api/action/outbox-move", { target: "- new idea", project: "game", confirm: true }],
-    ["/api/action/outbox-drop", { target: "- fix waybar chip", confirm: true }],
+    ["/api/action/outbox-drop", { target: "- fix waybar chip", why: "", confirm: true }],
   ]);
   assert.equal(asks.length, 1, "the move asks; the drop's prompt was its ask, and a cancelled prompt drops nothing");
   assert.equal(sel.value, "", "the picker resets for the next move");

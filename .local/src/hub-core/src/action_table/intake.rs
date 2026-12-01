@@ -6,12 +6,12 @@
 //! table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
 //! page read it is no match and nothing is written.
 
-use super::{Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
+use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
 
 /// The actions `--change` takes (lib/intake.sh `intake_change`).
-pub const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
+const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
 /// Why a line moved, kept on its `moved` event.
 const MOVED_WHY: &str = "picked on the intake review";
 
@@ -43,14 +43,6 @@ const APPLY: &[Param] = &[req("only", Kind::Hashes)];
 /// An outbox line by its raw words, as `notes outbox list` printed them.
 const MOVE: &[Param] = &[req("target", Kind::Line), req("project", Kind::Word)];
 const DROP: &[Param] = &[req("target", Kind::Line), opt("why", Kind::Line)];
-
-fn one(argv: Vec<String>) -> Vec<Step> {
-    vec![Step {
-        argv,
-        check: true,
-        ok: &[],
-    }]
-}
 
 fn propose(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&[TRIAGE, "--dry-run"]);
@@ -126,15 +118,22 @@ fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(one(argv))
 }
 
-/// A view row on the intake: no params, no write, asked nothing (the row's do-build is replaced).
+/// A view row on the intake: no params, no write, asked nothing.
 fn view(
     (name, label, describe): (&'static str, &'static str, &'static str),
     build: fn(&Args, &Ctx) -> Result<String, String>,
 ) -> Def {
     Def {
+        name,
+        label,
+        describe,
+        danger: false,
         confirm: Confirm::No,
+        on: Record::Intake,
+        noun: "intake",
+        params: &[],
+        cli: &[],
         build: Build::View(build),
-        ..super::row((name, label, describe), Record::Intake, &[], &[], change)
     }
 }
 

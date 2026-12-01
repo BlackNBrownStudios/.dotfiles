@@ -178,7 +178,9 @@ fn past_word(verb: &str) -> String {
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
         v if v.ends_with('e') => format!("{v}d"),
-        v if v.ends_with("ly") => format!("{}ied", &v[..v.len() - 1]),
+        v if v.ends_with('y') && !v[..v.len() - 1].ends_with(['a', 'e', 'o', 'u']) => {
+            format!("{}ied", &v[..v.len() - 1])
+        }
         v => format!("{v}ed"),
     }
 }
@@ -212,6 +214,8 @@ mod tests {
             ("flush", "flushed"),
             ("outbox-drop", "outbox-dropped"),
             ("intake-apply", "intake-applied"),
+            ("retry", "retried"),
+            ("replay", "replayed"),
             ("intake-propose", "intake-proposed"),
             ("focus-move", "focus-moved"),
         ];

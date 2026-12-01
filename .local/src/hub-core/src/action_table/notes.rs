@@ -4,7 +4,7 @@
 //! named by its whole line as the page read it (`--exact`), so a row changed since is no match
 //! and nothing is written. Free text always sits after `--`, so it is never read as an option.
 
-use super::{Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
+use super::{Args, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::session_actions::{self as sa, Step};
 
 /// The captured text, a new note's title, or the Focus row's whole line.
@@ -122,16 +122,8 @@ fn focus(
     build: Do,
 ) -> Def {
     Def {
-        name,
-        label,
-        describe,
-        danger: false,
         confirm,
-        on: Record::Focus,
-        noun: "note",
-        params,
-        cli,
-        build: Build::Do(build),
+        ..super::row((name, label, describe), Record::Focus, params, cli, build)
     }
 }
 

@@ -71,12 +71,12 @@ pub struct Intake {
     pub runners: Result<Vec<(String, bool)>, String>,
 }
 
-fn run(runner: &dyn Runner, argv: &[&str]) -> Result<String, String> {
+pub(crate) fn run(runner: &dyn Runner, argv: &[&str]) -> Result<String, String> {
     let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     runner.run(&argv)
 }
 
-fn json<T: for<'de> Deserialize<'de>>(argv: &[&str], out: &str) -> Result<T, String> {
+pub(crate) fn json<T: for<'de> Deserialize<'de>>(argv: &[&str], out: &str) -> Result<T, String> {
     serde_json::from_str(out.trim()).map_err(|e| format!("{}: {e}", argv.join(" ")))
 }
 

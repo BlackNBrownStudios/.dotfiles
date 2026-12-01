@@ -24,7 +24,7 @@ const triRead = coalesce(async () => {
 
 const triSource = (l) => (l.from === "outbox" ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
-function triLine(l, i) {
+function triLine(l, i, opts) {
   const says = l.off ? `inbox off: no sweep reads ${l.from}` : l.says || "no kept answer yet: Propose keeps one";
   const can = !l.off && !tri.busy;
   const kept = can && l.hash;
@@ -37,7 +37,6 @@ function triLine(l, i) {
   ];
   // `notes outbox move|drop` take outbox lines; a project's inbox line moves on its board.
   if (l.from === "outbox") {
-    const opts = (tri.data.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
     acts.push(`<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${dis(can)}><option value="">Move to...</option>${opts}</select>`);
     acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(can)}>Drop</button>`);
   }
@@ -59,34 +58,34 @@ function triRender() {
   if (!el) return;
   const d = tri.data;
   const lines = d?.lines || [];
+  const opts = (d?.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
   const errs = [tri.err, ...(d?.errors || []).map((e) => `unread: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   const body = !d ? `<div class="muted">Reading the waiting lines...</div>`
-    : lines.length ? tblRec(lines.map(triLine), "o-intake") : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
+    : lines.length ? tblRec(lines.map((l, i) => triLine(l, i, opts)), "o-intake") : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
   el.innerHTML = secHead("intake", "Intake", d ? lines.length : null) + triHead(d) + errs + said + body;
 }
 
-// One action-table row: `ask` is the page's question for a row whose confirm asks, `params` carry
-// `confirm` already when the page's own prompt was the ask. Then reads the review again and says
-// what the CLI printed or why it refused.
+// One action-table row, after `ask` when the row asks first (actRun); then reads the review again
+// and says what the CLI printed or why it refused.
 async function triRun(name, params, ask) {
   tri.busy = name; tri.said = null;
   triRender();
   try {
-    await actionTable();
-    const r = await actRun(name, params, ACTION_ASKS[actionDef(name)?.confirm] > 0 && !params.confirm ? ask : null);
-    if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${actionDef(name)?.label || name}: done.` };
+    const r = await actRun(name, params, ask);
+    if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   tri.busy = "";
   await triRead();
 }
 
-// What each row button asks and runs, [row, params]; a prompt said no to runs nothing (null).
+// What each row button asks and runs, [row, params, ask]; a prompt said no to runs nothing (null).
+// An empty value is an absent param (action_table), so an optional field is sent as typed.
 const TRI_ACTS = {
   file(l) {
     const rows = prompt("File as: the row's words with its tags (empty files the line as it reads).", l.text);
     if (rows == null) return null;
-    return ["intake-change", rows.trim() ? { target: l.hash, action: "file", rows: rows.trim() } : { target: l.hash, action: "file" }];
+    return ["intake-change", { target: l.hash, action: "file", rows: rows.trim() }];
   },
   dup(l) {
     const id = (prompt("Duplicate of which row id?") || "").trim();
@@ -100,7 +99,7 @@ const TRI_ACTS = {
     // The prompt is the drop's one ask: OK with no words drops it with no why.
     const why = prompt(`Drop "${l.text}" from the outbox? Why (optional):`, "");
     if (why == null) return null;
-    return ["outbox-drop", why.trim() ? { target: l.raw, why: why.trim(), confirm: true } : { target: l.raw, confirm: true }];
+    return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
   },
 };
 
@@ -119,7 +118,7 @@ function triClick(e) {
     return triRun("intake-apply", { only: only.join(",") }, `File the ${only.length} approved line${only.length === 1 ? "" : "s"} as their kept answers say?`);
   }
   const run = l && TRI_ACTS[t] && TRI_ACTS[t](l);
-  if (run) triRun(run[0], run[1]);
+  if (run) triRun(...run);
 }
 
 function triChange(e) {
@@ -138,7 +137,6 @@ const TRIAGE = {
       $("o-intake").addEventListener("click", triClick);
       $("o-intake").addEventListener("change", triChange);
     }
-    actionTable().catch(() => {});
     triRender();
     triRead();
   },

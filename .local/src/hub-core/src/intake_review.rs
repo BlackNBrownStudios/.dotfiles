@@ -4,7 +4,7 @@
 //! buttons beside it are rows of `action_table` (its `intake` module), each the CLI verb that owns it.
 //!
 //! - waiting lines: `notes outbox list --json`, and `notes ptask <p> inbox --json` for each project
-//!   `notes board --json` counts lines for (`tasks::feed`)
+//!   `notes board --json` counts lines for
 //! - kept answers: `agentctl-inbox-triage --report --json`, worded by the triager (`says`)
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
 //! - the runner: `inbox-triage` in `agentctl list --json`
@@ -14,17 +14,18 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::gateway::Conf;
-use crate::intake::RUNNERS;
+use crate::intake::{json, run, RUNNERS};
 use crate::session_actions::Runner;
 
 /// The triager, whose verbs the review rows run and whose report the view reads.
 pub const TRIAGE: &str = "agentctl-inbox-triage";
 /// The source name the triager gives the outbox's lines.
-pub const OUTBOX: &str = "outbox";
+const OUTBOX: &str = "outbox";
 const RUNNER: &str = "inbox-triage";
 const OUTBOX_LIST: &[&str] = &["notes", "outbox", "list", "--json"];
 const REPORT: &[&str] = &[TRIAGE, "--report", "--json"];
 const SWITCHES: &[&str] = &["notes", "projects", "--switches"];
+const BOARD: &[&str] = &["notes", "board", "--json"];
 
 #[derive(Deserialize)]
 struct Waiting {
@@ -37,9 +38,20 @@ struct Kept {
     from: String,
     raw: String,
     hash: String,
-    #[serde(default)]
-    answer: serde_json::Value,
     says: String,
+}
+
+/// The board's projects, of `notes board --json` only what the review needs.
+#[derive(Deserialize)]
+struct Board {
+    projects: Vec<Project>,
+}
+
+#[derive(Deserialize)]
+struct Project {
+    project: String,
+    #[serde(default)]
+    inbox: u64,
 }
 
 /// One waiting line.
@@ -52,8 +64,6 @@ pub struct Line {
     pub text: String,
     /// The kept answer's hash, which `--change` and `apply --only` take; none until a dry run.
     pub hash: Option<String>,
-    /// The kept answer's action (`file`, `typed`, `dup`, `skip`, `improvement`).
-    pub action: Option<String>,
     /// The kept answer in the triager's words.
     pub says: Option<String>,
     /// The source is switched `#inbox/off`: no dry run or apply reads it.
@@ -72,15 +82,6 @@ pub struct Review {
     pub errors: Vec<String>,
 }
 
-fn run(runner: &dyn Runner, argv: &[&str]) -> Result<String, String> {
-    let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
-    runner.run(&argv)
-}
-
-fn json<T: for<'de> Deserialize<'de>>(argv: &[&str], out: &str) -> Result<T, String> {
-    serde_json::from_str(out.trim()).map_err(|e| format!("{}: {e}", argv.join(" ")))
-}
-
 fn waiting(runner: &dyn Runner, from: &str, argv: &[&str]) -> Result<Vec<Line>, String> {
     let got: Vec<Waiting> = json(argv, &run(runner, argv)?)?;
     Ok(got
@@ -90,7 +91,6 @@ fn waiting(runner: &dyn Runner, from: &str, argv: &[&str]) -> Result<Vec<Line>, 
             raw: w.raw,
             text: w.text,
             hash: None,
-            action: None,
             says: None,
             off: false,
         })
@@ -118,11 +118,30 @@ fn join(lines: &mut [Line], kept: Vec<Kept>) {
             .iter_mut()
             .find(|l| l.hash.is_none() && l.from == k.from && l.raw == k.raw)
         {
-            l.action = k.answer["action"].as_str().map(str::to_string);
             l.hash = Some(k.hash);
             l.says = Some(k.says);
         }
     }
+}
+
+/// The lines waiting in each board project's inbox, a project at `inbox off` marked; and every
+/// board project, sorted, as the move targets.
+fn inboxes(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<(), String> {
+    let mut board: Board = json(BOARD, &run(runner, BOARD)?)?;
+    board.projects.sort_by(|a, b| a.project.cmp(&b.project));
+    board.projects.dedup_by(|a, b| a.project == b.project);
+    for p in board.projects.iter().filter(|p| p.inbox > 0) {
+        let argv = ["notes", "ptask", p.project.as_str(), "inbox", "--json"];
+        match waiting(runner, &p.project, &argv) {
+            Ok(v) => r.lines.extend(v.into_iter().map(|l| Line {
+                off: off.contains(&p.project),
+                ..l
+            })),
+            Err(e) => r.errors.push(format!("{}: {e}", p.project)),
+        }
+    }
+    r.projects = board.projects.into_iter().map(|p| p.project).collect();
+    Ok(())
 }
 
 pub fn read(runner: &dyn Runner) -> Review {
@@ -137,28 +156,8 @@ pub fn read(runner: &dyn Runner) -> Review {
             r.errors.push(format!("{}: {e}", SWITCHES.join(" ")));
             BTreeSet::new()
         });
-    match crate::tasks::feed(runner) {
-        Ok(f) => {
-            let names: BTreeSet<String> = f.projects.iter().map(|p| p.project.clone()).collect();
-            let with: BTreeSet<&str> = f
-                .projects
-                .iter()
-                .filter(|p| p.inbox > 0)
-                .map(|p| p.project.as_str())
-                .collect();
-            for p in with {
-                let argv = ["notes", "ptask", p, "inbox", "--json"];
-                match waiting(runner, p, &argv) {
-                    Ok(v) => r.lines.extend(v.into_iter().map(|l| Line {
-                        off: off.contains(p),
-                        ..l
-                    })),
-                    Err(e) => r.errors.push(format!("{p}: {e}")),
-                }
-            }
-            r.projects = names.into_iter().collect();
-        }
-        Err(e) => r.errors.push(e),
+    if let Err(e) = inboxes(runner, &off, &mut r) {
+        r.errors.push(e);
     }
     match run(runner, REPORT).and_then(|o| json::<Vec<Kept>>(REPORT, &o)) {
         Ok(kept) => join(&mut r.lines, kept),
@@ -280,7 +279,6 @@ mod tests {
                 ("game", "jump", None, true),
             ]
         );
-        assert_eq!(r.lines[0].action.as_deref(), Some("file"));
         assert_eq!(
             render(&r).lines().take(3).collect::<Vec<_>>(),
             [
