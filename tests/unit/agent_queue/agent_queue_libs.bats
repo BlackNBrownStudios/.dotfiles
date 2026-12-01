@@ -30,10 +30,11 @@ slugify_fn() { sed -n '/^slugify() {/,/^}/p' "$PUB/.local/src/agent-queue/lib/co
 
 @test "an explicit --slug keeps its whole name: the validate slug agent-land stores on the author item" {
   eval "$(slugify_fn)"
+  AQ_SLUG_MAX=200
   v=validate-fix-hub-core-an-ask-read-back-from-the-h-cdd2fc80
   run slugify "$v" 200
   assert_output "$v"
-  grep -qF 'slugify "$slug" 200' "$PUB/.local/src/agent-queue/lib/add.sh"
+  grep -qF 'slugify "$slug" "$AQ_SLUG_MAX"' "$PUB/.local/src/agent-queue/lib/add.sh"
 }
 
 @test "a slug derived from a title is still cut to 40 characters (negative control: no max given)" {
