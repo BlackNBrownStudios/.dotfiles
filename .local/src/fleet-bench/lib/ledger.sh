@@ -97,7 +97,7 @@ headless_launches() {
   local d
   for d in "$@"; do
     [ -d "$d" ] || continue
-    (cd "$d" && git grep --no-index --exclude-standard -nIiE \
+    (cd "$d" && git grep --no-index --exclude-standard -nIiP \
       '\b(claude|claude_bin)\b[^|#]* (-p|--print)( |$|")|\bopencode run\b|\bagy\b[^|#]* -p( |$|")|\b(codex|codex_bin)\b[^|#]* exec( |$|")|[A-Za-z0-9_}]/(v1/)?chat/completions|[A-Za-z0-9_}]/v1/messages\b|"model"[[:space:]]*:[^|#]*"messages"[[:space:]]*:[[:space:]]*\[' \
       -- . ':!*.md' ':!*.yaml' ':!*.yml' ':!tests/**' ':!**/tests/**') \
       | sed "s|^|${d%/}/|"
