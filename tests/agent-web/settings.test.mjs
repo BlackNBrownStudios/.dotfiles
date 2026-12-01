@@ -1,4 +1,4 @@
-// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js), run by `node --test`
+// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context; only the
 // DOM is a stub. What a key's value, source and schedule are is hub_core::settings_page, tested in
 // Rust; this checks the page draws the page it is sent, edits by the key's type, and posts what the
@@ -42,7 +42,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings-live.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -61,7 +61,8 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-const show = (p) => { now = p; run("st.tab = 'settings'; st.arg = ''"); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
+// `arg` is the inner tab shown: only it is drawn.
+const show = (p, arg = "") => { now = p; run(`st.tab = 'settings'; st.arg = '${arg}'`); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -234,21 +235,57 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   run("TABS.settings.onEvent({ kind: 'settings' })");
   await tick(); await tick();
   assert.deepEqual(asked, []);
-  run("st.tab = 'settings'");
+  run("st.tab = 'settings'; st.arg = 'switches'");
+  run("TABS.settings.onEvent({ kind: 'settings' })");
+  await tick(); await tick();
+  assert.deepEqual(asked, [], "the registry's event is not read while Switches shows");
+  run("st.arg = ''");
 });
 
-test("the Projects group draws each project's switches and a pick posts the one field", async () => {
-  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = show(page([item()], { projects: { error: null, rows: [row], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /id="sec-settings-projects">Projects <span class="n">1<\/span>/);
-  assert.match(h, /<td class="n">personal\/demo<\/td>/);
-  assert.match(h, /data-pp="personal\/demo" data-pf="intake">.*<option value="paused" selected>/);
-  assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
+test("each inner tab draws and reads only its own source, and each poll runs only while its tab shows", async () => {
+  nowLive = live(); appsNow = apps([flag()]);
+  show(page([item()]));
+  const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
-  fire("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "dispatch" }, value: "off" } });
+  run("TABS.settings.show()");
+  await tick(); await tick();
+  assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
+  assert.doesNotMatch(box.innerHTML, /data-in="switches"|data-in="apps"/, "Fleet draws no other part");
+  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"], ["apps", "/api/settings/apps", "set-apps"], ["intake", "/api/settings", "set-intake"], ["projects", "/api/settings", "set-projects"]]) {
+    asked = [];
+    run(`innerGo("settings", "${id}")`);
+    await tick(); await tick();
+    assert.deepEqual(reads(), [url], `${id} reads ${url} alone`);
+    assert.match(box.innerHTML, new RegExp(`<div data-in="${id}"><h2 class="sec" id="sec-${sec}"`));
+    assert.equal((box.innerHTML.match(/<div data-in=/g) || []).length, 1, `${id} draws only itself`);
+  }
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), false);
+  run(`innerGo("settings", "watches")`);
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live poll keeps running on Watches");
+  run("st.tab = 'stack'");
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), false, "and stops once the tab is left");
+  run("st.tab = 'settings'; st.arg = ''");
+});
+
+test("the Projects tab draws each project's switches: dispatch is one button that reads its state and posts the other", async () => {
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
+  const h = show(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }), "projects");
+  assert.match(h, /id="sec-set-projects">Projects <span class="n">2<\/span>/);
+  assert.match(h, /<td class="n">personal\/demo<\/td>/);
+  assert.match(h, /<button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch on: click for off">on<\/button>/);
+  assert.match(h, /data-pp="personal\/held" data-pf="dispatch" data-pv="on" title="dispatch off: click for on"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
+  assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on the Intake tab");
+  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
+  asked = [];
+  click({ pp: "personal/demo", pf: "dispatch", pv: "off" });
   await tick(); await tick();
   assert.deepEqual(asked.find(([u]) => u === "/api/settings/project"), ["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]);
-  const failed = show(page([item()], { projects: { error: "projects: stats failed", rows: [] } }));
+  asked = [];
+  fire("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
+  await tick(); await tick();
+  assert.deepEqual(asked.find(([u]) => u === "/api/settings/project"), ["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "share", value: "50" })], "the share stays a pick");
+  const failed = show(page([item()], { projects: { error: "projects: stats failed", rows: [] } }), "projects");
   assert.match(failed, /projects: stats failed/);
 });
 
@@ -261,10 +298,11 @@ const live = (o = {}) => ({
   watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
 });
-const showLive = (l) => {
+const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
-  run("st.tab = 'settings'; st.arg = ''");
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, live: l, liveErr: null, lmsg: {}, ask: "", lbusy: "", ldraft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
+  run(`st.tab = 'settings'; st.arg = '${arg}'`);
+  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} });
+  Object.assign(run("slive"), { data: l, err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -273,11 +311,11 @@ const showLive = (l) => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has Fleet, Switches and Watches, each section in its own inner group", () => {
+test("the strip has the six inner tabs, and Switches and Watches each draw in their own group", () => {
   const h = showLive(live());
-  for (const id of ["fleet", "switches", "watches"]) assert.match(h, new RegExp(`data-itab="${id}"`));
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "intake", "projects", "apps", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
-  assert.match(h, /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
+  assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
 });
 
 test("a running fleet offers Pause, which asks a second click and posts its reason", async () => {
@@ -412,7 +450,7 @@ test("the machine mode row links Infra and CI", () => {
 });
 
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
-  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }));
+  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }), "watches");
   assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
   assert.match(h, /paused \(was OK\)/);
   lclick("watch-pause", "disk");
@@ -430,7 +468,7 @@ test("a red watch takes a quarantine with a span and a reason, and a quarantined
   const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
   const held = watchRow({ name: "lag", state: "TRIP", level: "bad", can_quarantine: true, quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: shown("waits on the vendor") } });
   const calm = watchRow({ name: "ok-one" });
-  let h = showLive(live({ watches: { error: null, tripped: 2, paused: 0, quarantined: 1, hours: [4, 24, 72, 168], rows: [red, held, calm] } }));
+  let h = showLive(live({ watches: { error: null, tripped: 2, paused: 0, quarantined: 1, hours: [4, 24, 72, 168], rows: [red, held, calm] } }), "watches");
   assert.match(h, /2 tripped, 0 paused, 1 quarantined/);
   assert.equal(h.match(/data-qopen="disk"/g).length, 1, "only the red, unquarantined watch offers one");
   assert.doesNotMatch(h, /data-qopen="ok-one"/);
@@ -446,25 +484,25 @@ test("a red watch takes a quarantine with a span and a reason, and a quarantined
   lclick("quarantine", "disk");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/quarantine", JSON.stringify({ name: "disk", hours: 72, why: "waits on the upstream fix" })]);
-  assert.equal(run("sset.qopen"), "", "the form closes once it was taken");
+  assert.equal(run("slive.qopen"), "", "the form closes once it was taken");
   asked = [];
   lclick("unquarantine", "lag");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/unquarantine", JSON.stringify({ name: "lag" })]);
   // Negative control: a refusal stays under the watches, and the form stays open with its words.
-  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }));
+  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
   click({ qopen: "disk" });
   answer = () => refuse("say what the red waits on");
   lclick("quarantine", "disk");
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /say what the red waits on/);
-  assert.equal(run("sset.qopen"), "disk");
+  assert.equal(run("slive.qopen"), "disk");
 });
 
 test("a project's focus is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
-  const h = show(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
+  const h = show(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }), "projects");
   assert.match(h, /data-pp="personal\/demo" data-pf="prio">.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
   assert.match(h, /data-pp="personal\/calm" data-pf="prio"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
   const pick = (name, value) => fire("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
@@ -492,21 +530,22 @@ const apps = (flags, o = {}) => ({
   apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shown("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shown("flags: first"), items: flags }],
   links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shown("In its own admin screen.") }], ...o,
 });
-const showApps = (a) => { appsNow = a; show(page([item()])); Object.assign(run("sapps"), { data: a, err: null, msg: {}, busy: "" }); run("settingsRender()"); return box.innerHTML; };
+const showApps = (a) => { appsNow = a; show(page([item()]), "apps"); Object.assign(run("sapps"), { data: a, err: null, msg: {}, busy: "" }); run("settingsRender()"); return box.innerHTML; };
 
 test("Apps lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", () => {
   const h = showApps(apps([flag(), flag({ name: "MODE", value: "fast", on: null })]));
-  assert.match(h, /id="sec-settings-apps">Apps <span class="n">1<\/span>/);
+  assert.match(h, /id="sec-set-apps">Apps <span class="n">1<\/span>/);
   assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
   assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
   assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
   assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
 });
 
-test("an Apps read that failed says so and leaves the registry groups drawn", () => {
+test("an Apps read that failed says so, and one not yet answered says it is reading", () => {
   const h = showApps(apps([], { error: "no token: FORGEJO_TOKEN unset" }));
   assert.match(h, /no token: FORGEJO_TOKEN unset/);
-  assert.match(h, /id="sec-settings-pace"/);
+  assert.doesNotMatch(h, /id="sec-settings-pace"/, "the registry groups are on Fleet");
+  assert.match(showApps(null), /Reading the app flags\.\.\./);
 });
 
 test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
@@ -551,33 +590,31 @@ const intakePage = (fleet, o = {}) => page([item()], {
   ...o,
 });
 
-test("the Intake group draws the fleet switch, both caps with today's counts, and each project's intake and inbox with its own counts", () => {
-  const h = show(intakePage(INTAKE_OPEN()));
-  assert.match(h, /id="sec-settings-intake">Intake <span class="n">2<\/span>/);
+test("the Intake tab draws the fleet switch, both caps with today's counts, and each project's intake and inbox with its own counts", () => {
+  const h = show(intakePage(INTAKE_OPEN()), "intake");
+  assert.match(h, /id="sec-set-intake">Intake <span class="n">2<\/span>/);
   assert.match(h, /<b>Fleet intake<\/b> <span class="ok">Open<\/span>/);
   assert.match(h, /data-intake="close">Close intake<\/button> <span class="muted">today \(2026-11-30\): 14 admitted, 42 refused<\/span>/);
-  assert.match(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake keeps its own heading");
-  assert.doesNotMatch(h, /id="sec-settings-queue"/, "the queue cap sits under Intake, not under a heading of its own");
+  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake is on Fleet");
+  assert.doesNotMatch(show(intakePage(INTAKE_OPEN())), /id="sec-settings-queue"|data-k="set:queue\.cap"/, "the queue cap sits under Intake, not under a Fleet heading of its own");
   assert.match(h, /data-k="set:queue\.cap"/);
   assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
-  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake">.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?<option value="paused" selected>paused<\/option>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
-  const projects = h.slice(h.indexOf('id="sec-settings-projects"'));
-  assert.doesNotMatch(projects.slice(0, projects.indexOf("</table>")), /data-pf="intake"|data-pf="inbox"/, "the Projects table no longer carries intake or inbox");
+  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
 });
 
 test("a closed fleet switch says so and offers to open; a counts read that failed is not zero", () => {
   const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "override", source_text: "override since Mon 09:00", by: "agent-web", overridden: true });
-  const h = show(intakePage(closed, { intake: { error: "notes: boom", date: "", admitted: 0, refused: 0, rows: [] } }));
+  const h = show(intakePage(closed, { intake: { error: "notes: boom", date: "", admitted: 0, refused: 0, rows: [] } }), "intake");
   assert.match(h, /<span class="bad">Closed: every board refuses new agent rows<\/span>/);
   assert.match(h, /data-intake="open">Open intake<\/button>/);
   assert.match(h, /not read: today's counts: notes: boom/);
   assert.doesNotMatch(h, /0 admitted, 0 refused/);
-  assert.match(show(page([item()])), /intake\.open is not in the settings registry/, "a registry without the row says so");
+  assert.match(show(page([item()]), "intake"), /intake\.open is not in the settings registry/, "a registry without the row says so");
 });
 
 test("Close posts intake.open paused as a standing override; Open ends the window and the standing override and nothing else", async () => {
-  show(intakePage(INTAKE_OPEN()));
+  show(intakePage(INTAKE_OPEN()), "intake");
   answer = () => done;
   asked = [];
   click({ intake: "close" });
@@ -585,7 +622,7 @@ test("Close posts intake.open paused as a standing override; Open ends the windo
   assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "intake.open", value: "paused", from: "", until: "" })]);
   const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
   const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" }), sched({ value: "open", by: "config file", state: "Default", can_end: false })] });
-  show(intakePage(closed));
+  show(intakePage(closed), "intake");
   answer = () => done;
   asked = [];
   click({ intake: "open" });
@@ -597,7 +634,7 @@ test("Close posts intake.open paused as a standing override; Open ends the windo
 });
 
 test("a refused fleet switch shows the server's words under the switch", async () => {
-  show(intakePage(INTAKE_OPEN()));
+  show(intakePage(INTAKE_OPEN()), "intake");
   answer = () => refuse("settings: intake.open is not a registry key");
   click({ intake: "close" });
   await tick(); await tick(); await tick();
@@ -607,7 +644,7 @@ test("a refused fleet switch shows the server's words under the switch", async (
 test("Open keeps ending past a refused row and names the hand command; with nothing endable it says so", async () => {
   const w = sched({ value: "paused", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 });
   const closed = INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [w, sched({ value: "paused" })] });
-  show(intakePage(closed));
+  show(intakePage(closed), "intake");
   let n = 0;
   answer = () => (n++ === 0 ? refuse("settings: the window already ended") : done);
   asked = [];
@@ -615,7 +652,7 @@ test("Open keeps ending past a refused row and names the hand command; with noth
   await tick(); await tick(); await tick(); await tick();
   assert.equal(asked.filter(([u]) => u === "/api/settings/end").length, 2);
   assert.match(box.innerHTML, /1 of 2 overrides were not ended[^<]*settings end intake\.open/);
-  show(intakePage(INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [] })));
+  show(intakePage(INTAKE_OPEN({ value: "paused", value_text: "paused", source: "window", overridden: true, schedule: [] })), "intake");
   answer = () => done;
   click({ intake: "open" });
   await tick(); await tick(); await tick();
