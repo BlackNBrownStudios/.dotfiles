@@ -5,11 +5,11 @@
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
-//! The rows today are the session actions (`session_actions::Action`, which words them) and the
-//! notes capture rows (`notes`); a later phase of the agent-web epic appends its rows to
-//! [`table`], each with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row`
-//! fails when a hub-core hint tells the human to run a CLI command that has no row and is not on
-//! its `PENDING` list.
+//! The rows are the session actions (`session_actions::Action`, which words them), then each later
+//! phase of the agent-web epic's rows (P7: the project, setting and lease rows; P8: the notes
+//! capture rows, `notes`), each with the CLI it replaces in `cli`.
+//! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to run a
+//! CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
 
@@ -27,6 +27,12 @@ pub type Args = BTreeMap<String, String>;
 #[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
+    /// A project of the notes index: `target` is its name, `profile` its notes profile.
+    Project,
+    /// A key of the settings registry: `target` is the key.
+    Setting,
+    /// The fleet lease (`fleet-lease`): one per fleet, so no target.
+    Lease,
     /// The Daily tab's capture bar.
     Daily,
     /// One open task row of today's `## Focus`.
@@ -53,6 +59,8 @@ pub enum Kind {
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// A positive number of hours, a fraction allowed (`notes projects --hours` reads an f64).
+    Hours,
     /// One line of free text up to `LINE_MAX` (a capture, a title, a note's line as the page
     /// read it): no control character but a tab.
     Line,
@@ -155,13 +163,235 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
     )
 }
 
+/// The project's name and its notes profile, which every `notes projects` row takes.
+const ON_PROJECT: [Param; 2] = [
+    Param {
+        name: "target",
+        kind: Kind::Word,
+        required: true,
+    },
+    Param {
+        name: "profile",
+        kind: Kind::Word,
+        required: true,
+    },
+];
+const SPRINT_LOCK: &[Param] = &[
+    ON_PROJECT[0],
+    ON_PROJECT[1],
+    Param {
+        name: "hours",
+        kind: Kind::Hours,
+        required: true,
+    },
+    Param {
+        name: "queue",
+        kind: Kind::Word,
+        required: false,
+    },
+];
+const STAGE: &[Param] = &[
+    ON_PROJECT[0],
+    ON_PROJECT[1],
+    Param {
+        name: "stage",
+        kind: Kind::Word,
+        required: true,
+    },
+];
+const TARGET_PROMISE: &[Param] = &[
+    ON_PROJECT[0],
+    ON_PROJECT[1],
+    Param {
+        name: "promise",
+        kind: Kind::Target,
+        required: true,
+    },
+];
+const RELEASE: &[Param] = &[
+    ON_PROJECT[0],
+    ON_PROJECT[1],
+    Param {
+        name: "level",
+        kind: Kind::Word,
+        required: false,
+    },
+];
+const ON_SETTING: &[Param] = &[Param {
+    name: "target",
+    kind: Kind::Word,
+    required: true,
+}];
+
+/// The `queue` of a sprint lock that queues the patch after the last sprint queued, rather than
+/// naming a version (`--queue` with no value).
+pub const QUEUE_NEXT: &str = "next";
+/// The `promise` that clears a project's target (`--target --set none`).
+pub const PROMISE_NONE: &str = "none";
+/// The levels `notes projects --release` steps by; none derives it.
+pub const RELEASE_LEVELS: [&str; 3] = ["patch", "minor", "major"];
+
+fn one(argv: Vec<String>) -> Vec<Step> {
+    vec![Step { argv, check: true }]
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+/// `notes projects <flag> <project> --profile <profile>`, the head every project row's argv shares.
+fn notes_projects(flag: &str, args: &Args) -> Vec<String> {
+    strings(&[
+        "notes",
+        "projects",
+        flag,
+        &args["target"],
+        "--profile",
+        &args["profile"],
+    ])
+}
+
+/// `vX.Y.Z YYYY-MM-DD`, the `Target:` line notes writes.
+fn is_promise(v: &str) -> bool {
+    v.split_once(' ').is_some_and(|(ver, day)| {
+        crate::tasks::is_version(ver)
+            && chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
+            && day.len() == 10
+    })
+}
+
+fn build_sprint_lock(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let mut argv = notes_projects("--commit", args);
+    argv.extend(["--hours".into(), args["hours"].clone()]);
+    match args.get("queue").map(String::as_str) {
+        None => {}
+        Some(QUEUE_NEXT) => argv.push("--queue".into()),
+        Some(v) if crate::tasks::is_version(v) => argv.extend(["--queue".into(), v.into()]),
+        Some(v) => {
+            return Err(format!(
+                "queue is {QUEUE_NEXT} or a version vX.Y.Z, not '{v}'"
+            ))
+        }
+    }
+    Ok(one(argv))
+}
+
+fn build_stage(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let mut argv = notes_projects("--stage", args);
+    argv.extend(["--set".into(), args["stage"].clone()]);
+    Ok(one(argv))
+}
+
+fn build_target(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let promise = args["promise"].as_str();
+    if promise != PROMISE_NONE && !is_promise(promise) {
+        return Err(format!(
+            "a target is 'vX.Y.Z YYYY-MM-DD' or {PROMISE_NONE}, not '{promise}'"
+        ));
+    }
+    let mut argv = notes_projects("--target", args);
+    argv.extend(["--set".into(), promise.into()]);
+    Ok(one(argv))
+}
+
+fn build_release(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let mut argv = notes_projects("--release", args);
+    match args.get("level").map(String::as_str) {
+        None => {}
+        Some(l) if RELEASE_LEVELS.contains(&l) => argv.push(format!("--{l}")),
+        Some(l) => return Err(format!("level is patch, minor or major, not '{l}'")),
+    }
+    Ok(one(argv))
+}
+
+fn build_promote(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    Ok(one(strings(&["settings", "promote", &args["target"]])))
+}
+
+/// Renew (or take) the lease, then say who holds it: the status is a read, so its failure does not
+/// fail the renew.
+fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    Ok(vec![
+        Step {
+            argv: strings(&["fleet-lease", "renew"]),
+            check: true,
+        },
+        Step {
+            argv: strings(&["fleet-lease", "status"]),
+            check: false,
+        },
+    ])
+}
+
+/// A row on a project, a setting or the lease: one CLI, asked once unless it says otherwise.
+fn row(
+    (name, label, describe): (&'static str, &'static str, &'static str),
+    on: Record,
+    params: &'static [Param],
+    cli: &'static [&'static str],
+    build: fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>,
+) -> Def {
+    let noun = match on {
+        Record::Setting => "setting",
+        Record::Lease => "lease",
+        _ => "project",
+    };
+    Def {
+        name,
+        label,
+        describe,
+        danger: false,
+        confirm: Confirm::Once,
+        on,
+        noun,
+        params,
+        cli,
+        build,
+    }
+}
+
+/// P7's rows: a project's sprint lock, stage, target and release, a setting's promote, the
+/// lease's renew.
+fn project_and_setting_rows() -> Vec<Def> {
+    use Record::{Lease, Project, Setting};
+    vec![
+        row(
+            ("sprint-lock", "Lock sprint", "Lock the open window as a sprint of this many hours from now (or queue one behind it)"),
+            Project, SPRINT_LOCK, &["notes projects --commit"], build_sprint_lock,
+        ),
+        row(
+            ("stage", "Set stage", "Declare the project's stage; a move up runs project-stage-check first"),
+            Project, STAGE, &["notes projects --stage"], build_stage,
+        ),
+        row(
+            ("target", "Promise target", "Promise a version by a day, or clear the promise"),
+            Project, TARGET_PROMISE, &["notes projects --target"], build_target,
+        ),
+        Def {
+            danger: true,
+            confirm: Confirm::Twice,
+            ..row(
+                ("version-release", "Release version", "Close the open version: its closed rows freeze and the next version opens"),
+                Project, RELEASE, &["notes projects --release"], build_release,
+            )
+        },
+        row(
+            ("promote", "Promote", "Open the PR that makes the standing override the key's conf default"),
+            Setting, ON_SETTING, &["settings promote"], build_promote,
+        ),
+        row(
+            ("renew", "Renew lease", "Renew the fleet lease when this machine holds it, take it when free, and start or stop the singletons to match"),
+            Lease, &[], &["fleet-lease renew"], build_renew,
+        ),
+    ]
+}
+
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
-    Action::ALL
-        .into_iter()
-        .map(session_def)
-        .chain(notes::rows())
-        .collect()
+    let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
+    t.extend(project_and_setting_rows());
+    t.extend(notes::rows());
+    t
 }
 
 /// The row named `name`.
@@ -186,6 +416,12 @@ fn valid(kind: Kind, v: &str) -> bool {
             v.chars().count() <= LINE_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
         }
         Kind::Flag => v == "1",
+        // Plain decimal hours; notes owns the range (`commit_window`).
+        Kind::Hours => {
+            v.len() <= 8
+                && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && v.parse::<f64>().is_ok_and(|h| h > 0.0)
+        }
     }
 }
 
@@ -345,6 +581,117 @@ mod tests {
         assert!(checked(&park, &args(&[("target", "")])).is_err());
     }
 
+    #[test]
+    fn every_name_is_one_row() {
+        let t = table();
+        let names: std::collections::BTreeSet<&str> = t.iter().map(|d| d.name).collect();
+        assert_eq!(names.len(), t.len(), "two rows share a name");
+    }
+
+    fn ran(name: &str, a: &[(&str, &str)]) -> Result<Vec<String>, String> {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            runner: &fake,
+            gather,
+        };
+        run(&find(name).unwrap(), &args(a), true, &ctx)?;
+        Ok(fake.0.into_inner())
+    }
+
+    const DOT: [(&str, &str); 2] = [("target", "dotfiles"), ("profile", "personal")];
+
+    fn on_dot<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        DOT.iter().chain(more).copied().collect()
+    }
+
+    #[test]
+    fn a_sprint_lock_runs_notes_projects_commit_with_its_hours_and_queue() {
+        assert_eq!(
+            ran("sprint-lock", &on_dot(&[("hours", "4.5")])).unwrap(),
+            ["notes projects --commit dotfiles --profile personal --hours 4.5"]
+        );
+        assert_eq!(
+            ran(
+                "sprint-lock",
+                &on_dot(&[("hours", "24"), ("queue", "next")])
+            )
+            .unwrap(),
+            ["notes projects --commit dotfiles --profile personal --hours 24 --queue"]
+        );
+        assert_eq!(
+            ran(
+                "sprint-lock",
+                &on_dot(&[("hours", "24"), ("queue", "v0.5.5")])
+            )
+            .unwrap(),
+            ["notes projects --commit dotfiles --profile personal --hours 24 --queue v0.5.5"]
+        );
+        for bad in [
+            ("hours", "0"),
+            ("hours", "-3"),
+            ("hours", "inf"),
+            ("hours", "x"),
+            ("hours", "1e3"),
+            ("hours", "+4"),
+        ] {
+            assert!(ran("sprint-lock", &on_dot(&[bad])).is_err(), "{bad:?}");
+        }
+        assert!(ran("sprint-lock", &on_dot(&[("hours", "4"), ("queue", "soon")])).is_err());
+        assert!(
+            ran("sprint-lock", &[("target", "dotfiles"), ("hours", "4")])
+                .unwrap_err()
+                .contains("needs profile")
+        );
+    }
+
+    #[test]
+    fn stage_target_and_release_run_their_notes_projects_flag() {
+        assert_eq!(
+            ran("stage", &on_dot(&[("stage", "beta")])).unwrap(),
+            ["notes projects --stage dotfiles --profile personal --set beta"]
+        );
+        assert_eq!(
+            ran("target", &on_dot(&[("promise", "v0.6.0 2026-12-20")])).unwrap(),
+            ["notes projects --target dotfiles --profile personal --set v0.6.0 2026-12-20"]
+        );
+        assert_eq!(
+            ran("target", &on_dot(&[("promise", "none")])).unwrap(),
+            ["notes projects --target dotfiles --profile personal --set none"]
+        );
+        for bad in ["v0.6 2026-12-20", "v0.6.0 2026-13-01", "v0.6.0", "--set x"] {
+            assert!(
+                ran("target", &on_dot(&[("promise", bad)])).is_err(),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            ran("version-release", &DOT).unwrap(),
+            ["notes projects --release dotfiles --profile personal"]
+        );
+        assert_eq!(
+            ran("version-release", &on_dot(&[("level", "minor")])).unwrap(),
+            ["notes projects --release dotfiles --profile personal --minor"]
+        );
+        assert!(ran("version-release", &on_dot(&[("level", "force")])).is_err());
+        assert!(ran("stage", &on_dot(&[("stage", "--force")])).is_err());
+        assert_eq!(find("version-release").unwrap().confirm, Confirm::Twice);
+    }
+
+    #[test]
+    fn promote_and_renew_run_their_one_cli() {
+        assert_eq!(
+            ran("promote", &[("target", "pace.PACE_SLACK_PCT")]).unwrap(),
+            ["settings promote pace.PACE_SLACK_PCT"]
+        );
+        assert!(ran("promote", &[("target", "-x")]).is_err());
+        assert_eq!(
+            ran("renew", &[]).unwrap(),
+            ["fleet-lease renew", "fleet-lease status"]
+        );
+        assert_eq!(find("renew").unwrap().confirm, Confirm::Once);
+        assert!(ran("renew", &[("target", "x")]).is_err());
+    }
+
     /// The CLI verbs that change something and that the human may be told to run: a hint naming
     /// one needs a row in [`table`] (its `cli`) or an entry in `PENDING`. A tool or verb the human
     /// is newly handed is added here. Reads (`show`, `list`, `logs`, `status`) are not controls.
@@ -376,6 +723,11 @@ mod tests {
         "fleet-sessions escalate",
         "fleet-lease renew",
         "agent-queue add",
+        "notes projects --commit",
+        "notes projects --stage ",
+        "notes projects --target",
+        "notes projects --release",
+        "settings promote",
         "agent-queue cancel",
         "agent-queue bump",
         "claude-acct park",
