@@ -151,7 +151,7 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 # shellcheck source=/dev/null
 . "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/settings.sh
-. "$SHEPHERD_BIN/../lib/settings.sh"   # settings_get: the ghost-run cancel switch, the pass timing and budgets
+. "$SHEPHERD_BIN/../lib/settings.sh"   # settings_get, settings_require: the ghost-run cancel switch, the pass timing and budgets
 # The pass timing and the session budgets: settings runner.shepherd.<NAME>, their conf lines the
 # defaults and the why (shepherd.conf). Minutes: DEBOUNCE before a pass after the last, UNHANDLED
 # before an unanswered line pages, NUDGE_GAP between nudges to a session, STUCK before lines due and
