@@ -488,15 +488,15 @@ check_owner_copies() { # <doc> <file>...
   run FACT_OWNERS check --doc "$t/dropped.md" --debt
   assert_failure
   assert_output --partial "are below Debt pinned"
-  # an entry whose file holds no copy any more, one whose file is gone, and a pin under the count
+  # an entry whose file holds no copy any more, one whose file is gone, and a pin under the count: the two
+  # entries put the count at n + 2 over a pin left at n, which holds at a debt of 0, where n - 1 is no pin
   sed -e '/^| `room-verdict`/ s/| - |$/| `.local\/bin\/fact-owners` (ar-6967) |/' \
-    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-6967) |/' \
-    -e "s/^Debt pinned: .*/Debt pinned: $((n - 1))/" "$DOC" > "$t/bad.md"
+    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-6967) |/' "$DOC" > "$t/bad.md"
   run FACT_OWNERS check --doc "$t/bad.md" --debt
   assert_failure
   assert_output --partial "debt .local/bin/fact-owners (ar-6967) is no longer a copy"
   assert_output --partial "debt .local/bin/no-such-file does not exist"
-  assert_output --partial "are above Debt pinned $((n - 1))"
+  assert_output --partial "are above Debt pinned $n"
   # a copy of the account list in a file no Debt cell lists
   mkdir -p "$t/hub-core/src"
   printf '%s\n' 'let names = ["main", "alt", "bnb"];' > "$t/hub-core/src/fresh.rs"
