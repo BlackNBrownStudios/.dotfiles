@@ -94,6 +94,17 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
          | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0);'
+# A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
+# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
+# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
+# row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
+# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
+ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
+  | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
+  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .lane as $l | (first(row_plan) // null) as $p
+  | any($items[]; ((.lane // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
+      or ($p != null and names_plan($p)));'
 # holds_plan (above): does the item hold phases of plan $p for a session reading its own plan's open
 # phases? Its `plan:` field, or a task whose "Phase N of <plan path>" names a phase of this plan. A task
 # that only cites the path (a bug report quoting it, "Execute <plan>", "start from the running plan"), or
@@ -128,10 +139,8 @@ plan_gated_rows() {
 # the chain's items will. A session that queued its plan from a dispatched run (one-shot step 1a) read
 # WORKING while its row waited (ar-5445). Nothing when the board cannot be read.
 plan_whole_rows() {
-  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
-    | .id as $id | (.details // []) | if type == "array" then join("\n") else tostring end
-    | capture("Run the open phases of the approved plan (?<p>/[^\n]*?[.]md) in order")
-    | {slug: $id, plan: .p}' 2>/dev/null || true
+  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$ROW_OWNED_JQ"'.rows[]? | select(.state == "open")
+    | {slug: .id, plan: first(row_plan)}' 2>/dev/null || true
 }
 
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
