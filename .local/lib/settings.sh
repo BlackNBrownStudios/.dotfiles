@@ -256,6 +256,14 @@ settings_get() {
     printf '%s' "$v"
 }
 
+# settings_require KEY -> the value in force, or exit 1 when settings_get could not read one (it says
+# why on stderr and prints nothing): for a script with no default of its own to fall back on
+settings_require() {
+    local v
+    v=$(settings_get "$1") && [[ -n "$v" ]] || { echo "${0##*/}: no readable value for $1" >&2; return 1; }
+    printf '%s' "$v"
+}
+
 # settings_source KEY -> where settings_get's value comes from: `default` (its conf line or registry
 # row), `override` (a standing override) or `window <until epoch>`; empty when a row of KEY is
 # malformed or KEY is not a setting
