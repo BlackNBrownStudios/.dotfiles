@@ -55,7 +55,7 @@ pub struct Tag {
 }
 
 /// What `project-timeline` printed: the commits under the project's path or prFilter (`scoped`
-/// when it has either), its PRs (the newest 100 updated in the window, from `gh pr list`), the
+/// when it has either), its PRs (those updated in the window, from the PR store, `schedules-sync prs`), the
 /// origin repo's runs from `schedules-sync runs` (unscoped) and its release tags, all in the
 /// window; `notes` names a source the project does not have, `errors` one that failed.
 /// `channels` is set by [`read`].
@@ -499,10 +499,10 @@ mod tests {
 
     #[test]
     fn a_failed_source_is_named_and_a_failed_read_leaves_no_timeline() {
-        let ok = r#"{"commits":[{"sha":"a","at":1,"subject":"x"}],"errors":["gh pr list: 403"]}"#;
+        let ok = r#"{"commits":[{"sha":"a","at":1,"subject":"x"}],"errors":["schedules-sync prs: stale"]}"#;
         let (t, e) = read(&Fake(Ok(ok.into())), "web", vec![], 2);
         assert_eq!(t.unwrap().says, "7d: 1 commit");
-        assert_eq!(e, ["timeline: gh pr list: 403"]);
+        assert_eq!(e, ["timeline: schedules-sync prs: stale"]);
         let (t, e) = read(&Fake(Err("exit 2".into())), "web", vec![], 2);
         assert!(t.is_none());
         assert_eq!(e, ["project-timeline: exit 2"]);

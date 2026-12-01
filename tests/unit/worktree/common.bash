@@ -41,8 +41,16 @@ setup() {
   # Read at source time; lets a test match a gc line's shape.
   export PANEL_NO_COLOR=1
   export WT_SYSTEMCTL=true # no pane scopes unless a test lists some; never this machine's
+  ss_stub # the PR store answers nothing (no merged PR) unless a test writes one with merged_in_store
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/src/tmux/worktree.sh"
+}
+
+# merged_in_store <head oid> [store key] [state] -- the PR store holds PR 7 from feat/x with that head, MERGED
+# unless [state] says otherwise, under [store key] (default me/repo, the squash candidate's GitHub origin).
+merged_in_store() {
+  local key="${2:-me/repo}"
+  ss_answer "prs.${key//\//_}.out" "$(printf '[{"number":7,"branch":"feat/x","state":"%s","head_sha":"%s"}]' "${3:-MERGED}" "$1")"
 }
 
 # A repo with a real origin, so `origin/main`, upstreams and push all behave normally.
