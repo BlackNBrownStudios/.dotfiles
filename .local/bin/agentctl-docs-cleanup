@@ -218,6 +218,12 @@ for a in $AREAS; do
         0) filed+=("queued $slug") ;;
         5) rboard='' rid=''
            IFS=: read -r rboard rid < <(sed -n '/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//\1/p;q;}' <<<"$out")
+           # Every automated board row goes through ingest (ar-7103 P5): the add answers `inboxed <slug> -> inbox`
+           # with no row. inbox-triage files it or joins its twin, so no row line is kept; a repeat the next
+           # night is one outbox line (notes: "inboxed earlier").
+           if [ -z "${rid:-}" ] && grep -qxF "inboxed $slug -> inbox" <<<"$out"; then
+               filed+=("sent $slug to the outbox for inbox-triage"); continue
+           fi
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;

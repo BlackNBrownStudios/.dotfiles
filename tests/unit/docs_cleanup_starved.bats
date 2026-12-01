@@ -30,7 +30,7 @@ case "$1" in
        if [ "$rc" = 5 ]; then
          n=$(cat "$ROW_SEQ" 2>/dev/null || echo 9); echo $((n + 1)) > "$ROW_SEQ"
          echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
-         echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"
+         if [ -n "${OUTBOX:-}" ]; then echo "inboxed $7 -> inbox"; else echo "held $7 -> agent-runtime:${ROW_ID:-ar-$n}"; fi # OUTBOX: ingest took it (ar-7103 P5)
        fi
        exit "$rc" ;;
 esac
@@ -203,6 +203,19 @@ STUB
   assert_success
   run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
   assert_output WORKED
+}
+
+@test "a pass the outbox took (exit 5, inboxed line, no held line) is a WORKED night with no row line, not FAILED (ar-5130)" {
+  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
+  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an outboxed pass kept a row line"
+  # negative control: an exit 5 that names neither a row nor the outbox still fails
+  printf '#!/usr/bin/env bash\necho "agent-queue: odd" >&2; exit 5\n' > "$BIN/agent-queue"
+  run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'printed no held line'
 }
 
 @test "negative control: any other refusal of the add still fails the night" {
