@@ -95,9 +95,8 @@
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
-#   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to its board row, gated on that agent-hold
-#       or ask (#hold/<res>, #ask/<id>): the item closes returned, and dispatch promotes the row once the gate clears;
-#       an item with no row (hand-queued) gets a story row filed first (story_row_for), refused only when none can be
+#   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to queued, held on that agent-hold
+#       or ask (hold:<res>, ask:<id>), row or no row: dispatch starts it once that clears
 #   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
 #       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see cmd_handoff
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
@@ -116,8 +115,9 @@
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
-# The queue holds no gated work: an add that waits on a hold or an after: item not done is filed as its
-# board row carrying the gate, and exits AQ_EX_HELD (cmd_add). An item that closes ok pulls the rows
+# A held add waits in queued/ on its own after: and hold tags (hold_for), and dispatch starts it once they
+# clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
+# exits AQ_EX_HELD (cmd_add, board_gates). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 # Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of.
@@ -221,9 +221,10 @@ AQ_ASKS="$(ask_root)"
 . "$AQ_BIN/../src/agent-queue/lib/admission-table.sh"   # admission_exempt <id>: every exemption below is a row of admission.json
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own, and
 # item_write_ok refuses one made without it. The lock this process holds is its own: AQ_LOCKED and
-# AQ_HELD from the environment would let it write with no lock at all.
+# AQ_HELD from the environment would let it write with no lock at all, and AQ_ITEM_PLAN, which add --plan sets
+# for its own phases, would let any shell's add pass as a plan's phase (pull_ok).
 FM_LOCKED=1 FM_GUARD=item_write_ok
-unset AQ_LOCKED AQ_HELD
+unset AQ_LOCKED AQ_HELD AQ_ITEM_PLAN
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$AQ_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref: the one reader of a repo's default branch
 # A `hold:<resource>` item waits while this tree's agent-hold says that resource is held.
@@ -288,13 +289,13 @@ AQ_TWIN_SIG=USR1
 # again (id-like-to-setup-abundant-seahor-p8).
 AQ_EX_FINISHED=4
 
-# Admission: the queue holds at most the cap's items (aq_cap), every queued one counted, since each can start (a gated
-# add queues nothing: its board row takes the gate, cmd_add). The board is the ranked backlog, the queue the
+# Admission: the queue holds at most the cap's items (aq_cap) that can start now; one held on its after: or tags waits in
+# queued/ uncounted until that clears (admission_now). The board is the ranked backlog, the queue the
 # ready buffer dispatch pulls from, so an add over the cap leaves its board row un-started with its
 # rank and its whole brief, and dispatch promotes it as the queue drains. A hold writes no item, logs
 # one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
 # Only the board's pull and the human add at all (pull_ok, below); of those, never held: --running, a
-# hand start (fleet-dispatch start by the human), a gated add (it queues nothing), dispatch's trainee, canary
+# hand start (fleet-dispatch start by the human), a held add (it counts once its hold clears), dispatch's trainee, canary
 # and auto:epics verify adds (its board fill stops at the cap, queue_headroom), agent-land's
 # auto:validate add (one per critical PR head, which no merge passes without), its merge-owed steps
 # (kind land: an after-merge step, one per step while one is queued, and an After deploy:

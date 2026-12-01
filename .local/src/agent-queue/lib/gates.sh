@@ -714,28 +714,35 @@ pending_gates() {
   printf '%s' "${out# }"
 }
 
-# add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after> and GATES to the board
-# gate tags (no #, space-separated) the add still waits on: pending_gates for its hold, plus after/<id>
-# for each <after> word that is an open row's id and no item's slug (add --plan chains a phase filed on the
-# board so). Empty GATES: it can start now. Dies on a hold that never releases, since a row waiting on it
-# would never start either.
+# add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after>, AFTER_ROWS to each
+# <after> word that is an open row's id and no item's slug and whose gate is still pending, and ADD_HOLD to
+# what the item's own after: and tags hold it on now (hold_for), empty when it can start. An add the queue
+# takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
+# is filed as its row gated #after/<id> (add_board_hold, board_gates). Dies on a hold that never releases.
 add_gates() {
-  local s st HOLD HOLD_DEAD rows=""
-  AFTER_ITEMS="" GATES=""
+  local s st rows="" HOLD HOLD_DEAD HOLD_STACK
+  AFTER_ITEMS=""
   for s in $2; do
-    if [[ "$s" =~ ^[a-z0-9]+-[0-9]+$ ]] && [ -z "$(find_item "$s")" ] && [ -z "$(done_status "$s")" ]; then rows+=" $s"
+    if [[ "$s" =~ ^[a-z0-9]+-[0-9]+$ ]] && [ -z "$(find_item "$s")" ] && [ -z "$(done_status "$s")" ]; then
+      # A row add --plan just filed is open: no board read to say so.
+      [[ " ${AQ_ROWS_FILED-} " != *" $s "* ]] || { rows+=" $s"; continue; }
+      st="$( (cmd_gate "after/$s") 2>&1)" && continue
+      case "$st" in pending*) rows+=" $s" ;; *) die "--after $s: ${st#* after/$s: }" ;; esac
     else AFTER_ITEMS+="${AFTER_ITEMS:+ }$s"; fi
   done
   check_after "$AFTER_ITEMS" "$1"
   hold_for "$AFTER_ITEMS" "$3"
   [ -z "$HOLD_DEAD" ] || die "$1 would never start: $HOLD"
-  [ -z "$HOLD" ] || GATES="$(pending_gates "$1" "$AFTER_ITEMS" "$3" "" hold)" || exit 1
-  for s in $rows; do
-    # A row add_plan just filed is open: no board read to say so.
-    [[ " ${AQ_ROWS_FILED-} " != *" $s "* ]] || { GATES+="${GATES:+ }after/$s"; continue; }
-    st="$( (cmd_gate "after/$s") 2>&1)" && continue
-    case "$st" in pending*) GATES+="${GATES:+ }after/$s" ;; *) die "--after $s: ${st#* after/$s: }" ;; esac
-  done
+  AFTER_ROWS="${rows# }" ADD_HOLD="$HOLD"
+}
+
+# board_gates <slug> <tags> -> sets GATES to the board gate tags (no #, space-separated) of an add filed as
+# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS.
+board_gates() {
+  local s
+  GATES=""
+  [ -z "$ADD_HOLD" ] || GATES="$(pending_gates "$1" "$AFTER_ITEMS" "$2" "" hold)" || exit 1
+  for s in $AFTER_ROWS; do GATES+="${GATES:+ }after/$s"; done
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item

@@ -100,6 +100,15 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           pass completes it, 5 when the repo is stale for a cause every repo
                           of the pass shares (no pass in 30 minutes, the GitHub REST budget, the
                           exporter feed), its reason `ledger down: <cause>[, resets <ISO>]`
+  schedules-sync work <repo> [--branch B] [--since T] [--until T]
+                          the finished runs of `runs`, each with work_s (the queue-free critical
+                          chain: GitHub creates a job when its needs finish, so the replay starts
+                          each job when the jobs that finished by its created_at end, and runs it
+                          for its started_at to completed_at) and pool_queue_s (each job on a
+                          self-hosted runner, started_at less created_at), both null until the
+                          job archive holds a complete record of the attempt. Gate work apart
+                          from queue: the dotfiles-gate-budget and dotfiles-pool-queue watches
+                          read it. Exit codes are those of runs
 
   schedules-sync run-tags <repo> <workflow path>...
                           backfill: for each finished dispatched run of those workflows whose name
@@ -229,7 +238,7 @@ from schedules_sync.ledger import (
     stale_open,
     write_ledger,
 )
-from schedules_sync.nightly import oldest_open, pending, quarantine_pass, repo_failed, run_tags, runs, sync_repo
+from schedules_sync.nightly import oldest_open, pending, quarantine_pass, repo_failed, run_tags, runs, sync_repo, work
 from schedules_sync.prs import prs, prune_prs, prune_sync, sync_prs, sync_prs_cmd
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
 
@@ -252,8 +261,8 @@ def main(argv):
         if left:
             print(", ".join(left))
         return 1 if left else 0
-    if argv and argv[0] == "runs":
-        rc, out = runs(argv[1:], now())
+    if argv and argv[0] in ("runs", "work"):
+        rc, out = (runs if argv[0] == "runs" else work)(argv[1:], now())
         print(out, file=sys.stdout if rc == 0 else sys.stderr)
         return rc
     if argv and argv[0] == "prs":
@@ -284,7 +293,7 @@ def main(argv):
         print(out, file=sys.stdout if rc == 0 else sys.stderr)
         return rc
     if argv and argv[0] != "sync":
-        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
+        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return 2
     try:
         classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row

@@ -27,7 +27,7 @@ load 'main'
   mkdir -p "$HOME/.agent/asks/game"
   printf 'id: dead1\nstatus: cancelled\nquestion: q?\n' > "$HOME/.agent/asks/game/dead1.md"
   printf 'id: live1\nstatus: pending\nquestion: q?\n' > "$HOME/.agent/asks/game/live1.md"
-  # The queue holds no gated item (agent-queue add files it on its row), so a dead gate is a row's.
+  # A gate on a board row (a wait on a row id, or a returned item's row) is the row's own, read here.
   row game agent gm-8 "- [ ] feat(game): kalshi p8 $T #ask/dead1 <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] feat(game): waits on the human $T #ask/live1 <!-- id:gm-9 -->"
   # A machine held by load still names the dead gate and fails.

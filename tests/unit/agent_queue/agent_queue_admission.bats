@@ -139,6 +139,7 @@ COND=(
   'pull_ok;caller_land;-;-'
   'pull_ok;caller_start;the board'"'"'s own pull;-'
   'pull_ok;caller_hand;and the human;-'
+  'pull_ok;[ -n "${AQ_ITEM_PLAN:-}" ];a plan'"'"'s phases;--plan'
   'caller_pull;[ "$CALLER_KIND" = dispatch ];kind `dispatch`;-'
   'caller_pull;caller_land;-;-'
   'caller_pull;caller_start;-;-'
@@ -221,7 +222,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: a May add bullet that drops a condition fails" {
-  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool `agent-land`) and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
+  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool `agent-land`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
   run check_doc "$BATS_TEST_TMPDIR/q.md"
   assert_success
   sed -i 's/ no `--from` other than `human`//; s/kind `land`, //' "$BATS_TEST_TMPDIR/q.md"

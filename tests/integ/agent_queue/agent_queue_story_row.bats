@@ -30,7 +30,8 @@ load 'common'
   assert_line "story lv-9 on the level agent board, under lv-3"
   run grep '^notes --profile' "$NOTES_FIXTURE/calls.log"
   assert_line --index 0 'notes --profile bnb ptask level --agent propose -- feat(menu): live main menus'
-  assert_line --index 1 'notes --profile bnb ptask level --agent add -- feat(menu): live main menus #low #of/lv-3'
+  # The row's last detail line names its item, so a line the outbox holds is linked back to it (inbox-triage).
+  assert_line --index 1 'notes --profile bnb ptask level --agent add --detail=item: menus -- feat(menu): live main menus #low #of/lv-3'
   assert_line --index 2 'notes --profile bnb ptask level --agent start lv-9'
   f="$(item queued menus)"
   [ "$(field "$f" project)" = level ]
@@ -362,8 +363,8 @@ notes ptask game --agent unstart gm-5'
   run "$AQ" add --project game --epic lv-3 --slug own --from human "feat(menu): c"
   assert_success
   run grep 'ptask level --agent add' "$NOTES_FIXTURE/calls.log"
-  assert_line --index 0 --partial 'add --want voice -- feat(menu): a #high #of/lv-3'
-  assert_line --index 1 'notes --profile bnb ptask level --agent add -- feat(menu): c #high #of/lv-3'
+  assert_line --index 0 --partial 'add --detail=item: voiced --want voice -- feat(menu): a #high #of/lv-3'
+  assert_line --index 1 'notes --profile bnb ptask level --agent add --detail=item: own -- feat(menu): c #high #of/lv-3'
 }
 
 @test "--want is refused with --plan: plan items are agent-made and carry no channel" {
@@ -392,7 +393,7 @@ notes ptask game --agent unstart gm-5'
   echo 'fix(menu): word word' > "$NOTES_FIXTURE/propose.out"
   "$AQ" add --project level --epic el-3 --slug far-epic -- "$long"
   run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "--agent add --detail=$long -- fix(menu): word"
+  assert_output --partial "--agent add --detail=$long --detail=item: far-epic -- fix(menu): word"
   refute_output --partial '#of/'
   [ "${#long}" -gt 80 ]
 }
@@ -401,17 +402,17 @@ notes ptask game --agent unstart gm-5'
   story_notes
   "$AQ" add --project level --slug multi -- $'feat(menu): the title screen\ngoal: one record\n  - nested'
   run cat "$NOTES_FIXTURE/calls.log"
-  assert_output --partial $'--agent add --detail=goal: one record\n  - nested -- feat(menu): the title screen #high'
+  assert_output --partial $'--agent add --detail=goal: one record\n  - nested --detail=item: multi -- feat(menu): the title screen #high'
   # a --title that is not the body's first line keeps the body whole
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" add --project level --slug titled --title "feat(menu): a short title" -- $'Phase 2 of the plan: do it\nthen land it'
   run cat "$NOTES_FIXTURE/calls.log"
-  assert_output --partial $'--agent add --detail=Phase 2 of the plan: do it\nthen land it -- feat(menu): a short title #high'
-  # NEGATIVE CONTROL: a one-line task that is the row's words writes no brief
+  assert_output --partial $'--agent add --detail=Phase 2 of the plan: do it\nthen land it --detail=item: titled -- feat(menu): a short title #high'
+  # NEGATIVE CONTROL: a one-line task that is the row's words writes no brief, only its item line
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" add --project level --slug one "feat(menu): one line"
-  run grep -c -- '--detail' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
+  run grep -o -- '--detail=[^-]*' "$NOTES_FIXTURE/calls.log"
+  assert_output '--detail=item: one '
 }
 
 @test "an open twin row is linked, and started only when no item has started it" {
@@ -775,7 +776,7 @@ notes ptask game --agent unstart gm-5'
   [ "$(field "$f" row)" = level:lv-9 ]
   [ "$(field "$f" profile)" = bnb ]
   run grep '^notes --profile' "$NOTES_FIXTURE/calls.log"
-  assert_line --index 1 "notes --profile bnb ptask level --agent add -- fix(hooks): the overlay's work #high"
+  assert_line --index 1 "notes --profile bnb ptask level --agent add --detail=item: overlay -- fix(hooks): the overlay's work #high"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --running --project app --row lv-2 --slug linked "x"
   assert_success
@@ -963,35 +964,35 @@ OUT
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug own --running "feat(menu): own row"
   assert_success
-  assert_called "ptask level --agent add --origin agent-queue -- feat(menu): own row"
+  assert_called "ptask level --agent add --detail=item: own --origin agent-queue -- feat(menu): own row"
   # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the daily cap judges it by its writer
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug later --from human "feat(menu): later row"
   assert_success
-  assert_called "ptask level --agent add -- feat(menu): later row #high"
+  assert_called "ptask level --agent add --detail=item: later -- feat(menu): later row #high"
   # A queued add that continues work already on the ledger names it (story_owed): agent-land's
   # merge-owed step, dispatch's validate or adopt of an open PR.
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"land"}' run "$AQ" add --project level --slug deploy-1 --from item:own "chore(deploy): restart it"
   assert_success
-  assert_called "ptask level --agent add --origin agent-queue -- chore(deploy): restart it #high"
+  assert_called "ptask level --agent add --detail=item: deploy-1 --origin agent-queue -- chore(deploy): restart it #high"
   for f in auto:validate auto:adopt; do
     : > "$NOTES_FIXTURE/calls.log"
     AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug "owed-${f#auto:}" --from "$f" "chore(menu): owed by $f"
     assert_success
-    assert_called "ptask level --agent add --origin agent-queue -- chore(menu): owed by $f #high"
+    assert_called "ptask level --agent add --detail=item: owed-${f#auto:} --origin agent-queue -- chore(menu): owed by $f #high"
   done
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
   assert_success
-  assert_called "ptask level --agent add -- check(epics): verify it #high"
+  assert_called "ptask level --agent add --detail=item: verify-1 -- check(epics): verify it #high"
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/orig.md"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/orig.md" --project level --from auto:plans --priority low
-  assert_failure 5
+  assert_success
   run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial " --origin plan -- "
+  assert_output --partial " --detail=item: orig-p1 --origin plan -- "
   # A filer that does name one keeps it.
   assert_output --partial "one (P1, P) #low"
 }
