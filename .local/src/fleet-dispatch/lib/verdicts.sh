@@ -259,7 +259,7 @@ human_merge_set() {
 #  - A human-lane row the judge skips (the `board` worker reads both lanes) takes `hold` whatever the rule: it
 #    is already on the person's sheet, so no other exit has anywhere to send it, and the hold keeps its skip
 #    from expiring (DISPATCH_SKIP_TTL_HOURS), so the judge reads it again only when it changes. An epic and a
-#    parent are never judged. Moving it back to the inbox is the drain's step, not an exit (ar-7225).
+#    parent are never judged, and a row with no id yet (the feed has none to key it by) takes none. Moving it back to the inbox is the drain's step, not an exit (ar-7225).
 # Each exit taken appends the verdict again with `exit` (and `exit_at`) to verdicts.jsonl, so counting
 # exits is a jq query, and that latest verdict, carrying its exit, is not taken again. At most
 # DISPATCH_EXIT_MAX exits a pass (0 is no cap), so a backlog of skips drains over passes, not in one. A
@@ -335,7 +335,7 @@ skip_exits() {
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
     # A human-lane skip is already on the person's sheet, which every other exit would send it to: it is
     # held there, so its skip stops expiring and the judge reads the row again only when it changes.
-    if [[ $d == *'"lane":"human"'* ]]; then e=hold gate=''
+    if [ "$(jq -r '.lane' <<<"$d")" = human ]; then e=hold gate=''
     else
       e=$(skip_exit_pick ids "$rule" "$id" "$body" "$d" "$planned" "$dsig" "$line")
       [ -n "$e" ] || continue
