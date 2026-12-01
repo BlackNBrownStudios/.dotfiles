@@ -414,10 +414,10 @@ live_answer_file() {
   assert_equal "${#lines[@]}" 1
   agent_conf_set ask-judge PRECEDENTS 30
   mkdir -p "$HOME/.agent/settings"
-  echo "runner.ask-judge.PRECEDENTS|2|$(date +%s)||test" > "$HOME/.agent/settings/overrides"
+  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|2|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_equal "${#lines[@]}" 2
-  rm "$HOME/.agent/settings/overrides"
+  sed -i "/^runner\.ask-judge\.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"
   agent_conf_set ask-judge PRECEDENTS lots
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_failure
