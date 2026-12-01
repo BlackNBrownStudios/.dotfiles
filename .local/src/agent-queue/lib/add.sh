@@ -593,6 +593,8 @@ add_plan_cmd() {
 add_check_args() {
   [ -z "$dry" ] || die "--dry-run and --check go with --plan"
   if [ "${#task[@]}" -gt 0 ]; then text="${task[*]}"; elif [ -z "$job_run" ] && [ ! -t 0 ]; then text="$(cat)"; fi
+  # A row's `item: <slug>` detail (file_story) is for triage, naming the item that filed it: a promote's brief drops it.
+  text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")"
   job_admit "$mode" "$job_run" "$running"
   [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
   prio_rank "$priority" >/dev/null || die "--priority is urgent, high, normal or low, not $priority"
