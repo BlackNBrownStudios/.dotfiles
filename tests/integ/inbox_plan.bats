@@ -186,6 +186,75 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   grep -q '#plan' "$SHEET" || fail "the row lost its #plan"
 }
 
+@test "a size l plan with no split is refused to the person, keeps #plan and is not asked for again (ar-7214)" {
+  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": []}'
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'planned 0'
+  assert_output --partial 'refused 1'
+  run cat "$SHEET"
+  assert_output --partial '#plan'
+  refute_output --partial '  goal:'
+  run record
+  assert_output --regexp '"action":"refused".*size l with no split'
+  run "$PLAN"
+  assert_output --partial 'planned 0'
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "the refused row was planned again"
+}
+
+@test "a size l plan whose split holds an l row, or one row only, is refused and adds no child (ar-7214)" {
+  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/L"]}'
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'refused 1'
+  run record
+  assert_output --regexp '"action":"refused".*split has a size l row'
+  run cat "$SHEET"
+  assert_output --partial '#plan'
+  refute_output --partial '#of/sc-1'
+
+  : >"$HOME/.local/state/notes/ingest.jsonl"
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m"]}'
+  run "$PLAN"
+  assert_failure
+  run record
+  assert_output --regexp '"action":"refused".*size l with no split of 2 to 6'
+  run cat "$SHEET"
+  refute_output --partial '#of/sc-1'
+}
+
+@test "a plan that names no size, or an L plan with only blank split rows, is refused, not planned unsplit (ar-7214)" {
+  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "split": []}'
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'refused 1'
+  : >"$HOME/.local/state/notes/ingest.jsonl"
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "L", "split": ["", "  "]}'
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'refused 1'
+  : >"$HOME/.local/state/notes/ingest.jsonl"
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/l, #high"]}'
+  run "$PLAN"
+  assert_failure
+  run record
+  assert_output --partial 'split has a size l row'
+  run cat "$SHEET"
+  refute_output --partial '#of/sc-1'
+}
+
+@test "a size l plan that rewrites the row to s or m, and an m plan with no split, are accepted (ar-7214)" {
+  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n- [ ] fix(ui): the menu flickers #size/m #plan <!-- id:sc-2 -->\n'
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'planned 2'
+  assert_output --partial 'refused 0'
+}
+
 @test "a plan with no goal is refused, recorded, and not asked for again" {
   sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n'
   answer '{"approach": ["something"]}'

@@ -133,10 +133,12 @@ test("the Full log reads its trace when you open it, not when a redraw re-insert
   const toggle = (open) => ({ target: { dataset: { k: "trace:a1" }, open } });
   const fetch0 = ctx.fetch;
   ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ timeline: [], call: null, langfuse: null, raw: "" }) });
-  run("globalThis.drew = 0; askst.trace = {}; askst.open['trace:a1'] = true");
+  run("globalThis.drew = 0; askst.trace = {}; askst.seen = { 'trace:a1': true }; askst.open['trace:a1'] = true");
   await run("askTrace(input, () => drew++)", toggle(true));
   assert.equal(run("drew"), 0, "a redraw of an open fold reads nothing");
-  run("askst.open['trace:a1'] = false");
+  await run("askTrace(input, () => drew++)", toggle(false));
+  // ui.js's listener has written the map before askTrace runs: the read must not depend on it.
+  run("askst.open['trace:a1'] = true");
   await run("askTrace(input, () => drew++)", toggle(true));
   assert.equal(run("drew"), 1);
   assert.match(run("askst.trace.a1"), /No judge call line/);
