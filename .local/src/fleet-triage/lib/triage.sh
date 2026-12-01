@@ -48,14 +48,14 @@ upsert_why() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local SIZE board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
+  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
-    row_size_set "$text"; [ -n "$SIZE" ] || text+=" #size/s"
+    row_size_default text
     # each open row on this key, board order: "id TAB doing TAB lowercased text", id empty when it
     # has no marker
     mapfile -t twins < <(awk -F'\t' -v p="${p,,}" 'index($3, p) == 1 {
@@ -268,14 +268,14 @@ triage_twins() {
 # is keyed by the row, so a row closed and filed again within agent-notify's dedupe window
 # (a watch that trips, clears and trips) does not page again: up to 6 pages a row on 2026-11-18.
 triage_human() {
-  local SIZE key text pri route sheet have why rc n=0
+  local key text pri route sheet have why rc n=0
   grep -q $'\thuman:' <<<"$1" || { echo 0; return 0; }
   upsert_lock_take || { say "triage: $UPSERT_LOCK_WHY: the human sheet rows wait for the next pass"; echo 0; return 0; }
   while IFS=$'\t' read -r key text pri route _; do
     case "$route" in human:?*) sheet=${route#human:} ;; *) continue ;; esac
     have=$($BENCH_NOTES_CMD ptask "$sheet" list 2>/dev/null) || continue
     row_open "$have" "$key" && continue
-    row_size_set "$text"; [ -n "$SIZE" ] || text+=" #size/s"
+    row_size_default text
     why=$(upsert_why "$key" "$pri")
     rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || rc=$?
     # 4: the row waits in the outbox for inbox-triage; the human is still paged, since the red needs them now.

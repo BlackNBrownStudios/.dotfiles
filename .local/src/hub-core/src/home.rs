@@ -19,7 +19,6 @@
 //! sheet row's own priority), never a model's number.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -41,19 +40,11 @@ pub const DOMAINS: [&str; 12] = [
 /// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
 /// is work an agent can take, so it never needs the human.
 pub fn human_only(kind: &str) -> bool {
-    static HUMAN: OnceLock<Vec<String>> = OnceLock::new();
-    HUMAN
-        .get_or_init(|| {
-            serde_json::from_str::<serde_json::Map<String, Value>>(crate::text::KINDS_JSON)
-                .expect("kinds.json is a JSON object")
-                .into_iter()
-                .filter(|(_, v)| v["human_only"] == Value::Bool(true))
-                .map(|(k, _)| k)
-                .collect()
-        })
-        .iter()
-        .any(|k| k == kind)
+    crate::text::kinds()
+        .get(kind)
+        .is_some_and(|v| v["human_only"] == Value::Bool(true))
 }
+
 /// The priorities a human-sheet row needs before it joins NEEDS YOU; a `#normal`, untagged
 /// (notes-cli `md::DEFAULT_PRIORITY`) or `#low` row waits on the sheet. A row that truly blocks
 /// the human is triaged to `#high`. Why: `#normal` is the default for new work, so counting it

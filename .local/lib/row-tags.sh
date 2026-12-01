@@ -7,6 +7,7 @@
 #
 #   tag_of <text> <namespace>  sets TAG to the value of the row's first `#<namespace>/<value>` tag, or empty
 #   row_size_set <text>        sets SIZE to S, M, L or XL from the row's `#size/` tag (any case), '' when it has none
+#   row_size_default <var>     adds ` #size/s` to the row text in the caller's <var> when it has no size (a filed row's default)
 
 # Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not routing.
 tag_of() {
@@ -18,3 +19,5 @@ tag_of() {
 
 # The one size a sized row has. The dispatch judge sizes only the rest (size_back writes its answer onto the row).
 row_size_set() { tag_of "$1" size; SIZE=''; case "${TAG,,}" in s | m | l | xl) SIZE=${TAG^^} ;; esac; }
+
+row_size_default() { local -n _row_text=$1; local SIZE TAG; row_size_set "$_row_text"; [ -n "$SIZE" ] || _row_text+=" #size/s"; }

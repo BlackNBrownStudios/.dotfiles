@@ -5,25 +5,30 @@
 # watch_sev <name> -> the level of its trip now, else the severity in its manifest (sentinel-watch.sh
 # watch_trip_level): a probe's `page:` level (alertmanager-fleet) outranks the manifest's fallback. It
 # sets a row's priority only; the patience below stays the manifest's severity (watch_severity).
-# watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait for a
-# level that ranks high or above.
-# watch_pri <level> -> the `#<word>` a red row at that watch level files at. A watch level is its own
-# scale on the priority words (priorities.json), so the row takes the level's word by priority.sh's
-# rank, capped at high (a red is never urgent on its own), and low for a level that is no word.
+# watch_rank <level> sets WRANK, with no fork: a watch level is its own scale on the priority words
+# (priorities.json), so it takes the level's rank, capped at high (a red is never urgent on its own),
+# and low's for a level that is no word.
+# watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait at high.
+# watch_pri <level> -> the `#<word>` a red row at that watch level files at.
 watch_sev() { watch_trip_level "$TRIAGE_WATCHES/$1.yaml" "$TRIAGE_WATCH_STATE"; }
 
-watch_after() {
-  local r
-  if r=$(prio_rank "$1") && [ "$r" -le "$(prio_rank high)" ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
+watch_rank() {
+  local i r='' high='' low=''
+  for i in "${!PRIO_WORDS[@]}"; do
+    case ${PRIO_WORDS[i]} in high) high=$i ;; low) low=$i ;; esac
+    [ "${PRIO_WORDS[i]}" != "$1" ] || r=$i
+  done
+  WRANK=${r:-$low}
+  [ "$WRANK" -ge "$high" ] || WRANK=$high
 }
 
-watch_pri() {
-  local r cap
-  cap=$(prio_rank high)
-  r=$(prio_rank "$1") || r=$(prio_rank low)
-  [ "$r" -ge "$cap" ] || r=$cap
-  echo "#${PRIO_WORDS[r]}"
+watch_after() {
+  local WRANK
+  watch_rank "$1"
+  if [ "${PRIO_WORDS[WRANK]}" = high ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
 }
+
+watch_pri() { local WRANK; watch_rank "$1"; echo "#${PRIO_WORDS[WRANK]}"; }
 
 # watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`). Its state is kept for when
 # it resumes, but it is no live red: `watch-companion-loop list` shows it PAUSED, and triage neither

@@ -22,22 +22,17 @@ const COMMIT_TYPES: &[&str] = &[
 ];
 
 /// fleet-dispatch's `kinds.json`, the home of the row kinds: its keys are every row type.
-pub(crate) const KINDS_JSON: &str = include_str!("../../../../.config/fleet-dispatch/kinds.json");
+const KINDS_JSON: &str = include_str!("../../../../.config/fleet-dispatch/kinds.json");
+
+/// kinds.json, parsed once: each row kind and its fields (`human_only`, ...).
+pub(crate) fn kinds() -> &'static serde_json::Map<String, serde_json::Value> {
+    static KINDS: OnceLock<serde_json::Map<String, serde_json::Value>> = OnceLock::new();
+    KINDS.get_or_init(|| serde_json::from_str(KINDS_JSON).expect("kinds.json is a JSON object"))
+}
 
 /// A word a bare `type: ` prefix names: a row kind (a `kinds.json` key) or a commit type.
 fn is_kind(word: &str) -> bool {
-    static ROW_KINDS: OnceLock<Vec<String>> = OnceLock::new();
-    COMMIT_TYPES.contains(&word)
-        || ROW_KINDS
-            .get_or_init(|| {
-                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(KINDS_JSON)
-                    .expect("kinds.json is a JSON object")
-                    .into_iter()
-                    .map(|(k, _)| k)
-                    .collect()
-            })
-            .iter()
-            .any(|k| k == word)
+    COMMIT_TYPES.contains(&word) || kinds().contains_key(word)
 }
 
 /// A text with everything that is not its words taken out, and what came out.

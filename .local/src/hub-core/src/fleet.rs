@@ -944,31 +944,30 @@ pub fn parse_activity(line: &str) -> Option<Outcome> {
 /// The lib that owns a runner's verdict words and their classes (fleet-states `agent-verdicts`).
 const AGENT_PROOF: &str = include_str!("../../../lib/agent-proof.sh");
 
-/// The words of one `NAME='A B C'` line of agent-proof.sh; empty when the line is gone.
-fn verdict_words(name: &str) -> Vec<&'static str> {
-    let head = format!("{name}='");
-    AGENT_PROOF
-        .lines()
-        .find_map(|l| l.strip_prefix(head.as_str()))
-        .and_then(|rest| rest.split_once('\''))
-        .map(|(words, _)| words.split_whitespace().collect())
-        .unwrap_or_default()
+/// agent-proof.sh's two class lines, `AGENT_VERDICTS_BAD` and `AGENT_VERDICTS_WAIT`, read once.
+fn verdict_classes() -> &'static HashMap<String, String> {
+    static CLASSES: OnceLock<HashMap<String, String>> = OnceLock::new();
+    CLASSES.get_or_init(|| {
+        kv(
+            AGENT_PROOF,
+            &["AGENT_VERDICTS_BAD", "AGENT_VERDICTS_WAIT"],
+            "",
+        )
+    })
 }
 
 /// A verdict word's class from agent-proof.sh: `AGENT_VERDICTS_BAD` fails, `AGENT_VERDICTS_WAIT`
 /// waits, the rest pass. The hub's one reading of a verdict word; `jobs::systemd` reads a ledger
 /// outcome through it.
 pub(crate) fn word_ok(word: &str) -> Option<bool> {
-    static CLASSES: OnceLock<(Vec<&'static str>, Vec<&'static str>)> = OnceLock::new();
-    let (bad, wait) = CLASSES.get_or_init(|| {
-        (
-            verdict_words("AGENT_VERDICTS_BAD"),
-            verdict_words("AGENT_VERDICTS_WAIT"),
-        )
-    });
-    if bad.contains(&word) {
+    let has = |class: &str| {
+        verdict_classes()
+            .get(class)
+            .is_some_and(|words| words.split_whitespace().any(|w| w == word))
+    };
+    if has("AGENT_VERDICTS_BAD") {
         Some(false)
-    } else if wait.contains(&word) {
+    } else if has("AGENT_VERDICTS_WAIT") {
         None
     } else {
         Some(true)
