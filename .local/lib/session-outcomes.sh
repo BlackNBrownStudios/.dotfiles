@@ -134,16 +134,17 @@ so_store_key() {
   printf '%s\n' "$out"
 }
 
-# so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forge_remote, the rule
+# so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
 # agent-land shares): its Forgejo repo under the store's host (so_store_key), else origin's (origin_store_name).
 # rc 1, and nothing, when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a
 # mirror-only clone, whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules
 # --changed read a checkout's PRs from the store under this key.
 so_checkout_store_key() {
   local fj rc=0
-  fj=$(so_forge_remote "$1") || rc=$?
+  [ -n "$1" ] || return 1
+  fj=$(so_forgejo_repo "$1") || rc=$?
   case "$rc" in
-    0) so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "${fj#* }" ;;
+    0) so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$fj" ;;
     1) origin_store_name "$1" ;;
     *) return 1 ;;
   esac

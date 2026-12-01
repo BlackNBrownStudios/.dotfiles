@@ -565,7 +565,7 @@ rules_changed() {
       { say "rules --changed: the PR store's answer for $key is not a PR list"; return 1; }
     rows=$(rc_rule_prs "$key" "$rows") || return 1
     # Authed in this shell, so each diff read below (a subshell) carries the one token.
-    [[ "$key" != */*/* ]] || so_forgejo_auth "$key" || { say "rules --changed: $SO_FORGEJO_ERR"; return 1; }
+    [[ "$key" != */*/* ]] || forgejo_ready "$key" || return 1
     while IFS=$'\t' read -r n title; do
       [ -n "$n" ] || continue
       diff=$(rc_diff "$key" "$n") || { say "rules --changed: the diff of $key#$n could not be read"; return 1; }
