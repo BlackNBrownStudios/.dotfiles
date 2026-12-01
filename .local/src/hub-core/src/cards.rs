@@ -15,6 +15,7 @@ pub const SHOWN_FIRST: usize = 3;
 /// One run of the card's bar: how many of the counted things sit at `level`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Seg {
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub n: usize,
 }
@@ -25,6 +26,7 @@ pub struct Seg {
 pub struct Part {
     pub label: String,
     pub value: String,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
@@ -43,6 +45,7 @@ impl Part {
 pub struct First {
     pub text: String,
     pub sub: String,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub link: Option<Link>,
 }
@@ -68,6 +71,7 @@ pub struct Card {
     pub big: String,
     pub unit: String,
     /// The card's worst level: the big number wears it.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub bar: Vec<Seg>,
     pub parts: Vec<Part>,

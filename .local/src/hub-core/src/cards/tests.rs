@@ -1137,3 +1137,29 @@ fn a_drawn_card_leaves_out_a_counted_zero_but_never_an_unread_part() {
     assert_eq!(d.big, "0", "the headline stays at zero");
     assert_eq!(d.parts[1].value, crate::reading::NOT_READ);
 }
+
+/// Every coloured piece of a card sends its tone: the card, each bar run, each part, each row.
+#[test]
+fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
+    let mut c = Card::new("alerts", "Alerts", "");
+    c.bar = vec![Seg {
+        level: Level::Red,
+        n: 1,
+    }];
+    c.parts = vec![Part {
+        label: "Firing".into(),
+        value: "1".into(),
+        level: Level::Warn,
+        link: None,
+    }];
+    c.lists = vec![Rows {
+        head: FIRST_HEAD.into(),
+        rows: vec![row("k3s", "", Level::Ok, None)],
+    }];
+    let v = serde_json::to_value(&c).unwrap();
+    assert_eq!(v["level"], "nodata");
+    assert_eq!(v["tone"], "neutral");
+    assert_eq!(v["bar"][0]["tone"], "bad");
+    assert_eq!(v["parts"][0]["tone"], "warn");
+    assert_eq!(v["lists"][0]["rows"][0]["tone"], "ok");
+}

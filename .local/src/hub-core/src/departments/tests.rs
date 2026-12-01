@@ -585,3 +585,21 @@ fn a_metadata_scalar_drops_its_quotes() {
     assert_eq!(yaml_scalar(t, "supportUrl").as_deref(), Some("https://x"));
     assert_eq!(yaml_scalar(t, "termsUrl"), None);
 }
+
+/// A cell's tone: red bad, amber warn, ok ok, and off grey (neutral) though its level is ok.
+#[test]
+fn a_cell_tones_off_neutral_and_amber_warn() {
+    for (cell, tone) in [
+        (Cell::Red, "bad"),
+        (Cell::Amber, "warn"),
+        (Cell::Ok, "ok"),
+        (Cell::Off, "neutral"),
+    ] {
+        assert_eq!(serde_json::to_value(cell.tone()).unwrap(), tone, "{cell:?}");
+    }
+    assert_eq!(
+        Cell::Off.level(),
+        Level::Ok,
+        "an off cell still never fails a product"
+    );
+}

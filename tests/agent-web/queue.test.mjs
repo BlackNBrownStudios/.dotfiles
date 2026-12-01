@@ -820,8 +820,8 @@ test("a row carries its start place and priority, a needs-you row its need, and 
     item("q2", { priority: "low", state: "waiting", waits_for: "ask OBAJTo", source: "human" }),
   ];
   const lines = [
-    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", level: "warn", to: "#queue/next" },
-    { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", level: "red" },
+    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#queue/next" },
+    { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad" },
   ];
   load({ items: rows }, { flow: lines });
   const h = draw();
@@ -830,12 +830,12 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   // NEGATIVE CONTROL: a waiting item has no start place, and its title says what it needs.
   assert.match(h, /data-slug="q2"><td class="btitle"><div class="c1" title="title q2"><span class="bt">title q2<\/span><\/div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo<\/div>/);
   assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#queue\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
-  load({ items: rows }, { flow: [{ line: "Flowing.", level: "ok" }] });
-  assert.match(draw(), /<div class="cline qverdict ">Flowing\.<\/div>/, "a flowing line wears no warn hue");
+  load({ items: rows }, { flow: [{ line: "Flowing.", tone: "ok" }] });
+  assert.match(draw(), /<div class="cline qverdict ok">Flowing\.<\/div>/, "a flowing line wears no warn hue");
   // A line whose Do is a runner's pass carries that runner's Run now.
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
-    load({ items: rows }, { flow: [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", level: "red", run: "fleet-dispatch" }] });
+    load({ items: rows }, { flow: [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad", run: "fleet-dispatch" }] });
     assert.match(draw(), /qverdict bad">Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
   } finally { run("AB.rows = null"); }
 });
