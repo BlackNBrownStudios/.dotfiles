@@ -80,7 +80,7 @@ docker exec -u kblack0610 "$run" sh -c '
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv agent-panel agent-web wt fleet-dispatch; do
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv agent-panel agent-web hub wt fleet-dispatch; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version'
 echo "smoke: ok"

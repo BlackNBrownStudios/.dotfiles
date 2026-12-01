@@ -570,9 +570,10 @@ install_fleet_build_tools() {
     return "$failed"
 }
 
-# What a session's host reads its sessions and serves its pages with.
+# What a session's host reads its sessions and serves its pages with; hub for fleet-state's
+# `hub needs --page` on the lease peer.
 build_fleet_tools() {
-    build_local_rust_tools agent-panel agent-web
+    build_local_rust_tools agent-panel agent-web hub
 }
 
 # This machine's own ssh key, for a machine you sign in to by hand: its own module (sshkey), so a
