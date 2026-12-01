@@ -45,8 +45,8 @@ prio_origins() {
 prio_defaults() {
   local origins
   origins=$(bench_read prio_origins) || origins=null
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --argjson o "${origins:-null}" --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
-    ($o.pass // null) as $pass
+  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "${origins:-null}") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
+    $o[0] as $o | ($o.pass // null) as $pass
     | select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
         | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
         | (($o.ids // {})[.id // ""]) as $f

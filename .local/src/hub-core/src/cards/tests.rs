@@ -346,7 +346,7 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     assert_eq!(c.lists.last().unwrap().head, "Flow");
     assert_eq!(
         (flow(&c)[0].text.as_str(), flow(&c)[0].sub.as_str()),
-        ("Bottleneck: needs you, age p90 9h00m (bound 4h00m)", "")
+        ("Bottleneck: needs you, age p90 9h00m (225% of 4h00m).", "")
     );
     // A snapshot that could not be read is said on the card, never as no bottleneck.
     let c = queue(&held, Some(&Err("state.json: bad json".into())), 0);

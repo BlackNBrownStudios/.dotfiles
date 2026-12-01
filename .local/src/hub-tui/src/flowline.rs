@@ -2,7 +2,8 @@
 //! `hub_core::flow::Rail` (the same builder agent-web draws from), the selected step's detail
 //! under it. `[` and `]` move between steps and the worst one starts open; `{` and `}` walk the
 //! open step's problems and Enter opens the Queue item the marked one names. Amber is a step
-//! past its age bound and red one nothing can leave; a `!` says the same with no colour.
+//! past its bound and red one nothing can leave; a `!` says the same with no colour. The
+//! snapshot's headline, the worst step and why, leads under the title.
 
 use hub_core::flow::{Node, Rail};
 use ratatui::crossterm::event::KeyCode;
@@ -132,6 +133,14 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     );
     spans.push(Span::styled(keys, p.dim()));
     let mut out = vec![Line::from(spans)];
+    // The worst step and why, from the snapshot: red when that step is stopped, else amber.
+    if let Some(h) = &r.headline {
+        let stopped = r.nodes.get(r.worst).is_some_and(|n| n.stopped);
+        out.push(Line::styled(
+            h.clone(),
+            if stopped { p.bad() } else { p.warn() },
+        ));
+    }
     if let Some(e) = &r.error {
         out.push(Line::styled(format!("inbox, agent backlog: {e}"), p.bad()));
     }
@@ -334,6 +343,29 @@ mod tests {
         assert_eq!(t[6], "  272 items, bound 12h (5.7x)");
         assert_eq!(t[7], "  Problems at running, 24h: 11");
         assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
+    }
+
+    #[test]
+    fn the_headline_leads_under_the_title_and_the_new_steps_draw_in_order() {
+        let mut r = rail();
+        r.headline = Some("Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots.".into());
+        r.nodes.insert(2, node("admission", "promote", "0", "0%"));
+        r.nodes
+            .insert(4, node("dispatch", "dispatch", "21", "106%"));
+        r.worst = 4;
+        r.nodes[4].stopped = true;
+        let t = text(&r, &LineView::default(), 120);
+        assert_eq!(
+            t[1],
+            "Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots."
+        );
+        assert_eq!(
+            t[2],
+            "inbox -> agent backlog -> promote -> queued   -> DISPATCH -> running -> needs you -> done 24h"
+        );
+        // The control: a snapshot with no headline adds no line.
+        r.headline = None;
+        assert!(text(&r, &LineView::default(), 120)[1].starts_with("inbox ->"));
     }
 
     #[test]

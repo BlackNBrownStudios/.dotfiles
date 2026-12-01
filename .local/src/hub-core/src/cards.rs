@@ -419,18 +419,13 @@ pub fn queue(
         }
     }
     let read = pipeline.map(Result::as_ref);
-    let bottleneck = match read {
-        Some(Ok(Some(p))) => p.bottleneck.as_ref().map(|b| (b, p.bottleneck_age())),
-        _ => None,
-    };
-    if let Some((b, age)) = bottleneck {
-        let step = crate::flow::step_label(&b.step);
-        // Its age is in the text, so every Flow row's sub is a Do, as the chip lays it out.
-        let text = match age {
-            Some(a) => format!("Bottleneck: {step}, {a}"),
-            None => format!("Bottleneck: {step}"),
-        };
-        flow.push(row(text, String::new(), Level::Warn, None));
+    if let Some(Ok(Some(p))) = read {
+        // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
+        if let Some(text) = p.headline_line(crate::flow::step_label) {
+            let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
+            let level = if stopped { Level::Red } else { Level::Warn };
+            flow.push(row(text, String::new(), level, None));
+        }
     }
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
