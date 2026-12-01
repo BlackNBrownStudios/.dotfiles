@@ -208,22 +208,27 @@ intake_change() {
   say "answer $1 changed; apply --only $1 files it"
 }
 
+# The words of a kept answer, as the report and its --json print them: `says` on one cache entry.
+# shellcheck disable=SC2016 # jq source, not shell
+INTAKE_SAYS_JQ='def says: .from as $f | .answer | .action as $x
+  | (if $x == "typed" then "file as written"
+    elif $x == "file" then "file on \(if (.project // "") == "" then $f else .project end)\(if .lane == "agent" then " (agent)" else "" end): \((.rows // []) | join(" + "))"
+    elif $x == "dup" then "dup of \(if (.line_key // "") != "" then "the line " + (.line_key | split("\u0000") | last) else .id // "no row" end)"
+    else $x end)
+  + (if .by == "human" then " (changed\(if (.why // "") | IN("", "changed on review") then "" else ": " + .why end))"
+    elif $x != "typed" and (.why // "") != "" then " (\(.why))" else "" end);'
+
 # intake_report: the kept answers of every source by source, each line's hash, answer and words, for
 # a person to review before the apply. No model call and no write; an answer whose line changed or
-# went since is not shown, since the apply leaves it too.
+# went since is not shown, since the apply leaves it too. With JSON=1 (--report --json, agent-web's
+# Intake view through hub_core::intake_review): one array of `{from, raw, text, hash, answer, says}`.
 intake_report() {
   local live
   live="$(intake_live)" || return 1
+  if [ "$JSON" = 1 ]; then intake_kept "$live" | jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says} | del(.lane))'; return; fi
   # shellcheck disable=SC2016 # jq source, not shell
-  intake_kept "$live" | jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" '
+  intake_kept "$live" | jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'
     def cell: tostring | gsub("[|\n]"; "/");
-    def says: .from as $f | .answer | .action as $x
-      | (if $x == "typed" then "file as written"
-        elif $x == "file" then "file on \(if (.project // "") == "" then $f else .project end)\(if .lane == "agent" then " (agent)" else "" end): \((.rows // []) | join(" + "))"
-        elif $x == "dup" then "dup of \(if (.line_key // "") != "" then "the line " + (.line_key | split("\u0000") | last) else .id // "no row" end)"
-        else $x end)
-      + (if .by == "human" then " (changed\(if (.why // "") | IN("", "changed on review") then "" else ": " + .why end))"
-        elif $x != "typed" and (.why // "") != "" then " (\(.why))" else "" end);
     "# Intake answers, \($today)", "",
     "Kept answers: \(length) of the \($n) lines waiting where a dry run kept any. `apply --only <hash>` files one; `--change <hash> <json>` sets your own answer first.",
     (group_by(.from)[] | "", "## \(.[0].from)", "", "| hash | answer | line |", "|---|---|---|",

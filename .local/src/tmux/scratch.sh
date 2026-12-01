@@ -24,7 +24,7 @@ SCRATCH_CMD="${SCRATCH_CMD:-claude-acct run}"
 SCRATCH_HANDOFF="${SCRATCH_HANDOFF:-${XDG_STATE_HOME:-$HOME/.local/state}/tmx/scratch-handoff}"
 # How long send waits for the scratch Claude to exit before resuming it elsewhere. A guard,
 # not a delay: the wait ends the moment the process does.
-SCRATCH_EXIT_TIMEOUT="${SCRATCH_EXIT_TIMEOUT:-10}"
+SCRATCH_EXIT_TIMEOUT="${SCRATCH_EXIT_TIMEOUT:-10}" # mechanism: a guard on an exit wait
 
 _tmux() { tmux -L "$SCRATCH_SERVER" "$@"; }
 

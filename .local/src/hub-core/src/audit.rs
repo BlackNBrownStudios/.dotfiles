@@ -158,18 +158,34 @@ pub fn local_actor() -> String {
 }
 
 /// The past tense of a verb the surfaces use (session actions, board verbs), for `<noun>.<verb>`.
+/// A hyphenated action name (`outbox-drop`) keeps its head and puts its last word in the past.
 pub fn past(verb: &str) -> String {
+    match verb {
+        "approve-plan" => "plan-approved".into(),
+        "park-cancel-ci" => "parked-ci-canceled".into(),
+        "spin-down" => "spun-down".into(),
+        "spin-up" => "spun-up".into(),
+        // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
+        v if v == "run" || v.ends_with("-run") => "ran".into(),
+        v => match v.rsplit_once('-') {
+            Some((head, last)) => format!("{head}-{}", past_word(last)),
+            None => past_word(v),
+        },
+    }
+}
+
+fn past_word(verb: &str) -> String {
     match verb {
         "done" => "done".into(),
         "stop" | "drop" | "skip" => format!("{verb}ped"),
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
-        "approve-plan" => "plan-approved".into(),
         "set" => "set".into(),
         "take" => "taken".into(),
-        // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
-        v if v == "run" || v.ends_with("-run") => "ran".into(),
         v if v.ends_with('e') => format!("{v}d"),
+        v if v.ends_with('y') && !v[..v.len() - 1].ends_with(['a', 'e', 'o', 'u']) => {
+            format!("{}ied", &v[..v.len() - 1])
+        }
         v => format!("{v}ed"),
     }
 }
@@ -208,6 +224,12 @@ mod tests {
             ("resolve", "resolved"),
             ("sentinel-run", "ran"),
             ("flush", "flushed"),
+            ("outbox-drop", "outbox-dropped"),
+            ("intake-apply", "intake-applied"),
+            ("retry", "retried"),
+            ("replay", "replayed"),
+            ("intake-propose", "intake-proposed"),
+            ("focus-move", "focus-moved"),
         ];
         for (v, p) in cases {
             assert_eq!(past(v), p, "{v}");

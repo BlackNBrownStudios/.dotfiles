@@ -458,6 +458,20 @@ EOF
   assert_equal "$(merges)" 1
 }
 
+@test "validate: AGENT_LAND_REVIEW_SHARE moves the sample, and a share that is not a whole number above 0 stops the landing" {
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'README.md\n' >"$NOTES_FIXTURE/files"
+  # cksum("review:prune") % 10 == 8, so it is not sampled at the setting's 10 and is at 2
+  ITEM_PROJECT=agent-runtime item prune 'human'
+  AGENT_LAND_REVIEW_SHARE=2 run "$LAND" 42 --item prune
+  assert_failure 5
+  assert_output --partial "tier 3, one item in 2 sampled for a fresh review"
+  AGENT_LAND_REVIEW_SHARE=0 run "$LAND" 42 --item prune
+  assert_failure 1
+  assert_output --partial "not a whole number above 0"
+  assert_equal "$(merges)" 0
+}
+
 @test "validate: a pass on an older head does not count; the new head gets its own validate item" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'

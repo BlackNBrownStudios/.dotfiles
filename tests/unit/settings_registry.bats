@@ -19,7 +19,7 @@ setup() {
 
 @test "every row has a namespaced key, a known type, its fields, and bounds a value can sit between" {
   run jq -r '
-    .settings[] | . as $r
+    . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
         (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
@@ -35,14 +35,18 @@ setup() {
             (if (.rule // "") == "" then "no rule" else empty end)
           end),
         (if has("conf") and (.conf as $c | $reg.confs | has($c) | not) then "conf \(.conf) is not in confs" else empty end)
-      ][] | "\($r.key): \(.)"' --argjson reg "$(cat "$REG")" "$REG"
+      ][] | "\($r.key): \(.)"' "$REG"
   assert_success
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
   assert_output ''
   [[ "$(jq '.window_max_days' "$REG")" =~ ^[1-9][0-9]*$ ]] || fail "window_max_days is not a whole number of days"
   local f bad=""
-  while IFS= read -r f; do [[ -e "$REPO_ROOT/$f" ]] || bad+="$f "; done < <(jq -r '.settings[] | select(.type == "locked") | .file' "$REG")
+  # a file under ~/.dotfiles-private/ (model-lane's lanes.yaml) is checked in that checkout, when there is one
+  while IFS= read -r f; do
+    if [[ "$f" == "~/.dotfiles-private/"* ]]; then [[ -z "${SETTINGS_PRIVATE_REPO:-}" || -e "$SETTINGS_PRIVATE_REPO/${f#\~/.dotfiles-private/}" ]] || bad+="$f "
+    else [[ -e "$REPO_ROOT/$f" ]] || bad+="$f "; fi
+  done < <(jq -r '.settings[] | select(.type == "locked") | .file' "$REG")
   [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
@@ -107,7 +111,7 @@ classes_keys() {
 # cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
 @test "every runner row names a runner and a conf key of its type," {
   run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
-    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR|FLEET_SHEPHERD_GHOST_CANCEL|INBOX_PLAN_MAX|INBOX_PLAN_REVIEW_MAX|INBOX_SWEEP_QUIET)$")) then empty else "not a known runner key" end),
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.[A-Z][A-Z0-9_]*$")) then empty else "not runner.<id>.<NAME>" end),
         (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
         (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
       ][] | "\($r.key): \(.)"' "$REG"
@@ -115,12 +119,11 @@ classes_keys() {
   assert_output ''
 }
 
-@test "every non-call runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+@test "every runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
   for c in "$dir"/*.conf; do
     id=$(basename "$c" .conf)
-    grep -q '^KIND=call' "$c" && continue
     jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
     if grep -q '^ENABLED=' "$c"; then
       [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
@@ -160,12 +163,13 @@ classes_keys() {
   # the rows are checked for shape only (above)
   if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then
     export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+    export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
   else runner_confs=0; fi
   # classes.*, workers.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
   export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
   while IFS= read -r k; do
-    # the kpi conf (the KPI thresholds file) is private too
-    [[ "$runner_confs" == 1 || ( "$k" != runner.* && "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" != kpi ) ]] || continue
+    # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
+    [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue
     # a locked row has no default: it is never set
     ! settings_locked "$k" || continue
     why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
@@ -222,14 +226,27 @@ private_surfaces() {
   [[ -z "$bad" ]] || fail "$bad"
 }
 
-@test "every row's rule is a rules.jsonl id: invariant for a locked row, provisional for a settable one" {
+# The model group (P14): each lane of model-lane's lanes.yaml that runs a trial split has its model.TRIAL_SHARE row, so a
+# lane added with a trial_share is settable too (the default check above proves each row's path is a line the file has).
+@test "every lanes.yaml lane with a trial_share has its model.TRIAL_SHARE.<lane> row" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local lane bad=""
+  while IFS= read -r lane; do
+    jq -e --arg k "model.TRIAL_SHARE.$lane" '.settings[] | select(.key == $k and .conf == "model")' "$REG" >/dev/null || bad+="$lane "
+  done < <(python3 -I -c 'import sys, yaml; [print(k) for k, v in yaml.safe_load(open(sys.argv[1]))["lanes"].items() if "trial_share" in v]' "$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml")
+  [[ -z "$bad" ]] || fail "lanes with a trial_share and no model.TRIAL_SHARE row: $bad"
+}
+
+# A locked row is a safety switch under an invariant rule or a tuned bar under a provisional one (model-lane's promote
+# and trainee bars: numbers with revisit triggers, changed by a PR; ask BCjIGj), so either kind fits it; a settable
+# row is a provisional rule's number, never an invariant's.
+@test "every row's rule is a rules.jsonl id: provisional for a settable row, either kind for a locked one" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   run jq -rn --slurpfile rules "$SETTINGS_PRIVATE_REPO/.config/agentctl/rules.jsonl" --slurpfile reg "$REG" '
     ($rules | map(select(.id != null) | {key: .id, value: .kind}) | from_entries) as $kind
     | $reg[0].settings[]
-    | (if .type == "locked" then "invariant" else "provisional" end) as $want
     | if $kind[.rule] == null then "\(.key): rule \(.rule) is not an id in rules.jsonl"
-      elif $kind[.rule] != $want then "\(.key): rule \(.rule) is \($kind[.rule]), a \(.type) row needs \($want)"
+      elif .type != "locked" and $kind[.rule] != "provisional" then "\(.key): rule \(.rule) is \($kind[.rule]), a \(.type) row needs provisional"
       else empty end'
   assert_success
   assert_output ''

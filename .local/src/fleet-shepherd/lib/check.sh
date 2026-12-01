@@ -4,7 +4,8 @@
 
 # cmd_due: the due lines of the state document. A main row whose wait_until is ahead (fleet-sessions'
 # run ledger row under a GitHub rate limit, until its reset plus a sync) is not due: the limit clears
-# itself, and one that outlasts it is due then as an ownerless nightly red (ar-230).
+# itself, and one that outlasts it is due then as an ownerless nightly red (ar-230). A repo's row waits the
+# same way while the next run after a one-run red is still open (fleet-sessions' settle, ar-7198).
 cmd_due() {
   [ -r "$STATE_FILE" ] || die "no state document at $STATE_FILE"
   local out

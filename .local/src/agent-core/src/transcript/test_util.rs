@@ -2,12 +2,16 @@
 
 use std::fs;
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn tmpfile(tag: &str, lines: &[&str]) -> std::path::PathBuf {
     let dir = std::env::temp_dir();
     let path = dir.join(format!(
-        "agent-panel-test-{}-{tag}.jsonl",
-        std::process::id()
+        "agent-panel-test-{}-{}-{tag}.jsonl",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let mut f = fs::File::create(&path).unwrap();
     writeln!(f, "{}", lines.join("\n")).unwrap();

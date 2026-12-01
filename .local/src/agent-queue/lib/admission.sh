@@ -91,8 +91,17 @@ make_room() {
   echo "agent-queue: returned $victim to its board row to make room for $1 $3 under the cap of $l" >&2
 }
 
-# admission_since -> the UTC start of the window the log and the held count keep.
-admission_since() { now_utc "$AQ_HELD_DAYS days ago"; }
+# aq_held_days -> the days the admission log and the held count keep: AGENT_QUEUE_HELD_DAYS (a test's), else the
+# setting queue.AQ_HELD_DAYS. Exit 1 when neither is a whole number above 0.
+aq_held_days() {
+  local d="${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"
+  [[ "$d" =~ ^[1-9][0-9]*$ ]] && { printf '%s\n' "$d"; return 0; }
+  [ -z "$d" ] || echo "agent-queue: the held-days window '$d' is not a whole number above 0 (AGENT_QUEUE_HELD_DAYS, else settings get queue.AQ_HELD_DAYS)" >&2
+  return 1
+}
+
+# admission_since <days> -> the UTC start of the window the log and the held count keep.
+admission_since() { now_utc "$1 days ago"; }
 
 # admit <from> <priority> <tags> <project> <slug> <title> [<held slugs JSON>] -> 0 when the add may go in; else says
 # why on stderr, logs the hold and returns 1. An unreadable queue admits with a warning: the check
@@ -112,8 +121,10 @@ admit() {
 # admission_log <from> <project> <slug> <title> <runnable> <limit> <why> -> one line in AQ_ADMISSION_LOG,
 # which keeps the window only. Called under the lock: the log is rewritten through a tmp file.
 admission_log() {
+  local days
+  days="$(aq_held_days)" || return 1   # aq_held_days named the fault; the log is left as it is
   mkdir -p "$AQ_DIR"
-  { [ -s "$AQ_ADMISSION_LOG" ] && jq -c --arg s "$(admission_since)" 'select(.at >= $s)' "$AQ_ADMISSION_LOG" 2>/dev/null
+  { [ -s "$AQ_ADMISSION_LOG" ] && jq -c --arg s "$(admission_since "$days")" 'select(.at >= $s)' "$AQ_ADMISSION_LOG" 2>/dev/null
     jq -nc --arg at "$(now_utc)" --arg from "$1" --arg project "$2" --arg slug "$3" --arg title "$4" \
       --argjson runnable "${5:-null}" --argjson limit "${6:-null}" --arg why "$7" \
       '{at: $at, from: $from, project: $project, slug: $slug, title: $title, runnable: $runnable, limit: $limit, why: $why}'
@@ -167,17 +178,18 @@ admission_exemptions() {
 }
 
 # admission [--json|--exemptions] -> admission_now, the items the cap held and the adds sent to the board (the
-# board-only rule) in the last AQ_HELD_DAYS, each counted once however often its filer retried, and
+# board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and
 # the items an urgent or red add returned to the board (make_room), so urgent inflation shows.
 # --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
-  local json='' now r l since held=0 boarded=0 returned=0 day='' cap
+  local json='' now r l since held=0 boarded=0 returned=0 day='' cap days
   case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
   cap=$(aq_cap) || die "the queue cap could not be read"
   now="$(admission_now "$cap")" || die "the queue could not be read"
   read -r r l <<<"$now"
-  since="$(admission_since)"
+  days="$(aq_held_days)" || die "the held-days window could not be read"
+  since="$(admission_since "$days")"
   if [ -s "$AQ_ADMISSION_LOG" ]; then
     read -r held boarded returned day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
       def items: map([.project, .slug]) | unique | length;
@@ -195,7 +207,7 @@ cmd_admission() {
       '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
   else
     printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work in %s days\n' \
-      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$AQ_HELD_DAYS"
+      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$days"
   fi
 }
 

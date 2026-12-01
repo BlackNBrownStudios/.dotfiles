@@ -52,6 +52,12 @@ hash_of() { jq -r --arg t "$1" 'select(.text == $t) | .hash' "$(cache)"; }
   assert_success
   run "$TRIAGE" --report
   assert_output --partial "| $gun | file on scratch: fix(audio): the gunshot lags its muzzle flash #high #size/s (changed) |"
+  run "$TRIAGE" --report --json
+  assert_success
+  jq -e --arg h "$gun" 'length == 2 and (map(select(.hash == $h))[0]
+    | .from == "scratch" and .text == "the gun sound is off" and .answer.by == "human"
+      and .says == "file on scratch: fix(audio): the gunshot lags its muzzle flash #high #size/s (changed)")' <<<"$output" >/dev/null \
+    || fail "--report --json is not the report's answers: $output"
   : >"$NOTES_FIXTURE/model.log"
   run "$TRIAGE" apply --only "$gun"
   assert_success
@@ -90,6 +96,10 @@ hash_of() { jq -r --arg t "$1" 'select(.text == $t) | .hash' "$(cache)"; }
   run "$TRIAGE" --only 0123456789
   assert_failure 2
   run "$TRIAGE" --report apply
+  assert_failure 2
+  run "$TRIAGE" --json
+  assert_failure 2
+  run "$TRIAGE" --backlog --report --json
   assert_failure 2
   sheet '- the gun sound is off\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"]}'

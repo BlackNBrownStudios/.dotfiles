@@ -78,11 +78,11 @@ A fact settles a pending ask (the tool is installed, the PR merged, the run rebu
 
 ## The Stop check
 
-`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. `CLAUDE_SKIP_ASK_GATE=1` exists for a turn that is not waiting on the human.
+`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. `hook.ask-filed.MODE` (`settings set`, `off` or `report`) is the one switch; the old `CLAUDE_SKIP_ASK_GATE` is gone.
 
 ## Do NOT
 
 - Do not answer an ask on the human's behalf, or file one to get approval you already have.
 - Do not ask the human for a credential to a service we run: mint it through its admin path into SOPS, by its row in home-config `docs/credentials.md`; a service with no row yet gets its steps written into its README and a row. Ask only for an outside account (GitHub, stores, brokers, SaaS) or the human's own login.
 - Do not edit files under `~/.agent/asks/` by hand; use the verbs.
-- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. `AGENT_ASK_NO_RESUME` and `AGENT_ASK_NO_JUDGE` are for test sandboxes only.
+- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. The switches `runner.ask-resume.ENABLED` and `runner.ask-judge.ENABLED` (`agentctl disable ask-resume`) stop the resume and the judge; the test sandbox sets both off.

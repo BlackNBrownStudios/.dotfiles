@@ -93,6 +93,8 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 . "$LAND_BIN/../lib/judge.sh"
 # shellcheck source=../lib/caller.sh
 . "$LAND_BIN/../lib/caller.sh"
+# shellcheck source=../lib/settings.sh
+. "$LAND_BIN/../lib/settings.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/ask-store.sh
@@ -110,7 +112,7 @@ AFTER_MERGE_FILE=.agent-land/after-merge
 # The repo file naming the command that maps a merge's changed roles to the hosts to apply them on (role_targets).
 ROLE_TARGETS_FILE=.agent-land/role-targets
 # A guard on that command, so a hung one cannot hold a landing that already merged; seconds.
-ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}"
+ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}" # mechanism: a guard on a hung command
 # aq_retry <agent-queue args...>: agent-queue, taken again when its lock wait ran out. That exit
 # (75, agent-queue's LOCK_BUSY) wrote nothing, so a retry is safe, and each attempt already waits
 # out agent-queue's own lock window, so there is no pause here. Without it one busy window left a
@@ -119,7 +121,7 @@ ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}"
 # shellcheck source=../lib/exit-codes.sh
 . "$LAND_BIN/../lib/exit-codes.sh"
 QUEUE_BUSY=$EX_TEMPFAIL
-QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}"
+QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}" # mechanism: retries of a lock wait that wrote nothing
 
 # Until a CI job starts, a PR reports no checks, and GitHub has no event for the first one: that
 # one state is polled CHECKS_POLL seconds apart. While an Actions run for HEAD is still queued it
@@ -129,17 +131,17 @@ QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}"
 # checks), unless no_checks would refuse it (tier 3, --ran-checks, a required check): that waits
 # for a first run (CHECKS_FIRST_RUN_TRIES), then stops at checks. `gh pr checks --watch` waits out
 # the rest, one read per CHECKS_WATCH_INTERVAL.
-CHECKS_POLL="${AGENT_LAND_CHECKS_POLL:-10}"
-CHECKS_QUEUED_POLL="${AGENT_LAND_CHECKS_QUEUED_POLL:-60}"
+CHECKS_POLL="${AGENT_LAND_CHECKS_POLL:-10}" # mechanism: the poll interval GitHub's missing event forces
+CHECKS_QUEUED_POLL="${AGENT_LAND_CHECKS_QUEUED_POLL:-60}" # mechanism: a poll interval paced to the REST budget
 CHECKS_WATCH_INTERVAL=30 # gh's default is 10s; a check takes minutes
-CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # bound one gh pr checks --watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
+CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # mechanism: bound one gh pr checks --watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
 CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22)
 # A dispatched session waiting on checks past the prompt cache TTL (1h) pays a full cache rewrite on its next call
 # (telemetry lever 1, ar-6496). So once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff
 # hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
 HANDOFF_AFTER="${AGENT_LAND_HANDOFF_AFTER:-2400}"
 case $HANDOFF_AFTER in '' | *[!0-9]*) HANDOFF_AFTER=2400 ;; esac
-CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}"
+CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count, since GitHub has no event for a first check
 # GitHub opens a PR's pull_request run only once it has built the merge ref: seconds on most PRs,
 # minutes on some (80 dotfiles PRs to 2026-11-21: p90 5s, then 111s, 192s, 949s). #1710's came 213s
 # after gh pr create, so a tier-3 land refused "none reported" before the run existed. A land that
@@ -147,7 +149,7 @@ CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}"
 # times, CHECKS_QUEUED_POLL apart, before refusing; one that would land on the local gate does not.
 # The same count bounds the wait for a required check to register on a head that lists none of it yet
 # (required_unlisted).
-CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}"
+CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}" # mechanism: a poll count sized to the merge-ref delay
 # How many merged PRs into <base> dead_required reads for a required check that never reports.
 CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
 dead_seen=''
@@ -159,7 +161,7 @@ dead_seen=''
 # its cap. A status read the proxy in front of Forgejo still refuses after
 # so_forgejo_get's own tries (a plain-text 403; home-config #950 failed twice on 2026-11-14) has seen
 # no check fail either.
-CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}"
+CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}" # mechanism: retries of a lost connection
 # net_retry <output>: count one lost connection, or stop at checks once CHECKS_NET_TRIES are spent.
 net=0
 # required_unlisted <checks json>: whether a green watch waits, on a check <base> requires that the head
@@ -367,7 +369,9 @@ tier='' body=''
 VALIDATE_WAIT=5
 # HUMAN_MERGE: workflow_gate's exit, a PR the human merges.
 HUMAN_MERGE=7
-REVIEW_SHARE=10
+# REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
+REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(settings_get land.REVIEW_SHARE)}"
+[[ "$REVIEW_SHARE" =~ ^[1-9][0-9]*$ ]] || { echo "agent-land: the tier-3 review share '$REVIEW_SHARE' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)" >&2; exit 1; }
 
 # locate_row: the item's recorded row (`row`, "<board>:<key>") pointed at where it sits now. A row moved
 # to another board or to the other lane (`notes ptask move`) keeps its id, so the one open agent or human
@@ -431,7 +435,7 @@ if [ "$dry" -eq 1 ]; then
     echo "item: agent-queue set $item partial=yes once #$pr is merged; record pr=$pr merged=<sha> beside earlier PRs, leave the item open"
     echo "board: left open until the final landing"
   else
-    [ -n "$fj" ] || echo "split: gh search prs --owner <owner> --state open --match body -- \"Item: $item\"  (before anything is touched: another open PR whose first Item: line names $item refuses this full landing; land #$pr --partial)"
+    echo "split: gh search prs --owner <owner> --state open --match body -- \"Item: $item\" (a GitHub PR), and Forgejo repos/issues/search?type=pulls&state=open&owner=<owner> when SO_FORGEJO_HOSTS lists a host  (before anything is touched: another open PR whose first Item: line names $item refuses this full landing; land #$pr --partial)"
     dry_watch=$(json_watch "$it")
     [ -z "$dry_watch" ] || echo "watch: watch-companion-loop resolve $dry_watch --pr <owner>/<repo>#$pr  (a red item closes ok only once its probe passes)"
     echo "item: agent-queue set $item pr=$pr merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/$pr/files | agent-queue attribute $item && agent-queue move $item done --status ok"

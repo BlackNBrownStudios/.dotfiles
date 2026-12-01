@@ -238,6 +238,15 @@ chain_phase() {
   assert_output --partial 'started game-agent-1: game: fix-game'
 }
 
+@test "a pool that is off holds nothing: no session starting or not changes its slots" {
+  two_items
+  # ar-7201: Unity at maxRunners 0 starves pool:unity for good, so a hold on it would never lift.
+  findings "$(finding starved pool:unity '["game"]' off)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1: game: fix-game'
+}
+
 @test "a pool starved on capacity still holds its repo's items" {
   two_items
   findings "$(finding starved pool:unity '["game"]' capacity)"

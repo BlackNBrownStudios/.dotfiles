@@ -91,6 +91,7 @@ done
 unset AGENT_CALL_CONTEXT   # a parent agent's, which only agent_load may set for this call
 if [ -n "$agent" ]; then
   agent_load "$agent"
+  [ -n "$AGENTCTL_EXPLAIN" ] || agent_enabled_check "$agent"
   role="$AGENT_ROLE"
   AGENTCTL_MODEL="$AGENT_MODEL"
   ROUTE="$AGENT_ROUTE"

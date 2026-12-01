@@ -180,6 +180,49 @@ spent() {
   assert_failure 75
 }
 
+# A call-kind runner's switch (agentctl disable <name>, the Settings page): lib/agent.sh agent_enabled_check.
+runner_row() {
+  jq '.settings += [{key: "runner.judge.ENABLED", type: "enum", values: ["yes", "no"], scope: "fleet", conf: "runner", label: "j", reader: "t", description: "t"}]' \
+    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
+  export SETTINGS_REGISTRY="$SANDBOX/settings.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+}
+
+@test "a call whose conf says ENABLED=no is refused before the harness: exit 75, the switch named, no call recorded" {
+  echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/judge.conf"
+  run "$RUN" --agent judge -p x
+  assert_failure 75
+  assert_output --partial 'judge is off (runner.judge.ENABLED=no)'
+  assert [ ! -e "$SANDBOX/claude.argv" ]
+  assert [ ! -s "$CALLS" ]
+}
+
+@test "an override of runner.<name>.ENABLED switches a call off and ending it switches it back on, both ways round the conf" {
+  runner_row
+  "$REPO_ROOT/.local/bin/settings" set runner.judge.ENABLED no >/dev/null
+  run "$RUN" --agent judge -p x
+  assert_failure 75
+  assert [ ! -e "$SANDBOX/claude.argv" ]
+  "$REPO_ROOT/.local/bin/settings" end runner.judge.ENABLED >/dev/null
+  run "$RUN" --agent judge -p x
+  assert_success
+  assert_output OK
+  # a conf that is off, switched on by an override
+  echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/judge.conf"
+  "$REPO_ROOT/.local/bin/settings" set runner.judge.ENABLED yes >/dev/null
+  run "$RUN" --agent judge -p x
+  assert_success
+}
+
+@test "a malformed ENABLED override row refuses the call, and explain still prints" {
+  runner_row
+  echo "runner.judge.ENABLED|maybe|1||hand" > "$SETTINGS_OVERRIDES"
+  run "$RUN" --agent judge -p x
+  assert_failure 75
+  assert_output --partial 'malformed override row'
+  run "$RUN" --agent judge --explain -p x
+  assert_success
+}
+
 @test "explain prints the budget and what is spent" {
   spent judge 1.5 "$(date -Iseconds)"
   run "$RUN" --agent judge --explain -p x

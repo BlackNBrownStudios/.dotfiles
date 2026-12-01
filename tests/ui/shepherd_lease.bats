@@ -14,6 +14,7 @@ setup() {
   tmux_passthrough_shim
 
   SH="$REPO_ROOT/.local/bin/fleet-shepherd"
+  agent_conf_seed
   export FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd" FLEET_SHEPHERD_LEASE_MIN=30
   SRV_A="batsalpha$$"
   SRV_B="batsbeta$$"

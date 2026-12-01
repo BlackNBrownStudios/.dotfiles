@@ -192,7 +192,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   refute_output --partial 'agent row for queue item fix-crash'
   assert_not_called 'ptask game --agent add chore(land)'
   assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_DIR/log.md")" 1
-  ( unset AGENT_ASK_NO_RESUME; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
   # NEGATIVE CONTROL: with the ask answered, an ended run goes back for its final landing as before.
@@ -216,7 +216,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
   # NEGATIVE CONTROL: the requeue is still in the note, behind the ask's; a whole-note match read it as this run's.
   [[ "$(agent-queue show fix-crash --json | jq -r .note)" == *"was: "*"ended: its final landing"* ]] || fail 'the requeue left the note'
-  ( unset AGENT_ASK_NO_RESUME; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
   agent-queue move fix-crash running --if queued >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   run cmd_reap

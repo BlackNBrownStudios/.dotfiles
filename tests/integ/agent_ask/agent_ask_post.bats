@@ -126,7 +126,7 @@ load 'common'
 }
 
 @test "post: a credential for a service we run is refused with its admin path; an outside account is asked" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   # The capability gate after this check has its own test below.
   export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
   printf '%s\n' '# Credentials' '' '| Service | Admin path | Steps |' '|---|---|---|' \
@@ -180,7 +180,7 @@ load 'common'
 }
 
 @test "post: a credential held in rbw is refused with its rbw get; a locked vault or a bare word is asked" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   printf '%s\n' github github-runner-exporter-pat > "$NOTES_FIXTURE/rbw.list"
@@ -206,7 +206,7 @@ load 'common'
 }
 
 @test "post: a physical action becomes a hold and a sheet row, with no ask; a blocker or resume stays an ask" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] chore(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
   chmod +x "$BATS_TEST_TMPDIR/hold"
@@ -272,7 +272,7 @@ load 'common'
 }
 
 @test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
   chmod +x "$BATS_TEST_TMPDIR/hold"
