@@ -542,6 +542,43 @@ ROWS
   assert_output "$(printf 'classes.on\tfalse')"
 }
 
+@test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class, workers.<name>.max_tier that worker" {
+  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json" wk="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  export DISPATCH_CLASSES="$cl" DISPATCH_WORKERS="$wk"
+  assert_equal "$(settings_conf_name classes.bug.share)" classes.bug.share
+  assert_equal "$(settings_default classes.bug.share)" "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")"
+  assert_equal "$(settings_default classes.unity.min_live)" "$(jq -r '.classes[] | select(.name == "unity") | .min_live' "$cl")"
+  assert_equal "$(settings_default classes.window_days)" "$(jq -r .window_days "$cl")"
+  assert_equal "$(settings_default workers.board.max_tier)" "$(jq -r .board.max_tier "$wk")"
+  printf 'classes.bug.share|44|0||t\nclasses.unity.min_live|0|0||t\nclasses.starve_days|2|0||t\nworkers.fleet.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
+  run settings_json_overlay classes "$cl"
+  assert_success
+  assert_equal "$(jq -c '[.starve_days, (.classes[] | select(.name == "bug") | .share), (.classes[] | select(.name == "unity") | .min_live), (.classes[] | select(.name == "requested") | .share)]' <<<"$output")" \
+    "[2,44,0,$(jq '.classes[] | select(.name == "requested") | .share' "$cl")]"
+  run settings_json_overlay workers "$wk"
+  assert_equal "$(jq -c '[.fleet.max_tier, .board.max_tier]' <<<"$output")" "[3,$(jq .board.max_tier "$wk")]"
+  # the files stay as they were, and an override of a class the file lacks lays nothing (it never makes one)
+  assert_equal "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")" 15
+  printf 'workers.ghost.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
+  run jq -c 'has("ghost")' < <(settings_json_overlay workers <(echo '{"fleet": {"max_tier": 1}}'))
+  assert_output false
+  # negative control: a share over its bound is refused at set time
+  run "$ST" set classes.bug.share 101
+  assert_failure
+  # the mix needs starve_days inside window_days: a set that breaks the pair is refused, either way round
+  : > "$SETTINGS_OVERRIDES"
+  run "$ST" set classes.window_days 2
+  assert_failure
+  assert_output --partial "under classes.starve_days 3"
+  run "$ST" set classes.starve_days 9
+  assert_failure
+  assert_output --partial "over classes.window_days 7"
+  run "$ST" set classes.window_days 14
+  assert_success
+  run "$ST" set classes.starve_days 9
+  assert_success
+}
+
 @test "a prefixed conf outside the repo names its line by prefix" {
   assert_equal "$(settings_conf_name dispatch.TARGET_PRESENT)" DISPATCH_TARGET_PRESENT
   assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
@@ -572,8 +609,27 @@ ROWS
   git -C "$PR" commit -qam compact && git -C "$PR" push -q origin main
   run "$ST" promote kinds.feat.enabled
   assert_failure 1
-  assert_output --partial "cannot promote kinds.feat.enabled in .config/fleet-dispatch/kinds.json: no line of it matches"
+  assert_output --partial "cannot promote kinds.feat.enabled in .config/fleet-dispatch/kinds.json: its line 1 has"
   [ ! -e "$wt" ]
+}
+
+@test "settings promote of a json row's path changes its class's line, and a field below its worker's key" {
+  promote_repo
+  mkdir -p "$PR/.config/fleet-dispatch"
+  cp "$REPO_ROOT/.config/fleet-dispatch/classes.json" "$REPO_ROOT/.config/fleet-dispatch/workers.json" "$PR/.config/fleet-dispatch/"
+  git -C "$PR" add -A && git -C "$PR" commit -qm json && git -C "$PR" push -q origin main
+  export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$PR/.config/fleet-dispatch/workers.json"
+  local k exp
+  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 3 .board.max_tier = 3"; do
+    set -- $k; exp=${k#* * }
+    run "$ST" set "$1" "$2"
+    assert_success
+    run "$ST" promote "$1"
+    assert_success
+    wt="$SANDBOX/wts/repo-promote-$(tr 'A-Z._' 'a-z--' <<< "$1")"
+    assert_equal "$(git -C "$wt" diff --numstat origin/main HEAD | cut -f1,2)" "$(printf '1\t1')"
+    cmp <(jq -S "$exp" "$PR/.config/fleet-dispatch/${1%%.*}.json") <(jq -S . "$wt/.config/fleet-dispatch/${1%%.*}.json")
+  done
 }
 
 @test "settings promote of a registry default opens the fixture's PR and then the registry's, and only the last ends the override" {

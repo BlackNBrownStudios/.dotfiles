@@ -65,7 +65,8 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | --- | --- | --- |
 | `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load` and every `dispatch_conf_value` caller; a `DISPATCH_*` variable beats both |
 | `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` and `skip_exits` read the file through `settings_json_overlay kinds`, and the hub's Ladder through `settings::read` |
-| `classes.on` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `settings_json_overlay classes` |
+| `classes.on`, `classes.window_days`, `classes.starve_days`, `classes.<class>.share`, `classes.<class>.min_live` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `settings_json_overlay classes`; a class row's `path` names the class by its `name` (`classes.bug.share`), a class that sets no `min_live` has no row for it, and `starve_days` must stay at or under `window_days` or `agent-queue mix` refuses the file |
+| `workers.<name>.max_tier` | `.config/fleet-dispatch/workers.json` | fleet-dispatch's `workers` reads the file through `settings_json_overlay workers`; the unattended tier ceiling still caps it |
 | `queue.cap` | its row | agent-queue's `aq_cap` (admission, make_room); `AGENT_QUEUE_CAP` wins |
 | `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
 | `intake.daily_cap` | its row | `notes` gate (`intake_daily_cap` runs `settings get intake.daily_cap`) |
@@ -102,7 +103,7 @@ A standing override has no end, so one left alone becomes a second default that 
 There are two ways out. `settings end KEY` drops the override and the default is back. `settings promote KEY` makes the override the default, in the file the key's readers take their default from, wherever that file lives. For each repo that holds such a file it cuts a branch from the trunk in its own worktree (`~/.worktrees/<repo>-promote-<key>`), makes the edit, pushes, and opens a PR: through `gh` for this repo, through the Forgejo API (`so_forgejo_get`) for the private one. The edit depends on where the default lives:
 
 - A conf line (pace, dispatch, a runner's conf) is set in the quotes it had.
-- A JSON conf value (kinds, classes) is changed on its own line, and jq checks the result is the old file with only that value set.
+- A JSON conf value (kinds, classes, workers) is changed on one line: the first that holds its field at or after the step before it (its class's `"name"`, its worker's key). jq checks the result is the old file with only that value set.
 - A registry row's own `default` (intake, queue, propose, ci) is changed in the private registry and in its public fixture. That makes two PRs, the fixture's first, because the private CI compares the registry with public main's fixture byte for byte.
 - A runner row with its own default (a conf with no `ENABLED=` line) gets the line added to its conf, and the row names `conf: runner` in place of its default (`settings_registry.bats`: a row has a conf exactly when its conf has the line).
 

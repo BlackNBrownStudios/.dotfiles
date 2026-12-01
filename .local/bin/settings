@@ -324,7 +324,7 @@ json_value() {
 }
 
 # json_line_edit FILE ANCHOR FIELD TEXT CHECK [JQ ARG...] -> FILE with `"FIELD": <value>` on the first
-# line that matches ANCHOR (a regex) replaced by TEXT, every other byte as it was. The result must be
+# line at or after the first one that matches ANCHOR (a regex) replaced by TEXT, every other byte as it was. The result must be
 # the JSON that CHECK (a jq program over the old file, given the JQ ARGs) makes of it, or the file is
 # left as it was and it prints why and fails: a layout with no one line to change is refused, never
 # rewritten whole (jq would reformat every line of kinds.json and the registry).
@@ -335,10 +335,12 @@ json_line_edit() {
         split("\n") as $l
         | (first($l | to_entries[] | select(.value | test($a)) | .key) // null) as $i
         | if $i == null then error("no line of it matches \($a)") else
-            [$l[$i] | match("\"\($f)\": *(\"([^\"\\\\]|\\\\.)*\"|true|false|null|-?[0-9][-+.eE0-9]*|\\[[^\\]]*\\])"; "g")] as $m
-            | if ($m | length) != 1 then error("its line \($i + 1) has \($m | length) \"\($f)\" values, not one")
-              else $l[:$i] + [$l[$i][:$m[0].offset] + $n + $l[$i][$m[0].offset + $m[0].length:]] + $l[$i + 1:] | join("\n") end
-          end' "$file" 2>&1 > "$file.new") || { rm -f "$file.new"; echo "${err#jq: error (at *): }"; return 1; }
+          (first(range($i; $l | length) | select($l[.] | test("\"\($f)\":"))) // null) as $j
+          | if $j == null then error("no line from \($i + 1) on holds \"\($f)\"") else
+            [$l[$j] | match("\"\($f)\": *(\"([^\"\\\\]|\\\\.)*\"|true|false|null|-?[0-9][-+.eE0-9]*|\\[[^\\]]*\\])"; "g")] as $m
+            | if ($m | length) != 1 then error("its line \($j + 1) has \($m | length) \"\($f)\" values, not one")
+              else $l[:$j] + [$l[$j][:$m[0].offset] + $n + $l[$j][$m[0].offset + $m[0].length:]] + $l[$j + 1:] | join("\n") end
+          end end' "$file" 2>&1 > "$file.new") || { rm -f "$file.new"; echo "${err#jq: error (at *): }"; return 1; }
     if ! cmp -s <(jq -S . "$file.new" 2> /dev/null) <(jq -S "$check" "$@" "$file"); then
         rm -f "$file.new"
         echo "the one-line change does not make the JSON it should (its layout is not one entry a line)"
@@ -368,16 +370,23 @@ conf_line_edit() {
 # promote_edit FILE OP ARG KEY VALUE -> FILE with one promote edit made (OP as cmd_promote lists them);
 # prints why and fails, leaving FILE as it was, when it cannot be made
 promote_edit() {
-    local f=$1 op=$2 arg=$3 key=$4 val=$5 old jv
+    local f=$1 op=$2 arg=$3 key=$4 val=$5 old jv pa anchor
     case "$op" in
         line) conf_line_edit "$f" "$arg" "$val" ;;
         line+) conf_line_edit "$f" "$arg" "$val" add ;;
         json)
-            old=$(jq -c --arg p "$arg" 'getpath($p | split("."))' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
+            # ARG is a dot path, an array's element named by its `name` (SETTINGS_JQ_PATH); the line is the
+            # first to hold the field at or after the step before it: its element's "name", its object's key
+            pa=$(jq -c --arg p "$arg" "$SETTINGS_JQ_PATH"' path_of(.; $p)' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
+            old=$(jq -c --argjson p "$pa" 'if $p == null then null else getpath($p) end' "$f")
             [[ "$old" != null ]] || { echo "it has no value at .$arg"; return 1; }
             jv=$(json_value "$key" "$val" "$old")
-            json_line_edit "$f" "^  \"${arg%%.*}\":" "${arg##*.}" "\"${arg##*.}\": $jv" \
-                'setpath($p | split("."); $v)' --arg p "$arg" --argjson v "$jv" ;;
+            anchor="\"${arg##*.}\":"
+            if [[ "$arg" == *.* ]]; then
+                anchor=${arg%.*}; anchor=${anchor##*.}
+                if [[ "$(jq -r '.[-2] | type' <<< "$pa")" == number ]]; then anchor="\"name\": *\"$anchor\""; else anchor="\"$anchor\":"; fi
+            fi
+            json_line_edit "$f" "$anchor" "${arg##*.}" "\"${arg##*.}\": $jv" 'setpath($p; $v)' --argjson p "$pa" --argjson v "$jv" ;;
         default)
             old=$(jq -c --arg k "$key" '.settings[] | select(.key == $k) | .default' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
             jv=$(json_value "$key" "$val" "${old:-null}")
