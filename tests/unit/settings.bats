@@ -17,6 +17,8 @@ setup() {
   DEFAULT=$(sed -n 's/^BURN_OVER_PCT=//p' "$CONF")
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/settings.sh"
+  # a suite run from an agent session would be one to settings_refusal: each case sets the env it tests
+  unset $SETTINGS_AGENT_ENV
   seed_runner_confs
 }
 
@@ -515,4 +517,83 @@ runner_registry() {
   assert_failure 1
   assert_output --partial "a json conf"
   [ ! -e "$SANDBOX/wts" ]
+}
+
+@test "an agent session cannot set or end a who: human key; agent-web can, and an any key sets from the session" {
+  # who: human (pace.* raises spend): refused from an agent session, named, logged, the file untouched
+  CLAUDECODE=1 run --separate-stderr "$ST" set $K 300
+  assert_failure 1
+  [[ "$stderr" == *"$K is who: human, and this is an agent session (CLAUDECODE=1)"*"agent-web's Settings page"* ]] || fail "$stderr"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  assert_equal "$(jq -c '[.op, .key, .value, .by]' "$SETTINGS_HISTORY")" "[\"refused\",\"$K\",\"300\",\"CLAUDECODE=1\"]"
+  run "$ST" history $K
+  assert_line --regexp 'refused set 300, by CLAUDECODE=1$'
+  # each harness's marker is an agent session, a dispatched item included
+  local v
+  for v in $SETTINGS_AGENT_ENV; do
+    ! env "$v=x" "$ST" set $K 300 2>/dev/null || fail "$v=x set $K"
+  done
+  # the hub's audited route is the human's: its set goes through from the same env, by agent-web
+  CLAUDECODE=1 AGENT_AUDITED=$BASHPID "$ST" set $K 300
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|300|$SETTINGS_NOW||agent-web"
+  # an end is refused the same way, and the override stays
+  CLAUDE_CODE_SESSION_ID=s1 run --separate-stderr "$ST" end $K
+  assert_failure 1
+  [[ "$stderr" == *"who: human"* ]] || fail "$stderr"
+  assert_equal "$(settings_get $K)" 300
+  run "$ST" history $K
+  assert_line --regexp 'refused end, by CLAUDE_CODE_SESSION_ID=s1$'
+  # a hand run with no session env is the human at a terminal
+  "$ST" end $K
+  assert_equal "$(settings_get $K)" "$DEFAULT"
+  # negative control: a who: any key sets from the agent session
+  CLAUDECODE=1 run "$ST" set runner.ask-sweep.ENABLED no
+  assert_success
+  assert_equal "$(settings_get runner.ask-sweep.ENABLED)" no
+}
+
+@test "a locked key is shown with its reason and file, and no one sets, ends or reads it" {
+  local L=hook.release-guard.MODE file
+  file=$(jq -r --arg k $L '.settings[] | select(.key == $k) | .file' "$SETTINGS_REGISTRY")
+  # refused to the hub's audited route and to a hand run alike, naming the PR route
+  # (no run: AGENT_AUDITED must be the pid of the tool's own parent)
+  ! AGENT_AUDITED=$BASHPID "$ST" set $L off 2> "$SANDBOX/err" || fail "the hub set a locked key"
+  stderr=$(< "$SANDBOX/err")
+  [[ "$stderr" == *"$L is locked: "*"It changes only by a PR to $file (rule hook-release-guard)"* ]] || fail "$stderr"
+  run --separate-stderr "$ST" end $L
+  assert_failure 1
+  [[ "$stderr" == *"$L is locked"* ]] || fail "$stderr"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  assert_equal "$(jq -sc 'map([.op, .by])' "$SETTINGS_HISTORY")" '[["refused","agent-web"],["refused","hand"]]'
+  run --separate-stderr settings_get $L
+  assert_output ''
+  [[ "$stderr" == *"$L is locked"* ]] || fail "$stderr"
+  # a hand-written row of a locked key is no override, and does not stop its group's readers
+  printf '%s|off|%s||hand\n' $L "$SETTINGS_NOW" > "$SETTINGS_OVERRIDES"
+  run settings_overrides hook
+  assert_success
+  assert_output ''
+  # the list shows it, without failing for the value it has none of
+  rm "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" --json
+  assert_success
+  assert_equal "$(jq -c --arg k $L '.settings[] | select(.key == $k) | [.type, .value, .source, .who, .rule, .file, (.reason | length > 0)]' <<<"$output")" \
+    "[\"locked\",null,\"locked\",null,\"hook-release-guard\",\"$file\",true]"
+  assert_equal "$(jq -c '.settings[] | select(.key == "pace.RESERVE_PCT") | [.who, .rule]' <<<"$output")" '["human","settings-who-human"]'
+  run "$ST"
+  assert_success
+  assert_line --regexp "^hook\.release-guard\.MODE +- +locked +- +PR to ${file//./\\.}$"
+}
+
+@test "settings_covers takes a row of the name or under it, or a pending glob, and nothing else" {
+  settings_covers hook.release-guard
+  settings_covers hook.release-guard.MODE
+  run ! settings_covers hook.release
+  run ! settings_covers hook.no-such-guard
+  local reg="$SANDBOX/settings.json"
+  jq '.pending = ["hook.planted-*", "runner.*.SCHEDULE"]' "$SETTINGS_REGISTRY" > "$reg"
+  SETTINGS_REGISTRY=$reg settings_covers hook.planted-stop
+  SETTINGS_REGISTRY=$reg settings_covers runner.dream.SCHEDULE
+  SETTINGS_REGISTRY=$reg run ! settings_covers runner.dream.COMMAND
 }

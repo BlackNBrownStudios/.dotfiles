@@ -21,12 +21,19 @@ setup() {
   run jq -r '
     .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
-        (if (.type | IN("int", "float", "bool", "enum", "list")) then empty else "type \(.type) is not int, float, bool, enum or list" end),
+        (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
         (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
         (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
         (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),
-        (if has("conf") == has("default") then "needs exactly one of conf and default" else empty end),
+        (if .type == "locked" then
+            (["rule", "file", "reason"][] | select(($r[.] // "") == "") | "a locked row with no \(.)"),
+            (["conf", "default", "who", "min", "max", "values"][] | . as $f | select($r | has($f)) | "a locked row with a \(.): it is never set")
+          else
+            (if has("conf") == has("default") then "needs exactly one of conf and default" else empty end),
+            (if (.who // "") | IN("human", "any") then empty else "who is \(.who // "missing"), not human or any" end),
+            (if (.rule // "") == "" then "no rule" else empty end)
+          end),
         (if has("conf") and (.conf as $c | $reg.confs | has($c) | not) then "conf \(.conf) is not in confs" else empty end)
       ][] | "\($r.key): \(.)"' --argjson reg "$(cat "$REG")" "$REG"
   assert_success
@@ -34,6 +41,9 @@ setup() {
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
   assert_output ''
   [[ "$(jq '.window_max_days' "$REG")" =~ ^[1-9][0-9]*$ ]] || fail "window_max_days is not a whole number of days"
+  local f bad=""
+  while IFS= read -r f; do [[ -e "$REPO_ROOT/$f" ]] || bad+="$f "; done < <(jq -r '.settings[] | select(.type == "locked") | .file' "$REG")
+  [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
 @test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
@@ -125,6 +135,8 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   while IFS= read -r k; do
     [[ "$runner_confs" == 1 || "$k" != runner.* ]] || continue
+    # a locked row has no default: it is never set
+    ! settings_locked "$k" || continue
     why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
   done < <(settings_keys)
   [[ -z "$bad" ]] || fail "$bad"
@@ -135,4 +147,49 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
   run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
   assert_success
+}
+
+# The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line and every
+# KPI bar has a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending
+# runner or kpi entry still matches a line with no row, so the list only shrinks. A conf line is runner.<id>.<NAME>,
+# but fleet-dispatch.conf's prefixed lines are the dispatch group's; a kpi-thresholds line is kpi.<name>.
+private_surfaces() {
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl" c id k pre
+  pre=$(jq -r '.confs.dispatch.prefix' "$REG")
+  for c in "$dir"/agents/*.conf; do
+    id=$(basename "$c" .conf)
+    for k in $(grep -oE '^[A-Z_][A-Z0-9_]*=' "$c" | tr -d =); do
+      if [[ "$id" == fleet-dispatch && "$k" == "$pre"* ]]; then echo "dispatch.${k#"$pre"}"
+      else echo "runner.$id.$k"; fi
+    done
+  done
+  grep -oE '^[a-z][a-z0-9_]*=' "$dir/kpi-thresholds" | tr -d = | sed 's/^/kpi./'
+}
+
+@test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  local s p bad="" uncovered=""
+  while IFS= read -r s; do
+    if settings_has "$s"; then continue; fi
+    uncovered+="$s"$'\n'
+    settings_covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
+  done < <(private_surfaces | sort -u)
+  [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
+  while IFS= read -r p; do
+    grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
+  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("kpi.") or startswith("dispatch."))' "$REG")
+  [[ -z "$bad" ]] || fail "$bad"
+}
+
+@test "every row's rule is a rules.jsonl id: invariant for a locked row, provisional for a settable one" {
+  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
+  run jq -rn --slurpfile rules "$SETTINGS_PRIVATE_REPO/.config/agentctl/rules.jsonl" --slurpfile reg "$REG" '
+    ($rules | map(select(.id != null) | {key: .id, value: .kind}) | from_entries) as $kind
+    | $reg[0].settings[]
+    | (if .type == "locked" then "invariant" else "provisional" end) as $want
+    | if $kind[.rule] == null then "\(.key): rule \(.rule) is not an id in rules.jsonl"
+      elif $kind[.rule] != $want then "\(.key): rule \(.rule) is \($kind[.rule]), a \(.type) row needs \($want)"
+      else empty end'
+  assert_success
+  assert_output ''
 }
