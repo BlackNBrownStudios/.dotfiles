@@ -1057,9 +1057,8 @@ impl App {
         let (runner, gather) = (self.runner.clone(), self.gather);
         std::thread::spawn(move || {
             let ctx = action_table::Ctx {
-                runner: runner.as_ref(),
                 gather,
-                kind: action_table::conf_kind,
+                ..action_table::Ctx::new(runner.as_ref())
             };
             let def = action_table::find(&name);
             let r = def
@@ -1085,9 +1084,8 @@ impl App {
         let (runner, gather) = (self.runner.clone(), self.gather);
         std::thread::spawn(move || {
             let ctx = action_table::Ctx {
-                runner: runner.as_ref(),
                 gather,
-                kind: action_table::conf_kind,
+                ..action_table::Ctx::new(runner.as_ref())
             };
             let mut args = action_table::Args::new();
             args.insert("target".into(), target.clone());
