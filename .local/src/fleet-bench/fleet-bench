@@ -279,6 +279,8 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$BENCH_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
+# shellcheck source=../lib/priority.sh
+. "$BENCH_BIN/../lib/priority.sh"   # prio_rank, PRIO_WORDS: the priority a red row takes from its watch level (reds.sh watch_pri)
 # shellcheck source=../lib/board-keys.sh
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/fleet-state-doc.sh

@@ -5,10 +5,25 @@
 # watch_sev <name> -> the level of its trip now, else the severity in its manifest (sentinel-watch.sh
 # watch_trip_level): a probe's `page:` level (alertmanager-fleet) outranks the manifest's fallback. It
 # sets a row's priority only; the patience below stays the manifest's severity (watch_severity).
-# watch_after <severity> -> seconds it must stay at TRIP before it is a red.
+# watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait for a
+# level that ranks high or above.
+# watch_pri <level> -> the `#<word>` a red row at that watch level files at. A watch level is its own
+# scale on the priority words (priorities.json), so the row takes the level's word by priority.sh's
+# rank, capped at high (a red is never urgent on its own), and low for a level that is no word.
 watch_sev() { watch_trip_level "$TRIAGE_WATCHES/$1.yaml" "$TRIAGE_WATCH_STATE"; }
 
-watch_after() { case "$1" in high|urgent) echo "$TRIAGE_WATCH_HIGH_AFTER" ;; *) echo "$TRIAGE_WATCH_AFTER" ;; esac; }
+watch_after() {
+  local r
+  if r=$(prio_rank "$1") && [ "$r" -le "$(prio_rank high)" ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
+}
+
+watch_pri() {
+  local r cap
+  cap=$(prio_rank high)
+  r=$(prio_rank "$1") || r=$(prio_rank low)
+  [ "$r" -ge "$cap" ] || r=$cap
+  echo "#${PRIO_WORDS[r]}"
+}
 
 # watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`). Its state is kept for when
 # it resumes, but it is no live red: `watch-companion-loop list` shows it PAUSED, and triage neither
@@ -66,7 +81,7 @@ triage_alert_rows() {
   local alerts name id pri
   alerts=$(triage_alerts)
   [ -n "$alerts" ] || return 1
-  pri=$(case "$2" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)
+  pri=$(watch_pri "$2")
   while IFS=$'\t' read -r name id; do
     printf 'check(alert): %s %s firing\tcheck(alert): %s %s firing, %s tripped since %s, expected: no fleet=fix alert, evidence: watch-companion-loop list --long %s\t%s\n' \
       "$name" "$id" "$name" "$id" "$TRIAGE_ALERT_WATCH" "$(date -d "@$1" +%Y-%m-%d)" "$TRIAGE_ALERT_WATCH" "$pri"
@@ -116,7 +131,7 @@ triage_rows() {
     title=$(watch_title "$n" "$since")
     printf '%s\t%s, expected: %s%s\t%s\n' "$(watch_key "$title")" "$title" "${what:-no manifest}" \
       "${why:+, why: $why, evidence: watch-companion-loop list --long $n}" \
-      "$(case "$sev" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)"
+      "$(watch_pri "$sev")"
   done
 }
 
