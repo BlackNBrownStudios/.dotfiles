@@ -294,6 +294,27 @@ front_faults() {
   assert_output 0
 }
 
+# fa_pr_paths <wf>: the pull_request trigger's path lines, one a line
+fa_pr_paths() { awk '/^  pull_request:/{p=1;next} /^  [a-z_]+:/{p=0} p && /^      - /{sub(/^      - /,""); print}' "$1"; }
+
+@test "fleet-agent.yml's PR trigger lists only the image and the smoke's inputs (ar-7176)" {
+  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
+  run fa_pr_paths "$fa"
+  assert_output --partial "containers/fleet-agent/**"
+  assert_output --partial "tests/fleet-agent-smoke.sh"
+  assert_output --partial ".github/workflows/fleet-agent.yml"
+  refute_output --partial "fleet-dispatch"
+  refute_output --partial "agent-web"
+  refute_output --partial "agent-panel"
+  # The push trigger still runs for the tools the image installs.
+  run awk '/^  push:/{p=1;next} /^  [a-z_]+:/{p=0} p' "$fa"
+  assert_output --partial ".local/src/fleet-dispatch/**"
+  # Negative control: a PR list that regrew a hot path is caught by the same read.
+  sed "0,/      - .local\/bin\/fleet-node/s||      - .local/bin/fleet-node\n      - .local/src/agent-web/**|" "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
+  run fa_pr_paths "$BATS_TEST_TMPDIR/grown.yml"
+  assert_output --partial "agent-web"
+}
+
 # job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
 # the image job's outputs (the *job-image anchor, or an image that is one output, the notes job's
 # rust-image), no need on the image job, or a test-image step that also runs inside that image
