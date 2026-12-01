@@ -483,6 +483,14 @@ const settings = {
       setItem("dispatch.MODE", "Mode", "enum", "open", "open", "default", { values: ["open", "clock", "closed"] }),
     ] },
   ],
+  // The Projects group (hub_core::settings_page::ProjectsGroup): one row per project, its switches.
+  projects: {
+    error: null,
+    rows: [
+      { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null },
+      { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30 },
+    ],
+  },
 };
 
 // Settings' Apps group: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.

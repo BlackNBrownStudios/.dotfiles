@@ -640,6 +640,25 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
+    if a.switches {
+        projects::switches()?;
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.inbox {
+        projects::inbox(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.dispatch {
+        projects::dispatch(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
+    if let Some(n) = &a.share {
+        projects::share(prof, log, n, set)?;
+        kick_if(set.is_some());
+        return Ok(Some(0));
+    }
     if let Some(n) = &a.target {
         projects::target(prof, log, n, set)?;
         kick_if(set.is_some());
