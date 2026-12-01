@@ -859,7 +859,7 @@ install_all() {
 
     step streaming   install_moonlight
 
-    # Local model on the NVIDIA card (opt-in: --with llm)
+    # Local models: Qwen on the NVIDIA card, d1 on the CPU (opt-in: --with llm)
     step llm         setup_local_llm
 
     # Remote desktop (Azure Virtual Desktop via FreeRDP webview)
