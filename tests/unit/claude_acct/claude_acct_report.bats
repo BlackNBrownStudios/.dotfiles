@@ -10,7 +10,8 @@ load 'common'
 @test "status --json: run_out is when the live sessions empty the week at their burn now" {
   # 2026-11-09: a straight line from the week start said main ran out Tue 21:12; its burn then ran
   # it out Wed night to Thu morning (backtest: .59 points/h off over 6h, live x rate .32).
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 30 84
   week alt 80 84
   live "$ALT" 10   # 1 point an hour, 20 left
@@ -94,7 +95,8 @@ load 'common'
 @test "an idle or waiting session is live but burns nothing; busy, shell and unregistered ones work" {
   # 2026-11-11 (ar-1682): max4 carried 27 claudes, 11 of them idle, and its burn read 1.4/h against
   # a measured 1.0/h; bnb read committed only through its idle and waiting ones, and dispatch stopped.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc" CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc"
+  session_rates 0.1
   week main 50 50
   week alt 50 50   # 1 point an hour to spare
   mkdir -p "$HOME/.claude/sessions"
@@ -120,7 +122,8 @@ load 'common'
 }
 
 @test "BURN_OVER_PCT lets working sessions burn past what the week sustains before committed refuses" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc" CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc"
+  session_rates 0.1
   week main 50 50
   week alt 50 50   # 1 point an hour to spare
   mkdir -p "$HOME/.claude/sessions"
@@ -147,7 +150,8 @@ load 'common'
 
 @test "a busy or shell session whose status is older than ACTIVE_MIN is live but not working (ar-1018)" {
   # 2026-11-07: 5 of 33 claudes were a LANDED or CHAT session idle for hours, still on "shell", counted as burn.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc" CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_PROC="$SANDBOX/proc"
+  session_rates 0.1
   week main 50 50
   week alt 50 50
   mkdir -p "$HOME/.claude/sessions"
@@ -274,7 +278,8 @@ load 'common'
 @test "the live sessions an account already carries count against what it has left" {
   # 2026-11-04: alt at 95% resetting in 5h carried 12 live and still won on its reset alone,
   # while main sat idle at 89% with 27h to go and was on course to lose its 11% at the reset.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.07
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.07
   week main 89 27   # carries 0.41 an hour
   week alt 95 5     # carries 1 an hour
   run --separate-stderr "$ACCT" pick
@@ -288,7 +293,8 @@ load 'common'
 }
 
 @test "every account overcommitted: the one with less burn per point left takes the next start" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 50 50   # carries 1 an hour
   week alt 50 50
   live "" 20        # twice what it carries
@@ -303,7 +309,8 @@ load 'common'
 @test "every account overcommitted: the next start goes where it keeps running longest" {
   # 2026-11-05: alt fresh at 19% with 26 live caps in 27h, bnb at 89% with 9 live caps in 10h.
   # Burn per spare point an hour sent cl to bnb, which its own sessions empty first.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.118
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.118
   week main 89 30
   week alt 19 150
   live "" 9
@@ -314,7 +321,8 @@ load 'common'
 }
 
 @test "room: under pace, the account with spare room after its live sessions wins" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 10 150  # sooner reset elsewhere would win with nothing live
   week alt 20 30
   live "$ALT" 30    # 3 an hour against 2.7 it can carry
@@ -324,7 +332,8 @@ load 'common'
 }
 
 @test "room: an account under pace that its live sessions already overcommit has none" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 50 50
   week alt 50 50   # both under pace, 1 point an hour to spare
   live "$ALT" 15
@@ -429,7 +438,7 @@ STUB
   week alt 15 152
   # Running out before the reset at its burn is committed too, so both carry 10 live (1 point an
   # hour) and alt, with 85 left against main's 4, stays the closest.
-  export CLAUDE_ACCT_SESSION_RATE=0.1
+  session_rates 0.1
   live "" 10
   live "$ALT" 10
   run --separate-stderr "$ACCT" room
@@ -452,7 +461,8 @@ STUB
 @test "room: with none, an account refused while within its weekly pace is named too, not only the closest" {
   # 2026-11-10 01:24: the line named bnb, over its pace, and never max4, 15% used with 38% of its week
   # gone, refused because its 13 live sessions at the fleet's 0.072 an hour emptied it before the reset.
-  export CLAUDE_ACCT_NOW=$NOW TZ=UTC CLAUDE_ACCT_SESSION_RATE=0.072
+  export CLAUDE_ACCT_NOW=$NOW TZ=UTC
+  session_rates 0.072
   week main 77 65    # 61% gone, 11 points past the line, no live sessions: the closest
   week alt 15 104    # 38% gone, under its line
   live "$ALT" 13
@@ -581,7 +591,8 @@ STUB
 }
 
 @test "status: the fleet line names an unread account, since its last read and with its sessions" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 30 84
   week alt 30 84
   touch -d @1790000000 "$XDG_CACHE_HOME/claude-acct/alt.json"   # older than the TTL, and no token: alt is not read
@@ -618,7 +629,8 @@ STUB
 
 @test "back on pace: over pace and burning past the line is never at this burn, and the idle time is the clock catching up" {
   # 2026-11-06: 39 live burned 4.5 points an hour against the 1.4 the three weeks could carry
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 30 84   # under pace: on pace now either way
   week alt 80 84    # 30 points over, half the week gone
   live "$ALT" 10    # 1.0 an hour, over the 0.595 the week refills
@@ -633,7 +645,8 @@ STUB
 }
 
 @test "back on pace: a burn under the line closes the gap, and one that closes after the reset says null" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 60 84   # 10 points over, 5 past the slack
   week alt 80 84    # 25 past the slack: 84.7h at this burn, past the reset in 84h
   live "" 3
@@ -648,7 +661,8 @@ STUB
 @test "back on pace: is when room drops pace, so inside the slack is on pace now" {
   # 2026-11-09: on_pace compared used with gone and ignored the slack, so ON-PACE read about 16h
   # after the gate would let dispatch start on alt again.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 55 84   # 5 points over: inside the slack
   week alt 56 84    # 6 over: one point past it
   run --separate-stderr "$ACCT" status --json
@@ -661,7 +675,8 @@ STUB
 }
 
 @test "status: the fleet line sums live, burn and what the pool carries, says when it runs into the reserve, and names the first back on pace" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 80 84
   week alt 80 84
   live "" 10
@@ -693,7 +708,8 @@ STUB
 }
 
 @test "room --json: fleet carries the sessions the pool sustains at pace, the same figure as the status line" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 80 84
   week alt 80 84
   live "" 10
@@ -706,7 +722,8 @@ STUB
 @test "a working session burns by its model: Sonnet and Haiku count less than Opus, so the spend has more spare" {
   # 2026-11-18 (ar-3230): carries counted every working session at one averaged rate, so Sonnet and
   # Haiku sessions held as much of the pace target as Opus ones.
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.025
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.025
   week main 80 84
   week alt 80 84
   live "" 1                         # no --model: counted as Opus
@@ -732,7 +749,8 @@ STUB
 
 @test "spare and the fleet line follow the allowance in force: above 0 it carries more, and the line names its source" {
   # #3308 review: spare had no test above 0, and the fleet line did not say which allowance it used
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.025
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.025
   week main 80 84
   week alt 80 84
   live "" 1
@@ -774,7 +792,8 @@ STUB
 }
 
 @test "room object: the reserve, the capped week and the live sessions each get their own reason" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 97 2
   week alt 100 2
   run --separate-stderr "$ACCT" room --json
@@ -792,7 +811,8 @@ STUB
 }
 
 @test "room object: reasons lists every refusal, so a floor can tell pace alone from pace and more" {
-  export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SESSION_RATE=0.1
+  export CLAUDE_ACCT_NOW=$NOW
+  session_rates 0.1
   week main 22 141   # 1 point past its line and nothing else
   week alt 22 141
   printf '%s' "$(jq -c '.five_hour = {utilization: 97}' "$XDG_CACHE_HOME/claude-acct/alt.json")" > "$XDG_CACHE_HOME/claude-acct/alt.json"
