@@ -54,7 +54,7 @@ const qst = tblTab({
     // Focus in the Candidates' bar: both tables repaint around it. Otherwise a redraw keeps a
     // reply half typed into an answer card.
     if (qcd.repaint()) { qst.redraw(); paint($("qc-sum"), qCandSum()); return; }
-    keepTyping("#queue .card", () => { $("q-list").innerHTML = html + qCandidates(); });
+    abKeep(() => keepTyping("#queue .card", () => { $("q-list").innerHTML = html + qCandidates(); }));
   },
 });
 
@@ -338,6 +338,7 @@ function qDetail(i) {
   const prios = Q_PRIORITIES.map((x) => `<option${x === i.priority ? " selected" : ""}>${x}</option>`).join("");
   const acts = active
     ? `<div class="opts">${a && a.question && a.question.kind === "plan" ? "" : approveButtons(a)}${a ? `<button class="btn sm${a.actions && a.actions.includes("approve-plan") ? "" : " primary"}" data-open="${esc(i.slug)}">Open session</button>` : ""}` +
+      (i.state === "queued" ? actBar(`item:${i.slug}`, ["dispatch-start"], { target: i.slug }, refreshQueue) : "") +
       `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select>` +
       `<button class="btn sm quiet" data-cancel="${esc(i.slug)}">${i.state === "queued" ? "Cancel" : "Stop and cancel"}</button></div>`
     : "";
@@ -435,8 +436,12 @@ function qFlow() {
 // The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar
 // chip carry them), each in its level's hue and one line, with the page that shows its cause.
 const flowClass = (level) => (level === "red" ? "bad" : level === "warn" ? "warn" : "");
+// A line whose Do is a runner's pass carries that runner (`run`): its Run now sits on the line.
+// Under them, the dispatch verbs that act on every item at once.
 const qBanners = () => qst.flow.map((l) =>
-  `<div class="cline qverdict ${flowClass(l.level)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}</div>`).join("");
+  `<div class="cline qverdict ${flowClass(l.level)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+  `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`).join("") +
+  `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
 
 // One ranked row: rank, project, key, title, how it would start (hub-core's label) with its
 // Promote, why, and each reason nothing would start it.

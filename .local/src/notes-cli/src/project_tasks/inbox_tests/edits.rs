@@ -8,7 +8,7 @@ fn edit_text_keeps_the_parent_and_refuses_another() {
         "- [ ] fix(ui): the menu flickers #high #of/sc-9 <!-- id:sc-1 -->\n",
     );
     let one = Pick::Id("sc-1".into());
-    let w = Writer::of(None, None, None, None, &[], false, Vec::new());
+    let w = Writer::of(None, None, None, None, &[], false);
     let go = |text: &str| {
         retext(
             &v.p,
@@ -57,7 +57,7 @@ fn row_writes_leave_a_record_with_id_words_and_lane() {
         false,
         None,
         Lane::Human,
-        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     let details = ["seen on the pause screen".to_string()];
@@ -72,7 +72,7 @@ fn row_writes_leave_a_record_with_id_words_and_lane() {
         false,
         None,
         Lane::Human,
-        &Writer::of(None, None, None, None, &[], false, Vec::new()),
+        &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
     done(
@@ -329,7 +329,7 @@ fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
             false,
             None,
             Lane::Human,
-            &Writer::of(None, None, None, None, &[], false, Vec::new()),
+            &Writer::of(None, None, None, None, &[], false),
         )
         .unwrap()
     };
@@ -534,96 +534,87 @@ fn the_parent_script_is_its_own_path_or_an_interpreters_first_word() {
 fn an_origin_counts_only_from_the_runner_or_the_script_it_names() {
     let s = |v: &str| Some(v.to_string());
     let argv = |a: &str| a.split(' ').map(str::to_string).collect::<Vec<_>>();
-    let filers = || vec!["agent-ask".to_string(), "ask-sweep".to_string()];
     // A queue item `q`, a session `c`, a runner name: the environment's three words.
     let w = |q: Option<String>, run, o, parent: &str, plan| {
-        Writer::of(q, s("c1"), run, o, &argv(parent), plan, filers())
+        Writer::of(q, s("c1"), run, o, &argv(parent), plan)
     };
     let zsh = "/bin/zsh -c notes";
-    // A queue item's claim alone files nothing and is named for the outbox note.
+    // A queue item's claim alone is named for the outbox note.
     let claimed = w(s("q1"), None, Some("agent-ask"), zsh, false);
     assert!(claimed.inboxes() && !claimed.self_checks());
     assert_eq!(claimed.refused.as_deref(), Some("agent-ask"));
-    assert!(!w(s("q1"), None, Some("agent-ask"), "bash /b/agent-ask", false).inboxes());
-    // A runner's own name, and an --origin that equals it.
-    let runner = |run, o| Writer::of(None, None, run, o, &argv(zsh), false, filers());
-    assert!(!runner(s("ask-sweep"), None).inboxes());
-    assert!(!runner(s("ask-sweep"), Some("ask-sweep")).inboxes());
-    // NEGATIVE CONTROL: a runner off the list, or a runner name a session inherited, inboxes.
-    assert!(runner(s("some-runner"), None).inboxes());
-    assert!(w(None, s("ask-sweep"), Some("ask-sweep"), zsh, false).inboxes());
+    // The named script vouches for the name, which labels the row but files nothing: a queue
+    // item's row still waits for ingest.
+    let vouched = w(s("q1"), None, Some("agent-ask"), "bash /b/agent-ask", false);
+    assert_eq!(vouched.name.as_deref(), Some("agent-ask"));
+    assert!(vouched.inboxes());
+    // A runner's own name, and an --origin that equals it, name it; its row waits all the same.
+    let runner = |run, o| Writer::of(None, None, run, o, &argv(zsh), false);
+    assert_eq!(
+        runner(s("ask-sweep"), None).name.as_deref(),
+        Some("ask-sweep")
+    );
+    let own = runner(s("ask-sweep"), Some("ask-sweep"));
+    assert!(own.inboxes() && own.refused.is_none());
+    // NEGATIVE CONTROL: a runner name a session inherited names nothing.
+    let inherited = w(None, s("ask-sweep"), Some("ask-sweep"), zsh, false);
+    assert!(inherited.inboxes() && inherited.name.is_none());
     // `plan` is agent-queue filing a plan's row, and nothing else.
-    assert!(!w(s("q1"), None, Some("plan"), "bash /b/agent-queue", true).inboxes());
-    assert!(w(s("q1"), None, Some("plan"), "bash /b/agent-queue", false).inboxes());
-    assert!(w(s("q1"), None, Some("plan"), "bash /b/agent-ask", true).inboxes());
-    assert!(w(s("q1"), None, Some("plan"), zsh, true).inboxes());
+    assert_eq!(
+        w(s("q1"), None, Some("plan"), "bash /b/agent-queue", true)
+            .name
+            .as_deref(),
+        Some("plan")
+    );
+    assert!(w(s("q1"), None, Some("plan"), "bash /b/agent-queue", false)
+        .name
+        .is_none());
+    assert!(w(s("q1"), None, Some("plan"), "bash /b/agent-ask", true)
+        .name
+        .is_none());
+    assert!(w(s("q1"), None, Some("plan"), zsh, true).name.is_none());
+}
+
+#[test]
+fn a_hand_session_checks_its_own_add_and_its_tool_does_not_and_a_person_neither() {
+    let argv = |a: &str| a.split(' ').map(str::to_string).collect::<Vec<_>>();
+    let w =
+        |o, parent: &str, plan| Writer::of(None, Some("c1".into()), None, o, &argv(parent), plan);
+    let zsh = "/bin/zsh -c notes";
     // A hand session (no queue item or runner) checks its own add, whatever --origin it
-    // types; a filer the process vouches for files without the check.
-    let hand = w(None, None, Some("plan"), zsh, true);
+    // types; its own tool (agent-queue's story row) files without the check, and any other
+    // script it runs is that script's row, which waits for ingest.
+    let hand = w(Some("plan"), zsh, true);
     assert!(!hand.inboxes() && hand.self_checks());
-    assert!(!w(None, None, Some("agent-ask"), "bash /b/agent-ask", false).self_checks());
+    let story = w(Some("agent-queue"), "bash /b/agent-queue", false);
+    assert!(!story.inboxes() && !story.self_checks());
+    assert!(w(Some("agent-ask"), "bash /b/agent-ask", false).inboxes());
     // A person's terminal is no automated writer, whatever it passes.
-    let person = |o| Writer::of(None, None, None, o, &argv(zsh), false, filers());
+    let person = |o| Writer::of(None, None, None, o, &argv(zsh), false);
     assert!(!person(Some("anything")).inboxes() && !person(Some("anything")).self_checks());
     assert!(person(None).person);
 }
 
 #[test]
-fn a_direct_filers_non_fault_low_row_is_judged_by_triage() {
-    let run = |name: &str| {
-        let filers = vec![name.to_string()];
-        Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
-    };
-    let bench = run("fleet-bench");
-    let judged = |w: &Writer, text: &str| w.judged(Lane::Agent, text, false, false);
-    assert!(judged(&bench, "chore(x): tidy #low #why/upkeep"));
-    assert!(judged(&bench, "chore(x): tidy #low"));
-    // NEGATIVE CONTROLS: a fault, a higher row, an untagged row, the human sheet, a want, and
-    // the writers whose rows are already judged or committed.
-    assert!(!judged(&bench, "fix(x): flake #low #why/minor-fault"));
-    assert!(!judged(&bench, "fix(x): red #high #why/runtime-fault"));
-    assert!(!judged(&bench, "chore(x): tidy"));
-    assert!(
-        !bench.judged(Lane::Agent, "chore(x): tidy #low", false, true),
-        "--to"
-    );
-    assert!(!bench.judged(Lane::Human, "chore(x): tidy #low", false, false));
-    assert!(!bench.judged(Lane::Agent, "chore(x): tidy #low", true, false));
-    for name in ["inbox-triage", "inbox-plan"] {
-        assert!(
-            !judged(&run(name), "chore(x): tidy #low #why/upkeep"),
-            "{name}"
-        );
-    }
-    // A session or a person is no direct filer, so this rule is not theirs.
-    let person = Writer::of(None, None, None, None, &[], false, Vec::new());
-    assert!(!judged(&person, "chore(x): tidy #low"));
-}
-
-#[test]
 fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
-    let run = |name: &str| {
-        let filers = vec![name.to_string()];
-        Writer::of(None, None, Some(name.to_string()), None, &[], false, filers)
-    };
+    let run = |name: &str| Writer::of(None, None, Some(name.to_string()), None, &[], false);
     assert!(
-        !Writer::of(None, None, None, None, &[], false, Vec::new()).capped(),
+        !Writer::of(None, None, None, None, &[], false).capped(),
         "a person"
     );
-    // NEGATIVE CONTROLS: the nightly docs pass, another machine filer and a hand session file new
-    // work, so they stay under the cap.
-    assert!(run("docs-cleanup").capped());
+    // NEGATIVE CONTROLS: the ingest runners, another runner and a hand session file new work, so
+    // they stay under the cap.
+    assert!(run("inbox-triage").capped());
     assert!(run("fleet-bench").capped());
-    assert!(Writer::of(None, Some("c1".into()), None, None, &[], false, Vec::new()).capped());
+    assert!(Writer::of(None, Some("c1".into()), None, None, &[], false).capped());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let plan = Writer::of(
-        Some("i1".into()),
         None,
+        Some("c1".into()),
         None,
         Some(ORIGIN_PLAN),
         &parent,
         true,
-        Vec::new(),
     );
     assert_eq!(plan.name.as_deref(), Some(ORIGIN_PLAN));
     assert!(
@@ -654,26 +645,18 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
     let ix = crate::epics::Index::of(&dir, Some((0, 1, 0)));
     let n = crate::window::record(&dir, "scratch", (0, 1, 0), day, None, &ix).unwrap();
     assert_eq!(n, Some(1));
+    // An ingest runner: the automated writer whose row is filed, not inboxed.
     let session = Writer {
         automated: true,
-        hand: false,
-        checked: Vec::new(),
-        key: None,
-        person: false,
-        name: Some("dispatch".into()),
-        refused: None,
-        filers: vec!["dispatch".into()],
+        ingest: true,
+        runner: true,
+        name: Some("inbox-plan".into()),
+        ..Writer::human()
     };
     // `from_env` with no session, runner or --origin: a person at a terminal.
     let person = Writer {
-        automated: false,
-        hand: false,
-        checked: Vec::new(),
-        key: None,
         person: true,
-        name: None,
-        refused: None,
-        filers: Vec::new(),
+        ..Writer::human()
     };
     let add_as = |text: &str, want: Option<&str>, w: &Writer| {
         add_via(
@@ -749,9 +732,9 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     );
     let argv = vec!["/bin/zsh".to_string()];
     let s = |v: &str| Some(v.to_string());
-    let item = Writer::of(s("q1"), None, None, None, &argv, false, Vec::new());
-    let hand = Writer::of(None, s("c1"), None, None, &argv, false, Vec::new());
-    let person = Writer::of(None, None, None, None, &argv, false, Vec::new());
+    let item = Writer::of(s("q1"), None, None, None, &argv, false);
+    let hand = Writer::of(None, s("c1"), None, None, &argv, false);
+    let person = Writer::of(None, None, None, None, &argv, false);
     let id = |i: &str| Pick::Id(i.to_string());
     let held = id("sc-1");
     let before = v.read();
@@ -861,16 +844,8 @@ fn only_a_person_moves_a_row_out_of_a_queued_sprint() {
         .unwrap();
     assert!(crate::window::read(&dir, (0, 1, 1)).is_some());
     let argv = vec!["/bin/zsh".to_string()];
-    let item = Writer::of(
-        Some("q1".to_string()),
-        None,
-        None,
-        None,
-        &argv,
-        false,
-        Vec::new(),
-    );
-    let person = Writer::of(None, None, None, None, &argv, false, Vec::new());
+    let item = Writer::of(Some("q1".to_string()), None, None, None, &argv, false);
+    let person = Writer::of(None, None, None, None, &argv, false);
     let id = |i: &str| Pick::Id(i.to_string());
     let held = id("sc-1");
     let before = v.read();

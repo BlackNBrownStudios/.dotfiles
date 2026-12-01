@@ -29,12 +29,14 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "watch.js", "table.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "watch.js", "table.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
 
 // st, wst and shst are top-level consts of the page's scripts: the vm sees them, ctx does not.
+// The vm's arrays are another realm's: compare their JSON.
+const plain = (v) => JSON.parse(JSON.stringify(v));
 const run = (code, d) => { ctx.__d = d; return vm.runInContext(code, ctx); };
 run(`var __api = api`);
 
@@ -47,14 +49,21 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: "ended today" }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, start: null, confirm: "" },
-  { text: "dispatch on, next 13:01", warn: false, start: null, confirm: "" },
-  { text: "shepherd timer stopped", warn: true, start: "shepherd", confirm: "Start the shepherd timer?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
+  { text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
+  { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+// GET /api/action's rows the tests press (hub-core action_table::table, serialized).
+const ROWS_ACT = [
+  { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
+  { name: "runner-stop", label: "Stop", describe: "stop this runner's pass", danger: true, confirm: "twice", on: "runner", params: [{ name: "target", kind: "word", required: true }] },
+  { name: "shepherd-skip", label: "Skip", describe: "leave this due line", danger: false, confirm: "once", on: "due", params: [{ name: "line", kind: "text", required: true }, { name: "why", kind: "text", required: true }] },
+];
 
 function setup() {
   mq.matches = false;
-  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; sst.confirm = null; api = __api;
-    st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap;`, {
+  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {};
+    st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap; sst.snap = null; sst.snapErr = null;`, {
+    act: ROWS_ACT,
     table: { rows: ROWS, errors: [], table: TABLE },
     cap: CAP,
     agents: [agent("hub/a:1"), agent("hub/b:1", { parked: true }), agent("hub/shep:1"), agent("hub/c:1")],
@@ -64,20 +73,58 @@ function setup() {
   });
 }
 
-test("the header is hub-core's parts: a stopped timer is amber with a Start, and nothing runs until confirmed", () => {
+test("the header is hub-core's parts: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
   assert.match(html, /38 live: 14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span> \| <span class="">dispatch on, next 13:01/);
-  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <button class="btn sm" data-start="shepherd">Start<\/button>/);
-  assert.equal(html.match(/data-start/g).length, 1, "a running timer has no button");
+  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
-  run(`sst.confirm = "shepherd"`);
-  run("sst.render()");
-  html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /Start the shepherd timer\? <button class="btn sm" data-go="shepherd">Start<\/button>/);
-  assert.doesNotMatch(html, /data-start/);
+  const sent = [];
+  run(`var __sent = __d; api = async (p, o) => { __sent.push([p, o && o.body]); return p.startsWith("/api/action/") ? { output: "" } : __api(p, o); }`, sent);
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`abPress("cap:2", { abn: "runners-reload" })`);
+    run("sst.render()");
+    html = boxes["ov-sessions"].innerHTML;
+    assert.match(html, /Reload the runners\? <button class="btn sm" data-abgo >Yes, reload<\/button>/, "the part's own confirm words");
+    assert.doesNotMatch(html, /data-abn=/);
+    assert.deepEqual(sent.filter(([p]) => p.startsWith("/api/action")), [], "arming runs nothing");
+    await run(`abPress("cap:2", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(plain(sent).filter(([p]) => p.startsWith("/api/action/")), [["/api/action/runners-reload", JSON.stringify({ confirm: true })]]);
+  } finally { delete ctx.CSS; }
+});
+
+test("a dangerous row asks twice, and a bar posts only its row's params with what the reader typed", async () => {
+  setup();
+  const sent = [];
+  run(`var __sent = __d; api = async (p, o) => { __sent.push([p, o && o.body]); return { output: "ok" }; }`, sent);
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`actBar("runner:x", ["runner-stop", "runners-reload"], { target: "x" })`);
+    run(`abPress("runner:x", { abn: "runner-stop" }); abPress("runner:x", { abgo: "" })`);
+    assert.equal(run(`AB.armed["runner:x"].twice`), true, "the first Yes only asks again");
+    assert.match(run(`abInner("runner:x")`), /^<span class="capask">Sure\? Stop\? This will stop this runner&#39;s pass\. <button class="btn sm danger" data-abgo/);
+    assert.equal(sent.length, 0);
+    run(`abPress("runner:x", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    run(`abPress("runner:x", { abn: "runners-reload" }); abPress("runner:x", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    run(`actBar("due:l", ["shepherd-skip"], { line: "stalled: lab/x:1" })`);
+    run(`abPress("due:l", { abn: "shepherd-skip" })`);
+    assert.match(run(`abInner("due:l")`), /<input class="abin" data-abin="why" value="" placeholder="why">/, "a param the record does not give is an input");
+    run(`AB.vals["due:l"] = { why: "waits on CI" }; abPress("due:l", { abgo: "" })`);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(plain(sent), [
+      ["/api/action/runner-stop", JSON.stringify({ confirm: true, target: "x" })],
+      ["/api/action/runners-reload", JSON.stringify({ confirm: true })],
+      ["/api/action/shepherd-skip", JSON.stringify({ confirm: true, line: "stalled: lab/x:1", why: "waits on CI" })],
+    ]);
+    assert.match(run(`abInner("due:l")`), /Skip: done\.\nok/);
+  } finally { delete ctx.CSS; }
 });
 
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
@@ -487,4 +534,93 @@ test("a session opened here that wrote since carries the accent dot; the one in 
   store.set("agent-web:seen", JSON.stringify({ ...JSON.parse(store.get("agent-web:seen")), other: Date.now() }));
   run(`markSeen("hub/b:1-id")`);
   assert.ok(JSON.parse(store.get("agent-web:seen")).other, "the other tab's mark survives");
+});
+
+// The session and fleet rows the page draws (hub_core::action_table, GET /api/action), as served.
+const ACT_ROWS = [
+  ["label-add", "Add label", "no", false, [["target", true], ["label", true]]],
+  ["label-clear", "Clear label", "no", false, [["target", true], ["label", true]]],
+  ["mark", "Mark nudged", "once", false, [["target", true], ["fact", true]]],
+  ["escalate", "Mark paged", "once", false, [["target", true], ["fact", true]]],
+  ["park-cancel-ci", "Park, cancel CI", "once", false, [["target", true]]],
+  ["resume", "Resume", "once", false, [["session_id", true]]],
+  ["spin-down", "Spin down", "twice", true, [["reason", false]]],
+  ["spin-up", "Spin up", "once", false, []],
+].map(([name, label, confirm, danger, params]) => ({ name, label, describe: `do ${name}`, confirm, danger, on: name.startsWith("spin") ? "fleet" : "session", params: params.map(([n, required]) => ({ name: n, kind: "word", required })) }));
+const tick = () => new Promise(setImmediate);
+
+test("a live session's Labels and ledger fold carries its labels, a mark and page on the fact read, and a park that cancels CI; an ended one resumes", async () => {
+  setup();
+  ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "WORKING idle 3m", labels: ["manual"] };
+  run(`AB.rows = __d; api = async () => PAGE_STUB; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] }; wst.open = {}`, ACT_ROWS);
+  await run(`loadPage()`);
+  let html = boxes.scroll.innerHTML;
+  assert.match(html, /data-k="page-acts".*Labels and ledger/s);
+  assert.match(html, /<span class="chip">manual <span class="abar" data-abar="page:hub\/a:1-id:label:manual"><button class="btn sm" data-abn="label-clear"[^>]*>x<\/button>/);
+  assert.match(html, /data-abar="page:hub\/a:1-id:labels"><button class="btn sm" data-abn="label-add"/);
+  assert.match(html, /WORKING idle 3m<\/span> <span class="abar" data-abar="page:hub\/a:1-id:ledger"><button class="btn sm" data-abn="mark"[^>]*>Mark nudged<\/button> <button class="btn sm" data-abn="escalate"[^>]*>Mark paged<\/button> <button class="btn sm" data-abn="park-cancel-ci"/);
+  assert.doesNotMatch(html, /data-abn="resume"/, "a live session has nothing to resume");
+  ctx.PAGE_STUB = { ...PAGE, live: false };
+  run(`st.sel = { target: "s9", session: "s9", paneless: true, actions: [] }`);
+  await run(`loadPage()`);
+  html = boxes.scroll.innerHTML;
+  assert.match(html, /data-abar="page:s9:resume"><button class="btn sm" data-abn="resume"/);
+  assert.doesNotMatch(html, /data-abn="(mark|label-add|park-cancel-ci)"/);
+});
+
+test("Mark nudged asks once and posts the fact it was drawn on, a refusal stays on that session's bar, and Add label arms for the label typed", async () => {
+  setup();
+  ctx.CSS = { escape: (x) => x };
+  try {
+    ctx.PAGE_STUB = { ...PAGE, session_id: "hub/a:1-id", target: "hub/a:1", live: true, fact: "STALLED idle 40m", labels: [] };
+    run(`__posted = []; AB.rows = __d; wst.open = {}; st.sel = { target: "hub/a:1", session: "hub/a:1-id", actions: [] };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); if (u.endsWith("/mark")) throw new Error("hub/a:1's fact is now \\"WORKING\\", not \\"STALLED idle 40m\\"; re-read the page"); return { output: "" }; } return PAGE_STUB; }`, ACT_ROWS);
+    await run(`loadPage()`);
+    const ledger = "page:hub/a:1-id:ledger", labels = "page:hub/a:1-id:labels";
+    run(`abPress(__d, { abn: "mark" })`, ledger);
+    assert.equal(run("__posted.length"), 0, "one press only arms it");
+    assert.match(run(`abInner(__d)`, ledger), /Mark nudged\? This will do mark\./);
+    run(`abPress(__d, { abgo: "" })`, ledger);
+    await tick();
+    await tick();
+    assert.deepEqual(plain(run("__posted")), [["/api/action/mark", { confirm: true, target: "hub/a:1", fact: "STALLED idle 40m" }]]);
+    assert.match(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
+    run(`abPress(__d, { abn: "label-add" })`, labels);
+    assert.equal(run("__posted.length"), 1, "a row that needs a typed param arms, though it asks no confirm");
+    assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label">/);
+    run(`AB.vals[__d] = { label: "manual" }; abPress(__d, { abgo: "" })`, labels);
+    await tick();
+    assert.deepEqual(plain(run("__posted"))[1], ["/api/action/label-add", { confirm: true, target: "hub/a:1", label: "manual" }]);
+    ctx.PAGE_STUB = { ...PAGE, live: false };
+    run(`st.sel = { target: "s9", session: "s9", paneless: true, actions: [] }`);
+    await run(`loadPage()`);
+    assert.doesNotMatch(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed/, "another session's page starts with nothing said");
+  } finally { delete ctx.CSS; }
+});
+
+test("the header says whether the fleet is spun down; Spin down asks twice and posts the reason typed, Spin up once", async () => {
+  setup();
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: "up" };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
+    ctx.__d2 = CAP;
+    run("sst.render()");
+    let html = boxes["ov-sessions"].innerHTML;
+    assert.match(html, /title="up">Fleet up<\/span> <span class="abar" data-abar="fleet"><button class="btn sm danger" data-abn="spin-down"/);
+    assert.doesNotMatch(html, /data-abn="spin-up"/);
+    run(`abPress("fleet", { abn: "spin-down" })`);
+    assert.match(run(`abInner("fleet")`), /<input class="abin" data-abin="reason" value="" placeholder="reason \(optional\)">/);
+    run(`AB.vals.fleet = { reason: "kernel upgrade" }; abPress("fleet", { abgo: "" })`);
+    assert.equal(run("__posted.length"), 0, "a twice row asks again");
+    assert.match(run(`abInner("fleet")`), /Sure\? Spin down\? This will do spin-down\./);
+    run(`abPress("fleet", { abgo: "" })`);
+    await tick();
+    await tick();
+    assert.deepEqual(plain(run("__posted")), [["/api/action/spin-down", { confirm: true, reason: "kernel upgrade" }]]);
+    html = boxes["ov-sessions"].innerHTML;
+    assert.match(html, /Spin down: done\.\ndispatch held/);
+    assert.match(html, /title="down since 10:00">Spun down for a reboot<\/span>/, "the header reads the status again");
+    assert.match(html, /data-abn="spin-up"/);
+  } finally { delete ctx.CSS; }
 });

@@ -126,6 +126,9 @@ fi
 
 # shellcheck source=../.local/lib/test-pick.sh
 . "$DIR/../.local/lib/test-pick.sh"
+# The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
+# function the change touched (_test_pick_touched).
+TEST_PICK_BASE=$base
 picked=$(
   cd "$DIR"
   for t in $all; do test_picked "$changed" "tests/$t" <"$t" && echo "$t"; done

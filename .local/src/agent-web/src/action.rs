@@ -2,13 +2,15 @@
 //! params, confirm and command, so this route only names the row, hands it the request's params
 //! and answers with what it printed; an unknown name or a refused param is a 400 and writes
 //! nothing. A `do` row is a POST (audited, `audit::ROUTES`); a `view` row, a read, is a GET with
-//! its params in the query, and each method refuses the other kind.
+//! its params in the query, and each method refuses the other kind. `GET /api/action` lists the
+//! rows, so a page draws a row's button and asks the confirm it words (`static/actbar.js`), and
+//! `GET /api/sessions/snapshot` is the read beside the fleet's spin-down and up rows.
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx};
+use hub_core::action_table::{self, Args, Ctx, Def, SnapshotStatus};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
@@ -23,9 +25,26 @@ pub struct Body {
     params: Args,
 }
 
-/// The one route; `main.rs` merges it, and `audit::ROUTES` names it.
+/// The routes; `main.rs` merges them, and `audit::ROUTES` names the POST.
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/action/{name}", post(run).get(view))
+    Router::new()
+        .route("/api/action", get(rows))
+        .route("/api/action/{name}", post(run).get(view))
+        .route("/api/sessions/snapshot", get(snapshot))
+}
+
+/// Every row's name, words, confirm, record and params: what a button draws.
+async fn rows() -> Json<Vec<Def>> {
+    Json(action_table::table())
+}
+
+/// `session-snapshot status`: whether the fleet is down for a planned reboot, and its words.
+async fn snapshot() -> ApiResult<Json<SnapshotStatus>> {
+    tokio::task::spawn_blocking(|| action_table::snapshot_status(&System))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(Json)
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
 /// The row named `name` when it is of the kind the method serves, else a 400.
@@ -73,8 +92,10 @@ async fn run(
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    // An action can change a queue item, and the sidebar joins the Queue cache's items.
+    // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
+    // re-arms a timer the Sessions header reads.
     s.queue.clear();
+    s.session_table.clear_capacity();
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))
@@ -93,6 +114,32 @@ mod tests {
         let b: Body = serde_json::from_str(r#"{"target":"lab/x:1"}"#).unwrap();
         assert!(!b.confirm, "no confirm is not a confirm");
         assert!(serde_json::from_str::<Body>(r#"{"confirm":"yes"}"#).is_err());
+    }
+
+    #[test]
+    fn a_row_is_described_in_the_words_the_page_keys_on() {
+        let d = serde_json::to_value(action_table::find("focus-move").unwrap()).unwrap();
+        assert_eq!(d["on"], "focus");
+        assert_eq!(d["confirm"], "once");
+        let kinds: Vec<_> = d["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap(), p["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("target", "line"),
+                ("to", "word"),
+                ("tag", "word"),
+                ("untag", "flag")
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(action_table::find("inbox-capture").unwrap()).unwrap()["on"],
+            "daily"
+        );
     }
 
     #[test]

@@ -9,6 +9,11 @@ set -uo pipefail
 
 item="${AGENT_QUEUE_ITEM:-}"
 [ -n "$item" ] || exit 0
+# hook.codex-item-stop.MODE: off does nothing, report logs the block it would have made and lets the Stop through
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
+MODE=$(hook_mode codex-item-stop)
+[ "$MODE" != off ] || exit 0
 in=$(cat)
 [ "$(jq -r '.stop_hook_active // false' <<<"$in" 2>/dev/null)" = false ] || exit 0
 sid=$(jq -r '.session_id // empty' <<<"$in" 2>/dev/null)
@@ -17,6 +22,7 @@ show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exi
 jq -e --arg s "$sid" '.state == "running" and (.pr // "") == ""
   and ((.sessions // "") | split(" ") | index($s) != null)' <<<"$show" >/dev/null || exit 0
 
+[ "$MODE" != report ] || { hook_report codex-item-stop "item $item is running with no PR"; exit 0; }
 # gate: hook-codex-item-stop
 jq -n --arg i "$item" '{decision: "block", reason: ("Queue item \($i) is still running with no PR on it, so stopping now files it failed. Close it first, then stop:"
   + " landed: agent-land <N> --item \($i)."
