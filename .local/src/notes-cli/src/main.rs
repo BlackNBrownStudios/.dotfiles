@@ -1093,8 +1093,8 @@ enum OutboxCmd {
 enum IngestCmd {
     /// Record one step the CLI did not make itself: a line the sweep `left` for the human, one
     /// it `asked` the human about (`--why` is the ask's id), one whose write was `refused`, a row the planner `planned`, or a chain step a shell writer
-    /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps, agent-land's `merged`,
-    /// claude-acct's `parked`). A pair the stage registry does not name is refused (stages::check_write). An empty flag value is no value.
+    /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps, agent-land's `merged` and `land-failed`,
+    /// claude-acct's `parked` and `unparked`). A pair the stage registry does not name is refused (stages::check_write). An empty flag value is no value.
     Record(Box<RecordArgs>),
     /// Append the queue-item events of a fleet worker's record (JSONL on stdin) this record lacks,
     /// word for word once, then print the newest instant the input carried (fleet-dispatch's
