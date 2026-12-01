@@ -29,6 +29,7 @@ mod feed;
 mod fleet;
 mod focus;
 mod infra;
+mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
@@ -124,6 +125,7 @@ struct AppState {
     jobs: jobs::Cache,
     actions: feed::Cache,
     work: worklog::Cache,
+    intake: intake::Cache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -184,6 +186,7 @@ fn new_state(
         phone,
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
+        intake: intake::Cache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -252,6 +255,13 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .route("/api/phone/rm", post(phone::rm))
         .route("/api/phone/edit", post(phone::edit))
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
+}
+
+/// The Log tab's per-record routes: one read-only table over each record.
+fn log_routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/log/work", get(worklog::get))
+        .route("/api/log/intake", get(intake::get))
 }
 
 /// Every route, behind the layers each one needs.
@@ -339,7 +349,7 @@ fn router(state: Shared) -> Router {
         .route("/api/alerts", get(alerts_board))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
-        .route("/api/log/work", get(worklog::get))
+        .merge(log_routes())
         .route("/api/events", get(events_stream))
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));

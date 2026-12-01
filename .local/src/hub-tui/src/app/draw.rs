@@ -876,6 +876,7 @@ impl App {
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
             "changes" => fleet::changes(&b.watch, self.p, now, w),
+            "intake" => logtab::intake_note(self.p, w),
             "rundowns" => logtab::rundowns(&b.rundowns, b.rundowns_total, self.p, w),
             "verdicts" => match &self.fleet {
                 None => reading("the fleet"),

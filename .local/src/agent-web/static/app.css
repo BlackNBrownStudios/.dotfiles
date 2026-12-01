@@ -446,6 +446,8 @@ span.warn { color: var(--b-stalled); }
 .stack { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; min-width: 80px; }
 .stack i { display: block; }
 .fold { font-size: var(--fs-sm); margin-top: 6px; }
+.trail { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 4px; }
+.trail a { text-decoration: none; }
 .tl1 { font: var(--fs-sm) var(--mono); padding: 2px 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ft { font-family: var(--mono); color: var(--muted); }
 .fg { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
