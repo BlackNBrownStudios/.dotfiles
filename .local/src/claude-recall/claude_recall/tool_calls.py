@@ -10,6 +10,7 @@ import re
 import shlex
 from collections import deque
 from datetime import datetime
+from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
 from .commands import bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
@@ -298,8 +299,46 @@ def located_by(p, lo, hi, recent, seg, i, since):
     return False
 
 
-def tool_calls_file(path, since, until, seen_msgs, emit):
-    """Stream one transcript into responses and results, then emit('stat', key, n) per measure."""
+def _task_notice(line, seg, n_resps, notified, noticed, reports):
+    """Record a task-notification line: when a task finished, its first notice, an Agent's report."""
+    rec = parse_line(line)
+    body = json.dumps(rec.get("message") or rec.get("content") or "") if rec else ""
+    m = TASK_DONE.search(body)
+    if m and rec.get("timestamp"):
+        notified.setdefault(m.group(1), (str(rec.get("timestamp") or ""), n_resps))
+    t = TASK_ID.search(body)
+    if t:
+        noticed.setdefault(t.group(1), n_resps)
+    if "<summary>Agent " in body:
+        reports.append((n_resps, seg, body[:50000]))
+
+
+def _take_results(msg, results):
+    """Collect a user line's tool results into results: tool_use_id -> (text, is_error)."""
+    for b in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
+        if isinstance(b, dict) and b.get("type") == "tool_result":
+            results[b.get("tool_use_id")] = (result_text(b), bool(b.get("is_error")))
+
+
+def _take_response(rec, msg, seg, seen_msgs, by_mid, resps):
+    """Add an assistant line to its response in resps (streamed chunks share a message id)."""
+    mid = msg.get("id")
+    if not mid or (mid in seen_msgs and mid not in by_mid):
+        return
+    r = by_mid.get(mid)
+    if r is None:
+        seen_msgs.add(mid)
+        u = msg.get("usage") or {}
+        r = by_mid[mid] = {"ts": str(rec.get("timestamp") or ""), "seg": seg, "calls": [], "cwd": rec.get("cwd"),
+                           "ctx": sum(int(u.get(f) or 0) for f in USAGE_FIELDS[:3])}
+        resps.append(r)
+    for b in msg.get("content") or []:
+        if isinstance(b, dict) and b.get("type") == "tool_use":
+            r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
+
+
+def _scan_transcript(path, seen_msgs):
+    """Read one transcript -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
@@ -308,16 +347,7 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
             seg += 1
             continue
         if "<task-notification>" in line and '"tool_result"' not in line:
-            rec = parse_line(line)
-            body = json.dumps(rec.get("message") or rec.get("content") or "") if rec else ""
-            m = TASK_DONE.search(body)
-            if m and rec.get("timestamp"):
-                notified.setdefault(m.group(1), (str(rec.get("timestamp") or ""), len(resps)))
-            t = TASK_ID.search(body)
-            if t:
-                noticed.setdefault(t.group(1), len(resps))
-            if "<summary>Agent " in body:
-                reports.append((len(resps), seg, body[:50000]))
+            _task_notice(line, seg, len(resps), notified, noticed, reports)
             continue
         if '"type":"assistant"' not in line and '"type":"user"' not in line:
             continue
@@ -330,37 +360,186 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         if rec.get("type") == "user":
             if prompt is None and not rec.get("isMeta"):
                 entry, prompt = rec.get("entrypoint"), user_text(rec) or None
-            for b in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
-                if isinstance(b, dict) and b.get("type") == "tool_result":
-                    results[b.get("tool_use_id")] = (result_text(b), bool(b.get("is_error")))
-            continue
-        if rec.get("type") != "assistant":
-            continue
-        mid = msg.get("id")
-        if not mid or (mid in seen_msgs and mid not in by_mid):
-            continue
-        r = by_mid.get(mid)
-        if r is None:
-            seen_msgs.add(mid)
-            u = msg.get("usage") or {}
-            r = by_mid[mid] = {"ts": str(rec.get("timestamp") or ""), "seg": seg, "calls": [], "cwd": rec.get("cwd"),
-                               "ctx": sum(int(u.get(f) or 0) for f in USAGE_FIELDS[:3])}
-            resps.append(r)
-        for b in msg.get("content") or []:
-            if isinstance(b, dict) and b.get("type") == "tool_use":
-                r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
+            _take_results(msg, results)
+        elif rec.get("type") == "assistant":
+            _take_response(rec, msg, seg, seen_msgs, by_mid, resps)
+    return resps, results, entry, prompt, project, notified, noticed, reports
+
+
+def _repeat_prior(w, r, name, inp):
+    """The (seg, edits) a Bash, Read, Grep or Glob call with this exact input last ran at; records this one."""
+    key = None
+    if name == "Bash":
+        key = ("Bash", inp.get("command"))
+    elif name == "Read":
+        key = ("Read", inp.get("file_path"), inp.get("offset"), inp.get("limit"))
+    elif name in ("Grep", "Glob"):
+        key = (name, json.dumps(inp, sort_keys=True))
+    prior = w.repeats.get(key) if key else None
+    if key:
+        w.repeats[key] = (r["seg"], w.edits)
+    return prior
+
+
+def _walk_reads(w, r, i, win, name, inp, nctx, err):
+    """Track the spans a call read and, in the window, emit the read-discipline counts they price."""
+    emit, kind, project = w.emit, w.kind, w.project
+    for p, lo, hi in ([] if err else read_spans(name, inp, r["cwd"])):
+        again = path_class(p) not in VOLATILE and not p.startswith("/tmp/") and any(
+            s == r["seg"] and lo <= (h or math.inf) and l <= (hi or math.inf) for s, l, h in w.spans.get(p, ()))
+        found = located_by(p, lo, hi, w.recent, r["seg"], i, w.written.get(p, -1))
+        segs = {s for s, _, _ in w.spans.get(p, ())}
+        fresh = r["seg"] not in segs  # first read of p in this stretch
+        tail = "/".join(p.split("/")[-2:])
+        w.spans.setdefault(p, []).append((r["seg"], lo, hi))
+        if win:
+            emit("n", kind, project, "reads", 1, nctx)
+            if found:  # priced as the read's own response, the one a single call would have saved
+                emit("n", kind, project, "locate_then_read", 1, r["ctx"])
+            if again:
+                emit("n", kind, project, "reread_same_lines", 1, nctx)
+            if fresh and any(s < r["seg"] for s in segs):
+                emit("n", kind, project, "read_after_compaction", 1, nctx)
+            if fresh and any(s == r["seg"] and tail in t for s, t in w.agent_texts):
+                emit("n", kind, project, "read_after_subagent", 1, nctx)
+            if RULE_DOC.search(p):
+                emit("n", kind, project, "read_rule_doc", 1, nctx)
+            w.hot[p] = w.hot.get(p, 0) + nctx
+
+
+def _emit_background(w, r, i, call, nctx, head, later):
+    """Emit the background-run groups of one call: started runs, their waits, polls and wait loops."""
+    emit = w.emit
+    tid, name, inp, text, err = call
+    # A call a guard denied never ran: it started nothing, polled nothing and read nothing.
+    denied = GUARD_DENY.match(text) if err else None
+    if name == "Bash" and inp.get("run_in_background") and not denied:
+        emit("group", "background", "started", 1, 0, nctx)
+        done = w.notified.get(tid)
+        if done:
+            secs = (datetime.fromisoformat(done[0].replace("Z", "+00:00"))
+                    - datetime.fromisoformat(r["ts"].replace("Z", "+00:00"))).total_seconds()
+            busy = done[1] - i - 2  # responses beyond the start's ack
+            wake = w.resps[done[1]]["ctx"] if done[1] < len(w.resps) else 0
+            band = "under 2m" if secs < 120 else "2-10m" if secs < 600 else "over 10m"
+            state = "worked meanwhile" if busy > 0 else "idle"
+            emit("group", "bg_wait", f"{band}, {state}", 1, 0, wake + nctx)
+            if band != "over 10m" and busy <= 0:
+                emit("group", "bg_short_idle", head, 1, 0, wake + nctx)
+        else:
+            emit("group", "bg_wait", "no notification", 1, 0, nctx)
+    elif name == "Bash" and "moved to the background" in text[:400]:
+        emit("group", "background", "timed out into background", 1, 0, nctx)
+    cmd = str(inp.get("command") or inp.get("file_path") or "")
+    out = BG_OUTPUT.search(cmd)
+    if denied:
+        guard = denied.group(1) or "an unnamed guard"
+        if out or guard == "block-poll":
+            emit("group", "background", f"denied by {guard}", 1, 0, nctx)
+    elif out:
+        # Before its notice a read is polling a run still going; after it, the read is how
+        # the session sees the output, which the notice does not carry.
+        n = w.noticed.get(out.group(1))
+        when = "after its notice" if n is not None and n <= i else "before its notice"
+        emit("group", "background", f"read task output {when}", 1, len(text) * later, nctx)
+    elif name == "Bash" and re.search(r"\bsleep\b", cmd) and wait_loop(cmd):
+        # In the background a loop wakes the session once; in the foreground it holds the turn.
+        key = "background wait loop" if inp.get("run_in_background") else "sleep or until loop"
+        emit("group", "background", key, 1, len(text) * later, nctx)
+    elif name in ("Monitor", "TaskOutput"):
+        emit("group", "background", name, 1, 0, nctx)
+
+
+def _emit_call(w, r, i, nxt, later, call, ro, prior, nctx):
+    """Emit what one in-window call cost: its result, repeats, failures, Agent and background use."""
+    emit, kind, project = w.emit, w.kind, w.project
+    tid, name, inp, text, err = call
+    head = bash_head(inp.get("command") or "") if name == "Bash" else name
+    emit("tool", name, len(text), len(text) * later, nctx)
+    emit("n", kind, project, "calls", 1, nctx)
+    if name.startswith("mcp__"):
+        emit("group", "mcp", name.split("__")[1], 1, len(text) * later, nctx)
+    if prior and prior[0] == r["seg"] and ro:
+        emit("n", kind, project, "repeat_calls", 1, nctx)
+        emit("group", "repeat", head, 1, len(text) * later, nctx)
+        if prior[1] == w.edits:
+            emit("n", kind, project, "repeat_unchanged", 1, nctx)
+    if err:
+        fc = fail_class(text)
+        emit("n", kind, project, "failed", 1, nctx)
+        emit("group", "fail", fc, 1, len(text) * later, nctx)
+        emit("group", "fail_tool", "__".join(name.split("__")[:2]) if name.startswith("mcp__") else name, 1, len(text) * later, nctx)
+        masked = re.sub(r"\d+", "N", re.sub(r"^Exit code \d+\s*", "", text)[:56]).replace("\n", " ")
+        emit("group", "fail_text", f"{fc}: {head}: {masked}", 1, 0, nctx)
+        if nxt and any(n == name for _, n, _ in nxt["calls"]):
+            same = any(n == name and x == inp for _, n, x in nxt["calls"])
+            emit("group", "retry", "same input" if same else "changed input", 1, 0, nctx)
+    if name == "ToolSearch":
+        emit("n", kind, project, "toolsearch", 1, nctx)
+    if name == "Agent":
+        emit("group", "agent", inp.get("subagent_type") or "general-purpose", 1,
+             len(text) * later, nctx)
+    _emit_background(w, r, i, call, nctx, head, later)
+
+
+def _walk_call(w, r, i, nxt, later, win, call):
+    """Walk one tool call: update the repeat, write and read state, emit its cost in the window -> whether it was read-only."""
+    tid, name, inp = call
+    text, err = w.results.get(tid, ("", False))
+    ro = readonly_call(name, inp)
+    w.seen_words.update(WORD.findall(json.dumps(inp)))
+    prior = _repeat_prior(w, r, name, inp)
+    nctx = nxt["ctx"] if nxt else 0
+    for p in write_paths(name, inp, r["cwd"]):
+        w.spans.pop(p, None)
+        w.written[p] = i
+    if name == "Bash" and not ro:  # a run can rewrite any generated file; code changes by edit
+        for p in [p for p in w.spans if path_class(p) != "code"]:
+            del w.spans[p]
+    _walk_reads(w, r, i, win, name, inp, nctx, err)
+    w.recent.append((r["seg"], i, locate_paths(name, inp), text[:20000]))
+    if name == "Agent" and text:
+        w.agent_texts.append((r["seg"], text[:50000]))
+    if win:
+        _emit_call(w, r, i, nxt, later, (tid, name, inp, text, err), ro, prior, nctx)
+    return ro
+
+
+def _emit_serial(w, nxt, r):
+    """Emit the serial_batchable count and group when this response and the next could have been one."""
+    # Serial: this response and the next were read-only, none of this one's calls failed and
+    # the next used nothing new from their results, so one response could have carried both.
+    # An upper bound: a model can pick its next look from a result without quoting it.
+    results = w.results
+    if nxt and r["calls"] and nxt["calls"] \
+            and all(readonly_call(n, x) for _, n, x in r["calls"] + nxt["calls"]) \
+            and not any(results.get(t, ("", False))[1] for t, _, _ in r["calls"]):
+        shown = " ".join(results.get(t, ("", False))[0] for t, _, _ in r["calls"])
+        words = {w_ for _, _, x in nxt["calls"] for w_ in WORD.findall(json.dumps(x))} - w.seen_words
+        if not any(x in shown for x in words):
+            w.emit("n", w.kind, w.project, "serial_batchable", 1, nxt["ctx"])
+            w.emit("group", "serial", bash_head(nxt["calls"][0][2].get("command") or "")
+                   if nxt["calls"][0][1] == "Bash" else nxt["calls"][0][1], 1, 0, nxt["ctx"])
+
+
+def tool_calls_file(path, since, until, seen_msgs, emit):
+    """Stream one transcript into responses and results, then emit('stat', key, n) per measure."""
+    resps, results, entry, prompt, project, notified, noticed, reports = _scan_transcript(path, seen_msgs)
     kind = session_kind(path, entry, prompt)
     project = project or "?"
     emit("session", kind, project)
-    last_in_seg, seen_words, repeats, edits = {}, set(), {}, 0
-    spans, recent, hot = {}, deque(maxlen=LOCATE_WINDOW), {}  # read discipline: path -> [(seg, lo, hi)]
-    written = {}  # path -> the response index of its last write, older grep hits are stale
-    agent_texts = []  # (seg, report): what an Agent handed back, for reads that re-check it
+    w = SimpleNamespace(
+        emit=emit, kind=kind, project=project, resps=resps, results=results, notified=notified, noticed=noticed,
+        seen_words=set(), repeats={}, edits=0,
+        spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi)]
+        written={},  # path -> the response index of its last write, older grep hits are stale
+        agent_texts=[])  # (seg, report): what an Agent handed back, for reads that re-check it
+    last_in_seg = {}
     for i, r in enumerate(resps):
         last_in_seg[r["seg"]] = i
     for i, r in enumerate(resps):
         while reports and reports[0][0] <= i:
-            agent_texts.append(reports.pop(0)[1:])
+            w.agent_texts.append(reports.pop(0)[1:])
         nxt = resps[i + 1] if i + 1 < len(resps) and resps[i + 1]["seg"] == r["seg"] else None
         later = last_in_seg[r["seg"]] - i
         win = since <= r["ts"] < until
@@ -371,130 +550,13 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
             if len(r["calls"]) > 1:
                 emit("n", kind, project, "parallel_responses", 1, r["ctx"])
         mutated = False
-        for tid, name, inp in r["calls"]:
-            text, err = results.get(tid, ("", False))
-            ro = readonly_call(name, inp)
+        for call in r["calls"]:
+            ro = _walk_call(w, r, i, nxt, later, win, call)
             mutated = mutated or not ro
-            seen_words.update(WORD.findall(json.dumps(inp)))
-            key = None
-            if name == "Bash":
-                key = ("Bash", inp.get("command"))
-            elif name == "Read":
-                key = ("Read", inp.get("file_path"), inp.get("offset"), inp.get("limit"))
-            elif name in ("Grep", "Glob"):
-                key = (name, json.dumps(inp, sort_keys=True))
-            prior = repeats.get(key) if key else None
-            if key:
-                repeats[key] = (r["seg"], edits)
-            nctx = nxt["ctx"] if nxt else 0
-            for p in write_paths(name, inp, r["cwd"]):
-                spans.pop(p, None)
-                written[p] = i
-            if name == "Bash" and not ro:  # a run can rewrite any generated file; code changes by edit
-                for p in [p for p in spans if path_class(p) != "code"]:
-                    del spans[p]
-            for p, lo, hi in ([] if err else read_spans(name, inp, r["cwd"])):
-                again = path_class(p) not in VOLATILE and not p.startswith("/tmp/") and any(
-                    s == r["seg"] and lo <= (h or math.inf) and l <= (hi or math.inf) for s, l, h in spans.get(p, ()))
-                found = located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))
-                segs = {s for s, _, _ in spans.get(p, ())}
-                fresh = r["seg"] not in segs  # first read of p in this stretch
-                tail = "/".join(p.split("/")[-2:])
-                spans.setdefault(p, []).append((r["seg"], lo, hi))
-                if win:
-                    emit("n", kind, project, "reads", 1, nctx)
-                    if found:  # priced as the read's own response, the one a single call would have saved
-                        emit("n", kind, project, "locate_then_read", 1, r["ctx"])
-                    if again:
-                        emit("n", kind, project, "reread_same_lines", 1, nctx)
-                    if fresh and any(s < r["seg"] for s in segs):
-                        emit("n", kind, project, "read_after_compaction", 1, nctx)
-                    if fresh and any(s == r["seg"] and tail in t for s, t in agent_texts):
-                        emit("n", kind, project, "read_after_subagent", 1, nctx)
-                    if RULE_DOC.search(p):
-                        emit("n", kind, project, "read_rule_doc", 1, nctx)
-                    hot[p] = hot.get(p, 0) + nctx
-            recent.append((r["seg"], i, locate_paths(name, inp), text[:20000]))
-            if name == "Agent" and text:
-                agent_texts.append((r["seg"], text[:50000]))
-            if not win:
-                continue
-            head = bash_head(inp.get("command") or "") if name == "Bash" else name
-            emit("tool", name, len(text), len(text) * later, nctx)
-            emit("n", kind, project, "calls", 1, nctx)
-            if name.startswith("mcp__"):
-                emit("group", "mcp", name.split("__")[1], 1, len(text) * later, nctx)
-            if prior and prior[0] == r["seg"] and ro:
-                emit("n", kind, project, "repeat_calls", 1, nctx)
-                emit("group", "repeat", head, 1, len(text) * later, nctx)
-                if prior[1] == edits:
-                    emit("n", kind, project, "repeat_unchanged", 1, nctx)
-            if err:
-                fc = fail_class(text)
-                emit("n", kind, project, "failed", 1, nctx)
-                emit("group", "fail", fc, 1, len(text) * later, nctx)
-                emit("group", "fail_tool", "__".join(name.split("__")[:2]) if name.startswith("mcp__") else name, 1, len(text) * later, nctx)
-                masked = re.sub(r"\d+", "N", re.sub(r"^Exit code \d+\s*", "", text)[:56]).replace("\n", " ")
-                emit("group", "fail_text", f"{fc}: {head}: {masked}", 1, 0, nctx)
-                if nxt and any(n == name for _, n, _ in nxt["calls"]):
-                    same = any(n == name and x == inp for _, n, x in nxt["calls"])
-                    emit("group", "retry", "same input" if same else "changed input", 1, 0, nctx)
-            if name == "ToolSearch":
-                emit("n", kind, project, "toolsearch", 1, nctx)
-            if name == "Agent":
-                emit("group", "agent", inp.get("subagent_type") or "general-purpose", 1,
-                     len(text) * later, nctx)
-            # A call a guard denied never ran: it started nothing, polled nothing and read nothing.
-            denied = GUARD_DENY.match(text) if err else None
-            if name == "Bash" and inp.get("run_in_background") and not denied:
-                emit("group", "background", "started", 1, 0, nctx)
-                done = notified.get(tid)
-                if done:
-                    secs = (datetime.fromisoformat(done[0].replace("Z", "+00:00"))
-                            - datetime.fromisoformat(r["ts"].replace("Z", "+00:00"))).total_seconds()
-                    busy = done[1] - i - 2  # responses beyond the start's ack
-                    wake = resps[done[1]]["ctx"] if done[1] < len(resps) else 0
-                    band = "under 2m" if secs < 120 else "2-10m" if secs < 600 else "over 10m"
-                    state = "worked meanwhile" if busy > 0 else "idle"
-                    emit("group", "bg_wait", f"{band}, {state}", 1, 0, wake + nctx)
-                    if band != "over 10m" and busy <= 0:
-                        emit("group", "bg_short_idle", head, 1, 0, wake + nctx)
-                else:
-                    emit("group", "bg_wait", "no notification", 1, 0, nctx)
-            elif name == "Bash" and "moved to the background" in text[:400]:
-                emit("group", "background", "timed out into background", 1, 0, nctx)
-            cmd = str(inp.get("command") or inp.get("file_path") or "")
-            out = BG_OUTPUT.search(cmd)
-            if denied:
-                guard = denied.group(1) or "an unnamed guard"
-                if out or guard == "block-poll":
-                    emit("group", "background", f"denied by {guard}", 1, 0, nctx)
-            elif out:
-                # Before its notice a read is polling a run still going; after it, the read is how
-                # the session sees the output, which the notice does not carry.
-                n = noticed.get(out.group(1))
-                when = "after its notice" if n is not None and n <= i else "before its notice"
-                emit("group", "background", f"read task output {when}", 1, len(text) * later, nctx)
-            elif name == "Bash" and re.search(r"\bsleep\b", cmd) and wait_loop(cmd):
-                # In the background a loop wakes the session once; in the foreground it holds the turn.
-                key = "background wait loop" if inp.get("run_in_background") else "sleep or until loop"
-                emit("group", "background", key, 1, len(text) * later, nctx)
-            elif name in ("Monitor", "TaskOutput"):
-                emit("group", "background", name, 1, 0, nctx)
-        # Serial: this response and the next were read-only, none of this one's calls failed and
-        # the next used nothing new from their results, so one response could have carried both.
-        # An upper bound: a model can pick its next look from a result without quoting it.
-        if win and nxt and r["calls"] and nxt["calls"] \
-                and all(readonly_call(n, x) for _, n, x in r["calls"] + nxt["calls"]) \
-                and not any(results.get(t, ("", False))[1] for t, _, _ in r["calls"]):
-            shown = " ".join(results.get(t, ("", False))[0] for t, _, _ in r["calls"])
-            words = {w for _, _, x in nxt["calls"] for w in WORD.findall(json.dumps(x))} - seen_words
-            if not any(w in shown for w in words):
-                emit("n", kind, project, "serial_batchable", 1, nxt["ctx"])
-                emit("group", "serial", bash_head(nxt["calls"][0][2].get("command") or "")
-                     if nxt["calls"][0][1] == "Bash" else nxt["calls"][0][1], 1, 0, nxt["ctx"])
-        edits += mutated
-    for p, ctx in hot.items():  # one per session, so a target's calls are the sessions that read it
+        if win:
+            _emit_serial(w, nxt, r)
+        w.edits += mutated
+    for p, ctx in w.hot.items():  # one per session, so a target's calls are the sessions that read it
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 
 
