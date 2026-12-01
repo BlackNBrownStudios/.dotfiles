@@ -361,6 +361,13 @@ ingest_flow() {
        out: (reduce ($ev[] | out_kind) as $k ({merged: 0, done: 0, dup: 0, moved: 0, dropped: 0}; .[$k] += 1))}' "$BENCH_INGEST"
 }
 
+# pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the stage registry, in its order; says so
+# and fails when it cannot be read or names no state.
+pipeline_registry() {
+  jq -ce '{states: [.states[].id | strings], stages: [.stages[] | {id, from, to}]} | select((.states | length) > 0)' "$(stage_file)" 2>/dev/null ||
+    { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
+}
+
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
 # (stages.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
@@ -397,8 +404,7 @@ ingest_flow() {
 # be read leaves its numbers null. doors_24h and out_24h are ingest_flow's doors and out. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
   local t=$1 items fin board rec inbox stop hr ing adm acts verdicts lim='{}' ev=null prof='' reg
-  reg=$(jq -ce '{states: [.states[].id | strings], stages: [.stages[] | {id, from, to}]} | select((.states | length) > 0)' "$(stage_file)" 2>/dev/null) ||
-    { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
+  reg=$(pipeline_registry) || return 1
   stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)" 2>/dev/null | jq -sc .) || fin=null
@@ -434,9 +440,8 @@ pipeline_json() {
     # that pass_record in fleet-dispatch wrote (a failed start has the gate "a start failed").
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
       else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
-    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v
+    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v | $q[0] as $q
     | ($g[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)}) end) as $g
-    | $q[0] as $q
     | ($p[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)} | select(.e > $t - 86400)) end) as $p
     | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | ts_epoch | mins)} end;
     ($a // [] | map(rowkey | strings) | INDEX(.)) as $live
@@ -481,8 +486,7 @@ pipeline_json() {
           problems_n: $f.problems_n, problems: ($f.problems // []),
           blocked: (if $s == "queued" and $stop != null then $stop.line else null end)}
        + (if $s == "dispatch" then {held: ($stop.why // $hr.held), held_kind: $hr.held_kind} else {} end);
-    [$reg.states[] | row(.; "step")] as $rows
-    | [$reg.stages[] | . as $g | row($g.id; "stage") + {from: $g.from, to: $g.to}] as $stages
+    [$reg.states[] | row(.; "step")] as $rows | [$reg.stages[] | row(.id; "stage") + {from, to}] as $stages
     | (if $a == null or $r == null then null
        else ($r.steps | map(.step as $s | (.items // [])[] | {key: ., value: $s}) | from_entries) as $rec
          | ($a | map({key: .slug, value: .state}) | from_entries) as $st
@@ -490,14 +494,12 @@ pipeline_json() {
            + ([$rec | keys[] | select($st[.] == null)] | length) end) as $drift
     | ([$r.steps[]? | select(.step == "inbox") | .open | numbers] | first) as $inbox_open
     | (if $inbox_open == null or $i == null then null else $inbox_open - ($i | length) | fabs end) as $inbox_drift
-    | ($rows + $stages | map(. + {id: (.step // .stage)})) as $all
-    | ([$all[] | select(.verdict == "stopped")] + ([$all[] | select(.verdict == "over")] | sort_by(-.score)) | first) as $worst
+    | ($rows + $stages | map(. + {id: (.step // .stage)}) | [.[] | select(.verdict == "stopped")] + ([.[] | select(.verdict == "over")] | sort_by(-.score)) | first) as $worst
     | {as_of: $t, since: $r.since, items_since: $r.items_since, drift: $drift, inbox_drift: $inbox_drift,
        doors_24h: $ev.doors, out_24h: $ev.out,
        bottleneck: ($rows | map(select((.ratio // 0) > 1)) | max_by(.ratio) | if . then {step, age_p90_min, bound, ratio} else null end),
        headline: ($worst | if . == null then null else
-         (if .score == null then "" elif .id == "promote" then " (\(.score * 100 | round)% of \(.measure_bound))"
-          else " (\(.score * 100 | round)% of \(.measure_bound | mdur))" end) as $of
+         .id as $id | (if .score == null then "" else " (\(.score * 100 | round)% of \(.measure_bound | if $id == "promote" then . else mdur end))" end) as $of
          | (if .id == "dispatch" then (if .measure == null then "stopped"
                                          elif .verdict == "stopped" then "stopped \(.measure | mdur)"
                                          else "held \(.measure | mdur)" end) + $of
