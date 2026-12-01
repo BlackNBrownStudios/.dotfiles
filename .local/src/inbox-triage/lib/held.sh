@@ -1,12 +1,11 @@
 # shellcheck shell=bash
-# held.sh - what a sweep holds and what a later sweep skips: the daily quotas (the board's
-# intake_daily_cap and the door's allowance), which hold a line in its inbox and never demote it
-# (ar-6777), and the ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say,
-# RECORD and door-allowance.sh it uses.
+# held.sh - what a sweep holds and what a later sweep skips: the board's daily quota
+# (intake_daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
+# ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses.
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
-# `held: <why>` and counted in left and held alike. <why> starts `cap <board>:` or `door <door>:`, which pass reads to skip the line
-# while that quota has no room and ask it again once it has (QUEUE.md "Admission").
+# `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
+# while that board has no room and ask it again once it has (QUEUE.md "Admission").
 hold() { HELD=$((HELD + 1)); HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; }
 
 # cap_load: every board's room under the daily cap today (`notes ingest cap`), read into CAP_ROOMS
@@ -33,33 +32,28 @@ cap_room() {
 cap_full() { local r; r="$(cap_room "$1")"; [ -n "$r" ] && [ "$r" -lt "$2" ]; }
 
 # agent_new <text> <file args>...: whether this filing writes new agent rows, the rows the board's
-# daily cap and the door's allowance count: not the person's words (--want), not a dup (--dup, it
+# daily cap counts: not the person's words (`--want human`; a machine channel, `--want outbox` or
+# `ask`, is no one's want and counts, MACHINE_WANTS in notes-cli shape.rs), not a dup (--dup, it
 # joins an open row and files none), not work already on the board (a queue session's plan phase or
 # story row, whose outbox line notes tagged #origin/plan or #origin/agent-queue; notes passes it by
 # the cap too, followup_refusal), and on the agent board.
 agent_new() {
-  local text="$1" a; shift
-  for a in "$@"; do [ "$a" = --want ] || [ "$a" = --dup ] && return 1; done
+  local text="$1" a prev=''; shift
+  for a in "$@"; do
+    [ "$a" != --dup ] || return 1
+    case "$prev:$a" in --want:outbox | --want:ask) ;; --want:*) return 1 ;; esac
+    prev="$a"
+  done
   [[ ! "$text" =~ (^|[[:space:]])#origin/(plan|agent-queue)([[:space:]]|$) ]] || return 1
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
-}
-
-# door_held <text> <file args>...: whether this routed line is over the door's allowance and so is
-# held in its inbox, no board row. Never held: what agent_new leaves out, a row with an urgent #why
-# (the board cap still holds it), or a door whose record was not read (the board cap still holds).
-door_held() {
-  local text="$1"; shift
-  [ -n "$DOOR_ALLOWANCE" ] && agent_new "$text" "$@" || return 1
-  ! grep -qiE "$(door_urgent_re "$REASONS_TSV")" <<<"$text" || return 1
-  [ "$(door_room)" = 0 ]
 }
 
 # record_seen <script>...: the ingest record read for pass, {seen, near}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before any <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
-# CLI's, so it holds until the words change; a line a daily quota held (`held: cap <board>:` or
-# `held: door <door>:`) waits while that quota has no room (read by cap_load and door_load before
-# this) and is asked again once it has, whenever the script changed. near: for an outbox line asked
+# CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
+# waits while that board has no room (read by cap_load before this) and is asked again once it has,
+# whenever the script changed. near: for an outbox line asked
 # again, the projects the lines written beside it were filed to (they left the outbox with their
 # rows), from its newest left record that names them.
 record_seen() {
@@ -67,11 +61,10 @@ record_seen() {
   since="$(for f in "$@"; do stat -c %Y "$(readlink -f "$f")" 2>/dev/null; done | sort -n | tail -1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
-  jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" --arg door "$(door_room)" '
+  jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" '
     def full: (.why // "") as $w
-      | if ($w | startswith("held: door ")) then $door == "0"
-        else ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
-          | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber)) end;
+      | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
+      | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber));
     def epoch: (.ts // "") as $t | try (
       ($t[0:19] + "Z" | fromdateiso8601)
       - (($t | capture("(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")? // {s: "+", h: "0", m: "0"})

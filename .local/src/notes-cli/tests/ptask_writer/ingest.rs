@@ -90,7 +90,7 @@ fn a_red_that_says_ingest_is_broken_files_from_a_runner_and_waits_from_a_session
             &format!("{key} 2026-11-30 #size/s"),
         )
     };
-    let runner = [("AGENTCTL_NAME", "fleet-triage")];
+    let runner = [("AGENTCTL_NAME", "fleet-bench")];
     ok(&red(&runner, "intake-stuck"));
     let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
     assert!(

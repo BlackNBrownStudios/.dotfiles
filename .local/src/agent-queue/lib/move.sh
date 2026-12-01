@@ -70,7 +70,7 @@ watch_close_check() {
   [ -n "$w" ] || return 0
   if r="$(watch_route_owned "$w")"; then echo "agent-queue: watch $w routes to $r, so its close is not probed" >&2; return 0; fi
   out="$(watch_probe recheck "$w")" || rc=$?
-  [ "$rc" != 75 ] || { echo "agent-queue: $out" >&2; exit "$LOCK_BUSY"; }
+  [ "$rc" != "$EX_TEMPFAIL" ] || { echo "agent-queue: $out" >&2; exit "$LOCK_BUSY"; }
   [[ "$rc" != 0 || "$out" == *" OK" ]] || echo "agent-queue: $out" >&2
   [ "$rc" != 0 ] || return 0
   echo "agent-queue: $1 is a red item for watch $w, and done ok would say that red is gone: $out. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move $1 review) until the watch reads OK" >&2
@@ -117,21 +117,6 @@ cmd_move() {
   from="$(state_of "$f")"
   [ -z "$expect" ] || [ "$from" = "$expect" ] || { echo "agent-queue: $slug is $from, not $expect: left as it is" >&2; return 3; }
   [ "$from" != "$to" ] || { echo "$slug already $to"; return 0; }
-  # The queue holds only work that can start (cmd_add): an item that still waits goes back to its row
-  # with that gate, as a set does (cmd_set), so fleet-dispatch reap's requeue of a gone session's item
-  # does not leave it stranded where it was.
-  if [ "$to" = queued ]; then
-    local HOLD HOLD_DEAD
-    hold_for "$(fm_get "$f" after)" "$(fm_get "$f" tags)" "" "$f"
-    if [ -n "$HOLD" ]; then
-      [ -n "$(item_row "$f")" ] && [ -z "${AQ_LOCKED-}" ] ||
-        die "$slug waits on $HOLD, and the queue holds only work that can start: give it a board row (agent-queue set $slug row=<board>:<id>) and return it (agent-queue return $slug --why <why>)"
-      unlock
-      ( cmd_return "$slug" --why "moved to queued while it waits on $HOLD: its board row waits on it" ) ||
-        die "$slug waits on $HOLD and could not go back to its board row: agent-queue return $slug --why <why>"
-      return 0
-    fi
-  fi
   # A start waits on what holds it, as the queue does: a queued item whose after: is live or dead, or
   # whose tag gate is not clear, is not started by hand ahead of it (ar-3260). A waiting or review item
   # already started, so its move back to running is a resume and reads no gate. Nor does a queued item
@@ -251,29 +236,16 @@ close_row_on_item() {
   echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2
 }
 
-# story_row_for <slug> <file> -- file the story row of an item that has none, from its title, priority and
-# brief (file_story, started with the item), and link it with `set row=`. Fails when no row was filed or linked.
-# Called without the lock: file_story runs notes, and set takes the lock itself.
-story_row_for() {
-  local slug=$1 f=$2 title prio proj board prof id
-  title="$(fm_get "$f" title)"; [ -n "$title" ] || title="$(fm_body "$f" | awk 'NR==1')"
-  prio="$(fm_get "$f" priority)"; proj="$(fm_get "$f" project)"
-  IFS=$'\t' read -r board prof id < <(AQ_STORY_OWED=1 file_story "$proj" "$title" "${prio:-high}" "" "" "$(fm_body "$f")" "" "" "$(fm_get "$f" tags)" </dev/null)
-  [ -n "$id" ] || return 1
-  "$0" set "$slug" row="$board:$id" lane=agent profile="$prof" </dev/null >/dev/null ||
-    { echo "agent-queue: row $board:$id filed but not linked to $slug; link it with agent-queue set $slug row=$board:$id" >&2; return 2; }
-}
-
-# requeue <slug> --hold <resource> | --ask <id>[=<option>] -- send an active item back to its board row,
-# gated on an agent-hold resource or on an agent-ask the human has not answered. --hold is for a session that
-# finds a resource it needs held by another (`agent-hold claim` said busy); --ask for a headless run
-# (Codex) that needs the human, whose run ends when it stops: the answer starts it again and its brief
-# carries the decision (fleet-dispatch ask_decisions), where a run left waiting would have no session to
-# hear it. Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to
-# model-lane, as a cancel is.
+# requeue <slug> --hold <resource> | --ask <id>[=<option>] -- put an active item back in the queue, held on an
+# agent-hold resource or on an agent-ask the human has not answered: the item gains `hold:<resource>` or
+# `ask:<id>` and waits in queued/ (hold_for), with or without a board row, and dispatch starts it once that clears.
+# --hold is for a session that finds a resource it needs held by another (`agent-hold claim` said busy); --ask for a
+# headless run (Codex) that needs the human, whose run ends when it stops: the answer starts it again and its brief
+# carries the decision (fleet-dispatch ask_decisions), where a run left waiting would have no session to hear it.
+# Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to model-lane, as a cancel is.
 cmd_requeue() {
   local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>] | --ask <id>[=<option>[+<option>]]"
-  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags
+  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags mark='' run
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -299,24 +271,6 @@ cmd_requeue() {
   fi
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
-  # The wait is the board row's (cmd_add). A hand-queued item may have none (add --running filed no row,
-  # or its story row was refused): file one from the item, as backfill-briefs does, so the return has a
-  # row to gate. notes writes it and may call agent-queue, so the lock goes first.
-  if [ -z "$(item_row "$f")" ]; then
-    local rc=0
-    unlock
-    story_row_for "$slug" "$f" || rc=$?
-    case "$rc" in
-      0) ;;
-      2) die "$slug has a filed row it is not linked to (above): link it, then requeue again" ;;
-      *) die "$slug has no board row to wait on $tag, and none could be filed for it: give it one (agent-queue set $slug row=<board>:<id>) and requeue again" ;;
-    esac
-    lock
-    f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
-    # The filing took a while with the lock off: the gate may have cleared since the checks above.
-    if [ -n "$res" ]; then [ -n "$(hold_pending "$res")" ] || die "$res was released while the row was filed: claim it (agent-hold claim $res) instead of requeueing"
-    else [ -n "$(ask_pending "$ask")" ] || die "ask ${ask%%=*} was answered while the row was filed: read the answer and go on instead of requeueing"; fi
-  fi
   tags="$(fm_get "$f" tags)"
   local want="$tags"
   case " $want " in *" $tag "*) ;; *) want="${want:+$want }$tag" ;; esac
@@ -324,12 +278,29 @@ cmd_requeue() {
   [ -z "$cls" ] || want="$(tr ' ' '\n' <<<"$want" | grep -v '^desk:' | paste -sd' ') desk:$cls"
   want="${want# }"
   [ "$want" = "$tags" ] || { fm_set "$f" tags "$want"; item_event item-set "$f" --why "tags=$want"; }
+  run="$(fm_get "$f" lane_run)"
   header_del "$f" lane_run
+  # The session that asked is not closed: it is the caller, and stops.
+  if [ "$(state_of "$f")" != queued ]; then
+    local AQ_LOCKED=1 rc=0
+    # A subshell, so a die inside the move returns here too, and the tag and lane run are put back. The move's
+    # board mark (AQ_MARK) comes back on the substitution and its own output goes out on fd 6, or the
+    # subshell would drop the mark and leave a requeued item's row in Now.
+    { mark="$(cmd_move "$slug" queued >&6 && printf '%s' "${AQ_MARK-}")" || rc=$?; } 6>&1
+    if [ "$rc" -ne 0 ]; then
+      f="$(find_item "$slug")"
+      if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi
+      [ -z "$run" ] || fm_set "$f" lane_run "$run"
+      item_event item-set "$f" --why "tags=$tags"
+      unlock
+      return 1
+    fi
+    unset AQ_LOCKED
+    f="$(find_item "$slug")"
+  fi
   unlock
-  # Its row takes the gate (#ask/<id>, #hold/<res>, with #desk/<class>) and the item closes returned:
-  # the row is promoted once the gate clears, and the answer reaches the new item's brief
-  # (fleet-dispatch ask_decisions). The session that asked is not closed: it is the caller, and stops.
-  AQ_RETURN_KEEP_SESSION=1 cmd_return "$slug" --why "requeued behind $tag: its row waits on it"
+  [ -z "$mark" ] || [ -z "$f" ] || mark_row "$f" "$mark"
+  echo "$slug: requeued behind $tag: it waits in the queue, and dispatch starts it once that clears"
 }
 
 # handoff <slug> --note <file> [--dir <checkout>] -- a running item's session passes the item to a fresh
@@ -532,8 +503,9 @@ lane_outcome() {
 
 # pull_after <slug> <file> -- an item that closed ok pulls the board rows gated #after/<its row> now
 # (fleet-dispatch pull-after: promoted behind the same gates and room a pass checks, the urgent and high
-# ones started), so a plan's next phase takes the slot the closing session frees and waits for no
-# dispatch pass. An item with no row has nothing waiting on it there. A failed pull leaves the rows for
+# ones started), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes the
+# slot the closing session frees and waits for no dispatch pass; a phase queued as an item is released by its
+# own after: instead. An item with no row has nothing waiting on it there. A failed pull leaves the rows for
 # the next pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
 # fleet-dispatch pull-after --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind
 # ar-4356, which the shepherd closed with the pull skipped and the fleet share cap, now DISPATCH_PROJECT_SHARE, kept a pass from filling it).

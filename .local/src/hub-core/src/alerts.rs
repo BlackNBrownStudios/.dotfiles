@@ -115,10 +115,10 @@ impl Alert {
 
     /// Fill the hues of this row and each alert under it, once its state is final.
     fn settle(&mut self) {
-        self.sev_level = if matches!(self.sev.as_str(), "urgent" | "high") {
-            Tone::Bad
-        } else {
-            Tone::Neutral
+        self.sev_level = match sev_hue(&self.sev) {
+            Level::Red => Tone::Bad,
+            Level::Warn => Tone::Warn,
+            _ => Tone::Neutral,
         };
         self.state_level = vocab::tone(Self::TONES, &self.state).unwrap_or(Tone::Ok);
         self.pages.iter_mut().for_each(Alert::settle);
@@ -128,20 +128,14 @@ impl Alert {
         self.state == "error"
     }
 
-    /// The hue this row gives the tab (rule 5). A watch that cannot check is amber and any other
-    /// red row is red, but an Alertmanager rule says its own: critical is broken, a warning
-    /// needs a look and info is neither.
+    /// The hue this row gives the tab (rule 5): its severity's (`sev_hue`). A firing watch is
+    /// never green, so a low or unlabelled one is amber, as is one that cannot check; an
+    /// Alertmanager info rule is the only firing row with no hue.
     pub(crate) fn hue(&self) -> Level {
-        if self.error() {
-            return Level::Warn;
-        }
-        if self.source != ALERTMANAGER {
-            return Level::Red;
-        }
-        match self.sev.as_str() {
-            "urgent" | "high" => Level::Red,
-            "normal" => Level::Warn,
-            _ => Level::Ok,
+        match sev_hue(&self.sev) {
+            Level::Ok if self.source != ALERTMANAGER => Level::Warn,
+            _ if self.error() => Level::Warn,
+            l => l,
         }
     }
 
@@ -322,9 +316,8 @@ pub struct Counts {
 pub struct Alerts {
     /// When it was read, epoch seconds.
     pub at: i64,
-    /// The tab's hue: red while anything trips (an Alertmanager row only at critical), amber
-    /// when only errors or Alertmanager warnings fire, no data when nothing does but a firing
-    /// source could not be read, else ok.
+    /// The tab's hue: the worst row's (`Alert::hue`: a high or urgent row red, a normal one or an
+    /// error amber), no data when nothing fires but a firing source could not be read, else ok.
     pub level: Level,
     /// `cc:domain_status`, in Home's strip order.
     pub health: Vec<Chip>,
@@ -561,6 +554,16 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
         a.since.unwrap_or(i64::MAX),
         a.what.full().to_string(),
     )
+}
+
+/// The hue a severity gives a firing row (rule 5): urgent and high are broken, normal needs a
+/// look, low and none are neither (a firing watch still floors at amber, `Alert::hue`).
+fn sev_hue(sev: &str) -> Level {
+    match sev {
+        "urgent" | "high" => Level::Red,
+        "normal" => Level::Warn,
+        _ => Level::Ok,
+    }
 }
 
 /// An Alertmanager rule's `severity` in the watches' words: `critical` pages (ntfy-critical)
@@ -934,7 +937,7 @@ fn reasons(watches: &[Watch]) -> BTreeMap<String, String> {
 }
 
 /// A project card's count line over `watches`: how many carry `project:` and how many of them
-/// are tripped or failing. None when no watch names the project, so a project nothing watches
+/// are tripped or failing, red only when a tripped one pages high or urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
 /// shows no line rather than "0 watches".
 pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases::Badge> {
     let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
@@ -948,9 +951,12 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
                 if mine.len() == 1 { "" } else { "es" },
                 trip + error
             )),
-            level: if trip > 0 {
+            level: if mine
+                .iter()
+                .any(|w| w.state == "TRIP" && sev_hue(&w.severity) == Level::Red)
+            {
                 crate::releases::Level::Bad
-            } else if error > 0 {
+            } else if trip + error > 0 {
                 crate::releases::Level::Warn
             } else {
                 crate::releases::Level::Ok

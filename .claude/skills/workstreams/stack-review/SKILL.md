@@ -141,7 +141,7 @@ The task comes from `research-pick` (its roster: `~/.config/agentctl/research-fa
 - Edit anything in `review`. A report that quietly fixed things cannot be trusted as a report.
 - Delete on a single "unused" signal. Static tools miss dynamic entry points (slash commands, systemd units, keybinds, reflection, string-built paths). Trace every caller class before calling something dead.
 - Sweep-reformat or mass-rename a repo. That is an unreviewable diff with no defect behind it.
-- Split a large file in the review itself, or as a drive-by in an unrelated PR. A file over its `shape-grow` cap is split by its epic's move PRs, one concern per PR with its tests and no behaviour change; a file under the cap is split only when a change pays for it.
+- Split a large file in the review itself, or as a drive-by in an unrelated PR. A file or function over its `shape-grow` cap may only shrink: the change that touches it splits it, one concern per PR with its tests and no behaviour change; a file under the cap is split only when a change pays for it.
 - Add a tool, dependency or framework to the target repo to make the audit possible.
 - Recommend a pattern the repo's rules or lessons reject, or a second copy of a config as a "fix". One source of truth: the fix for duplication is routing every caller to the canonical one.
 - Report a performance problem you did not measure as High. Guessing at hot spots is how reviews send people to optimize the wrong thing.

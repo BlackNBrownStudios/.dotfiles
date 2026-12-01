@@ -612,7 +612,7 @@ load 'fleet_dispatch_run_holds'
   [ -z "$(share_why "$sourced")" ] || fail "the sourced canary was held: $(share_why "$sourced")"
   [[ "$(share_why "$claude")" == "project share: "* ]] || fail "the Claude canary passed the cap"
   [[ "$(share_why "$plain")" == "project share: "* ]] || fail "a plain item on a sourced harness passed the cap"
-  # queue_depth applies the same test.
+  # pr_queue_depth applies the same test.
   runnable() { printf '%s\n' "$sourced" "$claude" "$plain"; }
   assert_equal "$(queue_depth)" 1
 }

@@ -311,7 +311,7 @@ EOF
     trn=$(jq -r .trainee <<<"$it")
     echo
     trainee_review_task "$it" "$trn" "$(cat "$TRAINEE_DIR/$(jq -r .slug <<<"$it").base" 2>/dev/null || echo unknown)" \
-      "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" "$(cut -d$'\x1f' -f4 <<<"$(item_row "$it")")"
+      "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" "$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")"
   done <<<"$2"
 }
 

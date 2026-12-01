@@ -138,6 +138,8 @@ sandbox_tool_files() {
 # sandbox_home -> $HOME, the XDG homes and TMPDIR inside $SANDBOX
 sandbox_home() {
   export HOME="$SANDBOX/home"
+  # The exemptions table agent-queue and notes read: the fixture, never the live ~/.config/agentctl/admission.json.
+  export AGENT_ADMISSION_FILE="$REPO_ROOT/tests/fixtures/admission/admission.json"
   # `notes ptask add|tag --why` reads the reason list from $HOME; the sandbox has none, so it reads the repo's.
   export NOTES_PRIORITY_REASONS="$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv"
   # HOME isolates ~/.gitconfig but not /etc/gitconfig. GitHub's runners ship one with
@@ -527,7 +529,7 @@ legacy() {
 }
 
 # legacy_hold <slug> <header lines> -- write the header lines (`after: x`, `tags: ...`, \n between)
-# into the queued item's header, past the writers that would send a gated item to its board row.
+# into the queued item's header, past the writers' checks (an item queued before them, or one no writer could write).
 legacy_hold() {
   local f
   f="$(ls "${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"/queued/*-"$1".md)" || return

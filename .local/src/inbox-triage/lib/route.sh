@@ -6,7 +6,7 @@
 # file_routed <src> <raw> <text> <project> <epic> <n> <row>... <args>...: file_line for one routed
 # line, its n rows (`--as`) under <epic> when it names one. A new epic goes on its sheet before its
 # rows and is dropped again when the intake gate refuses them, so no epic is left with none. A daily
-# quota (the board's cap, the door's allowance) holds the line in its inbox, HELD_WHY set, and never
+# quota (the board's cap) holds the line in its inbox, HELD_WHY set, and never
 # demotes it: a quota is no verdict on the row. 0 filed, 2 held, or kept as an improvement because
 # the gate refused it (QUEUE.md "Admission"), 1 not filed.
 file_routed() {
@@ -14,11 +14,7 @@ file_routed() {
   local -a rows=("${@:1:k}") as=(); shift "$k"
   HELD_WHY=""
   agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
-  # The door's own allowance (door-allowance.sh) and the board's cap, before an epic is made for rows they would refuse.
-  if door_held "$raw $text ${rows[*]}" "$@"; then
-    say "$p: held, $(door_reason): $raw"
-    hold "$src" "$text" "door $DOOR_NAME: $(door_reason)"; return 2
-  fi
+  # The board's cap, before an epic is made for rows it would refuse.
   if [ "$new" -gt 0 ] && cap_full "$p" "$new"; then
     say "$p: held, its board has room for $(cap_room "$p") new agent rows today (intake_daily_cap): $raw"
     hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake_daily_cap)"; return 2
@@ -35,8 +31,6 @@ file_routed() {
     as+=(--as "$r")
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
-  # Counted as the record will count it (a written row); a dup writes none, and a twin is counted anyway, never fewer.
-  [ "$rc" != 0 ] || [[ " $* " == *" --dup "* ]] || DOOR_TAKEN=$((DOOR_TAKEN + ${#rows[@]} + (${#rows[@]} == 0)))
   [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
   [ "$rc" = "$GATE_RC" ] || { [ "$rc" = 0 ]; return; }
   [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were not filed" -- "$made" >/dev/null \

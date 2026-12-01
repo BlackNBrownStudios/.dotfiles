@@ -1,6 +1,7 @@
 //! the inbox, intake refusals, filing a row and its ids
 
 use super::*;
+use crate::admission;
 
 /// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
 /// as needed) and wake the triager. Lines already in the inbox are not written twice, so a
@@ -289,6 +290,9 @@ impl Writer {
             .as_deref()
             .filter(|_| self.runner && self.name.as_deref() == Some(RED_FILER))?;
         let watch = key.strip_prefix("check(watch): ")?.split(' ').next()?;
+        if !admission::exempt(admission::INBOX_BYPASS) {
+            return None;
+        }
         crate::config::ingest_bypass()
             .into_iter()
             .find(|w| w == watch)
@@ -303,24 +307,54 @@ impl Writer {
         self.bypass().map(|w| format!("ingest-bypass:{w}"))
     }
 
-    /// A hand session that names no vouched tool: it runs [`self_check`] before it writes.
+    /// A hand session's own tool, vouched for by the process: a plan's phases (`--origin plan`) or
+    /// agent-queue's story row (`--origin agent-queue`). The same writer in a queue session sends
+    /// its row to the outbox carrying the origin ([`CARRIED_ORIGINS`]).
+    fn hand_tool(&self) -> bool {
+        self.hand
+            && self
+                .name
+                .as_deref()
+                .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
+    }
+
+    /// The writers the evidence gate holds: a hand session, and its own tool once its
+    /// `notes-gate-hand-tool` row is off. A person is never gated (`--want` is the gate's own row).
+    pub(super) fn gated(&self) -> bool {
+        if self.hand_tool() {
+            return !admission::exempt(admission::GATE_HAND_TOOL);
+        }
+        self.hand
+    }
+
+    /// The writers that run [`self_check`] (the similar-row shortlist, the board's grammar) before
+    /// they write: a hand session, and a person or a hand session's own tool once its
+    /// `notes-similar-*` row is off.
     pub(super) fn self_checks(&self) -> bool {
-        self.hand && self.name.is_none()
+        if self.person {
+            return !admission::exempt(admission::SIMILAR_PERSON);
+        }
+        if self.hand_tool() {
+            return !admission::exempt(admission::SIMILAR_HAND_TOOL);
+        }
+        self.hand
     }
 
     /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: every
-    /// writer of new work. Work already on the board passes: the person's own words, agent-queue's
-    /// story row of an item already started (`ingest::ORIGIN_STORY`), and a plan's phase
-    /// ([`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted. An
-    /// ingest-bypass red passes too: it says intake is broken, so a full or paused board must not
-    /// hold it, and its key keeps it to one row.
+    /// writer of new work. Work already on the board passes, each by its row of admission.json: the
+    /// person at a terminal (`notes-cap-person`), agent-queue's story row of an item already started
+    /// (`notes-cap-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-cap-plan`,
+    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted. An ingest-bypass
+    /// red passes by its own row (`notes-inbox-bypass`, [`Writer::bypass`]): it says intake is
+    /// broken, so a full or paused board must not hold it, and its key keeps it to one row.
     pub(super) fn capped(&self) -> bool {
-        !self.person
-            && self.bypass().is_none()
-            && !matches!(
-                self.name.as_deref(),
-                Some(ORIGIN_PLAN | crate::ingest::ORIGIN_STORY)
-            )
+        let name = self.name.as_deref();
+        let skipped = (self.person && admission::exempt(admission::CAP_PERSON))
+            || (name == Some(crate::ingest::ORIGIN_STORY)
+                && admission::exempt(admission::CAP_STORY))
+            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN))
+            || self.bypass().is_some();
+        !skipped
     }
 
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
@@ -424,12 +458,12 @@ pub(super) fn intake_refusal(
     row: &str,
     writer: &Writer,
     lane: Lane,
-    want: bool,
+    want: Option<&str>,
 ) -> Result<Option<i32>> {
     if lane != Lane::Agent {
         return Ok(None);
     }
-    let gate = if writer.self_checks() {
+    let gate = if writer.gated() {
         crate::gate::refusal(canon, row, want)?
     } else {
         None
@@ -455,17 +489,25 @@ pub(super) fn followup_refusal(
     block: &[String],
     how: &Filing,
 ) -> Result<Option<String>> {
-    // A plan's phase or a story row waited in the outbox only because a queue session filed it:
-    // filed directly it passes both the gate and the cap (`Writer::capped`), so it does here.
-    if lane != Lane::Agent || !session_line(&line.text) || carried_origin(&line.text).is_some() {
+    if lane != Lane::Agent || !session_line(&line.text) {
         return Ok(None);
     }
+    // A plan's phase or a story row waited in the outbox only because a queue session filed it:
+    // it passes the gate and the cap by the same rows as when a hand session files it directly
+    // (`Writer::gated`, `Writer::capped`).
+    let carried = carried_origin(&line.text);
+    let ungated = carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL);
+    let uncapped = match carried {
+        Some(ORIGIN_PLAN) => admission::exempt(admission::CAP_PLAN),
+        Some(_) => admission::exempt(admission::CAP_STORY),
+        None => false,
+    };
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
         // A plan phase's pass is admitted by the gate as the phase is (gate::split_admits), and so
         // is a verify pass's gap under its epic (gate::verify_gap); the cap holds both.
-        if let Some(why) = crate::gate::refusal(&canon, row, how.want.is_some())? {
+        if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
             if !crate::gate::split_admits(p, &line.text, row)
                 && !crate::gate::verify_gap(p, &line.text, row)
             {
@@ -473,7 +515,10 @@ pub(super) fn followup_refusal(
             }
         }
         // The rows this filing already wrote count against the day too.
-        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want.is_some(), i)? {
+        if uncapped {
+            continue;
+        }
+        if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want, i)? {
             return Ok(Some(why));
         }
     }

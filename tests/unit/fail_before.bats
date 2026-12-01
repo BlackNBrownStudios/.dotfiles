@@ -130,10 +130,11 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output 'tests/unit/x.bats'
 }
 
-# jobs_step <event> <title> <test files> <crates>: tests.yml's weights step that decides the rust and
-# fail-before jobs, run against stubs: curl serves <title> (or fails, with STUB_CURL_FAIL set, so
-# the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints <test files> and
-# tests/pick.sh prints <crates>. Prints the outputs that decide the two jobs.
+# jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's weights step that decides
+# the rust, notes and fail-before jobs, run against stubs: curl serves <title> (or fails, with
+# STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
+# <test files>, tests/pick.sh rust prints <crates> and tests/pick.sh notes prints [notes files]
+# (default: one file). Prints the outputs that decide the three jobs.
 jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
@@ -141,39 +142,44 @@ jobs_step() {
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
-  printf '#!/bin/sh\necho "rust: the stub pick" >&2\nprintf "%%s" "$STUB_CRATES"\n' >"$w/tests/pick.sh"
+  printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
-  (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 \
+  (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 STUB_NOTES=${5-unit/n.bats} \
     GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" GITHUB_STEP_SUMMARY=/dev/null RUNNER_TEMP=$BATS_TEST_TMPDIR bash -e jobs.sh >/dev/null)
-  grep -E '^(rust|fail-before|idle)=' "$BATS_TEST_TMPDIR/out"
+  grep -E '^(rust|notes|fail-before|idle)=' "$BATS_TEST_TMPDIR/out"
 }
 
 @test "the weights job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {
   local t
   for t in 'fix(ci): a' 'fix: a' 'fix!: a'; do
     run jobs_step pull_request "$t" tests/unit/x.bats .local/src/hub-core
-    assert_output "$(printf '%s\n' rust=true fail-before=true 'idle=[]')"
+    assert_output "$(printf '%s\n' rust=true notes=true fail-before=true 'idle=[]')"
   done
   # Negative controls: a title that is not a fix, a fix with no test file, a push.
   for t in 'ci(ci): a' 'feat(fix): a' 'fixup: a' 'docs: fix a'; do
     run jobs_step pull_request "$t" tests/unit/x.bats ''
-    assert_output "$(printf '%s\n' rust= fail-before= 'idle=["rust","fail-before"]')"
+    assert_output "$(printf '%s\n' rust= notes=true fail-before= 'idle=["rust","fail-before"]')"
   done
   run jobs_step pull_request 'fix: a' '' .local/src/hub-core
-  assert_output "$(printf '%s\n' rust=true fail-before= 'idle=["fail-before"]')"
+  assert_output "$(printf '%s\n' rust=true notes=true fail-before= 'idle=["fail-before"]')"
   run jobs_step push '' tests/unit/x.bats .local/src/hub-core
-  assert_output "$(printf '%s\n' rust=true fail-before= 'idle=["fail-before"]')"
+  assert_output "$(printf '%s\n' rust=true notes=true fail-before= 'idle=["fail-before"]')"
   # A failed title read falls back to the event's title, never to an empty one that reads as no fix.
   STUB_CURL_FAIL=1 EVENT_TITLE='fix: a' run jobs_step pull_request '' tests/unit/x.bats ''
-  assert_output "$(printf '%s\n' rust= fail-before=true 'idle=["rust"]')"
-  # The two jobs run on exactly those outputs: the gate passes their skip only because weights named
+  assert_output "$(printf '%s\n' rust= notes=true fail-before=true 'idle=["rust"]')"
+  # A notes pick of nothing names notes idle, with or without the other two.
+  run jobs_step pull_request 'fix: a' tests/unit/x.bats .local/src/hub-core ''
+  assert_output "$(printf '%s\n' rust=true notes= fail-before=true 'idle=["notes"]')"
+  run jobs_step pull_request 'ci: a' '' '' ''
+  assert_output "$(printf '%s\n' rust= notes= fail-before= 'idle=["rust","notes","fail-before"]')"
+  # The three jobs run on exactly those outputs: the gate passes their skip only because weights named
   # them idle, so any other skip condition on them would pass unseen.
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-for j in ("fail-before", "rust"):
+for j in ("fail-before", "notes", "rust"):
     want = "${{ !cancelled() && needs.image.result == \x27success\x27 && needs.weights.outputs.%s == \x27true\x27 }}" % j
     print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image", "weights"])' "$SRC/../.github/workflows/tests.yml"
-  assert_output "$(printf '%s\n' 'fail-before True True' 'rust True True')"
+  assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'rust True True')"
 }

@@ -137,10 +137,10 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
   [ "$(field "$f" tags)" = "at:23:00 hold:unity" ]
   run "$AQ" list --state queued
   assert_output --partial "gated"
-  # Negative control: a plain item with the same tags is the board's, not the queue's.
+  # A plain item with the same tags waits in the queue the same way (ar-3628 P3).
   run "$AQ" add --project game --tags "at:23:00" --slug plain "feat(menu): plain"
-  assert_failure
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-plain.md 2>/dev/null)" ]
+  assert_success
+  [ "$(field "$(item queued plain)" tags)" = "at:23:00" ]
   # A wait on a board row has no form on a queued item.
   run "$AQ" add --project game --mode job --run "game-build all beta" --after gm-7 --slug on-row
   assert_failure

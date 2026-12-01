@@ -77,10 +77,10 @@ LIB="$HERE/../lib"
 . "$LIB/prompt-render.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$LIB/chain-event.sh"
-# shellcheck source=../lib/door-allowance.sh
-. "$LIB/door-allowance.sh"   # door_load, door_room: the rows this door may file a day, by its ship rate
+# shellcheck source=../lib/priority.sh
+. "$LIB/priority.sh"   # prio_sort_rank, prio_text_word: rank 0 is the most urgent
 # shellcheck source=../src/inbox-triage/lib/held.sh
-. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, door_held, record_seen: a daily quota holds a line
+. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, record_seen: a daily quota holds a line
 # shellcheck source=../lib/board-keys.sh
 . "$LIB/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench finds by their prefix, which --backlog leaves alone
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -268,7 +268,8 @@ pass() {
   # with no --as files it as written. A session's follow-up is never filed this way: the typed
   # path skips the twin check, so it goes to the model with the rows closest to it.
   while IFS=$'\x1f' read -r -d '' from raw text; do
-    file_line "$from" "$raw" "$text" --want "$(want_channel "$from")" --why "typed"
+    file_line "$from" "$raw" "$text" --want "$(want_channel "$from")" --why "typed" ||
+      [ $? != "$GATE_RC" ] || say "$from: left in place, the intake gate or its daily cap refused it: $raw"
   done < <(jq -j '.[] | select(.typed and (.session | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")
   size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
   all="$(jq -c --argjson max "$size" '[.[] | select((.typed | not) or .session)] | {take: .[:$max], over: (.[$max:] | length)}' <<<"$all")"
@@ -301,7 +302,6 @@ sweep() {
   local k before rc=0 verdict
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0
   if [ "$WATCH" = 1 ] && [ -e "$PAUSED" ]; then say "the fleet is paused; the sweep waits for the resume"; return 0; fi
-  door_load "$NAME" "$RECORD" || say "the door allowance is unread (no ingest record): the board cap alone holds"
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     pass || rc=1
@@ -430,7 +430,7 @@ main() {
       --backlog) BACKLOG=1; shift ;;
       --priority) PRIORITY=1; shift ;;
       --reasons) REASONS=1; shift ;;
-      --retag) case "${2:-}" in urgent|high|normal|low) RETAG="$2"; shift 2 ;; *) say "--retag takes urgent, high, normal or low"; return 2 ;; esac ;;
+      --retag) if prio_valid "${2:-}"; then RETAG="$2"; shift 2; else say "--retag takes $PRIO_LIST"; return 2; fi ;;
       --link) LINK=1; shift ;;
       --size) SIZE=1; shift ;;
       --report) REPORT=1; shift ;;

@@ -105,7 +105,7 @@ fn ready_to_close_counts_live_finished_rows_and_the_fleets_own_sit_outside() {
 }
 
 #[test]
-fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included() {
+fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included_parked_left_out() {
     let rows = vec![
         live("WORKING", "a"),
         live("WORKING", "b"),
@@ -127,10 +127,11 @@ fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included() 
         .iter()
         .map(|p| p.value.parse::<i64>().unwrap())
         .sum();
-    assert_eq!(c.big, "9");
-    assert_eq!(parts, 9, "every live session is in exactly one part");
+    // the parked row is not at work, so it is in no part and not in the total
+    assert_eq!(c.big, "8");
+    assert_eq!(parts, 8, "every live session is in exactly one part");
     assert_eq!(figs.get("sessions_chat"), Some(&2));
-    assert_eq!(figs.get("sessions_other"), Some(&2));
+    assert_eq!(figs.get("sessions_other"), Some(&1));
     assert_eq!(figs.get("sessions_working"), Some(&2));
 }
 
@@ -607,17 +608,10 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
 fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let trip = |what: &str, by: &str| crate::alerts::Alert {
         what: crate::display::Shown::note(what),
+        sev: "high".into(),
         source: "sentinel".into(),
-        owner: if by.is_empty() {
-            "-".into()
-        } else {
-            "ar-1 fixing".into()
-        },
-        state: if by.is_empty() {
-            "no owner".into()
-        } else {
-            "fixing".into()
-        },
+        owner: if by.is_empty() { "-" } else { "ar-1 fixing" }.into(),
+        state: if by.is_empty() { "no owner" } else { "fixing" }.into(),
         fixing_by: by.into(),
         ..Default::default()
     };
