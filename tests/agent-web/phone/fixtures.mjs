@@ -114,13 +114,13 @@ CAND_TABLE.states = [["all", 2612], ["clear", 2140], ["blocked", 472]].map(([nam
 const candidates = { ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ rank: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
 const candCounts = { total: CAND_TABLE.total, auto: candidates.auto, urgent_blocked: candidates.urgent_blocked, as_of: candidates.as_of };
 const queueStats = { line: "Done 212 in 7d, 38 today; waits 7m, runs 38m, 52m to a PR" };
-// /api/flow: hub_core::flow::Rail as `line`, the step `worst` names open (a stopped one here).
-const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["queued", "queued", { tab: "queue", state: "ready", section: "next" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "review", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
+// /api/flow: hub_core::flow::Rail as `line`, the step `worst` names open (a stopped dispatch here) and the headline naming it.
+const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["admission", "promote", null], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "queue", state: "", section: "" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
 const flow = {
   grafana: home.grafana,
   line: {
-    worst: 3, as_of: "13:20", stale: false, reading: false, error: null, absent: false,
-    nodes: RAIL.map(([key, label, to], i) => ({ key, label, count: String(12 - i), sub: key === "done" ? "24h" : `p90 ${20 + i * 7}m`, hot: i === 5, stopped: i === 3, to, stop: i === 3 ? "fleet-assess says HOLD" : null, facts: [`${12 - i} in the step, bound 30m`], problems_n: i === 3 ? 2 : 0, problems: i === 3 ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], elsewhere: null })),
+    worst: 4, headline: "Bottleneck: dispatch, stopped 1h04m (106% of 1h): fleet-assess says HOLD. Clears when the machine's load falls.", as_of: "13:20", stale: false, reading: false, error: null, absent: false,
+    nodes: RAIL.map(([key, label, to], i) => ({ key, label, count: String(12 - i), sub: key === "done" ? "24h" : `${60 + i * 7}%`, hot: i === 7, stopped: i === 4, to, stop: i === 4 ? "fleet-assess says HOLD" : null, facts: [`${12 - i} in the step, bound 30m`], problems_n: i === 4 ? 2 : 0, problems: i === 4 ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], elsewhere: null })),
   },
 };
 

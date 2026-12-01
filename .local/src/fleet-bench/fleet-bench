@@ -835,7 +835,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # no active item owns (row_owned, the orphan pass's rule). merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
 # was not reopened after the item finished (the ingest record's newest reopened event, row_reopens): a
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
-# the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row an
+# the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row another open
+# item works or takes, in any state, is that item's to close: agent-land leaves it open for that landing (row_worker), so it counts once that item ends (ar-6521). A row an
 # open row names as its #of/ parent is waiting on that child, not a lost close: `ptask done` refuses a
 # row with open children, so the landing's close was refused by design (ar-6771); the children are the feed's open_of, in any release, as .rows holds only the open one, and a feed without it is unreadable (ar-6521).
 # So is a #requested row with a child done on or after the item's finish day (the feed's done rows, of/<id>, no dup):

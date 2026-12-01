@@ -299,6 +299,19 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
 
+# 2026-12-01: let-do-a-pass-dapper-forest-p2's session ended with #4377 open and green in open_pr:, and it failed
+# "no PR", stopping its chain. NEGATIVE CONTROL: with item_with_branch_pr reading only pr: and the branch, it fails.
+@test "reap: an item whose session is gone with only open_pr: parks in review on that PR, not failed" {
+  pr_item OPEN
+  sed -i 's/^pr: /open_pr: /' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item fix-crash'
+  [ -n "$(qitem review fix-crash)" ] || fail "a gone session's open_pr: did not park it in review"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .pr)" "o/game#12"
+  grep -qF "its open_pr: PR o/game#12 recorded" "$FLEET_DISPATCH_DIR"/log.md || fail "recorded PR not logged"
+}
+
 @test "reap: an open_pr: never replaces the pr: an item already records (ar-4551)" {
   pr_item OPEN
   sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md

@@ -43,7 +43,7 @@ The agent fleet (`agentctl` runners, `agentctl-run`, `agent-queue`, `fleet-dispa
 - Build: nothing for the scripts. The views (`agent-web`, `hub`, `agent-panel`) are built by the installer, or `cargo build --release` in their crate under `.local/src/`.
 - Run: `stow --no-folding .` in both repos, then `agentctl reload` and `agentctl list`. `agentctl pause` stops every oneshot runner, `agentctl resume` lifts it.
 - Test: a PR's CI is the test run (an agent session runs at most one named file here). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-pr` for your change, or `make -C tests test-files FILES=unit/runner_contract.bats` for one file. `make -C tests test-rust` covers the crates.
-- Standards: `.local/src/docs/standards.md` (each invariant with the test that holds it).
+- Standards: [`.local/src/docs/standards.md`](.local/src/docs/standards.md) (each invariant with the test that holds it).
 
 ## Submodules
 

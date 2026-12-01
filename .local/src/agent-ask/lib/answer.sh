@@ -79,7 +79,7 @@ relay_proof() {
     why="$(quote_picks "$f" "$opts" "$picked" "$quote")"; rc=$?
     case "$rc" in
       0) ;; 2) reading=1 ;;
-      *) echo "the quote '$quote' does not pick '$picked': $why; show the human one '<id> <option>' line per ask and take their yes (fleet-asks skill, Relay the human's answer)" >&2; return 1 ;;
+      *) echo "the quote '$quote' does not pick '$picked': $why; show the human one '<id> <option>' line per ask; their next words answer it (fleet-asks skill, Relay the human's answer)" >&2; return 1 ;;
     esac
   fi
   hits="$(human_words "$quote" "$made")" || return 1
@@ -89,7 +89,7 @@ relay_proof() {
       why="$(quote_picks "$f" "$opts" "$picked" "$t")"; rc=$?
       [ "$rc" = 0 ] && reading=""
       [ "$rc" = 1 ] || continue
-      echo "the human's whole message does not pick '$picked': $why; show the human one '<id> <option>' line per ask and take their yes (fleet-asks skill, Relay the human's answer)" >&2; return 1
+      echo "the human's whole message does not pick '$picked': $why; show the human one '<id> <option>' line per ask; their next words answer it (fleet-asks skill, Relay the human's answer)" >&2; return 1
     done < <(jq -r '.text | gsub("\\s+"; " ")' <<<"$hits")
   fi
   jq -e -s --arg id "$id" '
