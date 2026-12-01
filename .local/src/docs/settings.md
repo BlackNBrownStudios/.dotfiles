@@ -38,7 +38,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
 | `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
-| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test); `default` is the value itself |
+| `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test; a `path` starting `~/` is a file outside this repo, such as a stowed conf; `prefix` goes before the name on the conf line, so `dispatch.TARGET_PRESENT` reads `DISPATCH_TARGET_PRESENT=`; `json: true` makes the file JSON and the rest of the key a dot path into it, so `kinds.feat.enabled` reads `.feat.enabled`); `default` is the value itself |
 | `label`, `description` | the hub's name and help text for the key |
 | `scope` | `fleet` or `host` |
 | `reader` | the tool that reads it, so a change says where it lands |
@@ -56,6 +56,21 @@ Every key is settable. A new setting is a registry row by PR to the private repo
 - `notify.buzzes_per_day_max` (`agent-notify`'s daily buzz budget) is a row of the `notify` group whose conf is the `kpi` entry of `confs`, the `kpi-thresholds` file: its line is the KPI target, and an override moves the budget, not the target. Its reader (`agent-notify`'s `buzz_budget`) reads it only when a high or urgent FYI page is about to buzz, and an unreadable value means no budget, with a line on stderr.
 
 A window on `ENABLED` (`settings set runner.dream.ENABLED no --for 4h`) turns a runner off for four hours: the start check refuses from the moment it begins, and `agentctl reload` removes the timer (the verbs and `store-sync` run one). Nothing runs at the window's end, so the timer comes back when `dotfiles-autopull`'s `reload --if-stale` next sees it lag (`timers_lag` lists an armed timer of an off runner and an unarmed one of an on runner alike). `agentctl enable` while a window holds says so and changes nothing.
+
+## Dispatch, kinds, classes, queue and intake
+
+The caps and switches dispatch and intake read are rows too, so the Settings tab and `settings set` change them live. Each reader still lets its environment variable win, for a test or a hand run.
+
+| Group | Default from | Reader |
+| --- | --- | --- |
+| `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load` and every `dispatch_conf_value` caller; a `DISPATCH_*` variable beats both |
+| `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` and `skip_exits` read the file through `settings_json_overlay kinds`, and the hub's Ladder through `settings::read` |
+| `classes.on` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `settings_json_overlay classes` |
+| `queue.cap` | its row | agent-queue's `aq_cap` (admission, make_room); `AGENT_QUEUE_CAP` wins |
+| `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
+| `intake.daily_cap` | its row | `notes` gate (`intake_daily_cap` runs `settings get intake.daily_cap`) |
+
+Four dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PROFILES`, `DISPATCH_ROLLUP_BOARD` and `DISPATCH_ROLLUP_TAGS` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row and every kinds.json kind has its `enabled` row. `settings promote` refuses these groups: the dispatch conf is not in this repo and the JSON confs have no line to write, so a value worth keeping is a PR to the file itself, then `settings end KEY`.
 
 ## CI per machine
 
@@ -133,6 +148,10 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | The Apps section says "app-flags: no config at ..." | the private overlay is not stowed on this host | stow `~/.dotfiles-private`, or point `APP_FLAGS_CONF` at a copy |
 | `settings stale` exits 1, or the `settings-stale` watch is red | a standing override has stood past `stale_days` | `settings promote KEY` for a value worth keeping, `settings end KEY` for one that is not; `settings stale` names each |
 | `settings promote` says "its row ... lives in the private repo" | the key's default is its registry row; only a conf line can be promoted | change the row's `default` by a PR to `~/.dotfiles-private`, then `settings end KEY` |
+| `settings promote` says the default "is in ...'s own files" or "a json conf" | a dispatch, kinds or classes key: promote writes only a conf line in this repo | change the conf or JSON file by PR (the private repo for fleet-dispatch.conf), then `settings end KEY` |
+| fleet-dispatch exits 78 naming "a dispatch.NAME row in ~/.agent/settings/overrides" | a malformed override row of the dispatch group; dispatch refuses to run on a conf it cannot read whole | `settings end dispatch.NAME` |
+| agent-queue says "admission could not read its cap, so this add goes in unchecked" | `settings get queue.cap` failed (a malformed row, or no registry on this host); admission never blocks work on its own fault | run `settings get queue.cap` and fix what it names |
+| `notes` refuses an agent add with "`settings get intake.daily_cap` failed" | the same, read by the notes gate | run `settings get intake.daily_cap` and fix what it names |
 | `settings promote` says "an earlier promote of KEY is open" | its worktree is still under `~/.worktrees` | merge or close that PR, then `wt reap`; or `settings end KEY` if the value is no longer wanted |
 | `agentctl disable X` says "runner.X.ENABLED is not a setting" | a runner conf with no ENABLED row | add `runner.X.ENABLED` to the private registry (and the fixture copy) |
 | `agentctl enable X` says a window holds it | a timed `runner.X.ENABLED` window is in force | `settings end runner.X.ENABLED @<from>` |

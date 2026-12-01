@@ -328,8 +328,9 @@ cmd_promote() {
     conf=${_ST_CONF[$key]}
     [[ -n "$conf" ]] || die "$key's default is its row in $SETTINGS_REGISTRY, which lives in the private repo: change the row's default by a PR there, then settings end $key"
     rel=${_SC_PATH[$conf]}
-    [[ -n "$rel" ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
-    name=${key#*.}
+    [[ -n "$rel" && "$rel" != \~/* ]] || die "$key's default is in $conf's own files (no path in this repo): settings end $key drops the override; change the default where $conf keeps it"
+    [[ -z "${_SC_JSON[$conf]:-}" ]] || die "$key's default is a value in $rel, a json conf, which promote does not write yet: change it there by PR, then settings end $key"
+    name=$(settings_conf_name "$key")
     cur=$(settings_default "$key")
     [[ "$val" != "$cur" ]] || die "$key's override is already its default ($cur): settings end $key drops it"
     repo=$SETTINGS_REPO

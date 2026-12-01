@@ -488,3 +488,44 @@ runner_registry() {
   assert_failure 1
   [[ "$stderr" == *"$SETTINGS_OVERRIDES"* ]] || fail "$stderr"
 }
+
+@test "settings_overrides lists a group's live overrides in registry order, and settings_json_overlay lays them on a json conf as their types" {
+  run settings_overrides kinds
+  assert_success
+  assert_output ''
+  printf 'kinds.feat.enabled|false|0||t\nclasses.on|false|0||t\nkinds.fix.enabled|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
+  run settings_overrides kinds
+  assert_success
+  assert_output "$(printf 'kinds.fix.enabled\tfalse\nkinds.feat.enabled\tfalse')"
+  run settings_json_overlay kinds "$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  assert_success
+  assert_equal "$(jq -c '[.feat.enabled, .fix.enabled, .perf.enabled, .feat.rank]' <<<"$output")" '[false,false,true,1]'
+  assert_equal "$(settings_get classes.on)" false
+  assert_equal "$(settings_source kinds.feat.enabled)" override
+  assert_equal "$(settings_default kinds.feat.enabled)" true
+  # a malformed row of the group stops both, naming the row; another group's reads on
+  printf 'kinds.feat.enabled|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr settings_json_overlay kinds "$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  assert_failure 1
+  [[ "$stderr" == *"a kinds.feat.enabled row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  run settings_overrides classes
+  assert_success
+  assert_output "$(printf 'classes.on\tfalse')"
+}
+
+@test "a prefixed conf outside the repo names its line by prefix, and promote refuses it and a json conf" {
+  assert_equal "$(settings_conf_name dispatch.TARGET_PRESENT)" DISPATCH_TARGET_PRESENT
+  assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
+  assert_equal "$(settings_default dispatch.TARGET_PRESENT)" "$(sed -n 's/^DISPATCH_TARGET_PRESENT=//p' "$DISPATCH_CONF")"
+  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.TARGET_PRESENT")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  promote_repo
+  run "$ST" set dispatch.TARGET_PRESENT 9
+  run "$ST" promote dispatch.TARGET_PRESENT
+  assert_failure 1
+  assert_output --partial "own files"
+  run "$ST" set kinds.feat.enabled false
+  run "$ST" promote kinds.feat.enabled
+  assert_failure 1
+  assert_output --partial "a json conf"
+  [ ! -e "$SANDBOX/wts" ]
+}

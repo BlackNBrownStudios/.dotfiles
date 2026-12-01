@@ -104,7 +104,7 @@ add_splits() {
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
     elif [ "$rc" = 6 ]; then
-      # The board's daily cap (intake_daily_cap): the plan's goal stays on the row, and the split row is no fault.
+      # The board's daily cap (intake.daily_cap): the plan's goal stays on the row, and the split row is no fault.
       say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
     else
       say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
