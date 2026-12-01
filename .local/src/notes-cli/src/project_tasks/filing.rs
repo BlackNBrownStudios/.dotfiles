@@ -70,6 +70,16 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
 }
 
+/// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
+/// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
+/// the gate and cap skip a carried line gets when triage files it ([`followup_refusal`]).
+pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
+    if carried_origin(text).is_some() {
+        bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
+    }
+    Ok(())
+}
+
 /// `text` without any `#origin/...` tag: a row on the board never carries one.
 pub(crate) fn without_origin(text: &str) -> String {
     md::find_hashtags_cased(text)
@@ -176,7 +186,8 @@ impl Writer {
     /// The queue item, the session and the runner name of a derived caller (`agent-panel caller`):
     /// the claude ancestor's item and session, never this process's own. Fail-closed: any caller
     /// that is not human and has no item is a runner, named by its own `AGENTCTL_NAME` (honoured
-    /// for a runner only, so no human's shell can claim one), else its systemd unit, else its kind,
+    /// for a runner's own shell only, so neither a human's shell nor a claude it runs can claim
+    /// one), else its systemd unit, else its kind,
     /// so a dispatched or headless claude with no item is never read as a hand session. A person
     /// has none of the three.
     pub(crate) fn parts(
@@ -189,6 +200,7 @@ impl Writer {
         let session = some(&c.session).filter(|_| c.claude);
         let runner = (c.kind != Kind::Human && item.is_none()).then(|| {
             runner_env
+                .filter(|_| !c.claude)
                 .or_else(|| some(&c.unit))
                 .unwrap_or_else(|| c.kind.as_str().to_string())
         });
@@ -559,12 +571,14 @@ pub(super) fn filing_texts(
 /// its key every pass would burn a judgement each time.
 pub(super) const DROPPED_DAYS: i64 = 7;
 
-/// Whether `text` holds `key` as whole words: `check(watch): x` is not `check(watch): x-extra`.
-fn names_key(text: &str, key: &str) -> bool {
+/// Whether `text` holds `key` as whole words: `check(watch): x` is not `check(watch): x-extra`,
+/// but is `check(watch): x: cause` (punctuation ends the key as a space does).
+pub(super) fn names_key(text: &str, key: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
     text.match_indices(key).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let after = text[i + key.len()..].chars().next();
-        before.is_none_or(char::is_whitespace) && after.is_none_or(char::is_whitespace)
+        before.is_none_or(char::is_whitespace) && after.is_none_or(|c| !word(c))
     })
 }
 

@@ -66,3 +66,12 @@ setup() {
   run cat "$LOG/left"
   assert_output --regexp '^held: cap scratch: no room today for 1 '
 }
+
+@test "a carried plan phase counts as new work once its notes-cap-plan row is off, as notes counts it" {
+  jq '.exemptions |= map(if .id == "notes-cap-plan" then .active = false else . end)' \
+    "$AGENT_ADMISSION_FILE" >"$LOG/admission.json"
+  AGENT_ADMISSION_FILE="$LOG/admission.json" _ADMISSION_LOADED=''
+  agent_new 'fix(x): phase #origin/plan #agent' --want outbox || fail "a phase with its row off did not count"
+  agent_new 'fix(x): story #origin/agent-queue #agent' --want outbox && fail "a story row with its row on counted"
+  return 0
+}

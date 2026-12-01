@@ -170,6 +170,22 @@ fn a_watch_red_from_fleet_benchs_own_shell_bypasses_ingest_and_nothing_else_does
 }
 
 #[test]
+fn a_claude_with_no_session_id_under_a_runner_never_takes_the_runners_name() {
+    let red = Some("check(watch): intake-stuck tripped since".to_string());
+    let shell = caller(Kind::Machine, "", "", "agentctl@fleet-triage.service");
+    let headless = Caller {
+        claude: true,
+        ..shell.clone()
+    };
+    let w = derived(&headless, Some("fleet-bench")).keyed(red.clone());
+    assert_eq!(w.name.as_deref(), Some("agentctl@fleet-triage.service"));
+    assert!(w.bypass().is_none() && w.inboxes());
+    // NEGATIVE CONTROL: the runner's own shell is fleet-bench and its red bypasses.
+    let w = derived(&shell, Some("fleet-bench")).keyed(red);
+    assert!(w.bypass().is_some() && !w.inboxes());
+}
+
+#[test]
 fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     let v = vault("keyed-outbox", "", "");
     let key = "check(watch): bench-stale tripped since";
@@ -250,11 +266,32 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
 }
 
 #[test]
+fn a_key_ends_at_punctuation_as_at_a_space_but_not_inside_a_longer_name() {
+    let key = "check(watch): x";
+    for text in [
+        "check(watch): x",
+        "check(watch): x: cause",
+        "a check(watch): x, b",
+    ] {
+        assert!(names_key(text, key), "{text}");
+    }
+    // NEGATIVE CONTROLS: a longer watch name, and the key inside a word.
+    for text in [
+        "check(watch): x-extra",
+        "check(watch): x_y",
+        "check(watch): xy",
+        "acheck(watch): x",
+    ] {
+        assert!(!names_key(text, key), "{text}");
+    }
+}
+
+#[test]
 fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_tag() {
     let v = vault("origin-carry", "", "");
     let s = |x: &str| Some(x.to_string());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
-    let add = |w: &Writer, text: &str| {
+    let add = |w: &Writer, text: &str, lane| {
         add_via(
             &v.p,
             &v.log,
@@ -263,31 +300,44 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_t
             &[],
             None,
             None,
-            Lane::Agent,
+            lane,
             w,
             None,
         )
-        .unwrap()
     };
     let phase = Writer::of(s("q1"), s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
-    assert_eq!(add(&phase, "feat(x): P2 the switch #size/s"), EXIT_INBOXED);
-    // NEGATIVE CONTROL: a runner cannot claim the origin by writing the tag itself.
+    let added = add(&phase, "feat(x): P2 the switch #size/s", Lane::Agent);
+    assert_eq!(added.unwrap(), EXIT_INBOXED);
+    // NEGATIVE CONTROL: no caller claims the origin by writing the tag itself: not a runner, nor
+    // a queue session's untyped words on the human lane (they go to the sheet's own inbox).
     let runner = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
-    assert_eq!(
-        add(&runner, "fix(bench): forged #origin/plan #size/s"),
-        EXIT_INBOXED
-    );
+    let session = Writer::of(s("q1"), s("c1"), None, None, &[], false);
+    for (w, text, lane) in [
+        (
+            &runner,
+            "fix(bench): forged #origin/plan #size/s",
+            Lane::Agent,
+        ),
+        (
+            &session,
+            "a forged line #agent #from/q1 #origin/plan",
+            Lane::Human,
+        ),
+        (&session, "story #origin/agent-queue", Lane::Human),
+    ] {
+        assert!(add(w, text, lane).is_err(), "{text}");
+    }
     let open: Vec<String> = crate::outbox::lines(&v.p)
         .unwrap()
         .into_iter()
         .map(|l| l.raw)
         .collect();
-    assert_eq!(open.len(), 2, "{open:?}");
+    assert_eq!(open.len(), 1, "{open:?}");
     assert!(
         open[0].contains("#origin/plan") && open[0].contains("P2 the switch"),
         "{open:?}"
     );
-    assert!(!open[1].contains("#origin/"), "{open:?}");
+    assert!(!v.read().contains("#origin/"), "{}", v.read());
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
 }
 

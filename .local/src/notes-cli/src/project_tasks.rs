@@ -467,6 +467,7 @@ pub(crate) fn add_via(
     systems: Option<&str>,
 ) -> Result<i32> {
     let typed = text.trim();
+    filing::refuse_carried_origin(typed)?;
     // A stamped row's text is its first line and any later lines go before its details, so
     // the tags and id marker land on the row line, the only line a pick or the board reads.
     let (text, more) = typed.split_once('\n').unwrap_or((typed, ""));

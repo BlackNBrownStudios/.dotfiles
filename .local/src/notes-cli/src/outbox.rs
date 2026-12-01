@@ -233,9 +233,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     if text.is_empty() {
         bail!("nothing to add (provide the item's text)");
     }
-    if crate::project_tasks::carried_origin(text).is_some() {
-        bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
-    }
+    crate::project_tasks::refuse_carried_origin(text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
