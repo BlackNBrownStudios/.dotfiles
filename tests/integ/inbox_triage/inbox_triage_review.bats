@@ -102,3 +102,23 @@ hash_of() { jq -r --arg t "$1" 'select(.text == $t) | .hash' "$(cache)"; }
   assert_failure 1
   assert_output --partial 'no kept answer 0123456789'
 }
+
+@test "--change on a typed line files the human's words, and an ask answer is not kept" {
+  sheet '- [ ] chore(build): drop the old cache #low\n- the jump is floaty\n' ''
+  answer '{"n": 1, "action": "ask", "projects": ["scratch", "other"]}'
+  run "$TRIAGE" --dry-run
+  assert_success
+  [ "$(wc -l <"$(cache)")" = 1 ] || fail "an ask answer was kept: $(cat "$(cache)")"
+  typed="$(hash_of 'chore(build): drop the old cache #low')"
+  run "$TRIAGE" --change "$typed" '{"rows": ["chore(build): drop the stale build cache #low #size/s"]}'
+  assert_success
+  : >"$NOTES_FIXTURE/model.log"
+  run "$TRIAGE" apply
+  assert_success
+  [ ! -s "$NOTES_FIXTURE/model.log" ] || fail "the apply asked the model"
+  run tasks
+  assert_output --partial 'drop the stale build cache'
+  refute_output --partial '[ ] chore(build): drop the old cache'
+  run inbox
+  assert_output --partial 'the jump is floaty'
+}

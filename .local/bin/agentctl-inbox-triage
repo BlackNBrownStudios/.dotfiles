@@ -347,8 +347,9 @@ sweep() {
     local why; why="$(proof_reasons)"
     chain_event intake sweep-stopped outbox "inbox sweep" --why "${why:-$SUMMARY}"
   fi
-  proof_report "$NAME" "$verdict" "$SUMMARY"
-  agentctl report --name "$NAME" "detail=$SUMMARY" next= >/dev/null 2>&1 || true
+  # An apply is the human's, run by hand: the runner's proof stays its own last sweep's.
+  [ "$APPLY" = 1 ] || proof_report "$NAME" "$verdict" "$SUMMARY"
+  [ "$APPLY" = 1 ] || agentctl report --name "$NAME" "detail=$SUMMARY" next= >/dev/null 2>&1 || true
   return "$rc"
 }
 

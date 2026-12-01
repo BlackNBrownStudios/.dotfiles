@@ -151,7 +151,8 @@ route_ask() {
   done
   ask "$ROUTE_PROMPT" "${#raws[@]}" route || return
   answered route || return 1
-  out="$(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d')"
+  # `by` is set only by --change (lib/intake.sh), so a model's answer cannot claim a person chose it.
+  out="$(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -cR 'fromjson? | objects | del(.by)')"
   [ "$DRY" = 0 ] || intake_keep "$lines" "$out"
 }
 
