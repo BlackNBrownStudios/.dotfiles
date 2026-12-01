@@ -531,3 +531,45 @@ EOF2
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter
   assert_output --regexp 'PASS +dev +The docs system meets its criteria'
 }
+
+# stage_row_real: the real dev typecheck, lint and test row (applies narrowed to base) as the only row.
+stage_row_real() {
+  { printf '# Stages\n\n## Requirements\n\n| Stage | Applies | Requirement | Check | Dept |\n|---|---|---|---|---|\n'
+    grep -m1 'Typecheck, lint and unit tests' "$REPO_ROOT/.local/src/docs/stages.md" | sed 's/| app |/| base |/'
+    printf '\n## Departments\n\n| Id | Title | Question | Owns |\n| --- | --- | --- | --- |\n| engineering | Engineering | Does it build? | the README |\n'
+  } > "$STAGES_DOC"
+}
+
+@test "the dev typecheck, lint and test row accepts each language's own runner" {
+  stage_row_real
+  run "$CHECK" shooter
+  assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
+
+  printf '{"scripts":{"typecheck":"tsc","lint":"eslint .","test":"vitest"}}\n' > "$REPO/package.json"
+  run "$CHECK" shooter
+  assert_output --regexp 'PASS +dev +Typecheck, lint and unit tests'
+  printf '{"scripts":{"lint":"eslint .","test":"vitest"}}\n' > "$REPO/package.json"
+  run "$CHECK" shooter
+  assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
+  rm "$REPO/package.json"
+
+  printf '[tool.ruff]\n[tool.pytest.ini_options]\n' > "$REPO/pyproject.toml"
+  run "$CHECK" shooter
+  assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
+  printf '[tool.ruff]\n[tool.pytest.ini_options]\n[tool.mypy]\n' > "$REPO/pyproject.toml"
+  run "$CHECK" shooter
+  assert_output --regexp 'PASS +dev +Typecheck, lint and unit tests'
+  rm "$REPO/pyproject.toml"
+
+  mkdir -p "$REPO/app/src/test"
+  touch "$REPO/gradlew" "$REPO/app/src/test/A.kt"
+  printf 'plugins { alias(libs.plugins.android.application) }\n' > "$REPO/app/build.gradle.kts"
+  run "$CHECK" shooter
+  assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
+  printf 'android-application = { id = "com.android.application", version = "8" }\n' > "$REPO/libs.versions.toml"
+  run "$CHECK" shooter
+  assert_output --regexp 'PASS +dev +Typecheck, lint and unit tests'
+  rm -r "$REPO/app/src/test"
+  run "$CHECK" shooter
+  assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
+}
