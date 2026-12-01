@@ -1,4 +1,4 @@
-//! The Apps group of the Settings tab: the feature flags of the apps we run (home-config
+//! The Apps inner tab of the Settings tab: the feature flags of the apps we run (home-config
 //! `apps/<app>/flags.properties` on Forgejo master) and the one way to flip one from a page. `app-flags
 //! --json` is the read and `app-flags set` the only writer; this module words the read once for the
 //! agent-web tab, and checks a request against it (the app and flag are listed, the value is

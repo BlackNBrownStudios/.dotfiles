@@ -430,20 +430,46 @@ pub const TABS: [Tab; 14] = [
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
     // (the pace numbers moved here from Costs' Limits, 2026-11-30). Past the tenth, so Tab
-    // reaches it. Switches and Watches are the live state that has a writer of its own (holds,
-    // the pause, the machine mode, a Sentinel watch's pause: `hub_core::settings_live`), which the
-    // page reads and calls.
+    // reaches it. Intake is every gate on new agent rows, Projects each project's dispatch, share
+    // and focus, Apps home-config's app flags (`hub_core::app_flags`, read only on that inner
+    // tab: Forgejo and the cluster are the slowest reads). Switches and Watches are the live state
+    // that has a writer of its own (holds, the pause, the machine mode, a Sentinel watch's pause:
+    // `hub_core::settings_live`), which the page reads and calls. The `set-` sections are named
+    // so because Log has an `intake` section and `projects` is a tab (2026-12-01, P2 of
+    // let-do-a-pass-dapper-forest.md).
     Tab {
         id: "settings",
         group: "System",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "switches", "watches"],
+        sections: &[
+            "settings",
+            "set-intake",
+            "set-projects",
+            "set-apps",
+            "switches",
+            "watches",
+        ],
         inner: &[
             Inner {
                 id: "fleet",
                 title: "Fleet",
                 sections: &["settings"],
+            },
+            Inner {
+                id: "intake",
+                title: "Intake",
+                sections: &["set-intake"],
+            },
+            Inner {
+                id: "projects",
+                title: "Projects",
+                sections: &["set-projects"],
+            },
+            Inner {
+                id: "apps",
+                title: "Apps",
+                sections: &["set-apps"],
             },
             Inner {
                 id: "switches",
@@ -590,6 +616,11 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
     // link (2026-11-30, P2 of settings-page.md).
     ("costs", "pace", "settings", "settings"),
+    // Settings' Intake, Projects and Apps groups, each its own inner tab under the Fleet strip
+    // (2026-12-01, P2 of let-do-a-pass-dapper-forest.md): the old anchors open it.
+    ("settings", "settings-intake", "settings", "set-intake"),
+    ("settings", "settings-projects", "settings", "set-projects"),
+    ("settings", "settings-apps", "settings", "set-apps"),
     // Home's Running list: the Queue tab's Running section holds every running item, with its
     // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
     // abundant-diffie, 2026-11-24).
@@ -634,6 +665,9 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#releases/runs", "#infra/runs?bq=release:*"),
     ("#releases/builds", "#infra/runs"),
     ("#costs/models/sections", "#costs/sections"),
+    ("#settings/settings-intake", "#settings/set-intake"),
+    ("#settings/settings-projects", "#settings/set-projects"),
+    ("#settings/settings-apps", "#settings/set-apps"),
 ];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.
