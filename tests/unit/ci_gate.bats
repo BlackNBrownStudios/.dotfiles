@@ -89,21 +89,9 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     '{"a":{"result":"success"},"b":{"result":"skipped"}}:1' \
     '{"a":{"result":"failure"}}:1' \
     '{"a":{"result":"cancelled"}}:1' \
-    '{}:1' \
-    '{"gated":{"result":"skipped"},"a":{"result":"success"}}:0' \
-    '{"gated":{"result":"failure"},"a":{"result":"success"}}:0' \
-    '{"gated":{"result":"success"}}:1'; do
+    '{}:1'; do
     NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "NEEDS=${case%:*}: exit $status, want ${case##*:}"
-  done
-  # A main push gated said skip=true for: green only when every other job skipped.
-  for case in '{"gated":{"result":"success"},"a":{"result":"skipped"},"b":{"result":"skipped"}}:0' \
-    '{"gated":{"result":"success"},"a":{"result":"skipped"},"b":{"result":"success"}}:1' \
-    '{"gated":{"result":"success"},"a":{"result":"skipped"},"b":{"result":"failure"}}:1' \
-    '{"gated":{"result":"success"},"a":{"result":"cancelled"}}:1' \
-    '{"gated":{"result":"success"}}:1'; do
-    SKIP=true NEEDS=${case%:*} run bash -c "$check"
-    [ "$status" -eq "${case##*:}" ] || fail "SKIP=true NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
   # A job the weights job named idle (nothing picked) passes only when it skipped; the rest still
   # must succeed.
@@ -114,9 +102,7 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     IDLE='["b"]' NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "IDLE=[b] NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
-  # The gate reads skip only from a gated job that succeeded, and idle only from a weights job that did.
-  run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *SKIP: *//p}' "$WF"
-  assert_output "\${{ needs.gated.result == 'success' && needs.gated.outputs.skip == 'true' }}"
+  # The gate reads idle only from a weights job that succeeded.
   run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *IDLE: *//p}' "$WF"
   assert_output "\${{ needs.weights.result == 'success' && needs.weights.outputs.idle || '[]' }}"
 }
@@ -124,30 +110,15 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust and notes jobs restore, and the gated job looks up, the same cargo cache key" {
+@test "the rust and notes jobs restore the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 3 ] || fail "want the gated lookup, the rust restore and the notes restore: $output"
+  [ "$(wc -l <<<"$output")" -eq 2 ] || fail "want the rust restore and the notes restore: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run cargo_keys "$BATS_TEST_TMPDIR/drift.yml"
   [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
-}
-
-# key_of <wf> <job> <prefix>: the cache key with <prefix> as the job writes it, in a restore's key: or an env
-key_of() { sed -n "/^  $2:\$/,/^  [a-z][a-z-]*:\$/p" "$1" | sed -nE "s/^ +(key|[A-Z_]+_KEY): ($3-.*)\$/\2/p"; }
-
-@test "the gated job looks up the very cache keys the rust and notes jobs restore and main saves" {
-  local k
-  for k in "rust cargo-target" "notes notes-bin"; do
-    set -- $k
-    [ -n "$(key_of "$WF" "$1" "$2")" ] || fail "no $2 key read from the $1 job"
-    [ "$(key_of "$WF" gated "$2")" = "$(key_of "$WF" "$1" "$2" | head -n 1)" ] || fail "gated's $2 key is not the $1 job's: $(key_of "$WF" gated "$2")"
-  done
-  # Negative control: a notes key that changed its inputs without gated's is named.
-  sed '/^  notes:$/,$ s/hashFiles(.tests\/rust-toolchain., .tests\/Dockerfile.)/hashFiles('"'"'tests\/Dockerfile'"'"')/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
-  [ "$(key_of "$BATS_TEST_TMPDIR/drift.yml" gated notes-bin)" != "$(key_of "$BATS_TEST_TMPDIR/drift.yml" notes notes-bin | head -n 1)" ] || fail "the drifted notes key read the same"
 }
 
 # rust_job <wf>: the whole rust job's text, to the next job
@@ -427,7 +398,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the gated lookup, the rust restore and save and the notes restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 3 ] || fail "want the rust restore and save and the notes restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -683,10 +654,9 @@ steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 print([s for s in steps if s.get("id") == sys.argv[2]][0]["run"])' "$1" "$2"
 }
 
-# run_weights <wf> <id> <event>: that step in a scratch dir, under a stub gh whose `run list` filters
-# STUB_RUNS (a JSON array, newest first) by -e and -s and applies the step's own --jq, as gh does, and
-# fails when STUB_LIST_RC is set; a stub git whose fetch exits STUB_FETCH_RC; and tests/pick.sh and
-# shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left. GITHUB_SHA is head0000.
+# run_weights <wf> <id> <event>: that step in a scratch dir, under stub gh and git (any call is a
+# fault the test sees in calls.log: no step asks GitHub for a base) and tests/pick.sh and shard.sh
+# stubs. STUB_TABLE, when set, is the table the cache restore left. GITHUB_SHA is head0000.
 # Every call is logged to calls.log.
 run_weights() {
   local d=$BATS_TEST_TMPDIR/w
@@ -717,61 +687,43 @@ EOF
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
 }
 
-@test "a push to main picks against the newest green main run's commit; the schedule runs every file" {
-  # Newest first: a green run of this same commit, a pull request's, a red push, then the base.
-  export STUB_RUNS='[{"event":"push","conclusion":"success","headSha":"head0000"},
-    {"event":"pull_request","conclusion":"success","headSha":"pr11111"},
-    {"event":"push","conclusion":"failure","headSha":"red2222"},
-    {"event":"schedule","conclusion":"success","headSha":"abc1234"}]'
-  run run_weights "$WF" plan push
-  assert_success
-  run grep -E '^(pick|git) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'git fetch -q --no-tags --depth=1 --filter=blob:none origin abc1234' 'pick unit abc1234' 'pick integ abc1234')"
-  # No green run, a gh that fails, or a base the fetch cannot reach: the full tier, with a warning.
-  STUB_RUNS='[]' run run_weights "$WF" plan push
-  assert_success
-  assert_output --partial '::warning::no base for the pick; the full tier runs'
-  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  STUB_LIST_RC=1 run run_weights "$WF" plan push
-  assert_success
-  assert_output --partial '::warning::no base for the pick; the full tier runs'
-  STUB_FETCH_RC=1 run run_weights "$WF" plan push
-  assert_output --partial '(the fetch of abc1234 failed)'
-  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  # A pull request picks against its first parent; the schedule reads no run and picks every file.
+@test "a pull request picks against its first parent; the schedule and a manual run pick every file, and no push trigger is left" {
   run run_weights "$WF" plan pull_request
-  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_success
+  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
-  run run_weights "$WF" plan schedule
-  run grep -E '^(pick|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  # Negative controls: a step that gives a push no base runs the full tier on every merge, and one
-  # that takes this commit's own green run as the base diffs nothing.
-  sed 's/elif \[ "\$GITHUB_EVENT_NAME" = push \]; then/elif false; then/' "$WF" >"$BATS_TEST_TMPDIR/nobase.yml"
-  run run_weights "$BATS_TEST_TMPDIR/nobase.yml" plan push
-  run grep '^pick ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  sed 's/ and \.headSha != \\"\$GITHUB_SHA\\"//' "$WF" >"$BATS_TEST_TMPDIR/self.yml"
-  run run_weights "$BATS_TEST_TMPDIR/self.yml" plan push
-  run grep '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output 'pick unit head0000'
+  for ev in schedule workflow_dispatch; do
+    run run_weights "$WF" plan "$ev"
+    assert_success
+    run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
+    assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+  done
+  # The schedule is the only run on main that is not manual (ci.md: a nightly on main runs the full suite).
+  run python3 -I -c 'import sys, yaml
+on = yaml.safe_load(open(sys.argv[1]))[True]
+print(sorted(on))' "$WF"
+  assert_output "['pull_request', 'schedule', 'workflow_dispatch']"
+  # Negative control: a workflow that still has a push trigger is caught.
+  sed 's/^  schedule:$/  push:\n    branches: [main]\n  schedule:/' "$WF" >"$BATS_TEST_TMPDIR/pushy.yml"
+  run python3 -I -c 'import sys, yaml
+on = yaml.safe_load(open(sys.argv[1]))[True]
+print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
+  assert_output "['pull_request', 'push', 'schedule', 'workflow_dispatch']"
 }
 
-@test "the weights job names a job idle exactly when its pick is empty (a push has no fix check), and the ui job skips on its pick" {
-  run run_weights "$WF" jobs push
+@test "the weights job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
+  run run_weights "$WF" jobs schedule
   assert_success
   run grep -E '^(notes|rust|ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=true' 'notes=true' 'ui=true' 'idle=["fail-before"]')"
-  STUB_EMPTY_PICK=notes run run_weights "$WF" jobs push
+  STUB_EMPTY_PICK=notes run run_weights "$WF" jobs schedule
   assert_success
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=true' 'notes=' 'idle=["notes","fail-before"]')"
-  STUB_EMPTY_PICK=rust run run_weights "$WF" jobs push
+  STUB_EMPTY_PICK=rust run run_weights "$WF" jobs schedule
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
-  STUB_EMPTY_PICK=ui run run_weights "$WF" jobs push
+  STUB_EMPTY_PICK=ui run run_weights "$WF" jobs schedule
   run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
   # The ui job waits on weights and skips on its pick; negative control: the old job, which ran on
@@ -865,7 +817,7 @@ ids = [s.get("id") for s in steps]
 print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["with"]["key"])' "$WF"
   assert_output 'True shard-weights-${{ github.run_id }}-${{ github.run_attempt }}'
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
-  # files, so it merges like a push.
+  # files, so it merges.
   run python3 -I -c 'import sys, yaml
 env = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["env"]
 print("refs/heads/main" in env["TABLE"], "needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
@@ -877,7 +829,7 @@ print("refs/heads/main" in env["TABLE"], "needs.fast.result == '"'"'success'"'"'
   assert_output 1
 }
 
-@test "main's full suite runs daily, and a push cannot cancel the pending schedule run" {
+@test "main's full suite runs daily, and a manual run cannot cancel the pending schedule run" {
   run grep -E "^    - cron: '[0-9]+ [0-9]+ \* \* \*'" "$WF"
   assert_success
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"

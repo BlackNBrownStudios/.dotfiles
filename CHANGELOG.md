@@ -11,6 +11,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Changed
 
+- `tests.yml`: no run on a push to main; the daily schedule run is main's full suite and saves the caches and shard weights, and `tests/gated.sh` and the `gated` job are deleted (plan ar-7175 P2, ar-7177).
 - `hub`, `agent-web`: a CI run shows its class (a column, a filter and the run's header), each job its cost, and a fold totals runs, runner hours and dollars per class over 24 hours and 30 days; a run no rate priced says its minutes, never $0 (ar-6857).
 - `hub`, `agent-web`: Sessions' Runners no longer lists a runner with a timer (a scheduled runner is a Schedules row, which opens its page); the leads stay (ar-6872).
 - `fix-ci` covers a red CI run on a PR or on main (the nightly, with one owner and one row per cause); `playground-nightly-fix` is deleted, the `playground-nightly` route and `playground-night`'s SKILL point at `fix-ci`, and no `Tests (all)` is started by hand to prove a fix, the next scheduled nightly is the batch proof (ar-5271).

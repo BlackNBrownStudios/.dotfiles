@@ -8,8 +8,7 @@
 #                                      any: the job runs the whole tier
 #
 # With no base (the schedule, a manual run) it is every file of the tier: the daily schedule is
-# main's full suite. With a base (a pull request's first parent, or for a push to main the commit
-# of the newest green main run, tests.yml's weights job) it is the files .local/lib/test-pick.sh says
+# main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
 # tests, since the picker cannot see what such a change affects. For rust it is the crates the
