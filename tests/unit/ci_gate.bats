@@ -294,6 +294,31 @@ front_faults() {
   assert_output 0
 }
 
+# fa_paths <wf> <trigger>: that trigger's path lines, one a line
+fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
+
+@test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
+  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
+  run fa_paths "$fa" pull_request
+  set -f # the paths are literal globs
+  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
+    assert_line -- "$p"
+  done
+  # The tools the image only carries run on main's push, not on a PR.
+  for p in .local/src/fleet-dispatch/** .local/src/agent-web/** .local/src/agent-panel/** .local/bin/skill-deploy .local/bin/wt; do
+    refute_line -- "$p"
+  done
+  # Every PR path is also a push path, so a merge that changes one still runs the smoke.
+  run bash -c 'comm -23 <(sort <<<"$1") <(sort <<<"$2")' _ "$(fa_paths "$fa" pull_request)" "$(fa_paths "$fa" push)"
+  assert_output ""
+  run fa_paths "$fa" push
+  assert_line -- ".local/src/fleet-dispatch/**"
+  # Negative control: a PR list that regrew a hot path is caught by the same read.
+  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
+  run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
+  assert_line -- ".local/src/agent-web/**"
+}
+
 # job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
 # the image job's outputs (the *job-image anchor, or an image that is one output, the notes job's
 # rust-image), no need on the image job, or a test-image step that also runs inside that image
