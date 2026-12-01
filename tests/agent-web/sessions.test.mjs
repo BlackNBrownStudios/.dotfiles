@@ -571,7 +571,7 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
   ctx.CLICK = button(html, "spin-down", "", [["reason", " kernel upgrade "]]);
   run(`actClick(CLICK)`);
   html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /Spin down \(reason "kernel upgrade"\)\? This will do spin-down\./);
+  assert.match(html, /Spin down \(reason &quot;kernel upgrade&quot;\)\? This will do spin-down\./);
   ctx.CLICK = button(html, "spin-down", " data-tact-go");
   run(`actClick(CLICK)`);
   assert.equal(run("__posted.length"), 0, "a twice row asks again");

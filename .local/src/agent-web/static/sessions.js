@@ -24,7 +24,7 @@ const refreshCapacity = coalesce(async () => {
 // after a spin here, never on the table's events (each read runs `session-snapshot status`).
 const refreshSnap = coalesce(async () => {
   try { sst.snap = await api("/api/sessions/snapshot"); sst.snapErr = null; } catch (e) { sst.snapErr = e.message; }
-  if (!actT.rows.length) actLoad();
+  if (actT.err) actLoad();
   sst.render();
 });
 actBar("fleet", () => sst.render(), () => { refreshSnap(); refreshCapacity(); });
@@ -259,7 +259,7 @@ const loadPage = coalesce(async () => {
     if (still()) { if (sst.page?.id !== id) actForget("page"); sst.page = { id, p }; }
     html = pageHtml(p);
   } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; if (still()) sst.page = null; }
-  if (!actT.rows.length) actLoad();
+  if (actT.err) actLoad();
   if (still()) paint($("scroll"), html, wst.open);
 });
 // An action's arming and answer repaint the page as read; once it ran, the page is read again.

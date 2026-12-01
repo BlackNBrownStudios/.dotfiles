@@ -8,7 +8,7 @@
 // each action, and this page adds no write path of its own.
 
 const actT = { rows: [], err: null, arm: null, busy: null, said: {}, bars: {} };
-// The table, read at load and again by a record's own read while it is unread (actLoad from a
+// The table, read at load and again by a record's own read after that read failed (actLoad from a
 // read, never from a draw: a draw that read would loop on a server that keeps failing).
 const actLoad = coalesce(async () => {
   try { actT.rows = await api("/api/action"); actT.err = null; } catch (e) { actT.err = e.message; }
