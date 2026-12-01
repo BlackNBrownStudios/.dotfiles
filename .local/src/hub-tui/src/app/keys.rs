@@ -556,7 +556,7 @@ impl App {
         {
             return false;
         }
-        *on = crate::innertabs::step(tab, *on, k.code == KeyCode::Left);
+        *on = crate::innertabs::step(tab, on, k.code == KeyCode::Left);
         self.scroll = 0;
         true
     }
