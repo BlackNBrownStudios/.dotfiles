@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::fit::{cell, clip_line, Cell};
 use crate::fmt::{dash, older, Palette};
-use hub_core::display::fmt::{dur_min, dur_secs, hours_min};
+use agent_core::fmt::{dur_min, dur_secs, hours_min};
 
 /// Changes listed under the table; watch.log keeps them all.
 use hub_core::layout::FOLD_ROWS;

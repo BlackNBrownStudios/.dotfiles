@@ -3,8 +3,8 @@
 //! writer). Rolled up here on read and never stored, so the hub TUI, `hub --once` and agent-web
 //! show the same rows (dashboards rule 8). A day with no figure is missing, never $0.
 
-use crate::display::fmt::usd_est;
 use crate::table::{Row, Summary, Val, View};
+use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;

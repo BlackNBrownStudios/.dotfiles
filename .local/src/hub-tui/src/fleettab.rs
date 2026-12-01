@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, len, wrap, Table};
 use crate::fmt::{clock, heading, older, pct, Palette};
-use hub_core::display::fmt::{dur_secs, tokens, usd_opt};
+use agent_core::fmt::{dur_secs, tokens, usd_opt};
 use hub_core::layout::FOLD_ROWS;
 use hub_core::shepherd::Card;
 

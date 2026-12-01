@@ -145,8 +145,8 @@ impl Pipeline {
         let b = self.bottleneck.as_ref()?;
         Some(format!(
             "age p90 {} (bound {})",
-            crate::display::fmt::dur_min(Some(b.age_p90_min?.round() as i64)),
-            crate::display::fmt::dur_min(Some(b.bound_min?.round() as i64))
+            agent_core::fmt::dur_min(Some(b.age_p90_min?.round() as i64)),
+            agent_core::fmt::dur_min(Some(b.bound_min?.round() as i64))
         ))
     }
 

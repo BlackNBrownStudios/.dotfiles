@@ -157,10 +157,10 @@ impl Red {
         self.finished.as_deref().and_then(crate::fleet::ts)
     }
 
-    /// How long ago it was queued, as `display::fmt::age` words; `-` when the time does not parse.
+    /// How long ago it was queued, as `agent_core::fmt::age` words; `-` when the time does not parse.
     pub fn age(&self, now: i64) -> String {
         self.queued_at()
-            .map_or("-".into(), |t| crate::display::fmt::age(now - t))
+            .map_or("-".into(), |t| agent_core::fmt::age(now - t))
     }
 
     /// What the fix names, each to its one page, in the order both surfaces list them: its board
@@ -359,7 +359,7 @@ fn summary(open: &[Red], settled: &[Red]) -> String {
     mins.sort_unstable();
     let p50 = mins
         .get(mins.len().saturating_sub(1) / 2)
-        .map(|m| format!(", fix p50 {}", crate::display::fmt::dur_min(Some(*m))))
+        .map(|m| format!(", fix p50 {}", agent_core::fmt::dur_min(Some(*m))))
         .unwrap_or_default();
     format!("{head} | {done}{p50}")
 }

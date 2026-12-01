@@ -360,7 +360,7 @@ fn parts(m: &Machine, split: Option<&HostSplit>, grafana: Option<&str>, at: u64)
             t = format!("{t}: {}", m.running.join(", "));
         }
         if let Some(n) = &m.next {
-            t = format!("{t}; next {}", n.line(crate::display::fmt::age));
+            t = format!("{t}; next {}", n.line(agent_core::fmt::age));
         }
         if m.off > 0 {
             t = format!("{t}; {} off", m.off);
@@ -368,7 +368,7 @@ fn parts(m: &Machine, split: Option<&HostSplit>, grafana: Option<&str>, at: u64)
         out.push(Part::new("CI", t).warn(m.off > 0));
     }
     if let Some(b) = m.boot {
-        let up = crate::display::fmt::age(at as i64 - b as i64);
+        let up = agent_core::fmt::age(at as i64 - b as i64);
         out.push(Part::new(
             "Up since",
             format!("{}, up {up}", when(b as i64)),
@@ -464,7 +464,7 @@ fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, String) {
         out.push(SlotUse {
             slot: kind.into(),
             now: now.into(),
-            job: crate::display::fmt::counted(n as usize, "pod"),
+            job: agent_core::fmt::counted(n as usize, "pod"),
             cores: Some(cpu),
             mem: Some(mem),
         });
@@ -490,7 +490,7 @@ fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, String) {
 /// (`1 of 2 runners busy, 4 pods`); empty with neither. A pod kind's row is its pods, never a
 /// runner.
 fn slots_head(runners: usize, busy: usize, pods: usize) -> String {
-    use crate::display::fmt::counted;
+    use agent_core::fmt::counted;
     let mut out = vec![];
     if runners > 0 {
         out.push(format!("{busy} of {} busy", counted(runners, "runner")));

@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use crate::controls::page_field;
 use crate::fit::{self, cell, clip_line, Table};
 use crate::fmt::{clock, dash, heading, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// The page's own keys, as its heading says them.
 pub const PAGE_KEYS: &str = "[Esc all machines  o Grafana]";
@@ -324,7 +324,7 @@ fn sensors(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
         "SENSORS",
         format!(
             "  {}, amber at {HOT_C:.0}C",
-            hub_core::display::fmt::counted(live.devices.len(), "device")
+            agent_core::fmt::counted(live.devices.len(), "device")
         ),
         p,
     )];

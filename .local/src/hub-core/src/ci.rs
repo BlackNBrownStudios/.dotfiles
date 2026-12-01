@@ -884,7 +884,7 @@ pub fn glance(infra: &Infra) -> Glance {
     g.long = long_runs(infra);
     g.unity = unity(infra);
     g.hosted = hosted(infra);
-    g.head = g.head(|s| crate::display::fmt::dur_secs(s as f64));
+    g.head = g.head(|s| agent_core::fmt::dur_secs(s as f64));
     g.pending_line = g.pending_line();
     g
 }

@@ -275,7 +275,7 @@ pub fn build(
     match candidates {
         Ok(c) if stale(c.written_epoch(), now) => bar.errors.push(format!(
             "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
-            crate::display::fmt::age(now - c.written_epoch().unwrap_or(0))
+            agent_core::fmt::age(now - c.written_epoch().unwrap_or(0))
         )),
         Ok(c) => {
             bar.candidates = c
@@ -297,7 +297,7 @@ pub fn build(
         Ok(w) if stale(w.written_epoch(), now) => {
             bar.errors.push(format!(
                 "dispatch hosts: the snapshot was written {} ago, so the workers' slots are not shown",
-                crate::display::fmt::age(now - w.written_epoch().unwrap_or(0))
+                agent_core::fmt::age(now - w.written_epoch().unwrap_or(0))
             ));
             vec![]
         }

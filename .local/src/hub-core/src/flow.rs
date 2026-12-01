@@ -298,7 +298,7 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     let count = c.value.clone();
     let sub = match (c.key, s.and_then(|s| s.age_p90_min), s.and_then(|s| s.wip)) {
         ("done", ..) => "24h".to_string(),
-        (_, Some(a), _) => format!("p90 {}", crate::display::fmt::age_min(a)),
+        (_, Some(a), _) => format!("p90 {}", agent_core::fmt::age_min(a)),
         (_, None, Some(0)) => "ok".to_string(),
         _ => "-".to_string(),
     };
@@ -310,13 +310,10 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     if let Some(s) = s {
         line.extend(
             s.oldest_min
-                .map(|m| format!("oldest {}", crate::display::fmt::age_min(m))),
+                .map(|m| format!("oldest {}", agent_core::fmt::age_min(m))),
         );
         if let (Some(b), Some(r)) = (s.bound, ratio) {
-            line.push(format!(
-                "bound {} ({r:.1}x)",
-                crate::display::fmt::age_min(b)
-            ));
+            line.push(format!("bound {} ({r:.1}x)", agent_core::fmt::age_min(b)));
         }
         if let (Some(i), Some(o)) = (s.in_24h, s.out_24h) {
             line.push(format!("24h +{i}/-{o}"));

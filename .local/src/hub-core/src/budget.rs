@@ -12,7 +12,7 @@ use crate::display::Shown;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use crate::display::fmt::usd_est;
+use agent_core::fmt::usd_est;
 
 /// The schema `agent-usage budget --json` writes; another one is read as nothing.
 const SCHEMA: u32 = 2;

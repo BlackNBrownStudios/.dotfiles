@@ -103,7 +103,7 @@ pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
                 a.resets.map_or("-".into(), time).into(),
                 pc(a.five_hour).into(),
                 a.five_hour_resets.map_or("-".into(), time).into(),
-                hub_core::display::fmt::usd_opt(a.cost_24h).into(),
+                agent_core::fmt::usd_opt(a.cost_24h).into(),
             ]
         })
         .collect::<Vec<_>>();
@@ -128,7 +128,7 @@ pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
             dash(),
             dash(),
             dash(),
-            hub_core::display::fmt::usd_opt(f.cost_24h).into(),
+            agent_core::fmt::usd_opt(f.cost_24h).into(),
         ]);
     }
     out.extend(
