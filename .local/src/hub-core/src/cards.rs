@@ -232,14 +232,15 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
         .iter()
         .filter(|r| r.source == Source::Live && !r.machine)
         .collect();
-    let n = |b: &str| live.iter().filter(|r| r.bucket == b).count();
+    // The parts split the live rows with no overlap, so they always sum to the big number: a
+    // finished row is Ready to close whatever its bucket, every other row is its bucket's part, and
+    // a bucket no part names is Other, never left out of every part. The parts are disjoint, so
+    // Other is what the rest leave of the ok segment.
+    let n = |b: &str| live.iter().filter(|r| !r.done && r.bucket == b).count();
     let (needs, stalled) = (n("NEEDS"), n("STALLED"));
-    // the ok segment: live rows neither finished nor waiting, counted directly so a finished bucket
-    // that is also NEEDS or STALLED cannot be taken off twice
-    let ok = live
-        .iter()
-        .filter(|r| !r.done && r.bucket != "NEEDS" && r.bucket != "STALLED")
-        .count();
+    let ready = live.iter().filter(|r| r.done).count();
+    // the ok segment: live rows neither finished nor waiting
+    let ok = live.len() - ready - needs - stalled;
     // What got done today is the Done today card's, so this card counts no ended sessions.
     let mut c = Card::new(
         "sessions",
@@ -252,16 +253,15 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     .part("Stalled", stalled, lvl(stalled, Level::Warn))
     // Ready to close: live rows in a finished bucket (DONE, LANDED), the chip's check count. The
     // chip reads it as `sessions_ready_to_close`, so no surface counts the vocabulary itself.
-    .part(
-        "Ready to close",
-        live.iter().filter(|r| r.done).count(),
-        Level::Ok,
-    );
+    .part("Ready to close", ready, Level::Ok)
+    // Chat: the human's own idle conversations (no task, clean tree); a window, not an agent at work.
+    .part("Chat", n("CHAT"), Level::Ok)
+    .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
     let look = ["NEEDS", "STALLED"]
         .into_iter()
-        .flat_map(|b| live.iter().filter(move |r| r.bucket == b));
+        .flat_map(|b| live.iter().filter(move |r| !r.done && r.bucket == b));
     c.first(look.map(|r| {
         let level = if r.bucket == "NEEDS" {
             Level::Red

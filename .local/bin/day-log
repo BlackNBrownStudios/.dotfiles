@@ -146,7 +146,7 @@ gather() {
     # The Sessions card's figures, every host and less the fleet's own (hub-core); one that cannot be
     # read is left out, never counted from the state document here.
     sessfig='{}'
-    for n in headline working need_you stalled ready_to_close; do
+    for n in headline working need_you stalled ready_to_close chat other; do
       v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$sessfig")"
     done
     echo "$sessfig" > "$tmp/sessions"
@@ -203,7 +203,7 @@ gather() {
                      if $live and $open[0] == null then "PR store open" else empty end,
                      if $live and $st == null then "fleet state" else empty end,
                      if $live and $needq == "?" then "Needs you figure" else empty end,
-                     if $live and (($sessfig[0] // {}) | length) < 5 then "Sessions figure" else empty end,
+                     if $live and (($sessfig[0] // {}) | length) < 7 then "Sessions figure" else empty end,
                      if $live and (($donefig[0] // {}) | length) < 2 then "Done figure" else empty end,
                      if $gates[0] == "FAILED" then "gate register" else empty end]),
        merged: (if $m == null then ($p.merged // [])
