@@ -8,6 +8,14 @@ The fleet keeps running when the machine that holds the fleet lease is lost. The
 - `fleet-node peers` reads those records: one line per machine, then `N lease-ready of M peers`. Exit 1 under 2 (`FLEET_LEASE_MIN_READY`). A machine silent for 90 minutes is not counted. `fleet-node peers --names` prints only the lease-ready ones.
 - The Sentinel watch `fleet-lease-peers` runs `fleet-node peers` every 15 minutes and pages high when fewer than two machines are lease-ready, so the fleet never drifts back to one possible holder without anyone seeing it. Watches are runtime state in `~/.agent/watches/`, not in this repo: `watch-companion-loop list fleet-lease-peers` says whether it is armed.
 
+## Two leases
+
+The singleton lanes run under one of two leases, named by `LEASE=` in the lane's conf (`fleet`, the default, or `tools`). `fleet` holds the portable lanes (dispatch, Sentinel, agent-web, fleet-state, ask delivery, shepherd, schedules-sync) and any lane that reads only the store and the scoped home-k3s account. `tools` holds the lanes that need what a worker does not carry: rbw unlocked, a codex login, the sops age key and the admin cluster contexts (one a line in `~/.config/fleet/tools-contexts`, default `home-k3s`). Each lease is its own branch `lease/<name>`, with its own holder, its own record (`~/.agent/.sync/lease-<name>`) and its own units and textfiles, so one machine can hold `fleet` while another holds `tools`.
+
+- A machine takes `tools` only when `fleet-node tools` passes (local reads, no network); one that lacks a need skips the lane and says which. A holder keeps renewing `tools` when a need lapses later (rbw locks), so the lanes keep a holder; only a machine that never had them stays out.
+- `fleet-lease held|status|check --lease tools` reads that lease; with no `--lease` they read `fleet`. `fleet-node peers --tools` counts the lease-ready machines that also pass the tools check; `fleet-node ready tools` is `ready` plus the tools needs.
+- Today only the workstation passes `fleet-node tools`: the human kept rbw (ask AV2AXA) and codex (ask LCLhHi) there. Giving a peer the tools makes it a `tools` candidate with no other change.
+
 ## Losing a machine
 
 No session is touched: a session needs no lease, and its Stop hook pushes to the store whoever holds it. What pauses is the singleton lanes (dispatch, shepherd, Sentinel, agent-web, briefing, dream, ask delivery, schedules-sync). In the drill the stepping-out holder stops them at once; after a real loss they stop when the lease lapses. Either way the taker starts them within the TTL and a minute.
@@ -36,6 +44,7 @@ Negative control: `tests/unit/fleet_node.bats` ("peers trips when a peer's ready
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| A `tools` lane skips with `lacks what it holds (...)` | this machine fails `fleet-node tools` (rbw locked, no codex login, no age key, no admin context) and no peer holds the tools lease | `fleet-node tools` lists each lack; fix it on the machine that should hold them (the workstation today) |
 | `fleet-node peers` lists a machine as `no report for N minutes` | its `fleet-node-publish.timer` is not enabled (the unit is stowed but never started), the machine is off, or its store sync is stuck | `systemctl --user enable --now fleet-node-publish.timer` on it; then `store-sync-age --peers` |
 | `fleet-node peers` lists a machine as `never holds the lease` that should | `.sync/no-lease` exists: the home-config fleet-worker play writes it unless `fleet_lease` is true and `~/.notes` syncs | fix the cause the play reports; do not delete the marker by hand |
 | The drill refuses with `does not hold the lease` | it was run on a peer that is not the holder | run it on the holder `fleet-lease status` names |

@@ -128,7 +128,7 @@ load_agent() {
         set -e
         # A conf without one of its keys must not inherit the caller's: Sentinel exports its
         # own AUTOSTART=yes, which made every KIND=call conf read as invalid.
-        unset NAME KIND COMMAND LANE DESCRIPTION EFFECT SKILL MODEL ROLE ROUTE PRIORITY SCHEDULE AUTOSTART ENABLED CRITICAL RANDOM_DELAY RESTART START_LIMIT MAX_RUNTIME INBOX SCOPE
+        unset NAME KIND COMMAND LANE DESCRIPTION EFFECT SKILL MODEL ROLE ROUTE PRIORITY SCHEDULE AUTOSTART ENABLED CRITICAL RANDOM_DELAY RESTART START_LIMIT MAX_RUNTIME INBOX SCOPE LEASE
         # shellcheck disable=SC1090
         source "$conf"
         : "${NAME:?missing NAME}"
@@ -225,6 +225,13 @@ load_agent() {
             singleton|every-node) ;;
             *) printf 'invalid SCOPE=%s (singleton|every-node)\n' "$SCOPE" >&2; exit 1 ;;
         esac
+        # Which singleton lease the lane runs under (fleet-lease): fleet, or tools for a lane that
+        # needs rbw, codex, the sops age key or the admin cluster contexts.
+        : "${LEASE:=fleet}"
+        case "$LEASE" in
+            fleet|tools) ;;
+            *) printf 'invalid LEASE=%s (fleet|tools)\n' "$LEASE" >&2; exit 1 ;;
+        esac
         # SKILL is optional: the skill or command that owns the runner's job (its procedure,
         # or the docs describing it). Blank on purpose for a runner with no owner. It is an
         # owner link, not a prompt: a runner script reads it (`agentctl skill`) to name the skill
@@ -250,6 +257,7 @@ load_agent() {
         printf 'START_LIMIT=%s\n' "$START_LIMIT"
         printf 'MAX_RUNTIME=%s\n' "$MAX_RUNTIME"
         printf 'SCOPE=%s\n' "$SCOPE"
+        printf 'LEASE=%s\n' "$LEASE"
         printf 'INBOX=%s\n' "$INBOX"
         printf 'EFFECT=%s\n' "$EFFECT"
         printf 'ROLE=%s\n' "${ROLE:-}"
@@ -441,13 +449,16 @@ _outcome_promote() {
     proof_report "$1" STALLED
 }
 
+# _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
+_lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
+
 # _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
 # A skip this machine cannot explain (it holds the fleet lease, no pause is on, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
 _skip_kvs() {
     local lease lrc n sf="$STATE_DIR/$1/skip_streak"
     if [ -e "$PAUSE_FILE" ]; then rm -f "$sf"; printf '%s\n' state=idle detail=paused; return 0; fi
-    lease=$(fleet-lease held 2>&1) && lrc=0 || lrc=$?
+    lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
     lease=${lease%%$'\n'*}
     case $lrc in
         1) printf '%s\n' state=idle "detail=${lease#fleet-lease: }" ;;
@@ -1021,15 +1032,18 @@ cmd_liveness() {
             rc=1
         fi
     fi
-    # A singleton lane runs only on the fleet lease's holder, so on any other machine its skipped
-    # fires and stopped units are the lease working. With no holder known, no machine may be
+    # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
+    # skipped fires and stopped units are the lease working. With no holder known, no machine may be
     # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
-    local held=1 lease lrc
-    lease=$(fleet-lease held 2>&1) && lrc=0 || lrc=$?
-    case $lrc in
-        1) held=0 ;;
-        2) held=0; printf 'fleet: %s\n' "${lease#fleet-lease: }"; rc=1 ;;
-    esac
+    local -A held=([fleet]=1 [tools]=1)
+    local l lease lrc
+    for l in "${!held[@]}"; do
+        lease=$(fleet-lease held --lease "$l" 2>&1) && lrc=0 || lrc=$?
+        case $lrc in
+            1) held[$l]=0 ;;
+            2) held[$l]=0; printf '%s: %s\n' "$l" "${lease#fleet-lease: }"; rc=1 ;;
+        esac
+    done
     for n in $(list_agent_names); do
         # Read raw first: a switched-off conf is out of scope even when it would not load.
         [ "$(settings_runner_enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
@@ -1041,7 +1055,8 @@ cmd_liveness() {
         f=$(_outcome_file "$n")
         [ -n "$sched" ] || [ "$auto" = yes ] || [ -e "$f" ] || continue
         roster=$((roster + 1))
-        [ "$held" = 1 ] || [ "$(kv_get SCOPE <<<"$conf")" != singleton ] || continue
+        lease=$(kv_get LEASE <<<"$conf")
+        [ "${held[${lease:-fleet}]}" = 1 ] || [ "$(kv_get SCOPE <<<"$conf")" != singleton ] || continue
         # activating also covers the wait between restarts (SubState auto-restart): not running.
         running=0
         case "$(unit_state "$n")" in
@@ -1055,7 +1070,7 @@ cmd_liveness() {
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
-        [ "$held" = 1 ] && [ "$paused" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
+        [ "${held[${lease:-fleet}]}" = 1 ] && [ "$paused" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$paused" = 1 ] || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_PAUSE_MAX_S" ]; }; then skipped=1; fi
