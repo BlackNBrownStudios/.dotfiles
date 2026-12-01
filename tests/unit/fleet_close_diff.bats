@@ -9,6 +9,8 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DIFF="$REPO_ROOT/.local/bin/fleet-close-diff"
   unset FLEET_IDLE_CLOSE_MIN FLEET_CHAT_CLOSE_H
+  # HEAD's fleet-sessions takes its FLEET_IDLE_CLOSE_MIN default from the session.FLEET_IDLE_CLOSE_MIN setting
+  export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   export FLEET_STATE_FILE="$BATS_TEST_TMPDIR/state.json"
   jq -n '{sessions: [
     {session_id: "s1", target: "lab/a:1", bucket: "DONE", idle_min: 5, age_min: 500},
@@ -71,7 +73,6 @@ version() {
 }
 
 @test "fleet-close-diff: a version whose default is the session.FLEET_IDLE_CLOSE_MIN setting is read with the setting in force" {
-  export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   version "$BATS_TEST_TMPDIR/a" "$KEEP" '$(settings_get session.FLEET_IDLE_CLOSE_MIN)'
   version "$BATS_TEST_TMPDIR/b" "$KEEP" 3
   # the registry's 60 against b's 3: s2 (quiet 90m) is closed by both, s1 (5m) by b only

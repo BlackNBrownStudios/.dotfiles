@@ -14,6 +14,8 @@ setup() {
   BIN="$REPO_ROOT/.local/bin/fleet-shepherd"   # run it
   SH="$(tool_file fleet-shepherd)"             # grep its whole text
   export FLEET_SHEPHERD_SERVER=hub   # else the script asks tmux-world, which a unit test does not have
+  # fleet-shepherd reads session.FLEET_IDLE_CLOSE_MIN at start, and the test HOME has no registry
+  export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   # One sample of every due-line shape fleet-shepherd emits, and the skill it must reach.
   EMITTED=$'shepherd\tnudge DONE: s/a:1 f
 shepherd\tnudge SHARED: t is owned by queue item x
