@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # fleet-dispatch reap of a partial item parked in review: its one open final PR gets an owner (settle_partial,
-# partial_final, ar-6980). The other partial cases are in fleet_dispatch_reap_restore_part2.bats.
+# partial_final, ar-6980). The other partial cases are in fleet_dispatch_reap_ended.bats.
 # The setup and fixtures are in common.bash beside it.
-# shard-seconds: 30 (estimated: three reap tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 40 (estimated: five reap tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -63,4 +63,25 @@ partial_park() {
   run fix_ci_brief "$(agent-queue show fix-crash --json)" claude
   assert_output --partial '/fix-ci o/game#13'
   assert_output --partial 'gh pr checkout 13 -R o/game'
+}
+
+# Review of ar-6980: pr_owner: from the item's own start (an adopted lander, a legal-pr or trainee item) is not
+# this path's owner, so a partial it merged still gets its one requeue for the final landing.
+@test "reap: a lander item that merged a partial still gets its requeue for the final landing" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes landed_by=s1=o/game#12 pr_owner=land open_pr=o/game#12 >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+}
+
+@test "reap: a parked partial with one final PR closed gets no owner for its other open one" {
+  local h1=1111111111111111111111111111111111111111
+  partial_park "OPEN - $h1 PASS"
+  agent-queue set fix-crash 'open_pr=o/game#14 o/game#13' >/dev/null
+  gh_script 'case " $* " in *" 13 "*) cat "$NOTES_FIXTURE/pr.13" ;; *" 14 "*) echo "CLOSED - - -" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .open_pr] | join("|")' <<<"$it")" 'review|o/game#14 o/game#13'
 }

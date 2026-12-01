@@ -497,8 +497,42 @@ after_cleared_since() {
 partial_final() {
   jq -ce '([.pr // "", .open_pr // ""] | join(" ") | split(" ") | map(select(. != ""))
       | reduce .[] as $r ([]; if index([$r]) then . else . + [$r] end)) as $refs
-    | ((.landed_by // "") | split(" ") | map(select(contains("=")) | split("=")[1])) as $landed
-    | select(($landed | length > 0) and (($refs - $landed) | length > 0)) | .pr = ($refs | join(" ")) | .final = ($refs - $landed)' <<<"$1" 2>/dev/null
+    | ((.landed_by // "") | split(" ") | map(select(contains("=")) | sub("^[^=]*="; "") | ascii_downcase)) as $landed
+    | [$refs[] | select((ascii_downcase | IN($landed[])) | not)] as $final
+    | select(($landed | length > 0) and ($final | length > 0)) | .pr = ($refs | join(" ")) | .final = $final' <<<"$1" 2>/dev/null
+}
+
+# partial_owned <item json> -- its open_pr: is an unlanded final PR (partial_final) that own_parked_pr gave a
+# lander or fix-ci (pr_owner: land or fix). Only this path sets both on a partial: a lander, legal-pr or
+# trainee item that merged as a partial has pr_owner: from its own start but its open_pr: is in landed_by.
+partial_owned() {
+  local fin
+  [[ "$(jq -r '.pr_owner // ""' <<<"$1")" =~ ^(land|fix)$ ]] && fin=$(partial_final "$1") &&
+    jq -e '(.open_pr // "") as $o | $o != "" and (.final | index([$o]))' <<<"$fin" >/dev/null
+}
+
+# partial_own_final <slug> <session> <item json> -- a partial parked in review is read again by its final PR
+# (partial_final): with exactly one open, it gets the owner every parked PR gets once its checks finish
+# (own_parked_pr); fails, with nothing done, otherwise. db-423 and db-519 sat in review behind open final PRs
+# nobody owned (ar-6980). The owner works that one PR: open_pr: names it, which the land and fix-ci briefs
+# read on a partial (land_brief, fix_ci_brief), and own_parked_pr sees only it, so a merged partial PR names
+# no twin owner. Two open final PRs, or one closed, leave no one PR to own, so the stuck row asks.
+partial_own_final() {
+  local fin ref own='' fstate fhead fci fmergeable freruns fredjobs
+  fin=$(partial_final "$3") || return 1
+  read -r fstate _ fhead fci fmergeable freruns fredjobs <<<"$(item_pr_state "$1" "$fin")"; fhead=${fhead#-}
+  [ "$fstate" = OPEN ] || return 1
+  for ref in $(jq -r '.final[]' <<<"$fin"); do
+    case "$(item_pr_state "$1" "$(jq -c --arg r "$ref" '.pr = $r' <<<"$fin")" | cut -d' ' -f1)" in
+      OPEN) own+="${own:+ }$ref" ;;
+      MERGED) ;;
+      *) return 1 ;;   # closed or unread: its work is not landed, and open_pr= below would drop it
+    esac
+  done
+  [ -n "$own" ] && [[ "$own" != *" "* ]] || return 1
+  [ "$(jq -r '.open_pr // ""' <<<"$3")" = "$own" ] || agent-queue set "$1" "open_pr=$own" >/dev/null || return 0
+  own_parked_pr "$1" "$2" "$(jq -c --arg r "$own" '.pr = $r | .open_pr = $r' <<<"$fin")" "$fhead" "$fci" "$fmergeable" "$freruns" "$fredjobs"
+  return 0
 }
 
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
@@ -514,7 +548,7 @@ partial_final() {
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
 settle_partial() {
-  local cleared='' merged='' since head v a fin ref own='' fstate fhead fci fmergeable freruns fredjobs
+  local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
   v=$(jq -r '.validate // ""' <<<"$it")
@@ -548,29 +582,12 @@ settle_partial() {
     cleared=$(after_cleared_since "$it" "$since") || cleared=''
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
-  # Parked and nothing cleared, it is read again by its final PR (partial_final): with one open, it gets the
-  # owner every parked PR gets once its checks finish (own_parked_pr). db-423 and db-519 sat in review behind
-  # open final PRs nobody owned (ar-6980). The owner works that one PR: open_pr: names it, which the land and
-  # fix-ci briefs read on a partial (land_brief, fix_ci_brief), and own_parked_pr sees only it, so a merged
-  # partial PR names no twin owner.
-  if [ "$st" = review ] && [ -z "$cleared$merged" ] && fin=$(partial_final "$it"); then
-    read -r fstate _ fhead fci fmergeable freruns fredjobs <<<"$(item_pr_state "$1" "$fin")"; fhead=${fhead#-}
-    if [ "$fstate" = OPEN ]; then
-      for ref in $(jq -r '.final[]' <<<"$fin"); do
-        [ "$(item_pr_state "$1" "$(jq -c --arg r "$ref" '.pr = $r' <<<"$fin")" | cut -d' ' -f1)" != OPEN ] || own+="${own:+ }$ref"
-      done
-      case "$own" in *" "*) own='' ;; esac   # two open final PRs: no one PR to own, so the stuck row asks
-    fi
-    if [ -n "$own" ]; then
-      [ "$(jq -r '.open_pr // ""' <<<"$it")" = "$own" ] || agent-queue set "$1" "open_pr=$own" >/dev/null || return 0
-      own_parked_pr "$1" "$2" "$(jq -c --arg r "$own" '.pr = $r | .open_pr = $r' <<<"$fin")" "$fhead" "$fci" "$fmergeable" "$freruns" "$fredjobs"
-      return 0
-    fi
-  fi
+  # Parked and nothing cleared, its one open final PR gets an owner (ar-6980).
+  [ "$st" != review ] || [ -n "$cleared$merged" ] || ! partial_own_final "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
-  # One requeue for the final landing; an item own_parked_pr already gave an owner (pr_owner:) had its run.
+  # One requeue for the final landing; one whose open final PR partial_own_final gave a lander or fix-ci had its run.
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
-    [ -z "$(jq -r '.pr_owner // ""' <<<"$it")" ]; }; then
+    ! partial_owned "$it"; }; then
     set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
