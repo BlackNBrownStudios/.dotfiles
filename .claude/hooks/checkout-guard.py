@@ -108,4 +108,4 @@ def decide(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(decide)
+    hooklib.run(decide, "checkout-guard")

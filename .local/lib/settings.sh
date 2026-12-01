@@ -474,3 +474,26 @@ settings_log() {
         {at: $at, op: $op, key: $key, value: (if $value == "" then null else $value end),
          from: ($from | n), until: ($until | n), by: $by}' >> "$SETTINGS_HISTORY"
 }
+
+# The hook switches: hook.<name>.MODE is deny (the hook acts), report (it logs what it would have
+# denied and lets the call through) or off (it does nothing). A hook with no row, a locked row or an
+# unreadable registry or value runs as deny: a hook never relaxes by accident. The Python hooks read the
+# same file through hooklib.hook_mode (.claude/hooks/hooklib.py), which this mirrors.
+SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$(dirname "$SETTINGS_OVERRIDES")/hook-report.jsonl}"
+
+# hook_mode NAME -> deny, report or off, for hook.NAME.MODE
+hook_mode() {
+    local m
+    settings_has "hook.$1.MODE" && ! settings_locked "hook.$1.MODE" || { echo deny; return 0; }
+    m=$(settings_get "hook.$1.MODE" 2>/dev/null) || m=
+    case "$m" in report | off) echo "$m" ;; *) echo deny ;; esac
+}
+
+# hook_report NAME TEXT -> one line in SETTINGS_HOOK_REPORT, the denial NAME would have made in report
+# mode, kept under the hook's name (a deny is counted from the transcript, which a report never reaches)
+hook_report() {
+    mkdir -p "$(dirname "$SETTINGS_HOOK_REPORT")" 2>/dev/null || return 0
+    jq -cn --argjson at "$(settings_now)" --arg hook "$1" --arg text "${2:0:500}" \
+        --arg sid "${CLAUDE_CODE_SESSION_ID:-}" '{at: $at, hook: $hook, mode: "report", session: $sid, text: $text}' \
+        >> "$SETTINGS_HOOK_REPORT" 2>/dev/null || true
+}
