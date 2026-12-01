@@ -40,9 +40,9 @@
 # (PR run 42943047319, 2026-11-11 UTC). The same split ran 597s in that run and 415s in main
 # run 42944347070, so one run's shard walls are runner noise; the budget is a p90.
 # Each file goes whole to one shard: heaviest first, onto the shard that would finish it first
-# (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. CI builds that table once per run from the
-# newest full main run's JUnit (the daily schedule or a manual run) with the newer push run's times laid over it (--merge; .github/workflows/tests.yml,
-# job weights), so it never goes
+# (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. Every main run's
+# gate job lays its JUnit times over the table the last one saved (--junit, then --merge; a full run starts it over) and saves it to
+# the Actions cache, and the weights job restores the newest (.github/workflows/tests.yml), so it never goes
 # stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
 # and with no table each file weighs its @test count; both are said on stderr, so a skewed
 # split shows why. Every file is in exactly one shard whatever the weights are, as long as

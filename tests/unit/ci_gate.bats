@@ -685,23 +685,16 @@ print([s for s in steps if s.get("id") == sys.argv[2]][0]["run"])' "$1" "$2"
 
 # run_weights <wf> <id> <event>: that step in a scratch dir, under a stub gh whose `run list` filters
 # STUB_RUNS (a JSON array, newest first) by -e and -s and applies the step's own --jq, as gh does, and
-# fails when STUB_LIST_RC is set; whose `run download <id>` writes one unit report.xml with a suite
-# for each file in STUB_SUITES_<id>, each taking <id> seconds (no such list, or STUB_DL_RC: it fails);
-# a stub git whose fetch exits STUB_FETCH_RC; and tests/pick.sh and shard.sh stubs, the real
-# shard.sh for the junit step. GITHUB_SHA is head0000. Every call is logged to calls.log.
+# fails when STUB_LIST_RC is set; a stub git whose fetch exits STUB_FETCH_RC; and tests/pick.sh and
+# shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left. GITHUB_SHA is head0000.
+# Every call is logged to calls.log.
 run_weights() {
   local d=$BATS_TEST_TMPDIR/w
   rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
+  [ -z "${STUB_TABLE:-}" ] || printf '%s\n' "$STUB_TABLE" >"$d/.shard-weights.tsv"
   cat >"$d/bin/gh" <<'EOF'
 #!/bin/bash
 echo "gh $*" >>"$W/calls.log"
-if [ "$1 $2" = "run download" ]; then
-  v=STUB_SUITES_$3 dir=${*: -1}
-  [ -z "${STUB_DL_RC:-}" ] && [ -n "${!v:-}" ] || exit 1
-  mkdir -p "$dir/junit-unit-0"
-  for f in ${!v}; do echo "<testsuite name=\"$f\" tests=\"1\" time=\"$3\">"; done >"$dir/junit-unit-0/report.xml"
-  exit 0
-fi
 [ "$1 $2" = "run list" ] || exit 1
 [ -z "${STUB_LIST_RC:-}" ] || exit "$STUB_LIST_RC"
 e= s= q=
@@ -716,7 +709,6 @@ EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
-  [ "$2" != junit ] || cp "$BATS_TEST_DIRNAME/../shard.sh" "$d/tests/shard.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
   weights_step "$1" "$2" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
@@ -767,11 +759,11 @@ EOF
   assert_output 'pick unit head0000'
 }
 
-@test "the weights job names a job idle exactly when its pick is empty (a push has no fix check)" {
+@test "the weights job names a job idle exactly when its pick is empty (a push has no fix check), and the ui job skips on its pick" {
   run run_weights "$WF" jobs push
   assert_success
-  run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
-  assert_output "$(printf '%s\n' 'rust=true' 'notes=true' 'idle=["fail-before"]')"
+  run grep -E '^(notes|rust|ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'rust=true' 'notes=true' 'ui=true' 'idle=["fail-before"]')"
   STUB_EMPTY_PICK=notes run run_weights "$WF" jobs push
   assert_success
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
@@ -779,42 +771,104 @@ EOF
   STUB_EMPTY_PICK=rust run run_weights "$WF" jobs push
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
+  STUB_EMPTY_PICK=ui run run_weights "$WF" jobs push
+  run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
+  # The ui job waits on weights and skips on its pick; negative control: the old job, which ran on
+  # every pull request.
+  run ui_skips "$WF"
+  assert_success
+  sed "/^  ui:\$/,/^  [a-z]/ s/ \&\& needs.weights.outputs.ui == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/always.yml"
+  run ui_skips "$BATS_TEST_TMPDIR/always.yml"
+  assert_failure
 }
 
-@test "the shard weights come from the newest full main run, red or green, with the newer push run's times laid over" {
-  # Newest first: a push, a cancelled manual run, a red manual run, a green schedule run. The red
-  # manual run is the newest full one, and the push run since then gives b its time and adds n.
-  export STUB_RUNS='[{"event":"push","conclusion":"success","databaseId":33,"createdAt":"2026-11-29T23:00:00Z"},
-    {"event":"workflow_dispatch","conclusion":"cancelled","databaseId":23,"createdAt":"2026-11-29T12:00:00Z"},
-    {"event":"workflow_dispatch","conclusion":"failure","databaseId":22,"createdAt":"2026-11-29T10:00:00Z"},
-    {"event":"schedule","conclusion":"success","databaseId":11,"createdAt":"2026-11-28T04:17:00Z"}]'
-  export STUB_SUITES_22='a.bats b.bats' STUB_SUITES_33='b.bats n.bats'
-  local w=$BATS_TEST_TMPDIR/w
-  run run_weights "$WF" junit push
+# ui_skips <wf>: succeeds when the ui job needs weights and runs only on its pick.
+ui_skips() {
+  python3 -I -c 'import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["ui"]
+needs = job.get("needs", [])
+needs = [needs] if isinstance(needs, str) else needs
+sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'" in str(job.get("if", "")) else 1)' "$1"
+}
+
+@test "the weights job reads the table main saved to the cache, and with none weighs by @test count" {
+  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=shard-weights-77-1 run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial 'Shard weights: 3 files from main run 22, newer times from push run 33'
-  run grep -v '^#' "$w/weights.tsv"
-  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats\n33.0\tunit/n.bats')"
-  # A push run with no JUnit leaves the full run's table; no full run's JUnit, no table.
-  STUB_SUITES_33= run run_weights "$WF" junit push
-  assert_output --partial 'Shard weights: 2 files from main run 22'
-  STUB_DL_RC=1 run run_weights "$WF" junit push
+  assert_output --partial 'Shard weights: 2 files from the table main saved as shard-weights-77-1'
+  run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
+  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
+  run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
+  assert_output 1
+  # A cold cache: a warning, an empty table and no weights file, so the shards weigh by @test count.
+  run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial '::warning::no JUnit from a full main run (run 22)'
-  # A gh that cannot list the runs says so, and the shards weigh by @test count.
-  STUB_LIST_RC=1 run run_weights "$WF" junit push
+  assert_output --partial '::warning::no shard weights table in the Actions cache'
+  [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
+  # The table comes from a cache restore, never a fixed key (the weights job saves none).
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+r = [s for s in steps if s.get("id") == "restore"][0]
+print(r["uses"], r["with"]["path"], r["with"]["restore-keys"])' "$WF"
+  assert_output 'actions/cache/restore@v4 .shard-weights.tsv shard-weights-'
+}
+
+# run_gate_table <wf> <full>: the gate job's table step in a scratch dir, with the real shard.sh,
+# STUB_TABLE as the restored table and one unit report.xml holding a suite for each "<file>:<secs>"
+# in STUB_RUN (none: no fast JUnit). FULL is <full>, as the gate's env sets it.
+run_gate_table() {
+  local d=$BATS_TEST_TMPDIR/g s
+  rm -rf "$d" && mkdir -p "$d/tests" "$d/junit"
+  cp "$BATS_TEST_DIRNAME/../shard.sh" "$d/tests/shard.sh"
+  : >"$d/tests/editors.txt"
+  [ -z "${STUB_TABLE:-}" ] || printf '%s\n' "$STUB_TABLE" >"$d/.shard-weights.tsv"
+  if [ -n "${STUB_RUN:-}" ]; then
+    mkdir -p "$d/junit/junit-unit-0/unit"
+    for s in $STUB_RUN; do echo "<testsuite name=\"${s%%:*}\" tests=\"1\" time=\"${s#*:}\">"; done >"$d/junit/junit-unit-0/unit/report.xml"
+  fi
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
+print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh"
+  (cd "$d" && FULL=$2 RUNNER_TEMP=$d GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
+}
+
+@test "a main run lays its shard times over main's saved table, a full run starts it over, and a run with no JUnit saves nothing" {
+  local g=$BATS_TEST_TMPDIR/g
+  export STUB_TABLE
+  STUB_TABLE=$(printf '# header\n5.0\tunit/a.bats\n5.0\tunit/b.bats')
+  STUB_RUN='b.bats:9 n.bats:3' run run_gate_table "$WF" false
   assert_success
-  assert_output --partial '::warning::could not list the schedule runs on main'
-  assert_output --partial '::warning::no JUnit from a full main run; every shard'
-  # Negative controls: a step that takes the push run as the full one reads its partial table,
-  # and one that lays no push run over the full one weighs n, added since, at the median.
-  sed 's/^          newest schedule workflow_dispatch$/          newest push/' "$WF" >"$BATS_TEST_TMPDIR/push.yml"
-  STUB_DL_RC=1 run run_weights "$BATS_TEST_TMPDIR/push.yml" junit push
-  assert_output --partial '(run 33)'
-  sed 's/^            newest push$/            found=/' "$WF" >"$BATS_TEST_TMPDIR/nolay.yml"
-  run run_weights "$BATS_TEST_TMPDIR/nolay.yml" junit push
-  run grep -c 'unit/n.bats' "$w/weights.tsv"
-  assert_output 0
+  assert_output --partial 'Shard weights saved: 3 files, 2 timed in this run, laid over'
+  run grep -v '^#' "$g/.shard-weights.tsv"
+  assert_output "$(printf '5.0\tunit/a.bats\n9.0\tunit/b.bats\n3.0\tunit/n.bats')"
+  # A full run (the schedule, a manual run) is the whole table: a file it did not run is gone.
+  STUB_RUN='b.bats:9 n.bats:3' run run_gate_table "$WF" true
+  assert_success
+  run grep -v '^#' "$g/.shard-weights.tsv"
+  assert_output "$(printf '9.0\tunit/b.bats\n3.0\tunit/n.bats')"
+  # A cold cache: this run's times alone.
+  STUB_TABLE='' STUB_RUN='n.bats:3' run run_gate_table "$WF" false
+  assert_success
+  run grep -v '^#' "$g/.shard-weights.tsv"
+  assert_output "$(printf '3.0\tunit/n.bats')"
+  # No fast JUnit: the step fails, so the save skips, and the table stays as it was.
+  STUB_RUN='' run run_gate_table "$WF" false
+  assert_failure
+  assert_output --partial '::warning::no fast JUnit in this run'
+  run grep -c 'unit/a.bats' "$g/.shard-weights.tsv"
+  assert_output 1
+  # The table step runs before the one that renames the suites by tier (shard.sh --junit would
+  # read unit/unit/<file>), and the save keys a rerun apart from its first attempt.
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
+ids = [s.get("id") for s in steps]
+print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["with"]["key"])' "$WF"
+  assert_output 'True shard-weights-${{ github.run_id }}-${{ github.run_attempt }}'
+  # Negative control: a step that lays a full run over the old table keeps a deleted file.
+  sed 's/\[ "\$FULL" = true \] || //' "$WF" >"$BATS_TEST_TMPDIR/keep.yml"
+  STUB_RUN='b.bats:9 n.bats:3' run run_gate_table "$BATS_TEST_TMPDIR/keep.yml" true
+  run grep -c 'unit/a.bats' "$g/.shard-weights.tsv"
+  assert_output 1
 }
 
 @test "main's full suite runs daily, and a push cannot cancel the pending schedule run" {
