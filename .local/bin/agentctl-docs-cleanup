@@ -151,6 +151,21 @@ if [ -s "$ROWF" ]; then
     done < "$ROWF"
 fi
 
+# A pass the outbox took has no row line: inbox-triage files it later (ar-7103 P5), so its row is found by
+# the area its title leads with, and is the open pass while the board lists it, as a kept row line is.
+# `since` is the day the row was filed, so a row left unstarted past STARVED_DAYS is starved the same way.
+board_rows=''
+for a in $AREAS; do
+    [ -n "${said[$a]:-}" ] && [ -z "${open_row[$a]:-}" ] || continue
+    [ -n "$board_rows" ] || board_rows="$(notes board --json 2>/dev/null)" || board_rows=''
+    [ -n "$board_rows" ] || break
+    found="$(jq -r --arg t "docs-cleanup area $a:" 'first(.rows[]? | select((.state == "open" or .state == "doing") and (.text | ascii_downcase | contains($t))) | [.project, .id, .since, .state] | @tsv) // empty' <<<"$board_rows")"
+    [ -n "$found" ] || continue
+    IFS=$'\t' read -r rboard rid rsince rstate <<<"$found"
+    filed_s="$(date -d "$rsince" +%s 2>/dev/null)" || filed_s="$(date +%s)"
+    open_row[$a]="$rboard"$'\t'"$rid"$'\t'"$filed_s"$'\t'"$rstate"
+done
+
 # A pass queued before the split, under the bare slug, held every area: while it is active it still
 # does, so the first night after the split files nothing beside it.
 legacy="$(agent-queue show "$SLUG" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
@@ -166,7 +181,7 @@ skill="$(agentctl skill "$NAME" 2>/dev/null)" && [ -n "$skill" ] || fail "no SKI
 # What each area came to: filed (a new pass), open (a pass still waiting or working), held (the
 # board's daily cap refused its row, so the next night files it again) or bad (a starved pass or a
 # failed add). A bad area does not stop the others, and the night reads FAILED.
-filed=() open=() held=() bad=()
+filed=() open=() held=() bad=() outboxed=()
 for a in $AREAS; do
     [ -n "${said[$a]:-}" ] || continue
     slug="$SLUG-$a"
@@ -219,10 +234,10 @@ for a in $AREAS; do
         5) rboard='' rid=''
            IFS=: read -r rboard rid < <(sed -n '/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//\1/p;q;}' <<<"$out")
            # Every automated board row goes through ingest (ar-7103 P5): the add answers `inboxed <slug> -> inbox`
-           # with no row. inbox-triage files it or joins its twin, so no row line is kept; a repeat the next
-           # night is one outbox line (notes: "inboxed earlier").
-           if [ -z "${rid:-}" ] && grep -qxF "inboxed $slug -> inbox" <<<"$out"; then
-               filed+=("sent $slug to the outbox for inbox-triage"); continue
+           # with no row, even for a line the outbox already holds. inbox-triage files it or joins its twin; its row
+           # is found by title the next night (above), and OUTF below fails a pass it never files.
+           if [ -z "${rid:-}" ] && grep -qF "inboxed $slug -> " <<<"$out"; then
+               outboxed+=("$slug"); filed+=("sent $slug to the outbox for inbox-triage"); continue
            fi
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
@@ -252,6 +267,15 @@ if [ "${#held[@]}" -gt 0 ] && [ "$DRY" != 1 ]; then
     [ $(( $(date +%s) - held_s )) -lt $(( STARVED_DAYS * 86400 )) ] ||
         bad+=("passes held by the board's daily cap every night since $(date -d "@$held_s" +%F)")
 elif [ "$DRY" != 1 ]; then rm -f "$HELDF"; fi
+# OUTF holds the epoch of the first night in a row a pass went to the outbox: once triage files it, the next night
+# finds its row and the streak ends, so an outbox that keeps a pass unfiled for STARVED_DAYS is a starved pass.
+OUTF="$INBOX/outboxed"
+if [ "${#outboxed[@]}" -gt 0 ] && [ "$DRY" != 1 ]; then
+    [ -s "$OUTF" ] || date +%s > "$OUTF"
+    out_s="$(cat "$OUTF")"
+    [ $(( $(date +%s) - out_s )) -lt $(( STARVED_DAYS * 86400 )) ] ||
+        bad+=("passes sent to the outbox every night since $(date -d "@$out_s" +%F), inbox-triage never filed them")
+elif [ "$DRY" != 1 ]; then rm -f "$OUTF"; fi
 # A FAILED night still names the passes it filed or held, which the verdict would otherwise hide.
 [ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")} ($summary)"
 [ "$DRY" != 1 ] || exit 0

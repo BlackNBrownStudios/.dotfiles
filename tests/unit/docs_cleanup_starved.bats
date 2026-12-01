@@ -218,6 +218,26 @@ STUB
   assert_output --partial 'printed no held line'
 }
 
+@test "an outboxed pass's row, once inbox-triage files it, is the open pass; a pass it never files starves (ar-5130)" {
+  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  [ -s "$AGENTCTL_INBOX/outboxed" ] || fail "no outbox streak recorded"
+  # triage filed the row: the next night files nothing and the streak ends
+  printf '{"rows":[{"project":"agent-runtime","id":"ar-9","state":"open","since":"%s","text":"feat(x): Docs-cleanup area docs: run it"}]}\n' "$(date +%F)" > "$HOME/board.json"
+  rm -f "$ADD_LOG"
+  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'is board row ar-9 on agent-runtime, open, not filing another'
+  assert [ ! -e "$ADD_LOG" ]
+  [ ! -e "$AGENTCTL_INBOX/outboxed" ] || fail "the outbox streak outlived the filed row"
+  # negative control: no row ever appears, the outbox streak passes the limit
+  printf '{"rows":[]}\n' > "$HOME/board.json"
+  date -d '3 days ago' +%s > "$AGENTCTL_INBOX/outboxed"
+  OUTBOX=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
+  assert_failure 1
+  assert_output --partial 'inbox-triage never filed them'
+}
+
 @test "negative control: any other refusal of the add still fails the night" {
   ADD_RC=1 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
