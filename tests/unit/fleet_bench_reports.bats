@@ -169,11 +169,11 @@ lead_fixture() {
   chain_fixture
   fin() { date -u -d "@$((T0 - $1 * 86400))" +%Y-%m-%dT%H:%M:%SZ; }
   {
-    item a done high human "{\"merged\":\"a1\",\"finished\":\"$(fin 1)\",\"cost_usd\":\"4\"}"
-    item b done high human "{\"merged\":\"b1\",\"finished\":\"$(fin 2)\",\"cost_usd\":\"1\",\"gateway_cost_usd\":\"1\"}"
-    item unpriced done high human "{\"merged\":\"c1\",\"finished\":\"$(fin 1)\"}"
+    item a done high human "{\"merged\":\"a1\",\"outcome\":\"landed\",\"finished\":\"$(fin 1)\",\"cost_usd\":\"4\"}"
+    item b done high human "{\"merged\":\"b1\",\"outcome\":\"landed\",\"finished\":\"$(fin 2)\",\"cost_usd\":\"1\",\"gateway_cost_usd\":\"1\"}"
+    item unpriced done high human "{\"merged\":\"c1\",\"outcome\":\"landed\",\"finished\":\"$(fin 1)\"}"
     item unmerged done high human "{\"finished\":\"$(fin 1)\",\"cost_usd\":\"50\"}"
-    item old done high human "{\"merged\":\"d1\",\"finished\":\"$(fin 9)\",\"cost_usd\":\"50\"}"
+    item old done high human "{\"merged\":\"d1\",\"outcome\":\"landed\",\"finished\":\"$(fin 9)\",\"cost_usd\":\"50\"}"
   } > "$DONE"
   run "$SUBJECT" kpi
   assert_success

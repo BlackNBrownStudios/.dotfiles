@@ -508,7 +508,7 @@ cmd_backfill() {
 #
 # A wake is a `user` entry that is not a tool_result and not a bare <system-reminder> or skill
 # injection. Its trigger: <task-notification> -> background-task; "Another Claude session sent a
-# message" -> peer-message; "continued from a previous conversation" -> compaction;
+# message" -> peer-message; a compaction summary (isCompactSummary) -> compaction;
 # <command-message>NAME -> command:NAME; "Stop hook" -> stop-hook; anything else -> human.
 # A background-task wake also gets a verdict from the first tool_result after it: pass, fail or
 # other. Calls are the distinct assistant message ids up to the next wake; only wakes stamped
@@ -524,7 +524,7 @@ def result_text: [.message.content[] | select(.type == "tool_result") | .content
 def trigger($t):
   if ($t | contains("<task-notification>")) then "background-task"
   elif ($t | ltrimstr("\n") | startswith("Another Claude session sent a message")) then "peer-message"
-  elif ($t | contains("continued from a previous conversation")) then "compaction"
+  elif (.isCompactSummary // false) then "compaction"
   elif ($t | test("<command-message>[^<]+")) then "command:" + ($t | capture("<command-message>(?<n>[^<]+)").n)
   elif ($t | ltrimstr("\n") | startswith("Stop hook")) then "stop-hook"
   else "human" end;
