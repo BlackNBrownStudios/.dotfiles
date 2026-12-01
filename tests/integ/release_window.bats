@@ -65,7 +65,6 @@ case "$*" in
   *matching-refs/tags/*) j="$(git -C "$ORIGIN" tag -l v1.2.0 | jq -Rsc 'split("\n") | map(select(. != "") | {ref: "refs/tags/\(.)"})')" ;;
   "run list"*cut.yml*) j='[]' ;;
   "run list"*test.yml*) j='[{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
-  *runs/5/artifacts*) j='{"artifacts":[]}' ;;
   *) echo "gh stub: $*" >&2; exit 1 ;;
 esac
 jq -r "$q" <<<"$j"

@@ -19,6 +19,19 @@ setup() {
   unset AGENTCTL_NAME
   git init -q "$F/repo" && git -C "$F/repo" remote add origin git@github.com:acme/game.git
   printf 'project_repo_path() { [ "$1" = game ] && echo "%s"; }\n' "$F/repo" > "$F/hooks.sh"
+  # The game declares its artifactStore: a stub lister in its clone that serves $FX/store.<run id>
+  # (its `ls` lines) and fails when $FX/store.fail exists; $FX/nostore takes the declaration away.
+  echo 'project_field() { [ "$1/$2" = game/artifactStore ] && [ ! -e "$FX/nostore" ] && echo .github/actions/artifact/artifact.py; return 0; }' >> "$F/hooks.sh"
+  mkdir -p "$F/repo/.github/actions/artifact"
+  cat > "$F/repo/.github/actions/artifact/artifact.py" <<'PY'
+import os, sys
+a, fx = sys.argv[1:], os.environ["FX"]
+if os.environ.get("GITHUB_REPOSITORY") != "acme/game" or os.path.exists(fx + "/store.fail"):
+    sys.exit("artifact: store down")
+p = fx + "/store." + a[a.index("--run") + 1]
+print("".join(l for l in open(p) if l.startswith(a[1])) if a[0] == "ls" and os.path.exists(p) else "", end="")
+PY
+  printf 'tested-sha-ccc 5 2026-11-19T00:00:00Z 120\n' > "$F/store.5"
   cat > "$F/conf.json" <<'EOF'
 {"_doc": "x", "game": {"cut_workflow": "cut.yml", "cut_hour": "22:00",
   "tests": {"workflow": "test.yml", "title": "Tests (all)"},
@@ -48,7 +61,6 @@ case "$*" in
     j="$(cat "$FX/compare" 2>/dev/null || echo '{"status":"behind"}')" ;;
   "run list"*cut.yml*) j="$(cat "$FX/cutruns" 2>/dev/null || echo '[]')" ;;
   "run list"*test.yml*) j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
-  *runs/5/artifacts*) j='{"artifacts":[{"name":"tested-sha-ccc"}]}' ;;
   # Each tag's deployments, newest first: the version's beta (41) behind a newer non-beta one, and
   # the dodge2 game's beta ($FX/dodgeid, default 42; a game name that ends in a digit).
   *"deployments?ref=v1.2.0&"*) j='[{"id":40,"environment":"steam"},{"id":41,"environment":"game-steam-beta","payload":{"build":"777"}}]' ;;
@@ -103,6 +115,19 @@ board() {
   RELEASE_CUT_NOW=2026-11-20T22:30 run "$BIN"
   assert_output --partial 'already dispatched at ccc'
   assert_equal "$(wc -l < "$F/dispatched")" 1
+}
+
+@test "the tested commit is the store's tested-sha; with no artifactStore the cut is at the head, and a store that cannot be read cuts nothing (ar-5734)" {
+  board 2026-11-20T21:59 g-1:done g-2:open
+  touch "$F/store.fail"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_output --partial 'artifact store ls tested-sha- --run 5 failed'
+  assert_output --partial 'no green Tests (all) run on main to cut at'
+  [ ! -e "$F/dispatched" ]
+  rm "$F/store.fail"; touch "$F/nostore"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at aaa'
 }
 
 @test "a project tagged #dispatch/off gets no cut and no promotion, and the NOOP names it; an unreadable switch cuts nothing (ar-7063)" {
