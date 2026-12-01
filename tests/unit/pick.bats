@@ -30,7 +30,7 @@ setup() {
 
 @test "a change the picker cannot judge runs the whole tier, and says why" {
   local c
-  for c in tests/helpers/sandbox.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/broad.txt; do
+  for c in tests/helpers/sandbox.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/pick.sh tests/broad.txt .local/lib/test-pick.sh; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" unit HEAD
     assert_success
     [ "$output" = "$ALL_UNIT" ]
@@ -82,26 +82,48 @@ workflow_hunk() { printf '@@ -%s,1 +%s,1 @@\n-old\n+new\n' "$1" "$1"; }
   [[ "$stderr" == *"full: the change touches the test harness"* ]]
 }
 
-@test "a change to a picker file runs the tests that name it plus a replay of recent main commits" {
-  mkdir -p "$BATS_TEST_TMPDIR/replay" "$BATS_TEST_TMPDIR/none"
-  printf '.local/bin/fleet-dispatch\n' >"$BATS_TEST_TMPDIR/replay/1"
-  local c
-  for c in .local/lib/test-pick.sh tests/pick.sh tests/shard.sh; do
-    PICK_CHANGED=$c PICK_REPLAY_DIR="$BATS_TEST_TMPDIR/replay" run --separate-stderr "$SUBJECT" unit HEAD
-    assert_success
-    assert_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
-    [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
-    [[ "$stderr" == *"a picker file changed"* ]]
-    # The negative control: with no commit to replay, the same change does not pick it.
-    PICK_CHANGED=$c PICK_REPLAY_DIR="$BATS_TEST_TMPDIR/none" run --separate-stderr "$SUBJECT" unit HEAD
-    refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
-  done
-  # The files that name the picker are picked on their own.
-  PICK_CHANGED=.local/lib/test-pick.sh PICK_REPLAY_DIR="$BATS_TEST_TMPDIR/none" run --separate-stderr "$SUBJECT" unit HEAD
-  assert_line unit/test_pick.bats
-  # The ui tier keeps the whole tier on a picker change.
-  PICK_CHANGED=tests/pick.sh run --separate-stderr "$SUBJECT" ui HEAD
+@test "a shard.sh change picks the tests that name it, not the whole tier; ui and notes keep the whole tier" {
+  PICK_CHANGED=tests/shard.sh run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  assert_line unit/shard.bats
+  [ "${#lines[@]}" -lt "$(wc -l <<<"$ALL_UNIT")" ]
+  [[ "$stderr" == *"unit: picked ${#lines[@]} of "* ]]
+  PICK_CHANGED=tests/shard.sh run --separate-stderr "$SUBJECT" ui HEAD
   [[ "$stderr" == *"full: the change touches the test harness"* ]]
+}
+
+# The real read of the diff and of tests.yml, with no seam: a fixture repo whose workflow has three
+# jobs, one of them the gate's.
+@test "tests.yml: the committed diff decides, and a change list without its diff runs the whole tier" {
+  local fix="$BATS_TEST_TMPDIR/repo" wf
+  mkdir -p "$fix/tests/unit" "$fix/.local/lib" "$fix/.github/workflows"
+  cp "$SUBJECT" "$fix/tests/pick.sh"
+  cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$fix/.local/lib/"
+  : >"$fix/tests/broad.txt"
+  printf '@test "a" {\n  run tests.yml\n}\n' >"$fix/tests/unit/a.bats"
+  printf '@test "b" {\n  run nothing\n}\n' >"$fix/tests/unit/b.bats"
+  wf="$fix/.github/workflows/tests.yml"
+  printf 'name: t\non: [push]\njobs:\n  fast: # the gate\n    steps:\n      - run: one\n  rust:\n    steps:\n      - run: two\n' >"$wf"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm base
+  sed -i 's/run: two/run: two2/' "$wf"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam rust
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output unit/a.bats
+  # The negative control: the same edit in the job after a key with a trailing comment is the gate's.
+  sed -i 's/run: one/run: one2/' "$wf"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam fast
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  [ "${#lines[@]}" -eq 2 ]
+  [[ "$stderr" == *"full: the change touches the jobs that run the fast tier"* ]]
+  # A list given by PICK_CHANGED (the Makefile's local gate) has no diff to read.
+  sed -i 's/run: two2/run: two3/' "$wf"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam rust2
+  PICK_CHANGED=.github/workflows/tests.yml run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  [ "${#lines[@]}" -eq 2 ]
+  [[ "$stderr" == *"full: the change touches the jobs that run the fast tier"* ]]
 }
 
 # A moved file's old path must reach the picker: the diff runs without rename detection (ar-5655).
