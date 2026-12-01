@@ -6,22 +6,21 @@
 # own after: or tags (hold_for) waits in the queue and counts once its hold clears, as dispatch starts it then.
 # Deriving a hold asks gh, rbw and agent-ask for every queued item, which must not run under the exclusive lock
 # (collect_rows, ar-2544, ar-3025): there the count reads headers alone (--rows) and leaves out the items
-# admission_held found held before the lock. An item queued since then counts, so the race errs toward the cap.
+# admission_held found held before the lock ([<held slugs JSON>], [] when not given: every queued item counts). An
+# item queued since then counts, so the race errs toward the cap.
 admission_now() {
   local runnable
   if [ "${AQ_HELD-}" = excl ]; then
-    runnable="$(snap_json --rows "[.[] | select(.slug as \$s | ${AQ_ADM_HELD:-[]} | index(\$s) | not)] | length" queued)" || return 1
+    runnable="$(snap_json --rows "[.[] | select(.slug as \$s | ${1:-[]} | index(\$s) | not)] | length" queued)" || return 1
   else
     runnable="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || return 1
   fi
   printf '%s %s\n' "$runnable" "$AQ_CAP"
 }
 
-# admission_held -> AQ_ADM_HELD, a JSON array of the slugs of the queued items held now, for admission_now under
-# the lock. Called before the lock (add_admit); unset, every queued item counts.
-admission_held() {
-  AQ_ADM_HELD="$(snap_json '[.[] | select(.hold != null) | .slug]' queued)" || AQ_ADM_HELD='[]'
-}
+# admission_held -> a JSON array of the slugs of the queued items held now, for admission_now under the lock.
+# Called before the lock (add_admit); an unreadable queue prints [], so every queued item counts.
+admission_held() { snap_json '[.[] | select(.hold != null) | .slug]' queued 2>/dev/null || echo '[]'; }
 
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
 # #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
@@ -72,13 +71,13 @@ make_room() {
 # admission_since -> the UTC start of the window the log and the held count keep.
 admission_since() { now_utc "$AQ_HELD_DAYS days ago"; }
 
-# admit <from> <priority> <tags> <project> <slug> <title> -> 0 when the add may go in; else says
+# admit <from> <priority> <tags> <project> <slug> <title> [<held slugs JSON>] -> 0 when the add may go in; else says
 # why on stderr, logs the hold and returns 1. An unreadable queue admits with a warning: the check
 # never blocks work on its own fault. The log keeps the window only, since a filer retries.
 admit() {
   local from=$1 priority=$2 tags=$3 project=$4 slug=$5 title=$6 now r l
   [ "$AQ_CAP" != 0 ] || return 0
-  now="$(admission_now)" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
+  now="$(admission_now "${7:-}")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ && "$l" =~ ^[0-9]+$ ]] ||
     { echo "agent-queue: admission could not read the queue, so this add goes in unchecked" >&2; return 0; }
   [ "$r" -ge "$l" ] || return 0
   admission_log "$from" "$project" "$slug" "$title" "$r" "$l" cap
