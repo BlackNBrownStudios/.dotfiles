@@ -29,10 +29,10 @@ Each row comes with its project's stage, its lane and its tagged tier:
 
 ## Stage
 
-- `prod` (live users): bugs and small fixes only. No new features, no flags turned on, nothing touching production data.
+- `prod` (live users): bugs and small fixes only. No new features, no flags turned on, nothing touching production data. A private target row is the any-stage bullet's, never this one's.
 - `beta`: bugs, and small features that are fully described in the row.
 - `alpha`: judged as `beta`; `too-big` and `unclear` decide size and clarity, not the stage.
-- Any stage: a row whose whole change is a private preview, alpha or internal target (a host, namespace, overlay or rollout only its own people reach), touching no production data or traffic, is allowed at every stage, `prod` too; size, clarity, tier and the skips below still decide it, and a step that writes DNS, a secret or production data is still prod-write. Why: kbp-49 and kbp-50 add the portfolio's private preview and were skipped as prod features (ask VrW5JU, 2026-11-30).
+- Any stage: a row whose whole change is a private preview, alpha or internal target, touching no production data or traffic, is allowed at every stage, `prod` too: its own new host, namespace or overlay (and its rollout) that only its own people reach, with no edit to the live app's manifests, base, ingress, certificates or namespace. A row that edits any of those is judged by its stage; size, clarity, tier and the skips below still decide the rest, and a step that writes DNS, a secret or production data is still prod-write. Why: kbp-49 and kbp-50 add the portfolio's private preview and were skipped as prod features (ask VrW5JU, 2026-11-30).
 - (stage-limit) The row is more than its project's stage allows above.
 
 ## Always skip
