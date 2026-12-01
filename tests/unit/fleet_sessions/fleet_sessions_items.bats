@@ -692,7 +692,7 @@ load 'common'
 @test "a running canary with a dirty tree names its score and close, never a PR (ar-5878)" {
   # 2026-11-30: lab agent-9 and razer agent-8 read "dirty file(s), no PR", took the shepherd's open-the-PR
   # nudge as against their canary brief, and sat STALLED 9h with nothing telling them to score again.
-  local step='canary canary-x-2026w49 still open: fleet-bench canary score unless it scored, then fleet-dispatch canary-close canary-x-2026w49; a canary opens no PR'
+  local step='canary canary-x-2026w49 still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close canary-x-2026w49; a canary opens no PR'
   run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'own:canary-x-2026w49'
   assert_output "STALLED 2 dirty file(s), $step"
   run work_blockers '' idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'own:canary-x-2026w49'
