@@ -44,6 +44,7 @@ pub mod home;
 pub mod host_history;
 pub mod host_now;
 pub mod infra;
+pub mod intake;
 pub mod intake_trace;
 pub mod item_history;
 pub mod jobpods;
