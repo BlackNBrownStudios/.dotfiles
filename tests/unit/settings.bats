@@ -33,6 +33,9 @@ seed_runner_confs() {
   # the kpi conf's one line (the buzz budget), the KPI thresholds file
   mkdir -p "$HOME/.config/agentctl"
   printf 'buzzes_per_day_max=15\n' >> "$HOME/.config/agentctl/kpi-thresholds"
+  # the model conf, model-lane's lanes.yaml (private): the lines its rows name, at their stock values
+  mkdir -p "$HOME/.claude/skills/model-lane"
+  printf 'mode: auto\nlanes:\n  opus: {trial_share: 3}\n  sonnet: {trial_share: 2}\nfill:\n  codex:sol: {source: codex, target: 90}\n' > "$HOME/.claude/skills/model-lane/lanes.yaml"
 }
 
 H=3600
@@ -579,6 +582,39 @@ ROWS
   assert_success
   run "$ST" set classes.starve_days 9
   assert_success
+}
+
+@test "a yaml conf row reads its default at its dot path, and settings overrides prints a group's live layer with each row's path and type" {
+  assert_equal "$(settings_default model.CODEX_FILL_TARGET)" 90
+  assert_equal "$(settings_get model.TRIAL_SHARE.sonnet)" 2
+  assert_equal "$(settings_get model.LANE_MODE)" auto
+  assert_equal "$(settings_conf_name model.CODEX_FILL_TARGET)" fill.codex:sol.target
+  run --separate-stderr "$ST" overrides model
+  assert_success
+  assert_output ''
+  printf 'model.TRIAL_SHARE.opus|5|0||t\nmodel.LANE_MODE|shadow|0||t\n' > "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" overrides model
+  assert_success
+  assert_output "$(printf 'model.LANE_MODE\tshadow\tmode\tenum\nmodel.TRIAL_SHARE.opus\t5\tlanes.opus.trial_share\tint')"
+  # a malformed row of the group stops its reader, naming the row, as a bad conf line would
+  printf 'model.CODEX_FILL_TARGET|lots|0||t\n' >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" overrides model
+  assert_failure 1
+  [[ "$stderr" == *"a model.CODEX_FILL_TARGET row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  run "$ST" overrides 'model; true'
+  assert_failure
+  # a yaml conf it cannot read is an empty default with one line naming the file, never a silent one
+  rm "$HOME/.claude/skills/model-lane/lanes.yaml"
+  run --separate-stderr settings_default model.LANE_MODE
+  assert_output ''
+  [[ "$stderr" == *"cannot read the yaml conf $HOME/.claude/skills/model-lane/lanes.yaml"* ]] || fail "$stderr"
+}
+
+@test "settings promote refuses a yaml conf row, naming the file" {
+  printf 'model.CODEX_FILL_TARGET|95|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$ST" promote model.CODEX_FILL_TARGET --dry-run
+  assert_failure
+  assert_output --partial "a yaml conf, which promote does not write yet"
 }
 
 @test "a prefixed conf outside the repo names its line by prefix" {
