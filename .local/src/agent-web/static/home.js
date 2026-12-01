@@ -439,7 +439,6 @@ for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
 });
 $("home").addEventListener("toggle", (e) => {
   askTrace(e, renderHome);
-  if (e.target.dataset && e.target.dataset.k) askst.open[e.target.dataset.k] = e.target.open;
 }, true);
 
 // A page's link, `#home/ask/<id>` (agent-notify's ask: ref): the read show() starts opens that

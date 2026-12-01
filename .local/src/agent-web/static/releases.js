@@ -553,7 +553,6 @@ function appStatus() {
   h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;
   return h + secHead("", "Incidents", d.incidents.length || null) + appIncidents(d.incidents);
 }
-$("releases").addEventListener("toggle", (e) => { if (e.target.dataset?.k) REL_OPEN[e.target.dataset.k] = e.target.open; }, true);
 
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
