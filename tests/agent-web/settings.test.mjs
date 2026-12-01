@@ -295,15 +295,15 @@ test("the Projects tab draws each project's switches: dispatch is one button tha
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
 const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
 // hub_core::stage_switch::Stages: the public registry's four stages, none held.
-const stageRow = (stage, from, to, path, o) => ({ stage, from, to, path, hold: stage, tag: null, held: null, ...o });
+const stageRow = (stage, to, path, o) => ({ stage, to, path, hold: stage, held: null, ...o });
 const stages = (held = {}) => ({
   error: null,
   states: [],
   rows: [
-    stageRow("intake", "want", "backlog", "want -> agent backlog"),
-    stageRow("promote", "backlog", "queued", "agent backlog -> up next"),
-    stageRow("dispatch", "queued", "running", "up next -> running"),
-    stageRow("land", "review", "done", "on a PR -> done 24h"),
+    stageRow("intake", "backlog", "want -> agent backlog"),
+    stageRow("promote", "queued", "agent backlog -> up next"),
+    stageRow("dispatch", "running", "up next -> running"),
+    stageRow("land", "done", "on a PR -> done 24h"),
   ].map((r) => ({ ...r, held: held[r.stage] || null })),
 });
 const live = (o = {}) => ({

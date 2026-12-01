@@ -14,15 +14,12 @@ use crate::settings_live::{HoldRow, Holds};
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Switch {
     pub stage: String,
-    /// The states it moves work between, as ids (`backlog`, `queued`); `from` may be a point (`want`).
-    pub from: String,
+    /// The state it moves work into, as an id (`queued`).
     pub to: String,
     /// The same in the states' words: `agent backlog -> up next`.
     pub path: String,
     /// The agent-hold resource Hold and Release write.
     pub hold: String,
-    /// The per-project tag that switches it for one board, when it has one.
-    pub tag: Option<String>,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -55,11 +52,9 @@ impl Stages {
             .iter()
             .map(|s| Switch {
                 stage: s.id.clone(),
-                from: s.from.clone(),
                 to: s.to.clone(),
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
                 hold: s.hold.clone(),
-                tag: s.tag.clone(),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
@@ -135,10 +130,7 @@ mod tests {
         let want: Vec<_> = reg.stages.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, want);
         let promote = s.rows.iter().find(|r| r.stage == "promote").unwrap();
-        assert_eq!(
-            (promote.from.as_str(), promote.to.as_str()),
-            ("backlog", "queued")
-        );
+        assert_eq!(promote.to, "queued");
         assert_eq!(promote.path, "agent backlog -> up next");
         assert!(promote.held.is_some());
         assert_eq!(

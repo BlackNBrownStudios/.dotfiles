@@ -38,7 +38,7 @@ const liveReq = (kind, arg) => ({
   hold: () => ({ target: (slive.draft.holdResource || "").trim() || "dispatch", hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
   release: () => ({ target: arg }),
   // A stage's Hold takes the hours and reason from the Hold form under Holds.
-  "stage-hold": () => ({ target: arg, hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
+  "stage-hold": () => ({ ...liveReq("hold"), target: arg }),
   "stage-release": () => ({ target: arg }),
   pause: () => ({ reason: slive.draft.pauseReason.trim() }),
   resume: () => ({}),

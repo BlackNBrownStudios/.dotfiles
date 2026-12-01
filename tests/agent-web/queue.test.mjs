@@ -43,9 +43,9 @@ const node = (key, label, o = {}) => ({ key, label, count: "4", sub: "p90 2h", h
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", sub: "ok" }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
-  node("promote", "promote", { stage: true, count: "0", sub: "0%" }),
+  node("promote", "promote", { count: "0", sub: "0%" }),
   node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
-  node("dispatch", "dispatch", { stage: true, count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "queue", state: "", section: "" } }),
+  node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "queue", state: "", section: "" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "queue", state: "running", section: "running" } }),
   node("waiting", "needs you", { count: "2", hot: true }),
   node("done", "done 24h", { count: "9" }),

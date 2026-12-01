@@ -68,9 +68,6 @@ pub struct Strip {
     pub error: Option<String>,
     /// The read answered but fleet-bench has written no snapshot, so inbox and agent backlog are `-`.
     pub absent: bool,
-    /// Why the stage registry or the holds could not be read: with no registry there is no chip but
-    /// the drain, and with no holds every stage reads stopped.
-    pub stages_error: Option<String>,
 }
 
 const QUEUE: &str = "queue";
@@ -175,7 +172,6 @@ impl Strip {
         chips.push(chip("drain", "drain", recent.map(drain), queue_to("")));
         Strip {
             chips,
-            stages_error: stages.error.clone(),
             ..Strip::default()
         }
     }
@@ -293,8 +289,6 @@ impl From<&Problem> for Trouble {
 pub struct Node {
     pub key: String,
     pub label: String,
-    /// A stage (an arrow between two states), not a state.
-    pub stage: bool,
     /// The live count; None reads `-`.
     pub count: Option<String>,
     /// `p90 2.8d`, `ok` for an empty step, `24h` on done.
@@ -436,7 +430,6 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     Node {
         key: c.key.clone(),
         label: c.label.clone(),
-        stage: c.stage,
         count,
         sub,
         hot: s.is_some_and(past_bound),
@@ -536,7 +529,7 @@ impl Rail {
             reading: read.is_none(),
             error: strip.error,
             absent: strip.absent,
-            stages_error: strip.stages_error,
+            stages_error: stages.error.clone(),
         }
     }
 }
@@ -728,7 +721,7 @@ pub(crate) mod tests {
         let held = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         let r = Rail::build(Some(&queue()), None, &held, 0);
         let promote = node_at(&r, "promote");
-        assert!(promote.stopped && promote.stage);
+        assert!(promote.stopped);
         let stop = promote.stop.as_deref().unwrap();
         assert!(stop.contains("agent-hold release promote"), "{stop}");
         // Negative control: nothing else is held, so no other stage is stopped.
@@ -750,9 +743,9 @@ pub(crate) mod tests {
             .filter(|c| c.stage)
             .all(|c| c.stop.is_some()));
         let none = Stages::of(Err("gone".into()), &Holds::default());
-        let st = Strip::build(None, &none);
-        assert_eq!(st.line(), "drain -");
-        assert_eq!(st.stages_error.as_deref(), Some("gone"));
+        assert_eq!(Strip::build(None, &none).line(), "drain -");
+        let r = Rail::build(None, None, &none, 0);
+        assert_eq!(r.stages_error.as_deref(), Some("gone"));
     }
 
     /// The mockup's snapshot: dispatch stopped by the slots gate, up next far past its bound, and

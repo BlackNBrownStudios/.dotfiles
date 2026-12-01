@@ -271,7 +271,6 @@ mod tests {
         Node {
             key: key.into(),
             label: label.into(),
-            stage: false,
             count: Some(count.into()),
             sub: sub.into(),
             hot: false,
