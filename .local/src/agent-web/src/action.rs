@@ -117,6 +117,32 @@ mod tests {
     }
 
     #[test]
+    fn a_row_is_described_in_the_words_the_page_keys_on() {
+        let d = serde_json::to_value(action_table::find("focus-move").unwrap()).unwrap();
+        assert_eq!(d["on"], "focus");
+        assert_eq!(d["confirm"], "once");
+        let kinds: Vec<_> = d["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap(), p["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("target", "line"),
+                ("to", "word"),
+                ("tag", "word"),
+                ("untag", "flag")
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(action_table::find("inbox-capture").unwrap()).unwrap()["on"],
+            "daily"
+        );
+    }
+
+    #[test]
     fn an_unknown_name_is_no_row() {
         assert!(action_table::find("rm-rf").is_none());
         assert!(row("rm-rf", false).is_err());

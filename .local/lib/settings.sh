@@ -25,29 +25,33 @@ settings_now() { printf '%s' "${SETTINGS_NOW:-${EPOCHSECONDS:-$(date +%s)}}"; }
 # The registry, read once per process at source time (a $(...) reader inherits it) and again only
 # when SETTINGS_REGISTRY names another file. US separates the fields: read collapses runs of a
 # whitespace IFS, so an empty field would shift the columns.
-declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=()
-declare -ga _ST_KEYS=()
+declare -gA _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _ST_WHO=() _ST_RULE=() _ST_REASON=() _ST_FILE=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=()
+declare -ga _ST_KEYS=() _ST_PENDING=()
 _ST_FROM="" _ST_DAYS=""
 
 _settings_load() {
-    local US=$'\x1f' tag a b c d e f g h out
-    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=() _ST_KEYS=()
+    local US=$'\x1f' tag a b c d e f g h i j k out
+    _ST_TYPE=() _ST_MIN=() _ST_MAX=() _ST_VALUES=() _ST_CONF=() _ST_DEF=() _ST_WHO=() _ST_RULE=() _ST_REASON=() _ST_FILE=() _SC_PATH=() _SC_ENV=() _SC_DIR=() _SC_FILE=() _SC_JSON=() _SC_PREFIX=() _ST_PATH=() _ST_KEYS=() _ST_PENDING=()
     _ST_FROM="" _ST_DAYS=""
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
         (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(.value.json // false)\u001f\(.value.prefix | s)"),
+        ((.pending // [])[] | "@pending\u001f\(.)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
-            (if has("default") then "=\(.default | s)" else "" end), (.path | s)] | join("\u001f"))
+            (if has("default") then "=\(.default | s)" else "" end), (.path | s),
+            (.who | s), (.rule | s), (.file | s), (.reason | s)] | join("\u001f"))
         ' "$SETTINGS_REGISTRY" 2>/dev/null) || return 1
-    while IFS=$US read -r tag a b c d e f g h; do
+    while IFS=$US read -r tag a b c d e f g h i j k; do
         case "$tag" in
             @days) _ST_DAYS=$a ;;
+            @pending) _ST_PENDING+=("$a") ;;
             @conf) _SC_PATH[$a]=$b; _SC_ENV[$a]=$c; _SC_DIR[$a]=$d; _SC_FILE[$a]=$e
                    [[ "$f" != true ]] || _SC_JSON[$a]=1
                    _SC_PREFIX[$a]=$g ;;
             *) _ST_KEYS+=("$tag"); _ST_TYPE[$tag]=$a; _ST_MIN[$tag]=$b; _ST_MAX[$tag]=$c
                _ST_VALUES[$tag]=$d; _ST_CONF[$tag]=$e
+               _ST_WHO[$tag]=$h; _ST_RULE[$tag]=$i; _ST_FILE[$tag]=$j; _ST_REASON[$tag]=$k
                # a row with a default is set here only, so [[ -v ]] tells it from a conf key's
                [[ -z "$f" ]] || _ST_DEF[$tag]=${f#=}
                [[ -z "$g" ]] || _ST_PATH[$tag]=$g ;;
@@ -78,6 +82,67 @@ settings_keys() {
 
 # settings_has KEY -> exit 0 when the registry has a row for KEY
 settings_has() { [[ -n "${1:-}" ]] && _settings_ready 2>/dev/null && [[ -n "${_ST_TYPE[$1]+x}" ]]; }
+
+# settings_locked KEY -> exit 0 when KEY's row is a locked one: a safety switch the registry shows with
+# its reason and file, which no one sets; it changes only by a PR to that file
+settings_locked() { settings_has "$1" && [[ "${_ST_TYPE[$1]}" == locked ]]; }
+
+# settings_locked_words KEY -> why KEY cannot be set, for a message
+settings_locked_words() {
+    echo "$1 is locked: ${_ST_REASON[$1]:-its row gives no reason} It changes only by a PR to ${_ST_FILE[$1]:-its file} (rule ${_ST_RULE[$1]:-none})"
+}
+
+# The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex, Gemini,
+# opencode, and a dispatched queue item. Any one of them set makes this run an agent session's.
+SETTINGS_AGENT_ENV="CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM"
+
+# settings_agent_session -> NAME=value of the first SETTINGS_AGENT_ENV variable set in this run, exit 1
+# when none is (a hand run, or a unit's)
+settings_agent_session() {
+    local v
+    for v in $SETTINGS_AGENT_ENV; do
+        [[ -n "${!v:-}" ]] && { printf '%s=%s' "$v" "${!v}"; return 0; }
+    done
+    return 1
+}
+
+# settings_refusal KEY ACTOR -> exit 0 when ACTOR (settings' actor: agent-web or hand) may set or end
+# KEY; else print why. A locked key is refused to everyone. A who: human key is refused to an agent
+# session: it loosens a check on the agent, raises spend, or changes what reaches the human, so the
+# human sets it on agent-web's Settings page (the audited route, ACTOR agent-web). The env test is a
+# floor, not a wall: a session that strips its env is not stopped by it (settings.md, "Who may set a key").
+settings_refusal() {
+    local session
+    settings_has "$1" || return 0
+    # gate: settings-authority
+    if settings_locked "$1"; then settings_locked_words "$1"; return 1; fi
+    [[ "${_ST_WHO[$1]}" == human && "$2" != agent-web ]] || return 0
+    session=$(settings_agent_session) || return 0
+    echo "$1 is who: human, and this is an agent session ($session): the human sets it on agent-web's Settings page; ask with agent-ask post (rule ${_ST_RULE[$1]:-settings-who-human})"
+    return 1
+}
+
+# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME.
+settings_has_row() {
+    _settings_ready || return 1
+    local k
+    for k in "${_ST_KEYS[@]}"; do [[ "$k" == "$1" || "$k" == "$1".* ]] && return 0; done
+    return 1
+}
+
+# settings_covers NAME -> exit 0 when the registry speaks for NAME, the key a surface would have (a
+# hook, guard, stop script, runner conf line or KPI bar: settings_coverage.bats): a row of NAME or
+# under it, or a glob of the registry's `pending` list, the surfaces with no row yet, which only
+# shrinks
+settings_covers() {
+    settings_has_row "$1" && return 0
+    local k
+    for k in "${_ST_PENDING[@]}"; do
+        # shellcheck disable=SC2053 # a pending entry is a glob
+        [[ "$1" == $k ]] && return 0
+    done
+    return 1
+}
 
 # settings_window_max_days -> the longest window `settings set` takes, from the registry
 settings_window_max_days() { _settings_ready && printf '%s' "$_ST_DAYS"; }
@@ -224,6 +289,8 @@ _settings_scan() {
     now=$(settings_now)
     while IFS='|' read -r k v f u by || [[ -n "$k" ]]; do
         if [[ "$1" == *. ]]; then [[ "$k" == "$1"* ]] || continue; else [[ "$k" == "$1" ]] || continue; fi
+        # a row of a locked key is no override: nothing sets one, and a hand-written one must not stop its group
+        ! settings_locked "$k" || continue
         settings_row_ok "$k" "$v" "$f" "$u" || { printf '!%s' "$k"; return 1; }
         if [[ -z "$u" ]]; then std[$k]=$v
         elif ((f <= now && now < u)); then win[$k]="$v"$'\twindow '"$u"
@@ -267,6 +334,7 @@ settings_get() {
     local v row src
     _settings_ready || return 0
     settings_has "$1" || { echo "${0##*/}: $1 is not a setting in $SETTINGS_REGISTRY" >&2; return 0; }
+    if settings_locked "$1"; then echo "${0##*/}: $(settings_locked_words "$1")" >&2; return 0; fi
     row=$(_settings_in_force "$1") || { _settings_bad_row "$1"; return 0; }
     if [[ -n "$row" ]]; then v=${row%%$'\t'*}; src=$SETTINGS_OVERRIDES
     else
@@ -370,7 +438,8 @@ settings_write() {
 }
 
 # settings_log OP KEY VALUE FROM UNTIL BY -> one line appended to SETTINGS_HISTORY, the record
-# `settings history` reads: OP is set or end; an empty VALUE, FROM or UNTIL is null
+# `settings history` reads: OP is set, end or refused (a set or end settings_refusal stopped); an empty
+# VALUE, FROM or UNTIL is null
 settings_log() {
     mkdir -p "$(dirname "$SETTINGS_HISTORY")" || return 1
     jq -cn --argjson at "$(settings_now)" --arg op "$1" --arg key "$2" --arg value "$3" \
