@@ -95,17 +95,24 @@ fn to_add(add: bool, task: Option<&str>) -> Result<String> {
 }
 
 /// `--task`'s text as the one open task line `add_lines` files: the text itself when it is
-/// already an open task line, else `- [ ] <text>`. One line only, so it is one task and no prose.
+/// already an open task line, else `- [ ] <text>` with a leading plain bullet dropped. One line
+/// only, so it is one task and no prose; a closed task has nothing left to file.
 fn task_line(text: &str) -> Result<String> {
     let t = text.trim();
     if t.is_empty() || t.contains('\n') {
         bail!("--task takes one line of task text");
     }
-    Ok(if md::is_open_task(t) {
-        t.to_string()
-    } else {
-        format!("- [ ] {t}")
-    })
+    if md::is_open_task(t) {
+        return Ok(t.to_string());
+    }
+    if md::is_task(t) {
+        bail!("--task takes an open task; '{t}' is closed");
+    }
+    let bare = t
+        .strip_prefix("- ")
+        .or_else(|| t.strip_prefix("* "))
+        .unwrap_or(t);
+    Ok(format!("- [ ] {}", bare.trim_start()))
 }
 
 /// The lock every read-modify-write of the backlog holds (`notes backlog`, `notes today`), so a
@@ -349,6 +356,8 @@ mod tests {
     fn a_task_flag_is_one_open_task_line() {
         assert_eq!(task_line(" fix the chip ").unwrap(), "- [ ] fix the chip");
         assert_eq!(task_line("- [/] doing it").unwrap(), "- [/] doing it");
+        assert_eq!(task_line("- fix the chip").unwrap(), "- [ ] fix the chip");
+        assert!(task_line("- [x] done already").is_err());
         assert!(task_line("  ").is_err());
         assert!(task_line("a\nb").is_err());
         let (out, n) =

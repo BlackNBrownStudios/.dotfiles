@@ -301,7 +301,7 @@ async function rowEdit(change, removed, base) {
     return false;
   }
   let ok = false;
-  fcs.busy = true; fcs.undo = null;
+  fcs.busy = true; fcs.undo = null; fcs.did = null;
   try {
     const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"), v.note.rel);
     fcs.data = view;
@@ -359,12 +359,13 @@ function addTask(lane, text) {
   });
 }
 
-// The action table's notes rows, read once; a failed read draws no capture bar and no `...`.
+// The action table's notes rows, read once; a failed read draws no capture bar and no `...`
+// until the tab is opened again.
 let actsAsked = false;
 async function loadActs() {
   if (actsAsked) return;
   actsAsked = true;
-  try { fcs.acts = (await api("/api/action")).filter((a) => a.on === "daily" || a.on === "focus"); } catch { fcs.acts = []; }
+  try { fcs.acts = (await api("/api/action")).filter((a) => a.on === "daily" || a.on === "focus"); } catch { fcs.acts = []; actsAsked = false; }
   redraw();
 }
 // The focus verbs act on today's note, so only the page read as `daily` offers them.

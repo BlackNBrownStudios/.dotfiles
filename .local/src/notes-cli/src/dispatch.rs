@@ -213,7 +213,7 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
         Some(FocusCmd::Done { query }) => focus::done(prof, log, &query.join(" ")),
         Some(FocusCmd::Rm { query }) => focus::rm(prof, log, &query.join(" ")),
         Some(FocusCmd::Ingest { query, exact }) => {
-            focus::ingest(prof, log, &focus::pick(&query.join(" "), exact)?)
+            focus::ingest(prof, log, &focus::pick(prof, &query.join(" "), exact)?)
         }
         Some(FocusCmd::Mv {
             query,
@@ -224,13 +224,13 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
         }) => focus_move::mv(
             prof,
             log,
-            &focus::pick(&query.join(" "), exact)?,
+            &focus::pick(prof, &query.join(" "), exact)?,
             to.as_deref(),
             tag.as_deref(),
             untag,
         ),
         Some(FocusCmd::Start { query, exact }) => {
-            focus_sweep::start(prof, log, &focus::pick(&query.join(" "), exact)?)
+            focus_sweep::start(prof, log, &focus::pick(prof, &query.join(" "), exact)?)
         }
         Some(FocusCmd::Sweep) => focus_sweep::sweep(prof, log),
     }
