@@ -53,7 +53,7 @@ function triHead(d) {
   const n = tri.approved.size;
   const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${on && !tri.busy ? "" : " disabled"}>${esc(label)}</button>`;
   return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}` +
-    `${off.length ? `; inbox off: ${esc(off.join(", "))}` : ""}; switches in <a class="wl" href="${hrefTo("tab", "settings")}">Settings</a></span> ` +
+    `${off.length ? `; inbox off: ${esc(off.join(", "))}` : ""}; switches in <a class="wl" href="${hrefTo("section", "settings/intake")}">Settings</a></span> ` +
     `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>`;
 }
 

@@ -759,6 +759,51 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   grep -q 'id:gk-1 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "gk-1 left the agent board: $(grep gk-1 "$NOTES_FIXTURE/rows.game.agent")"
 }
 
+@test "human lane: the board worker judges a human row, so a human row is a candidate; an epic on it is never judged (ar-7225)" {
+  board_workers
+  project game beta "$SANDBOX/repos/game"
+  # no #worker tag: the board worker is the only one that may take them
+  row game human gh-1 "- [ ] feat(game): the human's row <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] epic(game): the whole season #high <!-- id:gh-2 -->"
+  row game agent ga-1 "- [ ] feat(game): the agent's row <!-- id:ga-1 -->"
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r '"\(.lane):\(.key):\(.worker)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1:board,human:gh-1:board'
+  # negative control: a worker pinned to the agent lane (the old workers.json) leaves the human row out
+  jq '.board.lane = "agent"' "$DISPATCH_WORKERS" > "$SANDBOX/workers-pinned.json"
+  DISPATCH_WORKERS="$SANDBOX/workers-pinned.json" run cmd_candidates
+  assert_equal "$(jq -r '"\(.lane):\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1'
+}
+
+@test "skip_exits: a human-lane skip takes hold whatever its rule, touches no board, and is not taken twice; an epic on the lane takes none (ar-7225)" {
+  exits_fixture
+  row game human gh-1 "- [ ] row gh-1 #high $T <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] row gh-2 #high $T <!-- id:gh-2 -->"
+  row game human gh-3 "- [ ] epic(game): the season #high <!-- id:gh-3 -->"
+  board_row game human gh-1 '[]' '[]'; board_row game human gh-2 '[]' '[]'; board_row game human gh-3 '[]' '[]'
+  jq -c 'if .id == "gh-3" then .type = "epic" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  # a plan rule and a person's rule: on the agent lane they would be tagged for a plan and filed on the sheet
+  verdict game human gh-1 skip; verdict game human gh-2 skip; verdict game human gh-3 skip
+  jq -c 'if .lane == "human" and .key == "gh-1" then .rule = "unclear" elif .lane == "human" then .rule = "design" | .agent_only = false else . end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  : > "$NOTES_FIXTURE/calls.log"
+  run skip_exits --dry-run
+  assert_output --partial 'hold	game	gh-1	unclear'
+  assert_output --partial 'hold	game	gh-2	design'
+  refute_output --partial 'gh-3'
+  skip_exits
+  assert_equal "$EXITS_HELD" 2
+  assert_equal "$(jq -r 'select(.exit and .lane == "human") | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" 'gh-1=hold,gh-2=hold'
+  # the agent lane's rows took their own exits, and the human rows touched no sheet
+  assert_equal "$PLAN_TAGGED" 2
+  run grep -E 'gh-[123]' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  assert_equal "$EXITS_HELD" 0
+  assert_equal "$EXITS_TAKEN" 0
+}
+
 @test "skip_exits: an agent row of a kind kinds.json turns off leaves the lane, #high to the human sheet and #low to improvements.md; an epic, a parent and a fix stay" {
   offkind_fixture
   : > "$NOTES_FIXTURE/calls.log"

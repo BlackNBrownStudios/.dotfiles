@@ -141,7 +141,7 @@ pub struct ProjectRow {
     pub focus_until: String,
 }
 
-/// The Projects group: a per-project switch table. Its own `error`, so a failed stats read leaves
+/// The Projects inner tab: a per-project switch table. Its own `error`, so a failed stats read leaves
 /// the registry settings drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ProjectsGroup {
@@ -159,7 +159,7 @@ pub struct IntakeDay {
     pub refused: usize,
 }
 
-/// The Intake group's counts for today (`notes ingest cap --days 1 --json`), every board the cap
+/// The Intake inner tab's counts for today (`notes ingest cap --days 1 --json`), every board the cap
 /// touched, the most refused first. Its own `error`, so a failed read leaves the switches drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct IntakeGroup {
@@ -407,7 +407,7 @@ fn focus_end(until: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// The Projects group from one read of `notes projects --stats --json`: every project, sorted by
+/// The Projects inner tab from one read of `notes projects --stats --json`: every project, sorted by
 /// profile then name. A failed read is the group's error, never an empty table.
 pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
     let mut rows: Vec<ProjectRow> = match stats {

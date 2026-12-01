@@ -36,7 +36,7 @@ Each row comes with its project's stage, its lane and its tagged tier:
 
 ## Always skip
 
-A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit its rule names (`skip_exits`), so pick the rule that names the real blocker.
+A skip does not park a row: `fleet-dispatch` gives each agent-lane skip the exit its rule names (`skip_exits`; a human-lane skip is held where it is), so pick the rule that names the real blocker.
 - plan: `unclear`, `bundle`, `too-big`, `multi-area`, `stage-limit`, `question`, `tier-above` and `unknown` tag the row `#plan`, and inbox-plan splits or rewrites it. A row still `too-big` after its plan takes the human exit below, its plan lines on the sheet row: an L row nobody can split is the human's decision.
 - human: `needs-person`, `release`, `prod-write`, `compliance`, `personal` and `design` move the row off the agent lane: an `#urgent`, `#high`, bare or `#requested` row to the human sheet, a `#low` one to `improvements.md`.
 - `waits`: an `#after/<row>` or `#pr/<owner>/<repo>/<N>` gate on the row or PR your reason names, when the row otherwise fits; else plan. Name the row id or `owner/repo#N` in the reason when you know it.
