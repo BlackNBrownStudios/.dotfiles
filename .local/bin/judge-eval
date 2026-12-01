@@ -685,6 +685,9 @@ promote() {
 
 # conf_var <lane> <VAR>: one variable of a lane's conf.
 conf_var() { ( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
+# lane_var <id> <NAME>: the setting runner.<id>.<NAME> when it has a registry row (an override or window
+# over its conf line), else the conf line as the conf sets it.
+lane_var() { if settings_has "runner.$1.$2"; then settings_get "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
 
 # The settings of a conf that are not gates: what makes it a runner (what it is, when it runs, what
 # it costs). Every other setting of a calling runner's conf is a gate its calls obey.
@@ -736,12 +739,10 @@ prompt_lane() {
     if [ -r "$schema" ]; then printf '\n--- SCHEMA %s ---\n%s\n' "$schema" "$(cat -- "$schema")"
     else say "$a: SCHEMA=$schema is not a readable file"; rc=1; fi
   fi
-  # the values in force: a setting's through settings_get (an override or window over its conf line),
-  # anything else as the conf sets it (a wrapped value is whole), not its first physical line
+  # the values in force (lane_var), a wrapped value whole, not its first physical line
   gates=""
   for k in $LANE_GATE_VARS; do
-    if settings_has "runner.$a.$k"; then v="$(settings_get "runner.$a.$k")"; else v="$(conf_var "$a" "$k")"; fi
-    [ -n "$v" ] && gates+="${gates:+$'\n'}$k=\"$v\""
+    v="$(lane_var "$a" "$k")"; [ -n "$v" ] && gates+="${gates:+$'\n'}$k=\"$v\""
   done
   [ -n "$(conf_var "$a" DELAY_RULES)" ] && gates+="${gates:+$'\n'}JUDGE_HARD_STOPS=\"$JUDGE_HARD_STOPS\""
   printf '\n--- gates in %s.conf ---\n%s\n' "$a" "${gates:-none}"
