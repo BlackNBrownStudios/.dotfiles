@@ -145,9 +145,14 @@ const deliverables = {
 const DEPTS = [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]];
 // Each cell word with its tone (hub_core::departments::Cell::tone).
 const CELLS = [["red", "bad"], ["amber", "warn"], ["off", "neutral"], ["ok", "ok"]];
+// Row i's department cells: each word and its tone, from one pick.
+const coverageCells = (i) => {
+  const picked = DEPTS.map(([d], j) => [d, pick(CELLS, i + j)]);
+  return { cells: Object.fromEntries(picked.map(([d, [w]]) => [d, w])), tones: Object.fromEntries(picked.map(([d, [, t]]) => [d, t])) };
+};
 const coverage = {
   table: { ...table(4, ["project", "type", "stage", ...DEPTS.map(([d]) => d)], ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: "red: a required department has a gap; amber: a gap before it is due; off: no source yet" },
-  rows: rows(4, (i) => ({ key: `bnb/${PROJECTS[i + 1]}`, profile: "bnb", name: PROJECTS[i + 1], type: pick(["game", "app"], i), stage: pick(["dev", "alpha", "beta"], i), cells: Object.fromEntries(DEPTS.map(([d], j) => [d, pick(CELLS, i + j)[0]])), tones: Object.fromEntries(DEPTS.map(([d], j) => [d, pick(CELLS, i + j)[1]])) })),
+  rows: rows(4, (i) => ({ key: `bnb/${PROJECTS[i + 1]}`, profile: "bnb", name: PROJECTS[i + 1], type: pick(["game", "app"], i), stage: pick(["dev", "alpha", "beta"], i), ...coverageCells(i) })),
   head: "2 red  |  14 off", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
 };
 

@@ -8,7 +8,7 @@
 // Each piece's hue is its tone (hub_core::vocab::Level), the word under the bar its tone's.
 const TONE_SAYS = { ok: "ok", warn: "needs a look", bad: "broken", neutral: NO_DATA };
 function cardHtml(c) {
-  const to = esc(c.link), hue = toneClass(c.tone);
+  const to = esc(c.link);
   const total = c.bar.reduce((n, s) => n + s.n, 0);
   const bar = total ? c.bar.map((s) => `<i class="${toneClass(s.tone)}" style="flex:${s.n}"></i>`).join("") : "<i></i>";
   const parts = c.parts.map((p) => `<a class="kp" href="${p.link ? esc(p.link) : to}"><span>${esc(p.label)}</span><b class="${toneClass(p.tone)}">${esc(p.value)}</b></a>`).join("");
@@ -16,7 +16,7 @@ function cardHtml(c) {
   const lists = c.lists.filter((l) => l.rows.length).map((l) => `<div class="kl"><div class="kfh">${esc(l.head)}</div>${l.rows.map(row).join("")}</div>`).join("");
   return `<section class="kcard" data-card="${esc(c.tab)}">` +
     `<a class="kt" href="${to}" title="${esc(c.counted)}">${esc(c.title)}<span aria-hidden="true">-&gt;</span></a>` +
-    `<div class="kbig ${hue}">${esc(c.big)}<span class="ku">${esc(c.unit)}</span></div>` +
+    `<div class="kbig ${toneClass(c.tone)}">${esc(c.big)}<span class="ku">${esc(c.unit)}</span></div>` +
     `<div class="kbar" title="${esc(TONE_SAYS[c.tone])}">${bar}</div>` +
     (parts ? `<div class="kparts">${parts}</div>` : "") +
     (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "") +
