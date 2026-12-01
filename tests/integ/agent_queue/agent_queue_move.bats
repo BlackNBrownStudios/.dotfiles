@@ -108,6 +108,9 @@ load 'common'
   assert_failure; assert_output --partial "already clear"
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate size/m
   assert_failure; assert_output --partial "not a board gate tag"
+  # Its own row is open, so after/<its row> reads pending, but it would wait on itself for good.
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate after/gm-7
+  assert_failure; assert_output --partial "its own row"
   [ -n "$(item running blk)" ]
   refute grep -qE ' (tag|unstart) ' "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on p1" --gate '#ask/p1'

@@ -172,15 +172,19 @@ cmd_return() {
   [ -n "$why" ] || die "a return says why: $usage"
   cancel_check "$why"
   [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
-  local AQ_RETURN_GATES=""
+  local AQ_RETURN_GATES="" own=""
+  [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
   for t in "${gtags[@]}"; do
     t="${t#\#}"
+    # A row gated after itself waits on its own close, which never comes; its open row reads pending.
+    [ -z "$own" ] || [ "$t" != "after/${own#*:}" ] || die "cannot return $slug behind $t: that is its own row, which would wait on itself for good"
     gw="$( (cmd_gate --json "$t") 2>/dev/null)"
     IFS=$'\x1f' read -r st gw < <(jq -r '[.state, .why] | join("\u001f")' <<<"$gw" 2>/dev/null)
     case "$st" in
       pending) [[ " $AQ_RETURN_GATES " == *" $t "* ]] || AQ_RETURN_GATES+="${AQ_RETURN_GATES:+ }$t" ;;
       clear) die "cannot return $slug behind $t: that gate is already clear${gw:+ ($gw)}, so its row would start again on the next pass; name a gate that still waits" ;;
       dead) die "cannot return $slug behind $t: that gate can never clear${gw:+ ($gw)}" ;;
+      '') die "cannot return $slug behind $t: agent-queue gate could not read it; try again once notes answers" ;;
       *) die "cannot return $slug behind $t: not a board gate tag (after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>)" ;;
     esac
   done
