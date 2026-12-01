@@ -810,6 +810,25 @@ mod tests {
     #[test]
     fn a_runner_page_reads_its_conf_runs_status_activity_calls_and_extras() {
         let (fx, paths) = fixture("full");
+        seed_conf(&paths);
+        seed_runs(&paths);
+        seed_calls(&paths);
+        seed_ingest(&paths);
+
+        let r = runner(&paths, "inbox-triage", T, &HashMap::new()).unwrap();
+        assert_page_head(&r, &paths);
+        assert_conf(&r);
+        assert_runs(&r);
+        assert_activity(&r);
+        assert_calls(&r);
+        assert_extras(&r);
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["extras"]["kind"], "ingest");
+        drop(fx);
+    }
+
+    /// Writes the `inbox-triage` conf and its role, the conf's INBOX pointed at the state dir.
+    fn seed_conf(paths: &Paths) {
         let st = &paths.jobs.agentctl;
         write(
             &paths.agents.join("inbox-triage.conf"),
@@ -828,6 +847,11 @@ mod tests {
             &paths.roles.join("distill.role"),
             "ROLE_DESC='reads, answers'\nROLE_WRITE=no\n",
         );
+    }
+
+    /// Writes the runs ledger, the in-flight marker, the status file and the activity log.
+    fn seed_runs(paths: &Paths) {
+        let st = &paths.jobs.agentctl;
         write(
             &st.join("runs.jsonl"),
             &[
@@ -865,6 +889,10 @@ mod tests {
             &st.join("inbox-triage/activity.log"),
             "[2025-11-03T10:00:00-08:00] outcome=NOOP moved 0\n[2025-11-03T11:00:00-08:00] outcome=FAILED model call failed\n",
         );
+    }
+
+    /// Writes the calls ledger: three calls of `inbox-triage` and one of another runner.
+    fn seed_calls(paths: &Paths) {
         let call = |at: i64, ms: u64, exit: u8, cost: f64| {
             format!(
                 r#"{{"agent":"inbox-triage","at":"{}","id":"c{at}","duration_ms":{ms},"exit":{exit},"gen_ai.response.model":"opus","cost_usd":{cost},"gen_ai.usage.input_tokens":10,"gen_ai.usage.output_tokens":5}}"#,
@@ -882,6 +910,10 @@ mod tests {
             ]
             .join("\n"),
         );
+    }
+
+    /// Writes the ingest steps: one too old, the intake ones, one that is no intake step.
+    fn seed_ingest(paths: &Paths) {
         let step = |at: i64, action: &str, text: &str| {
             format!(
                 r#"{{"ts":"{}","action":"{action}","from":"outbox","to":"demo","lane":"","text":"{text}"}}"#,
@@ -899,8 +931,11 @@ mod tests {
             ]
             .join("\n"),
         );
+    }
 
-        let r = runner(&paths, "inbox-triage", T, &HashMap::new()).unwrap();
+    /// The page's unreadable-line error, lane, state, timing, status and registry row.
+    fn assert_page_head(r: &Runner, paths: &Paths) {
+        let st = &paths.jobs.agentctl;
         assert_eq!(
             r.errors,
             vec![format!(
@@ -915,6 +950,10 @@ mod tests {
         assert_eq!(r.status["detail"], "moved 0; retry 12:05");
         assert_eq!(r.registry.role_desc, "reads, answers");
         assert_eq!(r.registry.model, "claude-opus-5-5");
+    }
+
+    /// The conf in file order, secrets masked.
+    fn assert_conf(r: &Runner) {
         // The conf in file order, secrets masked.
         let conf: Vec<(&str, &str)> = r
             .conf
@@ -925,6 +964,10 @@ mod tests {
         assert!(conf.contains(&("LANGFUSE_SECRET_KEY", "(set)")));
         assert!(conf.contains(&("API_TOKEN", "(set)")));
         assert!(conf.contains(&("DESCRIPTION", "Route the outbox")));
+    }
+
+    /// The runs, their log refs, the totals and the day strip.
+    fn assert_runs(r: &Runner) {
         // Runs: the one in flight first, then the window's newest first; the 20-day-old one
         // and another runner's are not here.
         let runs: Vec<(&str, Option<i64>)> = r
@@ -960,6 +1003,10 @@ mod tests {
         assert_eq!(r.days.len(), RUN_DAYS as usize);
         assert_eq!(r.days.iter().map(|d| d.runs).sum::<u32>(), 2);
         assert_eq!(r.days.last().map(|d| (d.runs, d.failed)), Some((1, 1)));
+    }
+
+    /// The activity lines, newest first.
+    fn assert_activity(r: &Runner) {
         // Activity newest first.
         assert_eq!(
             r.activity
@@ -968,6 +1015,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FAILED", "NOOP"]
         );
+    }
+
+    /// The calls block: the day, the week and the recent list.
+    fn assert_calls(r: &Runner) {
         // Calls: the day has two, one failed; the week has all three.
         let d = &r.calls.day;
         assert_eq!(
@@ -982,6 +1033,10 @@ mod tests {
         assert!(!r.calls.partial);
         assert_eq!(r.calls.recent.first().map(|c| c.at), Some(T - 3600));
         assert_eq!(r.registry.calls.n_24h, 2);
+    }
+
+    /// The ingest block: the week's intake steps, newest first.
+    fn assert_extras(r: &Runner) {
         // The ingest block: the week's intake steps, newest first.
         match &r.extras {
             Extras::Ingest {
@@ -1004,9 +1059,6 @@ mod tests {
             }
             e => panic!("{e:?}"),
         }
-        let json = serde_json::to_value(&r).unwrap();
-        assert_eq!(json["extras"]["kind"], "ingest");
-        drop(fx);
     }
 
     #[test]

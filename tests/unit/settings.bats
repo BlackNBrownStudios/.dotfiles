@@ -884,9 +884,24 @@ ROWS
   [[ "$stderr" == *"a kpi.cost_per_pr_max row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
 }
 
+@test "settings kpi FILE: a burn-down bar steps down by its amount each whole week from its date, never below 0" {
+  printf 'cost_per_pr_max=4.0\nfn_over_cap_max=505 -20/week from 2026-12-08\nnear_max=30 -20/week from 2026-11-24\n' > "$SANDBOX/kpi"
+  local at want near
+  for at in '2026-12-01 505 10' '2026-12-14T23:59:59Z 505 0' '2026-12-15 485 0' '2027-03-02 265 0'; do
+    read -r at want near <<<"$at"
+    SETTINGS_NOW=$(date -u -d "$at" +%s) run "$ST" kpi "$SANDBOX/kpi"
+    assert_success
+    assert_output "$(printf 'cost_per_pr_max=4.0\nfn_over_cap_max=%s\nnear_max=%s' "$want" "$near")"
+  done
+  # negative control: a value that is not the step form is passed through as written
+  printf 'odd_max=505 -20/day from 2026-12-08\n' > "$SANDBOX/kpi"
+  run "$ST" kpi "$SANDBOX/kpi"
+  assert_output 'odd_max=505 -20/day from 2026-12-08'
+}
+
 @test "the ratchet bars and the checks wait cap are locked rows: no value, and a set is refused" {
   local k
-  for k in kpi.dup_pairs_max kpi.chain_drift_max kpi.chain_inbox_drift_max kpi.worktrees_held_max kpi.worktrees_held_over_7d_max kpi.ask_wait_p90_min_max land.CHECKS_WAIT_TIMEOUT; do
+  for k in kpi.dup_pairs_max kpi.fn_over_cap_max kpi.chain_drift_max kpi.chain_inbox_drift_max kpi.worktrees_held_max kpi.worktrees_held_over_7d_max kpi.ask_wait_p90_min_max land.CHECKS_WAIT_TIMEOUT; do
     run "$ST" set "$k" 99
     assert_failure
     assert_equal "$(settings_get "$k")" ''

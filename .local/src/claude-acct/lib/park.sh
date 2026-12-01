@@ -392,10 +392,9 @@ park_arg_ok() {
     [[ "$3" =~ $re ]] || { echo "claude-acct: $1: $2 needs $need" >&2; return 1; }
 }
 
-# park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--cancel-ci] [--dry-run]
-park_flow() {
-    local verb="$1" what="" session="" window="" pane_t="" key="" server="" dry=0 stop=0 to_name="" to_dir="" srv reason="" for_item="" pr="" cancel_ci=""
-    shift
+# park_parse_args <flags and target...> -- park_flow's command line, read into its locals what, server, dry, stop, to_name, reason,
+# for_item, pr and cancel_ci; reads its verb. 2 on a bad flag, a second target or none.
+park_parse_args() {
     while (($#)); do
         case "$1" in
             --server) [[ -n "${2:-}" ]] || { echo "claude-acct: $verb: --server needs a value" >&2; return 2; }
@@ -414,6 +413,12 @@ park_flow() {
         esac
     done
     [[ -n "$what" ]] || { echo "claude-acct: $verb: name the tmux session, window or pane to $verb" >&2; return 2; }
+}
+
+# park_resolve_target -- park_flow's target split into server, session, window and pane_t, the PR and --to checks done, and to_dir
+# set to the --to account's dir. 2 on any refusal (its message is on stderr).
+park_resolve_target() {
+    local srv
     pr_park_ok "$verb" "$reason" "$pr" "$cancel_ci" || return
     srv=$(split_target "$what") ||
         { echo "claude-acct: $verb: '$what' is not [server/]session[:window] or a pane id" >&2; return 2; }
@@ -430,7 +435,11 @@ park_flow() {
         done < <(accounts)
         ((known)) || { echo "claude-acct: $verb: no account '$to_name' in $CONF (have: $(accounts | cut -d$'\037' -f1 | paste -sd' '))" >&2; return 2; }
     fi
+}
 
+# park_find_server -- park_flow's server, found when --server did not name it, and its session (a pane's), checked to exist.
+# 1 once refused.
+park_find_server() {
     if [[ -z "$server" ]]; then
         local s found=()
         while read -r s; do
@@ -451,11 +460,14 @@ park_flow() {
     if [[ -n "$window" ]] && ! has_window "$server" "$session" "$window"; then
         refuse "no window $window in session $session on server $server"; return
     fi
-    # Every check from here reads the pane and the ledger as they are under the lock.
-    ((dry)) || park_lock "$session" || return
+}
+
+# park_locate_claude -- find the one live claude of the target, under park_flow's lock: pid, pane, pane_pid, reg
+# and win, and the ledger key (park_flow's key and what). 1 once refused.
+park_locate_claude() {
     # A session target's ledger is the session; a window or pane is one claude among others, so
     # its ledger is session:%pane, and only that window or pane is searched.
-    local hits pid pane pane_pid reg win
+    local hits
     hits=$(find_claude "$server" "$session" "$window" "$pane_t")
     if [[ -z "$hits" ]]; then
         if [[ -z "$window$pane_t" && -f "$PARKED/$session" ]]; then
@@ -481,8 +493,12 @@ park_flow() {
     if [[ "$key" != "$session" && -f "$PARKED/$key" ]] && [[ "$(ledger_get "$PARKED/$key" session_id)" != "$(jq -r '.sessionId // empty' "$reg")" ]]; then
         refuse "ledger $PARKED/$key holds another session; unpark it or delete it first"; return
     fi
+}
 
-    local status sid cwd from b score name to note why shells=""
+# park_check_refusals -- read the claude's registry entry into status, sid, cwd and from, and the move's target (name, to, note), and
+# say why a park or move may not go ahead: shells holds its background shells. 1 once refused.
+park_check_refusals() {
+    local b score why
     status=$(jq -r '.status // empty' "$reg"); sid=$(jq -r '.sessionId // empty' "$reg"); cwd=$(jq -r '.cwd // empty' "$reg")
     [[ -n "$sid" && -d "$cwd" ]] || { refuse "its registry entry $reg has no session id or cwd"; return; }
     from=$(config_dir_of "$pid")
@@ -521,14 +537,15 @@ park_flow() {
         refuse "it is a hand-started session (its claude has no AGENT_QUEUE_ITEM): a load hold lowers it with agent-hold lower, and a PR wait is a dispatched session's, never parks it; the human parks their own with --why human"
         return 1
     fi
+}
 
-    local direct=0 base win
+# park_announce -- decide direct, base and item for the resume, and print the plan: what park_flow would do, or does.
+park_announce() {
     [[ "$pid" == "$pane_pid" ]] && direct=1
     base="claude $(carry_flags "$pid")--resume $(printf %q "$sid")"
     # A shell that exported these would otherwise keep the resume on the gateway.
     [[ "$from" == "$GATEWAY_FROM" ]] && base="env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN $base"
     # The queue item a pane claude's launch line carried (fleet-dispatch's), for its respawn.
-    local item=""
     ((direct)) && item=$(tr '\0' '\n' 2>/dev/null < "$PROC/$pid/environ" | sed -n 's/^AGENT_QUEUE_ITEM=//p' | awk 'NR==1')
     if [[ "$verb" == move ]]; then
         echo "claude-acct: move $key ($server $pane, claude $pid, $status) from $(name_of "$from") to $name ($note)"
@@ -549,7 +566,11 @@ park_flow() {
     else
         echo "  then: write $PARKED/$key${pr:+ (why=pr, pr=$pr)}${cancel_ci:+, cancel the CI runs of its branch no job has started}; claude-acct unpark $key resumes it with $base, on the account with room then"
     fi
-    ((dry)) && return 0
+}
+
+# park_exit_claude -- write the ledger beside the live one, type /exit and wait for the claude to go, then move the ledger
+# into place. 1 once refused (the pane left as it was).
+park_exit_claude() {
     leave_mode "$server" "$pane" || { refuse "pane $pane is in a tmux mode that did not close, or its mode cannot be read; typed nothing"; return; }
 
     # Written beside the ledger and renamed into place once the claude is gone, so a reader
@@ -573,6 +594,24 @@ park_flow() {
         refuse "claude $pid did not exit; look at the pane"; return
     fi
     mv -f "$tmp" "$PARKED/$key"
+    return 0   # a failed mv is not a refusal: the caller goes on, as it always has
+}
+
+# park_flow <park|move> <target> [--server S] [--to <account>] [--why <reason>] [--for <slug>] [--pr <owner/repo#N>] [--stop-shells] [--cancel-ci] [--dry-run]
+park_flow() {
+    local verb="$1" what="" session="" window="" pane_t="" key="" server="" dry=0 stop=0 to_name="" to_dir="" reason="" for_item="" pr="" cancel_ci=""
+    local pid pane pane_pid reg win status sid cwd from name to note shells="" direct=0 base item=""
+    shift
+    park_parse_args "$@" || return
+    park_resolve_target || return
+    park_find_server || return
+    # Every check from here reads the pane and the ledger as they are under the lock.
+    ((dry)) || park_lock "$session" || return
+    park_locate_claude || return
+    park_check_refusals || return
+    park_announce
+    ((dry)) && return 0
+    park_exit_claude || return
     if [[ "$verb" == park ]]; then
         park_unlock
         echo "claude-acct: parked $key: $PARKED/$key; claude-acct unpark $key resumes it"
