@@ -938,6 +938,17 @@ own_plan_item() {
     [ "$(realpath -m "$(fm_get "$f" plan)")" = "$(realpath -m "$1")" ]
 }
 
+# backfill_matches <dir>: BRIEF_JQ's records in <dir>/matches, from the queue, the board and the slugs
+# of the outbox's `item: <slug>` lines. Files, not arguments: the whole store is past the kernel's
+# argument limit. One list: --since widens done to every day and leaves the open states whole.
+backfill_matches() {
+  "$0" list --json --state all --since 3650d | jq -sc . >"$1/items" &&
+    notes board --json >"$1/board" &&
+    notes outbox list --json | jq -c '[.[].details[]? | select(startswith("item: ")) | ltrimstr("item: ")]' >"$1/outbox" &&
+    jq -j -n --slurpfile i "$1/items" --slurpfile b "$1/board" --slurpfile o "$1/outbox" \
+      '$i[0] as $items | $b[0] as $board | $o[0] as $outboxed | '"$BRIEF_JQ" >"$1/matches"
+}
+
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
   local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0 inbox=0
@@ -951,14 +962,8 @@ cmd_backfill_briefs() {
   # which would truncate a log the caller appends to.
   if [ -n "$check" ]; then exec 4>/dev/null; else exec 4>&1; fi
   command -v notes >/dev/null || die "backfill-briefs: no notes on PATH"
-  # Files, not arguments: the whole store is past the kernel's argument limit. One list: --since
-  # widens done to every day and leaves the open states whole.
   tmp="$(mktemp -d)" || die "backfill-briefs: no temp dir"
-  if ! { "$0" list --json --state all --since 3650d | jq -sc . >"$tmp/items" &&
-    notes board --json >"$tmp/board" &&
-    notes outbox list --json | jq -c '[.[].details[]? | select(startswith("item: ")) | ltrimstr("item: ")]' >"$tmp/outbox" &&
-    jq -j -n --slurpfile i "$tmp/items" --slurpfile b "$tmp/board" --slurpfile o "$tmp/outbox" \
-      '$i[0] as $items | $b[0] as $board | $o[0] as $outboxed | '"$BRIEF_JQ" >"$tmp/matches"; }; then
+  if ! backfill_matches "$tmp"; then
     rm -rf "$tmp"
     # The doctor's line still, so a busy lock reads as a FAIL that says so, not as no check at all.
     [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue, the board or the outbox (a busy queue lock?), so not checked"; return 1; }
