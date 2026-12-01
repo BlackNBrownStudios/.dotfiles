@@ -629,9 +629,9 @@ def phase_raw_s: (.eta_epoch - .made_epoch) / ([.phases_total - .phases_done, 1]
 # the default: {m, basis}. One rule for a session (session, then project) and an agent-queue item
 # (project, then fleet).
 def pace_pick($minb; $def; $cands):
-  ([$cands[] | select(.[1] | length >= $minb)] | first) as $c
+  (first($cands[] | {label: .[0], v: .[1]} | .n = (.v | length) | if .n >= $minb then . else empty end) // null) as $c
   | if $c == null then {m: $def, basis: "default"}
-    else {m: ($c[1] | median), basis: "\($c[0])(\($c[1] | length))"} end;
+    else {m: ($c.v | median), basis: "\($c.label)(\($c.n))"} end;
 def basis_label: if . == null then null
   else .basis + (if .factor != null then " x\(.factor) (n=\(.factor_n))" else "" end) end;
 # scores in -> one object per basis kind: how far its raw ETAs ran, and the calibration factor
