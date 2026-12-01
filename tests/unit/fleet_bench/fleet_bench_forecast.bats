@@ -285,6 +285,22 @@ rowp() {
   assert_line --partial 'game-agent-1:1  three'
 }
 
+@test "eta --json and forecast give one session the same finish, from the estimate's own seconds a phase (ar-4713)" {
+  row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
+  row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 1800
+  row a lab/game-agent-1:1 2 4 > "$SNAP"; sample_at 4230    # phase 1 took 40.5 min: per_phase_min is stored as 40
+  run "$SUBJECT" eta --json
+  assert_success
+  local eta pm
+  eta=$(jq -r .eta_epoch <<<"$output"); pm=$(jq -r .phase_min <<<"$output")
+  assert_equal "$eta" $((T0 + 4230 + 2 * 2430))
+  assert_equal "$pm" 40
+  run env BENCH_NOW=$((T0 + 4230)) "$SUBJECT" forecast --json
+  assert_success
+  assert_equal "$(jq -r '.schedule[0].finish_p50' <<<"$output")" "$eta"
+  assert_equal "$(jq -r '.schedule[0].phases | map(.p50) | join(" ")' <<<"$output")" "$((T0 + 4230 + 2430)) $eta"
+}
+
 @test "forecast says not draining when inflow is at or above burn, and gives a drain time otherwise" {
   row a lab/game-agent-1:1 0 2 > "$SNAP"; sample_at 0
   row a lab/game-agent-1:1 1 6 > "$SNAP"; sample_at 3600
