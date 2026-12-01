@@ -727,7 +727,7 @@ chain_phase() {
   refute_output --partial 'a close there before its next sync conflicts'
 }
 
-# ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor, promoted}, so fleet-bench never
+# ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
 # reads activity.log's words. The gate is held_short once, here, at the writer.
 last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl" | jq -c 'del(.ts)'; }
 
@@ -739,7 +739,7 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
   [ "$(wc -l < "$d/passes.jsonl")" = 1 ] || fail "$(cat "$d/passes.jsonl")"
-  assert_equal "$(last_pass)" '{"outcome":"BLOCKED","gate":"no account has room","started":0,"floor":false,"promoted":0}'
+  assert_equal "$(last_pass)" '{"outcome":"BLOCKED","gate":"no account has room","started":0,"floor":false}'
   jq -e '.ts | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T")' "$d/passes.jsonl" >/dev/null || fail "no ISO ts: $(cat "$d/passes.jsonl")"
   # NEGATIVE CONTROL: a dry run is no pass and writes no record
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
@@ -763,14 +763,14 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   export DISPATCH_RUN_FLOOR=2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true,"promoted":0}'
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true}'
 }
 
 @test "pass record: a start with room under the pace writes floor false, the negative control of the floor start (ar-5022)" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":false,"promoted":0}'
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":false}'
 }
 
 @test "pass record: a start that failed writes FAILED with the gate 'a start failed' (ar-5022)" {
@@ -778,5 +778,5 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   stub wt 'exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure
-  assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false,"promoted":0}'
+  assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false}'
 }

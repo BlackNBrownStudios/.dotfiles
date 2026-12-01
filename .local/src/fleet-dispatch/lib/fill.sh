@@ -506,9 +506,6 @@ promote() {
   # A chain prints one such line a phase, `held` for each phase it filed on its own row: its first
   # queued phase is what was promoted, and it works its own story row, not this one.
   slug=$(awk '$1 == "queued" && $3 == "->" { print $2; exit }' <<<"$out"); PROMOTED=$slug
-  # The promote stage's step on the chain log (stages.json), and the pass's count of it (pass_record).
-  promote_event promoted "$project" "${title:-$key}" --id "$id" --item "$slug" --to queued ${plan:+--why "the chain of $(basename "$plan")"}
-  PASS_PROMOTED=$(( ${PASS_PROMOTED:-0} + 1 ))
   candidates_drop "$project" "$lane" "$key"
   [ -n "$plan" ] || agent-queue set "$slug" "lane=$lane" ${prof:+"profile=$prof"} ${area:+"area=$area"} ${asked:+"asked=$asked"} ${asker:+"asker=$asker"} ${PROMOTE_MODEL:+"model=$PROMOTE_MODEL"} >/dev/null
   # A chain's phases each carry the row's tags, #requested included, so each carries its asker too.
@@ -518,9 +515,18 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
+  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"
+  echo "queued $project: $id"
+}
+
+# promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
+# stage's step on the chain log (stages.json; P5's pipeline view counts promotions there) and the activity line.
+# A chain that filed every phase on its own row queued nothing (no slug), so it promoted nothing here.
+promoted_log() {
+  local project=$1 lane=$2 id=$3 slug=$4 title=$5 tags=$6 plan=${7-}
+  [ -z "$slug" ] || promote_event promoted "$project" "$title" --id "$id" --item "$slug" --to queued ${plan:+--why "the chain of $(basename "$plan")"}
   if [ -n "$plan" ]; then logline "filed the chain of $(basename "$plan") from $project $lane row${tags:+ ($tags)}: $id${slug:+, first item $slug}"
   else logline "filled queue item $slug from $project $lane row${tags:+ ($tags)}: $id"; fi
-  echo "queued $project: $id"
 }
 
 # cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the

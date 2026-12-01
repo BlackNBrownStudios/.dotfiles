@@ -482,14 +482,17 @@ cancel_record_only() {
   added=$(notes log --days 3650 --item "$slug" --json 2>/dev/null | jq -sc 'map(select(.action == "item-added")) | last // {}')
   chain_event queue item-cancelled "$(jq -r '.from // "-"' <<<"$added")" "$(jq -r '.text // "-"' <<<"$added")" \
     --item "$slug" --to done ${by:+--by "$by"} ${why:+--why "$why"}
-  # chain_event swallows a failed write, and here the write is the whole cancel
+  # chain_event reports a refused or failed write on stderr but returns 0, and here the write is the whole cancel
   ! record_active "$slug" || die "$slug is still active in the record: notes ingest record did not close it"
   echo "cancelled $slug in the record: its file was already gone"
 }
 
+# record_active <slug> -> 0 when the chain replay holds <slug> short of done. A replay that fails (no stage
+# registry) dies here, so a cancel never reads "not active" from an empty read.
 record_active() {
-  notes log --steps --json 2>/dev/null |
-    jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null
+  local steps
+  steps=$(notes log --steps --json) || die "notes log --steps failed, so the record cannot say whether $1 is active"
+  jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null <<<"$steps"
 }
 
 # cancel_who -> who a cancel is attributed to: the Claude session, else the item the caller works,

@@ -58,6 +58,10 @@ impl Registry {
     }
 }
 
+/// The states the replay names itself (`steps.rs`: lines enter `inbox`, rows `backlog`, a reap is a
+/// `running` problem, `done` ends the chain), so a registry without one, or with `done` not last, is refused.
+const NAMED: [&str; 4] = ["inbox", "backlog", "running", "done"];
+
 #[cfg(test)]
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/stages/stages.json");
 
@@ -88,6 +92,12 @@ pub fn parse(text: &str) -> Result<Registry, String> {
                 .ok_or_else(|| "a state has no id".to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some(m) = NAMED.iter().find(|n| !states.contains(n)) {
+        return Err(format!("states lacks `{m}`, which the replay names"));
+    }
+    if states.last() != Some(&"done") {
+        return Err("`done` is not the last state".into());
+    }
     let rows = doc["stages"]
         .as_array()
         .ok_or("stages is not a list")?
@@ -136,6 +146,14 @@ pub fn registry() -> Result<&'static Registry, &'static str> {
     .map_err(String::as_str)
 }
 
+/// `Ok` when the registry names `action` under ledger stage `stage`, else why not: `notes ingest record`
+/// refuses such a write on stderr and exit 2, never appending it under a name no reader knows.
+pub fn check_write(stage: &str, action: &str) -> Result<(), String> {
+    registry()
+        .map_err(str::to_string)
+        .and_then(|r| r.check(stage, action))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,16 +200,32 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_that_is_not_json_or_lacks_states_is_an_error() {
+    fn a_registry_that_is_not_json_or_lacks_a_state_the_replay_names_is_an_error() {
         assert!(parse("not json").is_err());
         assert!(parse(r#"{"states":[],"stages":[]}"#).is_err());
-        assert!(parse(
-            r#"{"states":[{"id":"a"}],"stages":[{"ledger":{"stage":"x","actions":[1]}}]}"#
-        )
-        .is_err());
-        let r =
-            parse(r#"{"states":[{"id":"a"}],"stages":[{"ledger":{"stage":"x","actions":["y"]}}]}"#)
-                .unwrap();
-        assert_eq!((r.states(), r.check("x", "y")), (&["a"][..], Ok(())));
+        let st = r#"[{"id":"inbox"},{"id":"backlog"},{"id":"running"},{"id":"done"}]"#;
+        let doc = |states: &str, actions: &str| {
+            format!(
+                r#"{{"states":{states},"stages":[{{"ledger":{{"stage":"x","actions":{actions}}}}}]}}"#
+            )
+        };
+        assert!(parse(&doc(st, "[1]")).is_err());
+        let e = parse(&doc(
+            r#"[{"id":"inbox"},{"id":"backlog"},{"id":"done"}]"#,
+            r#"["y"]"#,
+        ))
+        .unwrap_err();
+        assert!(e.contains("`running`"), "{e}");
+        let e = parse(&doc(
+            r#"[{"id":"inbox"},{"id":"backlog"},{"id":"done"},{"id":"running"}]"#,
+            r#"["y"]"#,
+        ))
+        .unwrap_err();
+        assert!(e.contains("last"), "{e}");
+        let r = parse(&doc(st, r#"["y"]"#)).unwrap();
+        assert_eq!(
+            (r.states(), r.check("x", "y")),
+            (&["inbox", "backlog", "running", "done"][..], Ok(()))
+        );
     }
 }

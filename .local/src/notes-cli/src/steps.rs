@@ -180,6 +180,10 @@ fn problem(e: &Event) -> Option<(&'static str, &'static str, String)> {
             step(why.split(" -> ").next()?).map(|s| (s, "failed", String::new()))
         }
         "reaped" if why == "item was running" => Some(("running", "reaped", e.text.clone())),
+        // A promotion dispatch could not make (agent-queue add refused it) leaves the row on the board.
+        "refused" if e.stage.as_deref() == Some("promote") => {
+            Some(("backlog", "not promoted", why))
+        }
         "refused" => Some(("inbox", "refused", why)),
         "left" => Some(("inbox", "left", why)),
         "asked" => Some(("inbox", "asked you", why)),
@@ -459,6 +463,9 @@ pub fn run(p: &crate::config::Profile, cmd: crate::Cmd) -> anyhow::Result<i32> {
     let crate::Cmd::Log { json, window, .. } = cmd else {
         unreachable!("dispatched on Cmd::Log")
     };
+    if let Err(why) = crate::stages::registry() {
+        anyhow::bail!("notes log --steps: {why}");
+    }
     print(p, json, window)
 }
 
@@ -475,9 +482,6 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
             to.to_rfc3339()
         );
         return Ok(2);
-    }
-    if let Err(why) = crate::stages::registry() {
-        anyhow::bail!("notes log --steps: {why}");
     }
     let events = crate::ingest::all(p);
     let rows = replay(&events, from, to);
@@ -567,6 +571,22 @@ mod tests {
 
     fn now() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-11-05T20:00:00-08:00").unwrap()
+    }
+
+    #[test]
+    fn a_refused_promotion_is_a_backlog_problem_and_an_intake_refusal_an_inbox_one() {
+        let mut e = with(
+            ev("10:00", "refused", "game", "", "fix the door"),
+            Some("ga-2"),
+            None,
+            Some("room"),
+        );
+        assert_eq!(problem(&e).map(|p| (p.0, p.1)), Some(("inbox", "refused")));
+        e.stage = Some("promote".into());
+        assert_eq!(
+            problem(&e),
+            Some(("backlog", "not promoted", "room".into()))
+        );
     }
 
     #[test]
