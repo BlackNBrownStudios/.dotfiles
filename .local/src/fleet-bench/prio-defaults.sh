@@ -7,9 +7,10 @@
 # origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
 # (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not
 # recorded. r: a row moved to another project lands there after the pass read that board, so it was not
-# asked there (ucp-3079, ucp-3080 and ucp-3081, 2026-11-30, ar-6525; a rehome keeps the row's id), and a row reopened
-# after the pass was closed when it read the board (nc-133 and nc-32, moved back to the agent lane by an ask
-# answer at 23:49 on 2026-11-30, ar-6525). pass: the start of
+# asked there (ucp-3079, ucp-3080 and ucp-3081, 2026-11-30, ar-6525; a rehome keeps the row's id). Likewise a row
+# reopened after the pass started: it was closed when the pass read the board, so it was not asked (nc-133 and
+# nc-32, moved back to the agent lane by an ask answer at 23:49 on 2026-11-30, ar-6525). The latest such event
+# wins, whatever the record's order. pass: the start of
 # the last priority pass (the nightly one in practice; any --priority run writes as inbox-priority), its
 # first tag: a pass reads the board once and tags over minutes, so a row filed after its first tag was
 # never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
@@ -22,7 +23,7 @@ prio_origins() {
       if $e.action == "tagged" and $e.by == "inbox-priority" then
         ($e | at) as $t | if $t != null then .tags += [$t] else . end
       elif ($e.id // "") == "" then .
-      elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ($e | at)
+      elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ([.ids[$e.id].r, ($e | at)] | max)
       elif ($e.action | IN("added", "filed")) and .ids[$e.id].o == null then
         .ids[$e.id] += {o: row_source($e; null; 0; $e.id), t: ($e | at)}
       else . end)
