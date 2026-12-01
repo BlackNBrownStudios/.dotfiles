@@ -430,7 +430,7 @@ const pollApps = poll("settings", appsRefresh, SETTINGS_REFRESH_MS, () => settin
 const settingsRead = () => (settingsShows(SETTINGS_LIVE) ? pollSettingsLive : settingsShows(["apps"]) ? pollApps : pollSettings)();
 TABS.settings = {
   show() { settingsRender(); settingsRead(); },
-  inner() { settingsRender(); settingsRead(); },
+  inner() { this.show(); },
   onEvent(ev) {
     if (st.tab !== "settings") return;
     if (ev.kind === "resync") settingsRead();
