@@ -137,6 +137,7 @@ The Apps section of the Settings tab (agent-web) lists the feature flags of the 
 | A set on one host does not show on another | the store has not synced since | `store-sync` on both; the merge keeps both hosts' rows |
 | `ci-node off X` says "ci.X.ENABLED is not a setting" | the node has no registry row | add `ci.X.ENABLED` to the private registry and the fixture copy |
 | `ci-node apply` says "skipped, this account cannot patch nodes" | this host's login is read-only or kubectl is missing, by design | run it on the workstation; the timer there applies every 5 minutes |
+| `ci-node apply` (or `ci-node-apply.service`) fails with "cannot ask home-k3s whether this login may patch nodes" | the API is unreachable or the login expired (the message carries kubectl's own words; a stderr warning next to a yes is ignored) | `kubectl --context home-k3s auth can-i patch nodes` on the workstation, then renew the login or wait for the API |
 | A node stays tainted `ci-off` after the setting is yes | no host that can patch nodes has run `apply` yet, or the store has not synced | `ci-node apply` on the workstation, or `store-sync` then wait for the timer |
 | `ci-node on X` says a window holds it | a timed `ci.X.ENABLED` window is in force | `settings end ci.X.ENABLED @<from>` |
 | Apps shows "no token: ..." | `forgejo-token` found no env, token file or rbw entry on the host agent-web runs on | give that host a Forgejo token (`~/.config/forgejo/token`, or rbw `forgejo_repo_admin`) |

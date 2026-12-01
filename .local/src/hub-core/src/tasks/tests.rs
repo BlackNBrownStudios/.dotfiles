@@ -1222,7 +1222,9 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             state: state.into(),
             r#type: Some(ty.into()),
             section: section.map(Into::into),
-            held_until: (gate != "-" && state != "done").then(|| "2099-12-31T00:00".into()),
+            held_until: (gate.starts_with("at/") && state != "done")
+                .then(|| "2099-12-31T00:00".into()),
+            parked: gate.starts_with("hold/row-") && state == "open",
             ..Row::default()
         };
         let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
@@ -1230,4 +1232,12 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         n += 1;
     }
     assert!(n >= 8, "the fixture lost its rows");
+}
+
+// notes-cli writes `parked` on each feed row; this crate reads it by that name.
+#[test]
+fn a_feed_rows_parked_field_is_read_and_defaults_off() {
+    let on: Row = serde_json::from_str(r#"{"parked":true}"#).unwrap();
+    let off: Row = serde_json::from_str("{}").unwrap();
+    assert!(on.parked && !off.parked);
 }

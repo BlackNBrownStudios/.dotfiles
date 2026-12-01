@@ -156,7 +156,14 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   touch "$SANDBOX/apidown"
   run "$CN" apply
   assert_failure
-  assert_output --partial "cannot ask home-k3s whether this login may patch nodes"
+  assert_output "ci-node: cannot ask home-k3s whether this login may patch nodes: Unable to connect to the server"
+}
+
+@test "an API failure after a warning is said on one line, with kubectl's words" {
+  touch "$SANDBOX/nswarn" "$SANDBOX/apidown"
+  run "$CN" apply
+  assert_failure
+  assert_output "ci-node: cannot ask home-k3s whether this login may patch nodes: Warning: resource 'nodes' is not namespace scoped Unable to connect to the server"
 }
 
 @test "a warning kubectl prints before its yes is not read as the answer" {
