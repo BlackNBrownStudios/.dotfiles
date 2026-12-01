@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # dirty-mains: the probe behind the Sentinel watch of the same name. It must trip on a main
 # checkout holding old changes or an old stash, stay quiet on fresh edits (someone mid-edit),
-# and clear once the checkout is cleaned.
+# clear once the checkout is cleaned, and leave a checkout a live Unity editor holds to an info line.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -96,6 +96,75 @@ setup() {
   git -C "$REPO" stash clear
   run "$DIRTY"
   assert_success
+}
+
+# A live Unity editor rewrites assets in the checkout it has open (the playground main is the
+# human's editor checkout), so while one holds the checkout its tree changes are an info line.
+# The editor check is wt_editor_open's: a `ps` stub stands in for the running editor, and an
+# empty proc root keeps real processes out.
+unity_on() {
+  export WT_PROC_ROOT="$SANDBOX/proc"
+  mkdir -p "$WT_PROC_ROOT"
+  printf '#!/bin/sh\necho "unityhub-unity-editor-6000 x -projectpath %s"\n' "$1" > "$SANDBOX/bin/ps"
+  chmod +x "$SANDBOX/bin/ps"
+}
+
+@test "a checkout a live Unity editor holds is an info line, not a trip; its stashes still count" {
+  mkdir -p "$REPO/Temp"
+  echo 'Temp/' >> "$REPO/.git/info/exclude"
+  : > "$REPO/Temp/UnityLockfile"
+  unity_on "$(cd -P "$REPO" && pwd -P)"
+  echo two > "$REPO/a.txt"
+  touch -d '2 hours ago' "$REPO/a.txt"
+  run "$DIRTY"
+  assert_success
+  assert_output '~/src/proj (main): info: a live Unity editor holds it, not counted: tracked changes older than 60m: 1 (a.txt)'
+  run "$DIRTY" --quiet
+  assert_success
+  assert_output ''
+  GIT_COMMITTER_DATE="$(date -d '40 days ago' '+%s +0000')" git -C "$REPO" stash push -q -m old
+  echo three > "$REPO/a.txt"
+  touch -d '2 hours ago' "$REPO/a.txt"
+  run "$DIRTY"
+  assert_failure 1
+  assert_output --partial '1 stash(es) older than 30d; info: a live Unity editor holds it'
+}
+
+@test "a held checkout names both its old tracked and untracked entries; a clean one prints nothing" {
+  mkdir -p "$REPO/Temp"
+  echo 'Temp/' >> "$REPO/.git/info/exclude"
+  : > "$REPO/Temp/UnityLockfile"
+  unity_on "$(cd -P "$REPO" && pwd -P)"
+  run "$DIRTY"
+  assert_success
+  assert_output ''
+  echo two > "$REPO/a.txt"
+  echo wip > "$REPO/notes.md"
+  touch -d '2 hours ago' "$REPO/a.txt" "$REPO/notes.md"
+  run "$DIRTY"
+  assert_success
+  assert_output '~/src/proj (main): info: a live Unity editor holds it, not counted: tracked changes older than 60m: 1 (a.txt); untracked older than 60m: 1 (notes.md)'
+}
+
+@test "a lockfile no running editor holds, or an editor on another project, still trips" {
+  mkdir -p "$REPO/Temp"
+  echo 'Temp/' >> "$REPO/.git/info/exclude"
+  : > "$REPO/Temp/UnityLockfile"
+  unity_on "$HOME/src/other"
+  echo two > "$REPO/a.txt"
+  touch -d '2 hours ago' "$REPO/a.txt"
+  run "$DIRTY"
+  assert_failure 1
+  assert_output --partial 'tracked changes older than 60m: 1 (a.txt)'
+  refute_output --partial 'info:'
+  printf '#!/bin/sh\n' > "$SANDBOX/bin/ps"
+  run "$DIRTY"
+  assert_failure 1
+  # An editor with no lockfile is no live hold either.
+  rm "$REPO/Temp/UnityLockfile"
+  unity_on "$(cd -P "$REPO" && pwd -P)"
+  run "$DIRTY"
+  assert_failure 1
 }
 
 @test "--quiet reports through the exit code only" {
