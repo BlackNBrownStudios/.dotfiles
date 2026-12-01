@@ -585,7 +585,7 @@ esac'
 @test "ghost-runs: with cancels on, the dry run's ghost is cancelled, force-cancelled when cancel is refused, and kept runs stay" {
   ghost_setup
   run "$SH" ghost-runs
-  export FLEET_SHEPHERD_GHOST_CANCEL=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
   rm -f "$HOME/gh.calls"
   run "$SH" ghost-runs
   assert_success
@@ -611,7 +611,8 @@ esac'
 
 @test "ghost-runs: a ghost GitHub refuses both cancels on is read again and deleted; a refused delete is cancel-failed and tried again (ask 44Ljyz)" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
   run "$SH" ghost-runs
   assert_success
   assert_line 'ghost-runs: deleted https://github.com/o/r/actions/runs/1 (48h)'
@@ -646,7 +647,8 @@ esac'
 
 @test "ghost-runs: a delete GitHub answers 403 is undeletable, logged once and not asked about again inside the age (ask VBMlNu: hold)" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1 STUB_DELETE_FAILED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1 STUB_DELETE_FAILED=1
   local refused='delete: gh: Could not delete the workflow run (HTTP 403)'
   run "$SH" ghost-runs
   assert_line "ghost-runs: undeletable https://github.com/o/r/actions/runs/1 (48h; $refused)"
@@ -675,7 +677,8 @@ esac'
 
 @test "ghost-runs: a ghost that takes a job before the delete is kept, and one GitHub stops answering about is asked again; neither is deleted" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_REFUSED=1 STUB_FORCE_REFUSED=1
   STUB_AFTER_FORCE=job run "$SH" ghost-runs
   assert_success
   assert_line 'ghost-runs: kept https://github.com/o/r/actions/runs/1 (1 jobs)'
@@ -696,7 +699,8 @@ esac'
 
 @test "ghost-runs: a cancel refused for another reason is cancel-failed, logged once and tried again; GitHub down judges nothing" {
   ghost_setup
-  export FLEET_SHEPHERD_GHOST_CANCEL=1 STUB_CANCEL_DENIED=1
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL 1
+  export STUB_CANCEL_DENIED=1
   run "$SH" ghost-runs
   # GitHub's refusal is in the verdict line, the ledger and the one log line (ar-244).
   assert_line 'ghost-runs: cancel-failed https://github.com/o/r/actions/runs/1 (48h; gh: Forbidden (HTTP 403))'
@@ -729,8 +733,9 @@ esac'
   assert_output 'ghost-runs: GitHub did not answer, asked again next run: https://github.com/o/r/actions/runs/1 (run unreadable) https://github.com/o/r/actions/runs/2 (run unreadable) https://github.com/o/r/actions/runs/3 (run unreadable)'
   [ ! -s "$FLEET_SHEPHERD_DIR/ghost-runs.tsv" ]
   # A value that is not 0 or 1 says so and runs dry.
-  FLEET_SHEPHERD_GHOST_CANCEL=yes run "$SH" ghost-runs
-  assert_line "ghost-runs: FLEET_SHEPHERD_GHOST_CANCEL is 'yes', not 0 or 1, so this is a dry run"
+  agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL yes
+  run "$SH" ghost-runs
+  assert_line "ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run"
   assert_line 'ghost-runs: would-cancel https://github.com/o/r/actions/runs/1 (48h)'
 }
 
