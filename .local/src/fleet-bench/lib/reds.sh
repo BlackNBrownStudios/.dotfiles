@@ -492,6 +492,17 @@ quarantined_watches() {
   done | jq -cs 'add // {}'
 }
 
+# watch_trips -> {<watch>: <epoch>}: when each watch last tripped, from its .since file (0 when unreadable)
+watch_trips() {
+  local f n watches='{}'
+  for f in "$TRIAGE_WATCH_STATE"/*.since; do
+    [ -e "$f" ] || continue
+    n=${f##*/} n=${n%.since}
+    watches=$(jq -c --arg n "$n" --arg s "$(cat "$f")" '. + {($n): ($s | tonumber? // 0)}' <<<"$watches")
+  done
+  printf '%s\n' "$watches"
+}
+
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
@@ -505,18 +516,14 @@ quarantined_watches() {
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
-  local t="$1" items holds live watches='{}' f n parsed alerted quarantined partial=0
+  local t="$1" items holds live watches parsed alerted quarantined partial=0
   items=$(reds_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   parsed=$(red_titles "$items") || return 1
   alerted=$(routed_titles "$items") || return 1
   quarantined=$(quarantined_watches "$t") || return 1
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
   live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
-  for f in "$TRIAGE_WATCH_STATE"/*.since; do
-    [ -e "$f" ] || continue
-    n=${f##*/} n=${n%.since}
-    watches=$(jq -c --arg n "$n" --arg s "$(cat "$f")" '. + {($n): ($s | tonumber? // 0)}' <<<"$watches")
-  done
+  watches=$(watch_trips)
   jq -c --slurpfile live <(printf '%s\n' "$live") --slurpfile w <(printf '%s\n' "$watches") \
     --slurpfile holds <(printf '%s\n' "$holds") --argjson clock "$t" \
     --slurpfile parsed <(printf '%s\n' "$parsed") --slurpfile alerted <(printf '%s\n' "$alerted") \
