@@ -96,7 +96,7 @@ load 'common'
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   "$AQ" add --project game --running --slug forms --tags "ui" "fill the store forms" >/dev/null
-  "$AQ" set forms "lane_run=r-forms" >/dev/null
+  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 >/dev/null
   run "$AQ" requeue forms --hold "../x"
   assert_failure
   run "$AQ" requeue forms
@@ -115,6 +115,8 @@ load 'common'
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
   # No board gate, and the model is not charged a redo.
   assert_not_called "tag --add hold/"
+  # Its row goes back to Next up: the move runs in a subshell, and its mark still reaches the row.
+  assert_called "ptask game --agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }

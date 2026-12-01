@@ -654,17 +654,25 @@ add_admit() {
   fi
   # Admission: every add that is not running or the board's own pull counts against the cap
   # (see admit); a queue item's session adding without --from is recorded as from the item.
+  # What skips the cap is a row of admission.json (QUEUE.md "Admission"), read by id: no row, no skip.
   capped=1
-  case "$from" in trainee | auto:epics | auto:validate | canary) capped='' ;; esac
-  # agent-land's merge-owed steps and the human's `fleet-dispatch start` are never held by the cap.
-  ! caller_land || capped=''
-  ! caller_start || capped=''
-  [[ "$from" != board:* ]] || ! plan_phase_task "$text" || capped=''
-  { [ -z "$running" ] && [ -z "$ADD_HOLD$AFTER_ROWS" ] && [ -z "${AQ_ADMITTED:-}" ] && [ "$mode" != job ]; } || capped=''   # a job item runs no session: it holds none of the room the cap protects
+  case "$from" in
+    trainee) ! admission_exempt aq-cap-trainee || capped='' ;;
+    canary) ! admission_exempt aq-cap-canary || capped='' ;;
+    auto:epics) ! admission_exempt aq-cap-auto-epics || capped='' ;;
+    auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
+  esac
+  ! caller_land || ! admission_exempt aq-cap-land || capped=''
+  ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
+  [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
+  [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
+  [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
   # A plan's phase goes in past the cap, as its board pull does: a phase held at the cap would leave the phases
   # after it nothing to wait on, since they chain by item after: (add_plan_queue).
-  [ -z "${AQ_ITEM_PLAN:-}" ] || capped=''
+  { [ -z "${AQ_ADMITTED:-}" ] && [ -z "${AQ_ITEM_PLAN:-}" ]; } || ! admission_exempt aq-cap-plan-add || capped=''
+  [ "$mode" != job ] || ! admission_exempt aq-cap-job || capped=''
   [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
+  [ -z "$capped" ] || adm_held="$(admission_held)" || exit $?
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
   # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606).
   ctype='' carea='' ok=''
@@ -687,7 +695,7 @@ add_hold() {
   # Under the lock, so two filers at once cannot both pass on the same count.
   hold_title="${title:-$(head -1 <<<"$text")}"
   if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then add_board_hold; fi
-  [ -z "$capped" ] || admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" || add_cap_hold
+  [ -z "$capped" ] || admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held" || add_cap_hold
   check_after "$after" "$slug"
   state=queued sid=''; now="$(now_utc)"
   [ -n "$running" ] && state=running
@@ -787,7 +795,7 @@ add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
   add_owners "$slug" "$tags" "$pr" "$text"
-  if [ -n "$capped" ] && ! admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title"; then
+  if [ -n "$capped" ] && ! admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held"; then
     unlock
     [ -z "$story" ] || echo "agent-queue: row $srow on $sboard is left un-started: dispatch promotes it as the queue drains" >&2
     exit "$AQ_EX_HELD"
@@ -818,7 +826,7 @@ cmd_add() {
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" AQ_ADD_CHECKED="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
-  local why hold_title state now sid story sboard sprof srow linked_row linked
+  local why hold_title state now sid story sboard sprof srow linked_row linked adm_held=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
   after="$(word_list "$after")"

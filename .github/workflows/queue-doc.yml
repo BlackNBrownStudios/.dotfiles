@@ -4,6 +4,8 @@ name: queue doc
 # in the private overlay, which this repo's CI cannot see, so every case skips here. The private
 # repo calls this workflow on its PRs, its pushes to main and a daily schedule; the daily run
 # catches an intake caller that landed in this repo (ar-4243). A case that skips fails the run.
+# It also runs tests/unit/agent_queue/admission_table.bats on the overlay's admission.json, the table of
+# every intake exemption (ar-6692): its ids against the code that reads them, skipped here like QUEUE.md.
 on:
   workflow_call:
     inputs:
@@ -49,4 +51,11 @@ jobs:
           rc=0; SETTINGS_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/settings_registry.bats > "$RUNNER_TEMP/settings-tap" || rc=$?
           cat "$RUNNER_TEMP/settings-tap"
           if grep -q '# skip' "$RUNNER_TEMP/settings-tap"; then echo "::error::a settings_registry.bats case skipped: the private checkout is not where SETTINGS_PRIVATE_REPO points"; exit 1; fi
+          exit "$rc"
+      - name: admission.json against the code that reads it
+        if: ${{ !cancelled() }}   # its own check: a red queue doc step must not hide a table drift
+        run: |
+          rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/admission_table.bats > "$RUNNER_TEMP/tap" || rc=$?
+          cat "$RUNNER_TEMP/tap"
+          if grep -q '# skip' "$RUNNER_TEMP/tap"; then echo "::error::an admission_table.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
           exit "$rc"

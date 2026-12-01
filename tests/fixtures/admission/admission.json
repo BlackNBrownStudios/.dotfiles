@@ -1,0 +1,356 @@
+{
+  "version": 1,
+  "note": "Every intake exemption, one row each. Code reads a row by id (admission_exempt in .local/src/agent-queue/lib/admission-table.sh, admission::exempt in notes-cli); a row that is absent or active:false is no exemption. Rules: tests/unit/agent_queue/admission_table.bats.",
+  "exemptions": [
+    {
+      "id": "aq-cap-running",
+      "layer": "agent-queue",
+      "who": "a session or the human",
+      "trigger": "add --running: a record of work already started",
+      "skips": "cap",
+      "reason": "it takes no slot a start would; the work is under way",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-gated",
+      "layer": "agent-queue",
+      "who": "any add",
+      "trigger": "add with a gate on its board row (#after, rbw, at/...): it queues nothing until the gate clears",
+      "skips": "cap",
+      "reason": "a gated add waits on its board row and holds none of the room the cap protects",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-job",
+      "layer": "agent-queue",
+      "who": "any pull",
+      "trigger": "add --mode job: an agentctl runner with EFFECT=none",
+      "skips": "cap",
+      "reason": "a job item runs no model session, so it holds none of the room the cap protects",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-trainee",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch",
+      "trigger": "add --from trainee",
+      "skips": "cap",
+      "reason": "the trainee review is one item per reviewed PR; dispatch's own fill stops at the cap",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-canary",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch",
+      "trigger": "add --from canary",
+      "skips": "cap",
+      "reason": "the canary keep is a few items",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-auto-epics",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch",
+      "trigger": "add --from auto:epics",
+      "skips": "cap",
+      "reason": "an epic's own plan chain; dispatch's fill stops at the cap",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-auto-validate",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch",
+      "trigger": "add --from auto:validate",
+      "skips": "cap",
+      "reason": "one validate item per critical PR head, which no merge passes without",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-land",
+      "layer": "agent-queue",
+      "who": "agent-land (caller kind land)",
+      "trigger": "an after-merge step or an `After deploy:` line",
+      "skips": "cap",
+      "reason": "a merge-owed step, one per line a merged PR names (ar-5865)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-hand-start",
+      "layer": "agent-queue",
+      "who": "the human running fleet-dispatch by hand (caller_start)",
+      "trigger": "fleet-dispatch start or promote",
+      "skips": "cap",
+      "reason": "the human's own start",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-plan-phase",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch",
+      "trigger": "a board pull of a row whose brief names a plan phase (plan_phase_task)",
+      "skips": "cap",
+      "reason": "held, a phase on the backlog tier was never pulled again (chain-after-stuck, 2026-11-18)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-cap-plan-add",
+      "layer": "agent-queue",
+      "who": "an agent filing a plan",
+      "trigger": "add --plan: a plan's phases, queued as items chained by after: from any caller, or its phases the board admitted as a whole",
+      "skips": "cap",
+      "reason": "a phase held at the cap leaves the phases after it nothing to wait on, and the plan passed intake as one piece",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-running",
+      "layer": "agent-queue",
+      "who": "a session",
+      "trigger": "add --running",
+      "skips": "board-only",
+      "reason": "a session's record of its own work is no pull",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-plan",
+      "layer": "agent-queue",
+      "who": "an agent or the human queuing a plan",
+      "trigger": "add --plan: a plan's phases, queued as items",
+      "skips": "board-only",
+      "reason": "a plan's phases run as queue items with no board row; the plan is the record (plan pasted-content-id-c9cb-searched-for-bubbly-cloud P3, epic ar-3628)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-dispatch",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch (caller kind dispatch)",
+      "trigger": "a promote, trainee or epic-verify add",
+      "skips": "board-only",
+      "reason": "the board's own pull",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-land",
+      "layer": "agent-queue",
+      "who": "agent-land (caller kind land)",
+      "trigger": "a merge-owed step",
+      "skips": "board-only",
+      "reason": "the board's own pull (ar-5865)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-start",
+      "layer": "agent-queue",
+      "who": "the human running fleet-dispatch by hand (caller_start)",
+      "trigger": "fleet-dispatch start",
+      "skips": "board-only",
+      "reason": "the human's own start",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-human",
+      "layer": "agent-queue",
+      "who": "the human at a terminal or in a session they opened (caller_hand)",
+      "trigger": "an add with no --from but human",
+      "skips": "board-only",
+      "reason": "the human's words start work at add (the human, 2026-11-19)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-room-urgent",
+      "layer": "agent-queue",
+      "who": "any pull",
+      "trigger": "add --priority urgent",
+      "skips": "cap, by return",
+      "reason": "at the cap the add returns the last-ranked runnable item to its row instead of being held",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-room-red",
+      "layer": "agent-queue",
+      "who": "any pull",
+      "trigger": "an add tagged red",
+      "skips": "cap, by return",
+      "reason": "a red is urgent work; at the cap it returns the last-ranked item",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-room-pull-after",
+      "layer": "agent-queue",
+      "who": "fleet-dispatch",
+      "trigger": "pull-after of a row an ok close cleared (AGENT_QUEUE_PULL=after)",
+      "skips": "cap, by return",
+      "reason": "held, the row sat on the backlog tier (chain-after-stuck, 2026-11-20)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-want",
+      "layer": "notes-cli",
+      "who": "the human",
+      "trigger": "ptask add --want <a human channel>",
+      "skips": "gate",
+      "reason": "the person's own words are never gated",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-epic",
+      "layer": "notes-cli",
+      "who": "a hand session",
+      "trigger": "a row that is an epic",
+      "skips": "gate",
+      "reason": "epics are made once and reviewed by system",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-health",
+      "layer": "notes-cli",
+      "who": "a hand session",
+      "trigger": "health work as `notes improve --check` judges it",
+      "skips": "gate",
+      "reason": "notes improve refuses it with exit 3, so the board is its only home",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-why",
+      "layer": "notes-cli",
+      "who": "a hand session or inbox-triage",
+      "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent or high (not requested, not quick-fault), or sot",
+      "skips": "gate",
+      "reason": "an evidenced fault or source-of-truth work (the human's scope, delightful-leaf P4)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-split",
+      "layer": "notes-cli",
+      "who": "a session's follow-up",
+      "trigger": "#from/<id> names a row a plan filed and the reason is fault or epic-turn",
+      "skips": "gate",
+      "reason": "a plan phase's own pass, not polish (ar-5824)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-verify-gap",
+      "layer": "notes-cli",
+      "who": "a session's follow-up",
+      "trigger": "#from/<id> is a verify pass item and the row is #of/<its epic>",
+      "skips": "gate",
+      "reason": "a gap under the epic it checks, or the epic sticks (ar-6520)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-direct-filer",
+      "layer": "notes-cli",
+      "who": "a plan's phases and the names in agent_direct_filers",
+      "trigger": "a vouched --origin",
+      "skips": "gate",
+      "reason": "a reviewed filer checked its rows as a whole",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-want",
+      "layer": "notes-cli",
+      "who": "the human",
+      "trigger": "ptask add --want <a human channel>",
+      "skips": "cap",
+      "reason": "the person's own words",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-person",
+      "layer": "notes-cli",
+      "who": "the human at a terminal",
+      "trigger": "a writer with no claude ancestor, queue item or runner",
+      "skips": "cap",
+      "reason": "the person's own add",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-story",
+      "layer": "notes-cli",
+      "who": "agent-queue",
+      "trigger": "origin agent-queue: the board's copy of an item already started",
+      "skips": "cap",
+      "reason": "no new work",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-plan",
+      "layer": "notes-cli",
+      "who": "a plan's phase writer",
+      "trigger": "origin plan: a phase row of a plan that came in through a row the cap counted",
+      "skips": "cap",
+      "reason": "no new work",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-epic",
+      "layer": "notes-cli",
+      "who": "any writer",
+      "trigger": "a row that is an epic",
+      "skips": "cap-count",
+      "reason": "an epic is no new agent row",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-dup",
+      "layer": "notes-cli",
+      "who": "inbox-triage",
+      "trigger": "--dup: the row joins an open one",
+      "skips": "cap-count",
+      "reason": "it files no new row",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-similar-person",
+      "layer": "notes-cli",
+      "who": "the human at a terminal",
+      "trigger": "a writer with no claude ancestor, queue item or runner",
+      "skips": "similar-rows",
+      "reason": "the person knows their own board",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-similar-direct-filer",
+      "layer": "notes-cli",
+      "who": "a plan's phases and the names in agent_direct_filers",
+      "trigger": "a vouched --origin",
+      "skips": "similar-rows",
+      "reason": "a plan was checked as a whole; a direct filer keys its own rows (--key)",
+      "owner": "human",
+      "active": true
+    }
+  ]
+}

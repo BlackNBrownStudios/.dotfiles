@@ -43,6 +43,13 @@ fn the_default_scope_is_the_whole_vault() {
         .env("HOME", &root)
         .env("NOTES_CONFIG", &config)
         .env("NOTES_PROFILE", "personal")
+        .env(
+            "AGENT_ADMISSION_FILE",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../tests/fixtures/admission/admission.json"
+            ),
+        )
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);
