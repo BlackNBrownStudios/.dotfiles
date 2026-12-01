@@ -707,7 +707,8 @@ struct FeedProject {
 }
 
 /// The board's one count: every open task (open or doing) on the human, agent and playtest
-/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
+/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
+/// `#at/` date is ahead counts from that date). Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from
 /// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
@@ -755,9 +756,10 @@ impl Totals {
         }
         for r in rows
             .iter()
-            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic") && !r.held())
         {
-            // A held agent row is still open work on a sheet; only Today leaves it out.
+            // A row held to a future `#at/` date is no open work until that date, on any lane: it
+            // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => {}
