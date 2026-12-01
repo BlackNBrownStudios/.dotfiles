@@ -130,5 +130,5 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
   run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); triRender();`);
-  assert.match(panel.innerHTML, /<div class="err">unread: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  assert.match(panel.innerHTML, /<div class="err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
 });

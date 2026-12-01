@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gateway::Conf;
 use crate::intake::{json, run, RUNNERS};
+use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 
 /// The triager, whose verbs the review rows run and whose report the view reads.
@@ -180,13 +181,13 @@ pub fn render(r: &Review) -> String {
     let runner = match r.runner_on {
         Some(true) => "on",
         Some(false) => "off",
-        None => "unknown",
+        None => NOT_READ,
     };
     let mut out = vec![format!(
         "inbox-triage {runner}; {} lines waiting, {kept} with a kept answer",
         r.lines.len()
     )];
-    out.extend(r.errors.iter().map(|e| format!("unreadable: {e}")));
+    out.extend(r.errors.iter().map(|e| format!("{NOT_READ}: {e}")));
     for l in &r.lines {
         let hash = l.hash.as_deref().unwrap_or("-");
         let off = if l.off { " (inbox off)" } else { "" };
@@ -300,6 +301,6 @@ mod tests {
         assert_eq!(r.errors, ["no such command"]);
         assert_eq!(r.lines.len(), 5);
         assert!(r.lines.iter().all(|l| l.hash.is_none()));
-        assert!(render(&r).contains("\nunreadable: no such command\n"));
+        assert!(render(&r).contains("\nnot read: no such command\n"));
     }
 }

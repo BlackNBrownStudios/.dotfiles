@@ -48,7 +48,7 @@ function triLine(l, i, opts) {
 }
 
 function triHead(d) {
-  const runner = d && d.runner_on != null ? (d.runner_on ? "on" : "off") : "unknown";
+  const runner = d && d.runner_on != null ? (d.runner_on ? "on" : "off") : NOT_READ;
   const off = [...new Set((d?.lines || []).filter((l) => l.off).map((l) => l.from))];
   const n = tri.approved.size;
   const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${on && !tri.busy ? "" : " disabled"}>${esc(label)}</button>`;
@@ -63,7 +63,7 @@ function triRender() {
   const d = tri.data;
   const lines = d?.lines || [];
   const opts = (d?.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-  const errs = [tri.err, ...(d?.errors || []).map((e) => `unread: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
+  const errs = [tri.err, ...(d?.errors || []).map((e) => `${NOT_READ}: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   const body = !d ? `<div class="muted">Reading the waiting lines...</div>`
     : lines.length ? tblRec(lines.map((l, i) => triLine(l, i, opts)), "o-intake") : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
