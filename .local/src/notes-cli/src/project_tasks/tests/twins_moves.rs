@@ -621,8 +621,10 @@ fn tag_never_links_a_row_under_a_closed_parent() {
         .unwrap()
     };
     assert_eq!(tag_row("dm-7", "of/dm-2"), 0);
+    let sheet = || fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let before = sheet();
     assert_eq!(tag_row("dm-6", "of/dm-4"), 1, "nothing to tag");
-    let before = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    assert_eq!(sheet(), before, "a refused tag writes nothing");
     assert_eq!(
         tag_row("dm-7", "of/dm-8"),
         0,
@@ -645,7 +647,6 @@ fn tag_never_links_a_row_under_a_closed_parent() {
         row("dm-6").contains("#of/dm-1") && !row("dm-6").contains("#of/dm-4"),
         "{board}"
     );
-    assert!(before.contains("id:dm-6 "), "{before}");
     let _ = fs::remove_dir_all(&root);
 }
 
