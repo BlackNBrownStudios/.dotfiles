@@ -11,7 +11,7 @@
 #   kit-lock status
 #       One line per site in the sites file: its pinned commit, the kit commits since, and
 #       whether README.md (the markup contract) changed in between. A site's lock is read from
-#       its fetched origin/HEAD, the branch its CI builds, so a clone checked out behind it or on
+#       its fetched default branch (origin/HEAD), the branch its CI builds, so a clone checked out behind it or on
 #       another branch reads the pin that ships; a repo with no origin/HEAD reads its working tree.
 #       Exit 1 when a contract changed, with a `reason:` line naming those sites, or when a site
 #       cannot be read, with an `unreadable:` line (the kit-pin-lag watch's TRIP and UNKNOWN).
@@ -23,6 +23,8 @@ set -euo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref: a site's default branch
 KIT_REPO=${KIT_REPO:-$PUB}
 KIT_REF=${KIT_REF:-origin/main}
 KIT_SITES=${KIT_SITES:-${XDG_CONFIG_HOME:-$HOME/.config}/web-kit/sites}
@@ -88,13 +90,13 @@ lock_bump() {
   fi
 }
 
-# site_ref <repo dir> -> its origin/HEAD (e.g. origin/main), fetched first; empty for a repo with
-# no remote default. Exit 1 when the fetch fails, since an old ref may read a lagging pin as same.
-# No prompt and a bound: the watch runs it unattended.
+# site_ref <repo dir> -> its default branch as a remote ref (merge_proof_ref, e.g. origin/main),
+# fetched first; empty for a repo with no remote default. Exit 1 when the fetch fails, since an old
+# ref may read a lagging pin as same. No prompt and a bound: the watch runs it unattended.
 site_ref() {
   local ref
-  ref=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || return 0
-  GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" fetch -q origin "${ref#origin/}" 2>/dev/null || return 1
+  ref=$(merge_proof_ref "$1" 2>/dev/null) || return 0
+  GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null || return 1
   echo "$ref"
 }
 
