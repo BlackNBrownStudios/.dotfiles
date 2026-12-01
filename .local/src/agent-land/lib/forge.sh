@@ -138,11 +138,10 @@ pr_open_naming() {
 
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
 # body search a script can trust (its keyword index may be off), so this lists them all, a page of
-# SO_FORGEJO_PAGE at a time, and split_gate reads each body. An owner Forgejo has no user for (a 400, "user
-# does not exist") has no PRs there, so it lists none: a GitHub org with no Forgejo namesake
-# refused every landing of that org otherwise (2026-12-01). Any other failure
-# refuses loudly, never passes on an empty list. One host: the listed hosts are one instance under its LAN
-# and public names, and a Forgejo landing asks the host it already holds a token for.
+# SO_FORGEJO_PAGE at a time, and split_gate reads each body.
+# On a GitHub landing, an owner Forgejo has no user for (its message "... does not exist") has no PRs there, so it lists none; without this a GitHub org with no Forgejo namesake could never land.
+# Any other failure, and that one on a Forgejo landing (whose owner must exist), refuses loudly, never passes on an empty list.
+# One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
   local host out all='[]' page=1
   host=${fj%%/*}
@@ -151,7 +150,8 @@ fj_open_prs() {
   [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
   while :; do
     out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) || {
-      [[ "$page" = 1 && "$out" == *'"message":"user does not exist'* ]] && { echo '[]'; return 0; }
+      [[ -z "$fj" && "$page" = 1 && "$(jq -r '.message? // empty' <<<"${out%%$'\n'*}" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]] &&
+        { echo '[]'; return 0; }
       echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1
     }
     all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
