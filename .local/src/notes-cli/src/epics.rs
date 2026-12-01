@@ -51,6 +51,76 @@ pub(crate) fn weights() -> Vec<Weight> {
         .collect()
 }
 
+/// A closed parent's open row moved under the nearest open row above it (`onto`), or off any
+/// parent when none is open ([`Index::relink`]).
+pub(crate) struct Relink {
+    pub(crate) parent: String,
+    pub(crate) onto: Option<String>,
+}
+
+impl Relink {
+    /// `line` with `#of/<parent>` swapped for `#of/<onto>`, or dropped.
+    pub(crate) fn apply(&self, line: &str) -> String {
+        let l = md::drop_tag(line, &format!("#of/{}", self.parent));
+        self.onto
+            .as_ref()
+            .map_or_else(|| l.clone(), |q| md::add_tag(&l, &format!("#of/{q}")))
+    }
+
+    /// The change, as a verb prints it: `-#of/a +#of/b: a is closed`.
+    pub(crate) fn why(&self) -> String {
+        let p = &self.parent;
+        match &self.onto {
+            Some(q) => format!("-#of/{p} +#of/{q}: {p} is closed"),
+            None => format!("-#of/{p}: {p} is closed, and no open row is above it"),
+        }
+    }
+}
+
+/// The texts of the project tree at `dir`, as (text, the note's version or None for a live
+/// sheet, label): the human sheet and the agent board, the live sheets of the projects it
+/// versions, then their `versions/` notes newest first.
+fn tree_texts(dir: &Path) -> Vec<(String, Option<V>, String)> {
+    let agent = projects::agent_dir(dir);
+    let lanes = [
+        (dir, "sheet", "versions"),
+        (agent.as_path(), "agent board", "agent/versions"),
+    ];
+    let mut texts: Vec<(String, Option<V>, String)> = Vec::new();
+    for (lane, label, _) in lanes {
+        if let Some(t) = project_tasks::task_sheet(lane).and_then(|p| fs::read_to_string(p).ok()) {
+            texts.push((t, None, label.to_string()));
+        }
+    }
+    // The live sheets of the projects it versions (a game the playground numbers), whose
+    // rows its window reads. Their `versions/` notes number the game's legacy line, not this
+    // project's, so they stay out.
+    for child in projects::version_child_dirs(dir) {
+        let name = child
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        for (lane, label) in [
+            (child.clone(), "sheet"),
+            (projects::agent_dir(&child), "agent board"),
+        ] {
+            if let Some(t) =
+                project_tasks::task_sheet(&lane).and_then(|p| fs::read_to_string(p).ok())
+            {
+                texts.push((t, None, format!("{name} {label}")));
+            }
+        }
+    }
+    for (lane, _, notes) in lanes {
+        let mut found = projects::version_notes(&lane.join("versions"));
+        found.sort_by_key(|a| std::cmp::Reverse(a.0));
+        texts.extend(found.into_iter().filter_map(|(v, path)| {
+            let t = fs::read_to_string(&path).ok()?;
+            Some((t, Some(v), format!("{notes}/{}.md", fmt_version(v))))
+        }));
+    }
+    texts
+}
+
 /// The id a row's `#of/<id>` tag names, read before its marker comment.
 pub(crate) fn parent_of(line: &str) -> Option<String> {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
@@ -260,51 +330,19 @@ impl Index {
     /// Only the rows the tree needs are parsed: a row naming a parent, an epic, and a row some
     /// `#of/` names. A project with neither costs one substring scan per note.
     pub(crate) fn of(dir: &Path, cur: Option<V>) -> Index {
-        let agent = projects::agent_dir(dir);
-        let lanes = [
-            (dir, "sheet", "versions"),
-            (agent.as_path(), "agent board", "agent/versions"),
-        ];
-        // (text, the note's version or None for a live sheet, label)
-        let mut texts: Vec<(String, Option<V>, String)> = Vec::new();
-        for (lane, label, _) in lanes {
-            if let Some(t) =
-                project_tasks::task_sheet(lane).and_then(|p| fs::read_to_string(p).ok())
-            {
-                texts.push((t, None, label.to_string()));
-            }
-        }
-        // The live sheets of the projects it versions (a game the playground numbers), whose
-        // rows its window reads. Their `versions/` notes number the game's legacy line, not this
-        // project's, so they stay out.
-        for child in projects::version_child_dirs(dir) {
-            let name = child
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            for (lane, label) in [
-                (child.clone(), "sheet"),
-                (projects::agent_dir(&child), "agent board"),
-            ] {
-                if let Some(t) =
-                    project_tasks::task_sheet(&lane).and_then(|p| fs::read_to_string(p).ok())
-                {
-                    texts.push((t, None, format!("{name} {label}")));
-                }
-            }
-        }
-        for (lane, _, notes) in lanes {
-            let mut found = projects::version_notes(&lane.join("versions"));
-            found.sort_by_key(|a| std::cmp::Reverse(a.0));
-            texts.extend(found.into_iter().filter_map(|(v, path)| {
-                let t = fs::read_to_string(&path).ok()?;
-                Some((t, Some(v), format!("{notes}/{}.md", fmt_version(v))))
-            }));
-        }
+        Self::naming(dir, cur, &[])
+    }
+
+    /// [`Index::of`], with `extra` read as named too: a row about to be written names its parent
+    /// before any line on disk does, and the tree reads only the rows some `#of/` names.
+    pub(crate) fn naming(dir: &Path, cur: Option<V>, extra: &[String]) -> Index {
+        let texts = tree_texts(dir);
         let mut ix = Index::default();
         let named: HashSet<String> = texts
             .iter()
             .flat_map(|(t, ..)| t.lines().filter(|l| l.contains("#of/")))
             .filter_map(parent_of)
+            .chain(extra.iter().cloned())
             .collect();
         if named.is_empty() && !texts.iter().any(|(t, ..)| t.contains("epic(")) {
             return ix;
@@ -405,6 +443,17 @@ impl Index {
             }
         }
         Some(None)
+    }
+
+    /// How a row under `parent` moves once `parent` has closed ([`Index::open_above`]), or None
+    /// when it is open or this tree cannot judge it. The one rule for every verb that writes or
+    /// keeps an `#of/` link, so no verb leaves an open row under a closed one (ar-6522).
+    pub(crate) fn relink(&self, parent: &str) -> Option<Relink> {
+        let onto = self.open_above(parent)?;
+        Some(Relink {
+            parent: parent.to_string(),
+            onto,
+        })
     }
 
     fn children(&self, id: &str) -> &[usize] {
