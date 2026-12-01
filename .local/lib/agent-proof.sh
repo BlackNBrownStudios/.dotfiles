@@ -192,6 +192,20 @@ proof_report() {
   esac
   _AGENT_PROOF_WHY=()
   mkdir -p "$dir" 2>/dev/null || return 0
+  # The bad streak: bad_streak counts the FAILED and STALLED passes in a row, bad_since is the
+  # first one's epoch. Any other verdict ends it. fleet-liveness pages on a streak, not one pass,
+  # because last-outcome changes only on the runner's next pass: a daily runner whose fix merged
+  # stayed red for 12h with the fault already gone (#3686, ar-7123). It is written before
+  # last-outcome, so a reader never sees a new bad verdict without its count.
+  case "$verdict" in
+    FAILED|STALLED)
+      local streak
+      streak="$(cat "$dir/bad_streak" 2>/dev/null)" || streak=0
+      [[ "$streak" =~ ^[0-9]+$ ]] || streak=0
+      printf '%s' "$((streak + 1))" > "$dir/bad_streak" 2>/dev/null || true
+      [ -s "$dir/bad_since" ] || date +%s > "$dir/bad_since" 2>/dev/null || true ;;
+    *) rm -f "$dir/bad_streak" "$dir/bad_since" ;;
+  esac
   printf '%s' "$verdict" > "$dir/last-outcome" 2>/dev/null || true
   # The standing hold: held_since is the first BLOCKED pass of an unbroken run, held_why the latest
   # one's reason. A hold says passes are stopped, so a WORKED pass ends the run whatever gate it went
@@ -205,19 +219,6 @@ proof_report() {
       printf '%s' "${why:-unrecorded}" > "$dir/held_why" 2>/dev/null || true ;;
     WORKED) proof_hold_end "$name" ;;
     NOOP) [ "${PROOF_HELD_KEEP:-0}" = 1 ] || proof_hold_end "$name" ;;
-  esac
-  # The bad streak: bad_streak counts the FAILED and STALLED passes in a row, bad_since is the
-  # first one's epoch. Any other verdict ends it. fleet-liveness pages on a streak, not one pass,
-  # because last-outcome changes only on the runner's next pass: a daily runner whose fix merged
-  # stayed red for 12h with the fault already gone (#3686, ar-7123).
-  case "$verdict" in
-    FAILED|STALLED)
-      local streak
-      streak="$(cat "$dir/bad_streak" 2>/dev/null)"
-      [[ "$streak" =~ ^[0-9]+$ ]] || streak=0
-      printf '%s' "$((streak + 1))" > "$dir/bad_streak" 2>/dev/null || true
-      [ -s "$dir/bad_since" ] || date +%s > "$dir/bad_since" 2>/dev/null || true ;;
-    *) rm -f "$dir/bad_streak" "$dir/bad_since" ;;
   esac
   printf '[%s] outcome=%s %s\n' "$(date -Is)" "$verdict" "$detail" >> "$dir/activity.log" 2>/dev/null || true
 }
