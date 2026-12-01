@@ -36,5 +36,6 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     for (k, v) in env {
         c.env(k, v);
     }
-    c.env("AGENT_CALLER_FAKE", fake_caller(env)).env("AGENT_ADMISSION_FILE", ADMISSION_FILE);
+    c.env("AGENT_CALLER_FAKE", fake_caller(env))
+        .env("AGENT_ADMISSION_FILE", ADMISSION_FILE);
 }

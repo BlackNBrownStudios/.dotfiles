@@ -227,7 +227,8 @@ fn counts_in(t: &Table, e: &Event, project: &str) -> bool {
             .as_deref()
             .is_some_and(|w| asked(t, admission::CAP_WANT, Some(w)))
         && !(e.origin.as_deref() == Some(ingest::ORIGIN_STORY) && t.on(admission::CAP_STORY))
-        && !(e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN) && t.on(admission::CAP_PLAN))
+        && !(e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
+            && t.on(admission::CAP_PLAN))
         && !(e.origin.is_none() && e.by == "human" && t.on(admission::CAP_PERSON))
         && !(t.on(admission::CAP_EPIC) && crate::epics::is_epic(&e.text))
 }

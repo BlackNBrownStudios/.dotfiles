@@ -251,7 +251,6 @@ impl Writer {
             && crate::reasons::slug_of(text).as_deref() != Some(FAULT_LOW)
     }
 
-
     /// The writers the evidence gate holds: a hand session that is no direct filer, and a direct
     /// filer once its `notes-gate-direct-filer` row is off. A person is never gated (`--want` is
     /// the gate's own row).
@@ -282,7 +281,8 @@ impl Writer {
     pub(super) fn capped(&self) -> bool {
         let name = self.name.as_deref();
         let skipped = (self.person && admission::exempt(admission::CAP_PERSON))
-            || (name == Some(crate::ingest::ORIGIN_STORY) && admission::exempt(admission::CAP_STORY))
+            || (name == Some(crate::ingest::ORIGIN_STORY)
+                && admission::exempt(admission::CAP_STORY))
             || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN));
         !skipped
     }
