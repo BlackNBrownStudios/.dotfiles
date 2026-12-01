@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, CI history of PRs (lib/review.sh): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 25 (estimated at 0.9 s a test, the rate fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 25 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0

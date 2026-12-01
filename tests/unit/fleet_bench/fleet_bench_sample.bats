@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, the sampler pass (lib/sample.sh): progress lines, the .prom files, the estimate and budget files, ETAs from measured phases, their scores and calibration.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 30 (estimated at 0.9 s a test, the rate fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 30 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

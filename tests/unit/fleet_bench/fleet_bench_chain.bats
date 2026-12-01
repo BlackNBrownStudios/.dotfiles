@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, the work chain (lib/chain.sh): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default, inflow and merged_open_rows.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 20 (estimated at 0.9 s a test, the rate fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 20 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
