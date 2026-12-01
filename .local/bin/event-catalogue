@@ -10,7 +10,8 @@
 # working tree; a `.ts` file is read as the AnalyticsEvents const, a `.md` file as its
 # `## Usage events` table. A source that cannot be read gives no file and an error line, never an
 # empty catalogue; a `.md` source that carries the marker line NO_EVENTS_MARKER declares the product
-# sends nothing, which is a catalogue with no events and "sends_nothing": true. Readers, output and troubleshooting: docs/operations/event-catalogue.md.
+# sends nothing, which is a catalogue with no events and "sends_nothing": true.
+# Readers, output and troubleshooting: docs/operations/event-catalogue.md.
 set -uo pipefail
 
 LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh"
@@ -135,7 +136,7 @@ build_one() {
       *.md) got="$(parse_md <<<"$text")" ;;
       *) echo "event-catalogue: $proj: no reader for $src" >&2; bad=1; continue ;;
     esac
-    if [[ "$src" == *.md ]] && grep -qxF "$NO_EVENTS_MARKER" <<<"$text"; then
+    if [[ "$src" == *.md ]] && tr -d '\r' <<<"$text" | grep -qxE "[[:space:]]*$NO_EVENTS_MARKER[[:space:]]*"; then
       [ -z "$got" ] || { echo "event-catalogue: $proj: $src declares no events but lists some" >&2; bad=1; continue; }
       declared=1; srcs+=("$src"); continue
     fi
