@@ -225,6 +225,27 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   refute_output --partial '#of/sc-1'
 }
 
+@test "a #size/l row whose plan names no size, or only blank split rows, is refused, not planned unsplit (ar-7214)" {
+  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "split": []}'
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'refused 1'
+  : >"$HOME/.local/state/notes/ingest.jsonl"
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "L", "split": ["", "  "]}'
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'refused 1'
+  : >"$HOME/.local/state/notes/ingest.jsonl"
+  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/l, #high"]}'
+  run "$PLAN"
+  assert_failure
+  run record
+  assert_output --partial 'split has a size l row'
+  run cat "$SHEET"
+  refute_output --partial '#of/sc-1'
+}
+
 @test "a size l plan that rewrites the row to s or m, and an m plan with no split, are accepted (ar-7214)" {
   sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n- [ ] fix(ui): the menu flickers #size/m #plan <!-- id:sc-2 -->\n'
   answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": []}'
