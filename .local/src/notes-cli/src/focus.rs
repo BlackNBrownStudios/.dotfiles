@@ -15,6 +15,7 @@ use crate::config::{self, Profile};
 use crate::daily;
 use crate::logging::Logger;
 use crate::md::{self, is_match};
+use crate::project_tasks::Pick;
 use anyhow::{bail, Result};
 use chrono::Local;
 use std::fs;
@@ -223,13 +224,44 @@ pub fn rm(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
     }
 }
 
-/// Pure core of `ingest`: take the first open `## Focus` task matching `query` out of the
+/// Which Focus row `start`, `mv` and `ingest` act on: the first open one whose text contains
+/// the words, or with `exact` the one whose whole line is `query` (agent-web's row buttons). An
+/// exact line that is in today's Focus twice is refused: twins cannot be told apart, and the verb
+/// would act on the first, which may not be the row clicked. A query shaped like a row id stays
+/// words here: Focus rows carry none.
+pub(crate) fn pick(p: &Profile, query: &str, exact: bool) -> Result<Pick> {
+    if !exact {
+        return Pick::words(query);
+    }
+    if !md::is_open_task(query.trim_end()) {
+        bail!("--exact takes a Focus row's whole open task line");
+    }
+    let pick = Pick::new(query, true)?;
+    sole_in_focus(
+        &fs::read_to_string(daily::today_path(p)).unwrap_or_default(),
+        &pick,
+    )?;
+    Ok(pick)
+}
+
+/// Refuse `pick` when it hits more than one line of `content`'s `## Focus`.
+fn sole_in_focus(content: &str, pick: &Pick) -> Result<()> {
+    let lines: Vec<&str> = content.lines().collect();
+    let n = md::section_span(&lines, FOCUS)
+        .map_or(0, |s| lines[s].iter().filter(|l| pick.hits(l)).count());
+    if n > 1 {
+        bail!("'{pick}' is in Focus {n} times; --exact cannot tell twins apart, so nothing was written (edit one by hand)");
+    }
+    Ok(())
+}
+
+/// Pure core of `ingest`: take the first open `## Focus` task `pick` names out of the
 /// authored region, with the lines indented under it, all dedented by the row's own indent.
 /// Returns `(new_content, block)`, or `None` when nothing matches.
-fn take_first(content: &str, query: &str) -> Option<(String, Vec<String>)> {
+fn take_first(content: &str, pick: &Pick) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
     let span = md::section_span(&lines, FOCUS)?;
-    let at = span.clone().find(|&i| is_match(lines[i], query))?;
+    let at = span.clone().find(|&i| pick.hits(lines[i]))?;
     let depth = |l: &str| l.len() - l.trim_start().len();
     let indent = depth(lines[at]);
     let mut end = at + 1;
@@ -257,18 +289,14 @@ fn take_first(content: &str, query: &str) -> Option<(String, Vec<String>)> {
 /// files it like any outbox line (`#p:<name>` still forces the project), so Focus has no
 /// intake of its own. The outbox is written first: a failed note write leaves the row in both
 /// places, never in neither, and `outbox::append` does not write it twice.
-pub fn ingest(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        bail!("which one? (provide a word from the task)");
-    }
+pub fn ingest(p: &Profile, log: &Logger, pick: &Pick) -> Result<i32> {
     let note = daily::today_path(p);
     if !note.exists() {
         bail!("no daily note yet — run: notes today");
     }
     let content = fs::read_to_string(&note)?;
-    let Some((rest, block)) = take_first(&content, &query) else {
-        eprintln!("no open focus item matches '{query}'. Open now:");
+    let Some((rest, block)) = take_first(&content, pick) else {
+        eprintln!("no open focus item matches '{pick}'. Open now:");
         for l in open_focus(&content) {
             eprintln!("  {l}");
         }
@@ -530,11 +558,23 @@ after
     }
 
     #[test]
+    fn an_exact_line_in_focus_twice_is_refused() {
+        let note =
+            "## Focus\n- [ ] call mom #urgent\n- [ ] call mom #urgent\n- [ ] other\n## Notes\n";
+        let twin = Pick::new("- [ ] call mom #urgent", true).unwrap();
+        assert!(sole_in_focus(note, &twin)
+            .unwrap_err()
+            .to_string()
+            .contains("2 times"));
+        assert!(sole_in_focus(note, &Pick::new("- [ ] other", true).unwrap()).is_ok());
+    }
+
+    #[test]
     fn take_first_lifts_one_row_with_its_details_and_nothing_else() {
         let note = "## Focus\n- [ ] gun sound is off #p:apociseum\n  since the patch\n\
                     - [ ] gun sound again\n- [x] gun sound done\n<!-- rollup:start -->\n\
                     - [ ] gun sound mirrored\n\n## Notes\n";
-        let (rest, block) = take_first(note, "gun sound").unwrap();
+        let (rest, block) = take_first(note, &Pick::Words("gun sound".into())).unwrap();
         assert_eq!(
             block,
             ["- [ ] gun sound is off #p:apociseum", "  since the patch"]
@@ -550,13 +590,35 @@ after
             "the rollup mirror stays"
         );
         assert!(rest.ends_with("## Notes\n"));
-        assert!(take_first(note, "no such row").is_none());
+        assert!(take_first(note, &Pick::Words("no such row".into())).is_none());
+    }
+
+    #[test]
+    fn an_exact_pick_takes_only_its_own_line_and_a_changed_line_takes_nothing() {
+        // Words would take the first row, which only contains the second row's text.
+        let note = "## Focus\n- [ ] fix bar baz\n- [ ] fix bar #high\n";
+        let p = crate::config::test_profile("/nonexistent/notes-exact-pick");
+        let exact = pick(&p, "- [ ] fix bar #high", true).unwrap();
+        let (rest, block) = take_first(note, &exact).unwrap();
+        assert_eq!(block, ["- [ ] fix bar #high"]);
+        assert_eq!(rest, "## Focus\n- [ ] fix bar baz\n");
+        assert!(take_first(note, &pick(&p, "- [ ] fix bar #low", true).unwrap()).is_none());
+        assert!(
+            pick(&p, "fix bar", true).is_err(),
+            "exact takes a whole task line"
+        );
+        // A query shaped like a row id is still words in Focus, which has no ids.
+        assert_eq!(
+            pick(&p, " AR-12 ", false).unwrap(),
+            Pick::Words("ar-12".into())
+        );
+        assert!(pick(&p, "  ", false).is_err());
     }
 
     #[test]
     fn take_first_dedents_a_nested_row() {
         let note = "## Focus\n- [ ] parent\n  - [ ] child task\n    its note\n  - [ ] sibling\n";
-        let (rest, block) = take_first(note, "child").unwrap();
+        let (rest, block) = take_first(note, &Pick::Words("child".into())).unwrap();
         assert_eq!(block, ["- [ ] child task", "  its note"]);
         assert_eq!(rest, "## Focus\n- [ ] parent\n  - [ ] sibling\n");
     }
@@ -574,7 +636,10 @@ after
             "## Focus\n- [ ] keep this\n- [ ] waybar dry run stats #urgent\n  fold queue stats\n",
         )
         .unwrap();
-        assert_eq!(ingest(&p, &log, "dry run").unwrap(), 0);
+        assert_eq!(
+            ingest(&p, &log, &pick(&p, "dry run", false).unwrap()).unwrap(),
+            0
+        );
         assert_eq!(
             fs::read_to_string(&note).unwrap(),
             "## Focus\n- [ ] keep this\n"
@@ -584,7 +649,10 @@ after
         assert_eq!(waiting[0].raw, "- [ ] waybar dry run stats #urgent");
         assert_eq!(waiting[0].details, ["fold queue stats"]);
         // a word that matches nothing changes nothing and says so
-        assert_eq!(ingest(&p, &log, "dry run").unwrap(), 1);
+        assert_eq!(
+            ingest(&p, &log, &pick(&p, "dry run", false).unwrap()).unwrap(),
+            1
+        );
         let events = crate::ingest::all(&p);
         assert!(events.iter().any(|e| e.action == "removed"
             && e.from == "focus"

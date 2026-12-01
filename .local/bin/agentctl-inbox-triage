@@ -90,6 +90,8 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 . "$LIB/chain-event.sh"
 # shellcheck source=../lib/priority.sh
 . "$LIB/priority.sh"   # prio_sort_rank, prio_text_word: rank 0 is the most urgent
+# shellcheck source=../src/agent-queue/lib/admission-table.sh
+. "$HERE/../src/agent-queue/lib/admission-table.sh"   # admission_exempt: held.sh's carried-origin cap rows
 # shellcheck source=../src/inbox-triage/lib/held.sh
 . "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, record_seen: a daily quota holds a line
 # shellcheck source=../lib/board-keys.sh

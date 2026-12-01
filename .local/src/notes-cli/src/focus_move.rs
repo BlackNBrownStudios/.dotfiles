@@ -17,6 +17,7 @@ use crate::config::{self, Profile};
 use crate::daily;
 use crate::logging::Logger;
 use crate::md;
+use crate::project_tasks::Pick;
 use anyhow::{bail, Result};
 use chrono::Local;
 use std::fs;
@@ -103,11 +104,12 @@ fn retag(text: &str, tag: Option<&str>) -> String {
     }
 }
 
-/// Remove the first OPEN `## Focus` task whose normalised text contains `query`,
+/// Remove the first OPEN `## Focus` task `pick` names (words its normalised text contains,
+/// or its whole line),
 /// returning `(content_without_it, the_removed_line)`. Only the authored region is
 /// scanned — the walk stops at the next H2 or [`md::ROLLUP_START`], so a mirrored job
 /// task is never moved out from under its owning profile.
-fn take_first(content: &str, query: &str) -> Option<(String, String)> {
+fn take_first(content: &str, pick: &Pick) -> Option<(String, String)> {
     let mut out: Vec<String> = Vec::new();
     let mut in_focus = false;
     let mut taken: Option<String> = None;
@@ -121,7 +123,7 @@ fn take_first(content: &str, query: &str) -> Option<(String, String)> {
                 && md::is_task(line)
                 && !md::is_checked(line)
                 && !md::is_empty_unchecked(line)
-                && md::task_key(line).contains(query)
+                && pick.hits(line)
             {
                 taken = Some(line.to_string());
                 continue;
@@ -170,22 +172,18 @@ fn moved_line(
 pub fn mv(
     p: &Profile,
     log: &Logger,
-    query: &str,
+    pick: &Pick,
     to: Option<&str>,
     tag: Option<&str>,
     untag: bool,
 ) -> Result<i32> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        bail!("which one? (provide a word from the task)");
-    }
     let src_note = daily::today_path(p);
     if !src_note.exists() {
         bail!("no daily note yet — run: notes today");
     }
     let src_content = fs::read_to_string(&src_note)?;
-    let Some((src_without, line)) = take_first(&src_content, &q) else {
-        bail!("no open focus item matches '{query}'");
+    let Some((src_without, line)) = take_first(&src_content, pick) else {
+        bail!("no open focus item matches '{pick}'");
     };
 
     let new_line = moved_line(&line, tag, untag, Local::now().date_naive())?;
@@ -316,7 +314,7 @@ after
 
     #[test]
     fn take_first_pulls_the_matching_open_line_only() {
-        let (rest, line) = take_first(NOTE, "ship the thing").unwrap();
+        let (rest, line) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
         assert!(line.contains("pmp: ship the thing"));
         assert!(!rest.contains("ship the thing"));
         assert!(rest.contains("plain task")); // sibling untouched
@@ -329,13 +327,13 @@ after
             "## Focus\n- [ ] mine\n\n{}\n- [ ] mirrored theirs\n\n## Notes\n",
             md::ROLLUP_START
         );
-        assert!(take_first(&note, "mirrored").is_none());
-        assert!(take_first(&note, "mine").is_some());
+        assert!(take_first(&note, &Pick::Words("mirrored".into())).is_none());
+        assert!(take_first(&note, &Pick::Words("mine".into())).is_some());
     }
 
     #[test]
     fn moved_line_keeps_its_original_age() {
-        let (_rest, line) = take_first(NOTE, "ship the thing").unwrap();
+        let (_rest, line) = take_first(NOTE, &Pick::Words("ship the thing".into())).unwrap();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 7, 21).unwrap();
         // re-stamped from the ORIGINAL origin, so the created date survives the move
         let out = moved_line(&line, None, true, today).unwrap();
