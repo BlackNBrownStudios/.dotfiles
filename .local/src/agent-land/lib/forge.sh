@@ -104,6 +104,21 @@ gh_pr_files() {
   git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
 }
 
+# pr_workflow_lines: the changed lines (+ and -, no file headers) of the PR's .github/workflows files (a file
+# moved in or out included) on
+# GitHub, and "NO-PATCH <file>" for a workflow file GitHub sends no patch for (too big, a rename only); when
+# GitHub cannot render the diff, the same lines from git's base...head diff, as gh_pr_files does.
+pr_workflow_lines() {
+  local out oids base head
+  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | select([.filename, .previous_filename // ""] | any(startswith(".github/workflows/")))
+    | if (.patch // "") == "" then "NO-PATCH \(.filename)" else (.patch | split("\n")[] | select(test("^[+-]"))) end') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
+  read -r base head <<<"$oids"
+  git fetch -q "$remote" "$base" "$head" || return 1
+  git diff -U0 --no-renames "$base...$head" -- .github/workflows | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' || true
+}
+
 # pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
 # verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
 # warning as a pass.
