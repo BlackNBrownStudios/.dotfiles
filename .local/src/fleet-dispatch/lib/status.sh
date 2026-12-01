@@ -28,14 +28,46 @@ held_clears() {
   esac
 }
 
-# stopped [--json] -- rc 1 and the Stopped line when a hold has stood DISPATCH_STARVED_MIN or longer:
+# stopped [--json] -- the pass's Stopped line (stopped_line, its rc), then one line for each held stage of the
+# registry (stage_stopped): what the dispatcher stops, in one place. A reader that wants the pass alone keeps the
+# object with no stage (fleet-sessions' Stopped row, fleet-bench pipeline_json), since Home shows each hold already.
+cmd_stopped() {
+  local rc=0
+  stopped_line "$@" || rc=$?
+  stage_stopped "$@"
+  return "$rc"
+}
+
+# stage_stopped [--json] -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by
+# <who>: <reason>. Clears with agent-hold release promote."; --json is {runner, stage, since, line, why, clears},
+# since in epoch seconds (null when the hold names none). A registry that names no stage reads as one held line.
+stage_stopped() {
+  local ids s out res since epoch why line
+  ids=$(stage_ids); [ -n "$ids" ] || ids=registry
+  while IFS= read -r s; do
+    out=$(stage_held "$s") || continue
+    res=$(stage_hold "$s" 2>/dev/null) || res=$s
+    since=$(sed -nE '1s/^held: [^ ]+ since ([^ ]+) .*/\1/p' <<<"$out")
+    why=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$out")
+    epoch=$(date -d "$since" +%s 2>/dev/null) || epoch=null
+    line="${s^} held since ${since:--} ${why:-by nobody named}. Clears with agent-hold release $res."
+    if [ "${1:-}" = --json ]; then
+      jq -nc --arg stage "$s" --argjson since "$epoch" --arg line "$line" --arg why "$why" --arg clears "Clears with agent-hold release $res" \
+        '{runner: "fleet-dispatch", stage: $stage, since: $since, line: $line, why: $why, clears: $clears}'
+    else
+      echo "$line"
+    fi
+  done <<<"$ids"
+}
+
+# stopped_line [--json] -- rc 1 and the Stopped line when a hold has stood DISPATCH_STARVED_MIN or longer:
 # "Dispatch stopped 13h05m: <why>. <what clears it>." It is the one line every surface shows (hub Home's
 # Stopped row through fleet-sessions, the briefing, queue-starved's probe), at most 160 characters;
 # --json is {runner, since, line, why, clears}: why is the whole held_short reason and clears what ends
 # it, uncut, for the pipeline snapshot (fleet-bench pipeline_json). Any start, a floor or kick start too,
 # ends the hold, so the line counts only passes that started nothing (agent-proof.sh, settle). A hold under the threshold, or none, prints
 # nothing and is rc 0.
-cmd_stopped() {
+stopped_line() {
   local since why full held clears head max line
   read -r since why < <(held_state) || return 0
   [ -n "$since" ] || return 0
@@ -86,14 +118,14 @@ cmd_starved() {
   mine=$(human_urgent "$queue" | jq -c --argjson cut "$cut" 'select(.t != null and .t < $cut)')
   local fmt='"\(.slug) (\(if (.plan // "") != "" then "a ready phase of a plan the human approved" else (if .priority == "urgent" then "urgent from the human" else "an ask the human made" end) end), queued \(.queued))"'
   human=$(jq -r "$fmt" <<<"$mine")
-  if ! agent-hold check dispatch >/dev/null 2>&1; then
+  if stage_held dispatch >/dev/null; then
     [ -n "$human" ] || { echo "dispatch is held (agent-hold), so nothing is starved"; return 0; }
     # gate stops at the hold and names it in the words the Stopped line uses.
     echo "dispatch is $(gate); the human's urgent items wait on it (agent-hold release dispatch clears it):"
     sed 's/^/  /' <<<"$human"
     return 1
   fi
-  stopped=$(cmd_stopped)
+  stopped=$(stopped_line)
   started=$(last_run_start)
   # A dry trainee pool is named but does not trip: only the board's supply clears it, and an idle free
   # key costs nothing (ask 0BQraJ, 2026-11-27: it re-tripped six times from 11-24 with nothing to fix, ar-5747).
@@ -244,16 +276,16 @@ board_starved() {
 # no gate pending or dead (a dead one is queue-starved's, dead_holds) and nothing row_off_set names. A verdict
 # holding the row, or no worker taking it, is the stall itself, so rows are read as suggest reads them, verdicts
 # ignored, and each line names the row's last verdict. First sightings live in $DIR/sprint-stalled.tsv, as
-# unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A dispatch
-# hold (agent-hold) is deliberate: nothing trips and the sightings restart. A failed read is rc 2 `unreadable:`
+# unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A promote or
+# dispatch hold (agent-hold) is deliberate: nothing trips and the sightings restart. A failed read is rc 2 `unreadable:`
 # (Sentinel's UNKNOWN). Event-free by necessity: an unowned row has no event, so the watch sprint-stalled
 # samples it. Why: on 2026-11-21 v0.5.5 held 25 open rows, none queued, and nothing paged (ar-4333).
 cmd_sprint_stalled() {
   local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0 pw
   mkdir -p "$DIR"
-  if ! agent-hold check dispatch >/dev/null 2>&1; then
+  if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     rm -f "$seen_f"
-    echo "dispatch is held (agent-hold), so no sprint row is stalled"; return 0
+    echo "promote or dispatch is held (agent-hold), so no sprint row is stalled"; return 0
   fi
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
@@ -292,7 +324,7 @@ cmd_sprint_stalled() {
         + (if .plan == true then "; \($pw)" else "" end)
         + (if $v != "" then "; last verdict \($v)" else "; never judged" end)' <<<"$cands"
   done <<<"$seen"
-  stopped=$(cmd_stopped)
+  stopped=$(stopped_line)
   [ -z "$stopped" ] || echo "$stopped"
   echo "$n open sprint row(s) stalled: $out (fleet-dispatch suggest says why each waits)"
   return 1
@@ -319,8 +351,8 @@ plan_wait() {
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
   local board linked facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
-  if ! agent-hold check dispatch >/dev/null 2>&1; then
-    echo "dispatch is held (agent-hold), so no requested row is stalled"; return 0
+  if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
+    echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
   fi
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }

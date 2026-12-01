@@ -28,7 +28,8 @@
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
 #                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
-#                                    how long, why, what clears it (hub Home, the briefing, queue-starved)
+#                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then one line
+#                                    per held stage of stages.json (promote, dispatch, land, intake), its JSON with `stage`
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
@@ -73,7 +74,7 @@
 # is one model call per pass against policy.md, cached per row in verdicts.jsonl until the
 # row's judged text changes (row_sig) or its rule leaves the policy (a policy edit only dates it; a changed rule gets a new id). A picked row is started on its sheet and added
 # to agent-queue under its id, at its own priority (`from: board:<project>:<id>`); its item gets a detached `wt new` session on the agent world
-# running its kind's entry skill (kinds.json; /one-shot for code), tagged @dispatch; the item records that session. Pause: `agent-hold set dispatch`.
+# running its kind's entry skill (kinds.json; /one-shot for code), tagged @dispatch; the item records that session. Pause starts: `agent-hold set dispatch`; the fill: `agent-hold set promote` (stage-hold.sh).
 # `start` is that same launch for a session an agent starts by hand or restores after a reboot.
 # Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (t3_rows)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
@@ -370,6 +371,10 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 . "$HERE/../lib/launch-ready.sh"   # launch_ready: set_ready, from a harness's ready in harnesses.json
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
+# shellcheck source=../lib/stage-hold.sh
+. "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in stages.json
+# shellcheck source=../lib/caller.sh
+. "$HERE/../lib/caller.sh"   # caller_start: the human's own Start passes the promote hold (promote_held)
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `label` why names, the `entry` skill a session starts on,

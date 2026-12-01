@@ -976,9 +976,10 @@ load_gateway_down() {
 # every trainee run went to razer-laptop at load 4 (ar-3507).
 gate() {
   local load github rc out hold why=()
-  # A hold names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
-  hold=$(agent-hold check dispatch 2>/dev/null) ||
-    { hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return; }
+  # The dispatch stage's hold (stage_held) names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
+  if hold=$(stage_held dispatch); then
+    hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return
+  fi
   # A restore walk is reopening sessions: like a hold, nothing else matters until it ends. session-snapshot
   # up releases its dispatch hold once it hands the walk over (restore_defer), so this keeps its order.
   ! restore_walking || { echo "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)"; return; }

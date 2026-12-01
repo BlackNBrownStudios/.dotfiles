@@ -326,6 +326,17 @@ item_ask() {
     END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
 }
 
+# settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle (merged
+# -> done) into land, so the one switch stops both. No row is closed or handed back, and once it is released the
+# next pass settles them (reconcile, unstart_orphans). Read once a process; the first held read is logged.
+settle_held() {
+  if [ -z "${SETTLE_HELD:-}" ]; then
+    SETTLE_HELD=no
+    ! stage_held land >/dev/null || { SETTLE_HELD=yes; logline "settle: land is held, so no row is closed or handed back"; }
+  fi
+  [ "$SETTLE_HELD" = yes ]
+}
+
 # close_row <slug> [open] [item json] -- an item with a row, done ok, whose row is still started (or, with `open`, not
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
@@ -334,6 +345,7 @@ item_ask() {
 # refuses (an open child row) goes the same way: its first error line is logged, keyed on the row so a changing error is one fact.
 close_row() {
   local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
@@ -396,6 +408,7 @@ close_row() {
 # so is a row a newer item names (row_newer_item).
 settle_row() {
   local it row prof project lane key flag=()
+  ! settle_held || return 0
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r '.state + "/" + (.status // "")' <<<"$it")" = done/ok ] && return 0
   [ "$(jq -r .state <<<"$it")" = "done" ] || return 0

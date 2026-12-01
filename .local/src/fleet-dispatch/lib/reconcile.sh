@@ -77,6 +77,7 @@ row_done_items() {
 # row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
 unstart_orphans() {
   local items landed linked board feed chains brief plan prof name key lane first now slug marker tag out flag=() seen=''
+  ! settle_held || return 0
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
   # A plan row promote queued as its chain (plan_row_plan) is its plan's while the chain lives: an active

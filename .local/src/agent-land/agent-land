@@ -120,6 +120,8 @@ ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}" # mechanism: a gu
 # Only the last attempt's stderr is passed on, so a failed attempt's lock line never reaches a caller.
 # shellcheck source=../lib/exit-codes.sh
 . "$LAND_BIN/../lib/exit-codes.sh"
+# shellcheck source=../lib/stage-hold.sh
+. "$LAND_BIN/../lib/stage-hold.sh"   # stage_held land: the land stage's switch (hold_gate)
 QUEUE_BUSY=$EX_TEMPFAIL
 QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}" # mechanism: retries of a lock wait that wrote nothing
 
@@ -342,7 +344,7 @@ SCRATCH_BODY_MIN=200
 . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
 PROJECT_MAP_FILE="${AGENT_QUEUE_PROJECT_MAP:-$(project_map_file)}"
 
-HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
+HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}" STAGE_HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 
 # review_gate: a tier-3 item (`fleet-dispatch item-tier`, the one beside this script: harness or tooling, promoted from a row or
 # queued by hand) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>,

@@ -2,7 +2,8 @@
 //! lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three things from it: the states
 //! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
 //! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
-//! write against. It reads `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
+//! write against. The notes gate takes the `intake` stage's switch from it, its `hold` (`config::intake_held`).
+//! It reads `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
 //! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/stages/stages.json`;
 //! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
 //! check a write against, so `ingest record` refuses it and `log --steps` fails, each saying why: a
@@ -10,11 +11,13 @@
 
 use std::sync::OnceLock;
 
-/// The registry the ledger reads: states in order and each ledger stage's actions.
+/// The registry the ledger reads: states in order and each ledger stage's actions; and each stage's
+/// switch, the agent-hold resource its row names (`hold`), which the notes gate reads for `intake`.
 #[derive(Debug, PartialEq)]
 pub struct Registry {
     states: Vec<&'static str>,
     ledger: Vec<(String, Vec<String>)>,
+    holds: Vec<(String, String)>,
 }
 
 impl Registry {
@@ -34,6 +37,15 @@ impl Registry {
             .iter()
             .find(|(s, _)| s == stage)
             .map(|(_, a)| a.as_slice())
+    }
+
+    /// The agent-hold resource that switches stage `stage` (its row's `hold`), or `None` when the
+    /// registry names no stage of that id or gives it no hold.
+    pub fn hold(&self, stage: &str) -> Option<&str> {
+        self.holds
+            .iter()
+            .find(|(s, _)| s == stage)
+            .map(|(_, h)| h.as_str())
     }
 
     /// `Ok` when `action` is one ledger stage `stage` takes, else why not, naming what it does take.
@@ -98,9 +110,15 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     if states.last() != Some(&"done") {
         return Err("`done` is not the last state".into());
     }
-    let rows = doc["stages"]
-        .as_array()
-        .ok_or("stages is not a list")?
+    let stages = doc["stages"].as_array().ok_or("stages is not a list")?;
+    let holds = stages
+        .iter()
+        .filter_map(|s| match (s["id"].as_str(), s["hold"].as_str()) {
+            (Some(id), Some(h)) if !h.is_empty() => Some((id.to_string(), h.to_string())),
+            _ => None,
+        })
+        .collect();
+    let rows = stages
         .iter()
         .map(|s| &s["ledger"])
         .chain(
@@ -114,7 +132,11 @@ pub fn parse(text: &str) -> Result<Registry, String> {
         let stage = l["stage"].as_str().ok_or("a ledger has no stage")?;
         ledger.push((stage.to_string(), strs(&l["actions"], stage)?));
     }
-    Ok(Registry { states, ledger })
+    Ok(Registry {
+        states,
+        ledger,
+        holds,
+    })
 }
 
 /// The registry file: `$AGENT_STAGES_FILE`, else the overlay's.
@@ -189,6 +211,15 @@ mod tests {
         ] {
             assert_eq!(r.check(s, a), Ok(()), "{s} {a}");
         }
+    }
+
+    #[test]
+    fn each_stage_names_its_hold_and_an_unknown_stage_has_none() {
+        let r = Registry::fixture();
+        for s in ["intake", "promote", "dispatch", "land"] {
+            assert_eq!(r.hold(s), Some(s), "{s}");
+        }
+        assert_eq!(r.hold("settle"), None);
     }
 
     #[test]

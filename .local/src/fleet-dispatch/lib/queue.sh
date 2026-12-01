@@ -400,7 +400,7 @@ unpark_preempted() {
   local ledgers f free key sess server w units out items urgent keep=0 held first
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
-  agent-hold check dispatch >/dev/null 2>&1 || return 0
+  ! stage_held dispatch >/dev/null || return 0
   urgent=$(preempt_items) || return 0
   if [ -n "$urgent" ]; then
     first=$(head -n 1 <<<"$urgent")
