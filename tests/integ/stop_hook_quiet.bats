@@ -29,6 +29,9 @@ setup() {
   # The subject sources this by absolute $HOME path, mirroring the stow layout.
   mkdir -p "$HOME/.config/shared-hooks"
   cp "$REPO_ROOT/.config/shared-hooks/"{project-name.sh,stop-session-changes.py} "$HOME/.config/shared-hooks/"
+  mkdir -p "$HOME/.local/lib"
+  cp "$REPO_ROOT/.local/lib/settings.sh" "$HOME/.local/lib/"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
 
   # resolve_project_name falls back to the basename, so the project is "alpha".
   REPO="$SANDBOX/alpha"
@@ -184,7 +187,7 @@ stderr() { cat "$ERRF"; }
   assert_equal "$STATUS" 0
   assert_equal "$(stderr)" ""
   run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt  # any date: a run across midnight wrote yesterday's
-  assert_output --partial "note=no executable checks"
+  assert_output --partial "note=no checks to run"
 }
 
 @test "the CI result file contract with 95-wind-down.sh is unchanged" {
@@ -631,4 +634,33 @@ PY
   run_session aaa
   run cat "$OUTF"
   assert_output '{"decision": "block", "reason": "from 89-b"}'
+}
+
+@test "hook.<name>.MODE: off skips a check, report runs it and logs the block it would have made under its name, and an unreadable setting runs it" {
+  dirty
+  check 10-git-workflow 2
+  printf 'hook.git-workflow.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run_hook
+  assert_equal "$STATUS" 0
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
+  assert_output --partial "note=no checks to run"
+  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  run_hook
+  assert_equal "$STATUS" 0
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = git-workflow ]
+  rm -f "$SETTINGS_OVERRIDES"
+  run_hook
+  assert_equal "$STATUS" 2
+}
+
+@test "report mode lets a block through but a warn and a timeout keep their own paths" {
+  dirty
+  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  check 10-git-workflow 124
+  run_hook
+  assert_equal "$STATUS" 0
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
+  refute_output --partial PASS
 }

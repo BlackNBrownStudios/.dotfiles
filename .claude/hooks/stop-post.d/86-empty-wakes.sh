@@ -21,7 +21,10 @@ set -uo pipefail
 
 # Two hours of 30 minute expiries with nothing delivered: a watch still needed past that waits on an
 # event that a background command exiting on it carries better (no expiry, one wake).
-EMPTY_WAKE_MAX="${EMPTY_WAKE_MAX:-4}"
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" || exit 0
+EMPTY_WAKE_MAX="${EMPTY_WAKE_MAX:-$(settings_get hook.empty-wakes.MAX)}"   # the registry row's number
+[[ "$EMPTY_WAKE_MAX" =~ ^[1-9][0-9]*$ ]] || exit 0
 # Wakes are a few dozen lines each; this many from the end always holds 2 x EMPTY_WAKE_MAX of them.
 TAIL_LINES=4000
 # The last wake is this close to the end: a session whose tail has no expiry skips the full count.
