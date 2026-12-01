@@ -450,7 +450,7 @@ _outcome_promote() {
 _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
 
 # _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
-# A skip this machine cannot explain (it holds the fleet lease, no pause is on, the runner is on) adds
+# A skip this machine cannot explain (it holds the lane's lease, no pause is on, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
 _skip_kvs() {
     local lease lrc n sf="$STATE_DIR/$1/skip_streak"
@@ -469,17 +469,17 @@ _skip_kvs() {
     n=$(cat "$sf" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] || n=0
     n=$((n + 1))
     { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
-    printf '%s\n' state=idle "detail=skipped on the fleet lease holder ($n in a row)"
+    printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
 }
 
 # _skip_standing <name>: exit 0, printing the liveness fault, once its skip_streak reaches
 # LIVENESS_SKIP_STREAK and its last start was still a skip (a count left from before a run reads
-# nothing). The caller asks only on the fleet lease holder with no pause on.
+# nothing). The caller asks only on the lane's lease holder with no pause on.
 _skip_standing() {
     local s
     s=$(cat "$STATE_DIR/$1/skip_streak" 2>/dev/null) && [[ "$s" =~ ^[0-9]+$ ]] && [ "$s" -ge "$LIVENESS_SKIP_STREAK" ] \
         && [ "$(unit_result "$1")" = exec-condition ] || return 1
-    printf '%s: %s starts in a row skipped on the fleet lease holder with no pause on (its start checks: %s)\n' \
+    printf '%s: %s starts in a row skipped on the lease holder with no pause on (its start checks: %s)\n' \
         "$1" "$s" "$STATE_DIR/$1.stderr.log"
 }
 
@@ -1024,7 +1024,7 @@ _leases_held() {
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
 #   - a pause older than LIVENESS_PAUSE_MAX_S
-#   - on the fleet lease holder with no pause on, LIVENESS_SKIP_STREAK starts in a row skipped
+#   - on the lease holder with no pause on, LIVENESS_SKIP_STREAK starts in a row skipped
 #     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
 #     no other trace
 # A start the pause skipped (Result=exec-condition) is the pause working, not a fault, while
@@ -1033,7 +1033,7 @@ _leases_held() {
 # looks exactly like "the reporting broke".
 cmd_liveness() {
     local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped since paused=0 seed
+    local running skipped since paused=0 seed lease
     now=$(date +%s)
     if [ -e "$PAUSE_FILE" ]; then
         paused=1

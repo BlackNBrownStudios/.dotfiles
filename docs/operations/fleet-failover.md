@@ -15,6 +15,8 @@ The singleton lanes run under one of two leases, named by `LEASE=` in the lane's
 - A machine takes `tools` only when `fleet-node tools` passes (local reads, no network); one that lacks a need skips the lane and says which. A holder keeps renewing `tools` when a need lapses later (rbw locks), so the lanes keep a holder; only a machine that never had them stays out.
 - `fleet-lease held|status|check --lease tools` reads that lease; with no `--lease` they read `fleet`. `fleet-node peers --tools` counts the lease-ready machines that also pass the tools check; `fleet-node ready tools` is `ready` plus the tools needs.
 - Today only the workstation passes `fleet-node tools`: the human kept rbw (ask AV2AXA) and codex (ask LCLhHi) there. Giving a peer the tools makes it a `tools` candidate with no other change.
+- A machine that may not take `tools` still records who holds it (`fleet-lease renew` reads the lease without writing), so `held --lease tools` there says another holds it, not that nobody does.
+- `fleet-failover-drill` drills the `fleet` lease only; it does not prove another machine takes `tools`, and `.sync/no-lease` blocks both leases on its machine.
 
 ## Losing a machine
 

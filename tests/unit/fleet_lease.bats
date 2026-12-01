@@ -405,7 +405,9 @@ EOS
   # b has no tools: it takes neither the tools lease (it lacks them) nor the fleet lease (a holds it).
   run on b renew
   assert_output ""
-  run -2 on b held --lease tools
+  # b still learns who holds it, so liveness there reads "another holds it", not "nobody does".
+  run -1 on b held --lease tools
+  assert_output --partial "a holds the tools lease"
   # a's tools lapse (rbw locks) while its lease is live: it keeps renewing, so no lane is left without a holder.
   rm "$SANDBOX/a/tools-ok"
   touch "$SANDBOX/active.a.agentctl@toolsd.service"

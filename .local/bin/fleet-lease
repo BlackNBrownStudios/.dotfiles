@@ -184,6 +184,19 @@ held() {
   [ "$h" = "$ME" ] && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt $(( $(now) + ${1:-0} )) ]
 }
 
+# observe: record who holds the lease, writing nothing, on a machine that may not take it. Without
+# it `held` there says no holder is known (exit 2), which liveness and the stop hook read as a fault.
+observe() {
+  local r tip h e
+  load_conf
+  for r in origin backup; do
+    url_of "$r" >/dev/null && fetch "$r" || continue
+    read -r tip h e < <(read_lease "$r")
+    [ "$tip" = - ] || [ "$e" -le "$(now)" ] || save "$h" "$e" "$r"
+    return 0
+  done
+}
+
 # take -> rc 0 this machine holds the lease (on SOURCE), 1 another does (HOLDER, HELD_TO), 2 no
 # remote answered. origin decides while it answers, and its holder's lease goes over backup's.
 take() {
@@ -287,7 +300,7 @@ renew_one() {
   if held $(( TTL_S / 2 )); then h=1
   # A holder keeps renewing what it holds even if a tool lapsed (a locked rbw): only a machine that
   # lacks what the lease needs does not take it, so the lanes there never start and fail.
-  elif ! held && [ -n "$(lacks)" ]; then follow 0; unpublish; return
+  elif ! held && [ -n "$(lacks)" ]; then observe; follow 0; unpublish; return
   else
     take; rc=$?
     case "$rc" in
