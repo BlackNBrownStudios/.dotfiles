@@ -109,9 +109,8 @@ pub fn record(p: &Profile, rows: &[(String, String)], date: &str) -> Result<()> 
 }
 
 /// The exports the engine has not read at their current content, routed to a core or subject
-/// domain, at most `limit`: a doc never read goes before one read once and changed since (the
-/// first nine nights spent 23 of 72 reads on changed docs, none compiled, while 62 docs waited),
-/// then oldest export first (path breaks a tie). Absolute paths: the gate's source lines.
+/// domain, at most `limit`: a doc never read goes before one read once and changed since, then
+/// oldest export first (path breaks a tie). Absolute paths: the gate's source lines.
 pub fn pending(p: &Profile, limit: usize) -> Result<Vec<PathBuf>> {
     let Some(reg) = registry::load(p)? else {
         return Ok(Vec::new());
@@ -257,6 +256,14 @@ mod tests {
         )
         .unwrap();
         // a.md sorts first by path and has the same mtime, but it was read once already.
+        // Even with the older mtime, the changed doc stays behind the unread one.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        fs::File::options()
+            .write(true)
+            .open(root.join(".repos/home/docs/a.md"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         assert_eq!(
             names(pending(&p, 10).unwrap(), &root),
             [".repos/home/docs/b.md", ".repos/home/docs/a.md"]
