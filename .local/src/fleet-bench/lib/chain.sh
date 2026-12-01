@@ -239,10 +239,10 @@ chain_links() {
       "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
         | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
       "merged_open_rows=\(n(if $a == null or $d == null or $b == null or ($parents | type) != "object" then null
-        else ($a | map(rowkey | strings) | INDEX(.)) as $worked
+        else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
           | $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
-            | select(any(rowkey | strings; $open[.] != null and $worked[.] == null and $parents[split(":")[-1] | ascii_downcase] == null
+            | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or (($reopens[.] // 0) <= $f
                   and ($open[.].requested != true
                     or ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F")))))))) | length end))",
