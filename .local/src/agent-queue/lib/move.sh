@@ -245,7 +245,7 @@ close_row_on_item() {
 # Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to model-lane, as a cancel is.
 cmd_requeue() {
   local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>] | --ask <id>[=<option>[+<option>]]"
-  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags mark=''
+  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags mark='' run
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -278,17 +278,19 @@ cmd_requeue() {
   [ -z "$cls" ] || want="$(tr ' ' '\n' <<<"$want" | grep -v '^desk:' | paste -sd' ') desk:$cls"
   want="${want# }"
   [ "$want" = "$tags" ] || { fm_set "$f" tags "$want"; item_event item-set "$f" --why "tags=$want"; }
+  run="$(fm_get "$f" lane_run)"
   header_del "$f" lane_run
   # The session that asked is not closed: it is the caller, and stops.
   if [ "$(state_of "$f")" != queued ]; then
     local AQ_LOCKED=1 rc=0
-    # A subshell, so a die inside the move returns here too, and the tag is taken off again. The move's
+    # A subshell, so a die inside the move returns here too, and the tag and lane run are put back. The move's
     # board mark (AQ_MARK) comes back on the substitution and its own output goes out on fd 6, or the
     # subshell would drop the mark and leave a requeued item's row in Now.
     { mark="$(cmd_move "$slug" queued >&6 && printf '%s' "${AQ_MARK-}")" || rc=$?; } 6>&1
     if [ "$rc" -ne 0 ]; then
       f="$(find_item "$slug")"
       if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi
+      [ -z "$run" ] || fm_set "$f" lane_run "$run"
       item_event item-set "$f" --why "tags=$tags"
       unlock
       return 1

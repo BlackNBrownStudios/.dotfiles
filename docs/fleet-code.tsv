@@ -57,6 +57,7 @@ agent-queue	collect	.local/src/agent-queue/lib/item.sh
 agent-queue	collect_rows	.local/src/agent-queue/lib/item.sh
 agent-queue	sizing_join	.local/src/agent-queue/lib/item.sh
 agent-queue	start_gate	.local/src/agent-queue/lib/gates.sh
+agent-queue	board_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	grant_names	.local/src/agent-queue/lib/gates.sh
 agent-queue	item_grant_names	.local/src/agent-queue/lib/gates.sh
 agent-queue	hold_reason	.local/src/agent-queue/lib/gates.sh
@@ -159,6 +160,7 @@ agent-queue	plan_lock_short	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_add_waiting	.local/src/agent-queue/lib/plan.sh
 agent-queue	cmd_add_one	.local/src/agent-queue/lib/plan.sh
 agent-queue	admission_now	.local/src/agent-queue/lib/admission.sh
+agent-queue	admission_held	.local/src/agent-queue/lib/admission.sh
 agent-queue	make_room	.local/src/agent-queue/lib/admission.sh
 agent-queue	admission_since	.local/src/agent-queue/lib/admission.sh
 agent-queue	admit	.local/src/agent-queue/lib/admission.sh
@@ -195,7 +197,6 @@ agent-queue	set_hand_host	.local/src/agent-queue/lib/move.sh
 agent-queue	watch_close_check	.local/src/agent-queue/lib/move.sh
 agent-queue	cmd_move	.local/src/agent-queue/lib/move.sh
 agent-queue	close_row_on_item	.local/src/agent-queue/lib/move.sh
-agent-queue	story_row_for	.local/src/agent-queue/lib/move.sh
 agent-queue	cmd_requeue	.local/src/agent-queue/lib/move.sh
 agent-queue	cmd_handoff	.local/src/agent-queue/lib/move.sh
 agent-queue	cmd_reopen	.local/src/agent-queue/lib/move.sh

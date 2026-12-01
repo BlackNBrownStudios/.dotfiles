@@ -7,7 +7,8 @@
 # Deriving a hold asks gh, rbw and agent-ask for every queued item, which must not run under the exclusive lock
 # (collect_rows, ar-2544, ar-3025): there the count reads headers alone (--rows) and leaves out the items
 # admission_held found held before the lock ([<held slugs JSON>], [] when not given: every queued item counts). An
-# item queued since then counts, so the race errs toward the cap.
+# item queued since then counts, toward the cap; one whose hold clears in that gap stays out until the next add's
+# count, an overshoot bounded by the holds that clear in the moments between the read and the lock.
 admission_now() {
   local runnable
   if [ "${AQ_HELD-}" = excl ]; then
