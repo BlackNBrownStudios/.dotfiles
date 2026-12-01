@@ -342,7 +342,7 @@ KNOBS_LOADED=0
 
 # The Words section of ARCHITECTURE.md, parsed on first use (load_words in lib/refs.sh).
 declare -A WORD_NOT=() WORD_CODE=() WORD_LINE=()
-WORDS_LOADED=0 WORDS_STATE=absent
+WORDS_LOADED=0 WORDS_STATE=absent WORD_BAD=()
 
 # A knob named with a number right after it: "`NAME` (N)", "NAME (default N)", "NAME is N".
 # A unit after the number (`TRIAGE_WATCH_AFTER` (30m) for 1800 seconds) is a

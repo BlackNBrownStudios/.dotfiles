@@ -224,11 +224,19 @@ load_words() {
     [ "$WORDS_STATE" = absent ] && WORDS_STATE=empty
     [[ "$line" =~ $re_word ]] || continue
     w="${BASH_REMATCH[1]}"
-    [[ "$line" =~ $re_cn ]] || continue
+    if ! [[ "$line" =~ $re_cn ]]; then
+      [[ "$line" =~ \ (code|not):\  ]] && WORD_BAD+=("$w|line $n names code: or not: but does not end in \`code: <spans>; not: <spans>.\`, so it is not enforced")
+      continue
+    fi
     code="${BASH_REMATCH[1]}" nots="${BASH_REMATCH[2]}"
     WORDS_STATE=ok WORD_LINE[$w]=$n WORD_CODE[$w]=""
     while IFS= read -r s; do [ -n "$s" ] && WORD_CODE[$w]+="${s//\`/}"$'\n'; done < <(grep -o '`[^`]*`' <<<"$code")
-    while IFS= read -r s; do [ -n "$s" ] && WORD_NOT[${s//\`/}]="$w"; done < <(grep -o '`[^`]*`' <<<"$nots")
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      s="${s//\`/}"
+      [ -z "${WORD_NOT[$s]:-}" ] || WORD_BAD+=("$w|line $n retires \`$s\`, which \`${WORD_NOT[$s]}\` already retires, so one replacement is lost")
+      WORD_NOT[$s]="$w"
+    done < <(grep -o '`[^`]*`' <<<"$nots")
   done < <(awk '/^## /{ on = ($0 == "## Words") } on && /^- `/ { print NR "\t" $0 }' "$doc")
   return 0
 }
@@ -242,7 +250,10 @@ words_code_missing() {
   read -r first sub _ <<<"$1"
   if [[ "$first" == */* ]]; then
     expand_home "$first"; path="$HOME_PATH"
-    [[ "$path" == /* ]] || path="$AGENTCTL_DIR/$path"
+    if [[ "$path" != /* ]]; then
+      # An agentctl file, else one in the public checkout (.local/lib/x.sh).
+      path="$AGENTCTL_DIR/$path"; [ -e "$path" ] || path="${PUB:-/nonexistent}/$first"
+    fi
     [ -e "$path" ] || echo "no file $first"
     return 0
   fi
@@ -250,21 +261,24 @@ words_code_missing() {
   [[ "$sub" =~ ^[a-z][a-z-]*$ ]] || return 0
   path=$(readlink -f "$path")
   grep -Iq . "$path" 2>/dev/null || return 0
-  dir=$(dirname "$path"); [ "$(basename "$dir")" = bin ] && dir="$path"
+  dir=$(dirname "$path")
+  # A script under bin/ keeps its code beside it in src/<name>/ (an arm may be a multi-label one: a|b)).
+  if [ "$(basename "$dir")" = bin ]; then dir="$path"; [ -d "$dir/../src/$first" ] && dir="$dir/../src/$first"; fi
   fn="${sub//-/_}"
-  grep -rIsqE "(^|[[:space:]|(;])$sub\)|cmd_$fn\(\)|^$sub\(\)" "$dir" || echo "no subcommand $first $sub"
+  grep -rIsqE "(^|[[:space:]|(;\"])$sub[[:space:]]*[|)]|cmd_$fn\(\)|^$sub\(\)" "$dir" || echo "no subcommand $first $sub"
   return 0
 }
 
 # Once per run: every entry point a Words entry names exists.
 check_words_defs() {
-  local w s why label="${AGENTCTL_DIR/#$HOME/\~}/ARCHITECTURE.md"
+  local w s why b label="${AGENTCTL_DIR/#$HOME/\~}/ARCHITECTURE.md"
   load_words
   if [ "$WORDS_STATE" != ok ]; then
     # A fixture run (DRIFT_DOCS) has no Words section by design; a real run reading none is a fault.
     [ -z "${DRIFT_DOCS:-}" ] && add WORDS "$label" Words "no Words entry with code: and not: was read, so no word is checked (see ARCHITECTURE.md Words)"
     return 0
   fi
+  for b in ${WORD_BAD[@]+"${WORD_BAD[@]}"}; do add WORDS "$label" "${b%%|*}" "${b#*|}"; done
   for w in "${!WORD_CODE[@]}"; do
     while IFS= read -r s; do
       [ -n "$s" ] || continue

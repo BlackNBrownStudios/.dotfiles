@@ -207,7 +207,7 @@ knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-
 words_fixture() {
   mkdir -p "$HOME/ac/agents" "$HOME/bin"
   : > "$HOME/ac/agents/runner.conf"
-  printf '#!/usr/bin/env bash\ncase "$1" in\n  promote) echo ok ;;\nesac\n' > "$HOME/bin/flow-tool"
+  printf '#!/usr/bin/env bash\ncase "$1" in\n  fill|promote) echo ok ;;\nesac\n' > "$HOME/bin/flow-tool"
   chmod +x "$HOME/bin/flow-tool"
   printf '%s\n' '# Arch' '' '## Words' '' \
     '- `board`: the ranked list of rows. code: `flow-tool promote`; not: `backlog`, `ingest record`.' \
@@ -265,4 +265,18 @@ $HOME/.agent/lessons/p.md" run "$DRIFT" --docs
   assert_success
   AGENTCTL_CONF="$HOME/ac" DRIFT_DOCS= HOME="$HOME" run "$DRIFT" --docs
   assert_output --partial 'no Words entry with code: and not: was read'
+}
+
+@test "WORDS: a malformed entry and a phrase two entries retire are findings, not silence" {
+  words_fixture
+  sed -i '/^## Related/,$d' "$HOME/ac/ARCHITECTURE.md"
+  printf '%s\n' '- `lane`: work. code: `agents/runner.conf`; not: `backlog` (see QUEUE.md)' \
+    '- `chain`: runs. code: `agents/runner.conf`; not: `ingest record`.' >> "$HOME/ac/ARCHITECTURE.md"
+  printf 'clean\n' > "$HOME/doc.md"
+  DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
+  assert_failure 1
+  run jq -r '.findings[] | select(.type == "WORDS") | .item + ": " + .detail' <<< "$output"
+  assert_line --partial 'lane: line '
+  assert_line --partial 'so it is not enforced'
+  assert_line --partial 'which `board` already retires'
 }
