@@ -57,21 +57,34 @@ stage_of() {
   lab_head_tag "$page" $LAB_STAGES
 }
 
-# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row
-# dispatches, stage_scope), and no stage is a question for the human, so it gets no session.
+# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
+# dispatch, draft_scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row (stage_rollup_row) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# rollup row and the rows under it (draft_scope) and nothing for the rest. The stage gate refuses a move up while that row's gaps
 # stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
 stage_scope() {
   dispatchable "$1" && return 0
   lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
 }
 
-# stage_rollup_row <row text> -> rc 0 for the row project-stage-check files for a stage's gaps,
-# `chore(stage): meet the <target> stage standard` (stages.md, "Requirements").
-stage_rollup_row() { [[ "${1#- \[ \] }" == 'chore(stage): meet the '*' stage standard'* ]]; }
+# draft_scope <board: "<id>\t<row text>" lines> -> the ids a draft project's board dispatches, one a line: its stage rollup rows
+# and every row under one by `#of/`. A rollup is `chore(<area>): meet the <target> stage standard` (project-stage-check files it
+# `chore(stage)`; an older reconcile wrote the first gap's area, mkt-32). It is a parent once a child is filed under it, and
+# dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18). Agent lane only: the
+# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing.
+draft_scope() {
+  awk -F'\t' '
+    { t = $2; sub(/^- \[.\] /, "", t)
+      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) in_scope[$1] = 1
+      if (match(tolower(t), /#of\/[a-z]+-[0-9]+/)) up[$1] = tolower(substr(t, RSTART + 4, RLENGTH - 4)) }
+    END { do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
+          for (k in in_scope) print k }' <<<"$1"
+}
+
+# in_draft_scope <scope: draft_scope's ids> <id> -> rc 0 when the id is one of them.
+in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.

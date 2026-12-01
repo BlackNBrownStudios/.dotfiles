@@ -26,7 +26,7 @@ blind_row() { : > "$CACHE/blind_row"; }
 canonical_remote() { local r; r="$(forge_of "$1")"; printf '%s\n' "${r%% *}"; }
 
 # forge_of <dir> -> so_forge_remote's "<remote> HOST/OWNER/REPO" for a checkout that lands on Forgejo, else
-# "origin". One answer per directory per pass, which canonical_remote and prs_for share.
+# "origin". One answer per directory per pass, for canonical_remote.
 forge_of() {
   local r f="${CACHE:+$CACHE/canon_${1//\//%}}"
   if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return; fi

@@ -10,14 +10,6 @@ prs_key() {
   printf '%s\n' "$CACHE/${slug}_$(canonical_remote "$1")"
 }
 
-# store_key <repo> -> the PR-store key of a repo: a Forgejo repo (host/owner/repo) under the store's host, since a
-# clone's remote may be on an alias of it (the public ROOT_URL host, not the store's), which the store does not list
-# and which read as "no PR" (so_store_key is the one alias rule, agent-land's too). Any other repo as given.
-store_key() {
-  [[ "$1" == */*/* ]] || { printf '%s\n' "$1"; return; }
-  so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
-}
-
 # store_refresh <store key>: close --self only. The store is polled every 10 minutes, so a PR merged since the
 # last poll still reads OPEN with its CI running, and holds a session that landed it (hc-658, tc-24: Forgejo
 # PRs read "open, CI PENDING" after agent-land). Ask the store to read the forge now, as agent-land does after
@@ -55,9 +47,10 @@ repo_prs() {
 # PRs for one repo, cached per pass: "branch \t number \t state \t ci \t head_oid \t red job ids", newest first,
 # from the PR store (`schedules-sync prs --checks`, unreadable once 30 minutes stale): ci is the run ledger's
 # reading of the head commit, red the job archive's failed job ids (- for none it has yet). The repo is
-# the one the checkout lands on (forge_of): a clone on a Forgejo host (so_forgejo_hosts: the submodule
+# the one the checkout lands on (so_checkout_store_key): a clone on a Forgejo host (so_forgejo_hosts: the submodule
 # External/asset-library) or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror with
-# no PRs) reads host/owner/repo. Read off origin, home-config's merged PRs were never found, and a branch
+# no PRs) reads host/owner/repo, under the store's host when its remote is on an alias of it (the public ROOT_URL
+# host, ar-2786). Read off origin, home-config's merged PRs were never found, and a branch
 # whose files master rewrote after the merge read "no PR" (ar-2587).
 # One the store does not list has no PRs, never an unreadable source (ar-1116 named it every pass), as
 # has a mirror-only clone of a Forgejo-canonical repo, and a clone whose origin is on a host that is
@@ -68,9 +61,7 @@ prs_for() {
   local dir="$1" key repo out rc=0
   key="$(prs_key "$dir")" || return 0
   if [ ! -f "$key" ]; then
-    repo="$(forge_of "$dir")"
-    if [ "$repo" != origin ]; then repo="$(store_key "${repo#* }")"
-    else repo="$(origin_store_name "$dir")" || return 0; fi
+    repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
     out="$(repo_prs "$repo")" || rc=$?
     if [ "$rc" = 0 ] && jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
          <<<"$out" > "$key" 2>/dev/null; then

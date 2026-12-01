@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The negative controls of tests/helpers/intake_callers.pl, the lint behind QUEUE.md "Intake channels":
+# The negative controls of tests/helpers/intake_callers.pl, the lint behind QUEUE.md "Doors":
 # each builds its own tree, so it runs here, where queue_doc.bats (which scans the real trees against
 # the private overlay's QUEUE.md) skips.
 
@@ -9,7 +9,7 @@ setup() {
   LINT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)/tests/helpers/intake_callers.pl"
 }
 
-@test "Intake channels negative control: a new caller shows up, and a comment, a message and a hint do not" {
+@test "Doors negative control: a new caller shows up, and a comment, a message and a hint do not" {
   local root="$BATS_TEST_TMPDIR/scan"
   mkdir -p "$root/.local/bin" "$root/.claude/hooks"
   printf '#!/usr/bin/env bash\nout="$(agent-queue add --project x "y")"\n' > "$root/.local/bin/new-filer"
@@ -25,7 +25,7 @@ setup() {
   assert_output $'.claude/hooks/ptask-filer\n.local/bin/env-filer\n.local/bin/list-filer.py\n.local/bin/new-filer\n.local/bin/notes-var-filer\n.local/bin/piped-filer'
 }
 
-@test "Intake channels negative control: --exit4 flags a die on a ptask add, and not an exit the caller reads" {
+@test "Doors negative control: --exit4 flags a die on a ptask add, and not an exit the caller reads" {
   local root="$BATS_TEST_TMPDIR/scan4" f
   mkdir -p "$root/.local/bin"
   printf '#!/usr/bin/env bash\nnotes ptask p --agent add -- "$t" || die "no"\n' > "$root/.local/bin/dies"

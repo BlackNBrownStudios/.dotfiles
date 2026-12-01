@@ -413,6 +413,7 @@
     "runner.*.KEEP_IMAGES",
     "runner.*.KIND",
     "runner.*.LANE",
+    "runner.*.LEASE",
     "runner.*.MAX_RUNTIME",
     "runner.*.MAX_TOKENS",
     "runner.*.MIN_MB",
