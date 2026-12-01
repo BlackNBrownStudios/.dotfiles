@@ -329,7 +329,6 @@ AQ_AGE_NOW=""
 if [[ "${AGENT_QUEUE_NOW-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]]; then
   AQ_AGE_NOW="$(date -d "$AGENT_QUEUE_NOW" +%s)" || { echo "agent-queue: AGENT_QUEUE_NOW cannot be read as a local time: $AGENT_QUEUE_NOW" >&2; exit 1; }
 fi
-AQ_HELD_DAYS=7
 AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 
 # plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each

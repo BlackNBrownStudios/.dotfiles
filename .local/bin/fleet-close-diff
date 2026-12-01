@@ -39,11 +39,15 @@ close_jq() {
     END { exit !done }'
 }
 
-# default <src> <name>: the threshold's value in that source, `: "${NAME:=N}"`, unless the
-# environment sets it.
+# default <src> <name>: the threshold's value in that source, `: "${NAME:=N}"` (an older version) or
+# `: "${NAME:=$(settings_get <key>)}"` (the setting in force now), unless the environment sets it.
 default() {
-  local v="${!2:-}"
+  local v="${!2:-}" key
   [ -n "$v" ] || v="$(sed -n "/^: \"\${$2:=[0-9]/{s/^: \"\${$2:=\([0-9][0-9]*\)}\".*/\1/p;q;}" <<<"$1")"
+  if [ -z "$v" ]; then
+    key="$(sed -n "/^: \"\${$2:=\$(settings_get /{s/^: \"\${$2:=\$(settings_get \([A-Za-z0-9_.]*\))}\".*/\1/p;q;}" <<<"$1")"
+    [ -z "$key" ] || v="$("$(dirname "$(readlink -f "$0")")/settings" get "$key" 2>/dev/null)"
+  fi
   [ -n "$v" ] || { echo "fleet-close-diff: no $2 default" >&2; return 1; }
   echo "$v"
 }

@@ -19,7 +19,7 @@ setup() {
 
 @test "every row has a namespaced key, a known type, its fields, and bounds a value can sit between" {
   run jq -r '
-    .settings[] | . as $r
+    . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
         (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
@@ -35,7 +35,7 @@ setup() {
             (if (.rule // "") == "" then "no rule" else empty end)
           end),
         (if has("conf") and (.conf as $c | $reg.confs | has($c) | not) then "conf \(.conf) is not in confs" else empty end)
-      ][] | "\($r.key): \(.)"' --argjson reg "$(cat "$REG")" "$REG"
+      ][] | "\($r.key): \(.)"' "$REG"
   assert_success
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"

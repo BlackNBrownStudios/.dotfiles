@@ -93,6 +93,8 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 . "$LAND_BIN/../lib/judge.sh"
 # shellcheck source=../lib/caller.sh
 . "$LAND_BIN/../lib/caller.sh"
+# shellcheck source=../lib/settings.sh
+. "$LAND_BIN/../lib/settings.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/ask-store.sh
@@ -366,7 +368,9 @@ tier='' body=''
 VALIDATE_WAIT=5
 # HUMAN_MERGE: workflow_gate's exit, a PR the human merges.
 HUMAN_MERGE=7
-REVIEW_SHARE=10
+# REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
+REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(settings_get land.REVIEW_SHARE)}"
+[[ "$REVIEW_SHARE" =~ ^[1-9][0-9]*$ ]] || { echo "agent-land: the tier-3 review share '$REVIEW_SHARE' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)" >&2; exit 1; }
 
 # locate_row: the item's recorded row (`row`, "<board>:<key>") pointed at where it sits now. A row moved
 # to another board or to the other lane (`notes ptask move`) keeps its id, so the one open agent or human

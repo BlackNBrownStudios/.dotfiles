@@ -163,7 +163,7 @@ intake_room() {
   read -r n d < <(board_reading)
   [ "$n" = '?' ] && { echo "room: board_days ?, the board feed is unreadable"; return 0; }
   rows="board_open $n"
-  max=$(sed -n 's/^board_days_max=//p' "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
+  max=$(kpi_lines | sed -n 's/^board_days_max=//p' | tail -1)
   if [ -z "$max" ]; then echo "room: board_days $d, $rows, no board_days_max"; return 0; fi
   if awk -v n="$d" -v m="$max" 'BEGIN { exit !(n > m) }'; then
     echo "full: board_days $d past board_days_max $max, $rows"; return 1

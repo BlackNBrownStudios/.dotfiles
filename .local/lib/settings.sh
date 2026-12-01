@@ -430,6 +430,22 @@ settings_json_overlay() {
         (.; path_of(.; $p) as $q | if $q == null then . else setpath($q; if $t | IN("bool", "int", "float") then $v | fromjson else $v end) end)' "$2"
 }
 
+# settings_kpi_lines FILE -> FILE's bare `name=value` lines (the kpi-thresholds bars, comments and blanks
+# dropped), each value replaced by the live override or window of its kpi.<name> row: the one reading of
+# the bars, so fleet-bench, comms-lint and skill-drift agree with the Settings page. A locked bar (a
+# ratchet) has no override, so its line is the file's. A bar with no row (buzzes_per_day_max: notify.) is
+# the file's too. Exit 1, naming the row, on a malformed override; nothing for an unreadable FILE.
+settings_kpi_lines() {
+    local ov k v map=''
+    ov=$(settings_overrides kpi) || return 1
+    while IFS=$'\t' read -r k v; do
+        [[ -z "$k" ]] || map+="${k#kpi.}=$v"$'\n'
+    done <<< "$ov"
+    awk -v ov="$map" 'BEGIN { n = split(ov, a, "\n"); for (i = 1; i <= n; i++) if ((p = index(a[i], "="))) o[substr(a[i], 1, p - 1)] = substr(a[i], p + 1) }
+        /^[a-z0-9_]+=/ { p = index($0, "="); k = substr($0, 1, p - 1); print k "=" ((k in o) ? o[k] : substr($0, p + 1)) }' "$1" 2>/dev/null
+    return 0
+}
+
 # settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line
 settings_conf_enabled() { sed -n '/^ENABLED=/{s///p;q;}' "$1" 2>/dev/null | tr -d "\"' "; }
 
