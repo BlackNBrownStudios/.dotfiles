@@ -121,11 +121,40 @@ pr_post_status() {
   fi
 }
 
-# pr_open_naming ITEM: the open PRs of the PR's owner whose body names ITEM, as gh's JSON (number,
-# repository, body). GitHub search only: Forgejo has none across repos, so it answers an empty list.
+# pr_open_naming ITEM: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
+# repository, body): GitHub's body search on a GitHub landing, plus every open PR of that owner on
+# Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host. Why: the private repo moved to Forgejo,
+# and public #4351 closed ar-7141 while private #103 naming it was open, so its settings rows never
+# merged and the shepherd exited 1 on every run (2026-12-01, ar-646).
 pr_open_naming() {
-  [ -z "$fj" ] || { echo '[]'; return 0; }
-  gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1
+  local gh_hits='[]' fj_hits='[]'
+  if [ -z "$fj" ]; then
+    gh_hits=$(gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1) ||
+      { printf '%s' "$gh_hits"; return 1; }
+  fi
+  fj_hits=$(fj_open_prs "${pr_ref%%/*}") || { printf '%s' "$fj_hits"; return 1; }
+  jq -s 'add' <<<"$gh_hits$fj_hits"
+}
+
+# fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
+# body search a script can trust (its keyword index may be off), so this lists them all, a page of 50
+# at a time, and split_gate reads each body. One host: the listed hosts are one instance under its LAN
+# and public names, and a Forgejo landing asks the host it already holds a token for.
+fj_open_prs() {
+  local host out all='[]' page=1
+  host=${fj%%/*}
+  [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
+  [ -n "$host" ] || { echo '[]'; return 0; }
+  [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
+  while :; do
+    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=50&page=$page" 2>&1) ||
+      { echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1; }
+    all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
+      { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
+    [ "$(jq length <<<"$out")" -eq 50 ] || break
+    page=$((page + 1))
+  done
+  printf '%s' "$all"
 }
 
 # pr_runs: the workflow runs on HEAD as gh's JSON. GitHub only: Forgejo has no run list a script reads here.
