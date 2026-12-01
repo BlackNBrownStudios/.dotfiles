@@ -256,8 +256,6 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # shellcheck source=../lib/fmt.sh
 . "$BENCH_BIN/../lib/fmt.sh"   # JQ_EPOCH, the epoch def JQ_LIB opens with
-# shellcheck source=../lib/stage-hold.sh
-. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_file: the stage registry pipeline_json takes its states and stages from
 
 # Each sample also publishes the window's numbers to Prometheus (fleet_bench.prom).
 # shellcheck source=/dev/null
@@ -267,7 +265,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/harness-projects.sh
 . "$BENCH_BIN/../lib/harness-projects.sh"   # harness_project_why: canary queue
 # shellcheck source=../lib/stage-hold.sh
-. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch
+. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: pipeline_json's states and stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh

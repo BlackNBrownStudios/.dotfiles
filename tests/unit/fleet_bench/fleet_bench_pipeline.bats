@@ -347,9 +347,10 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
-@test "pipeline: a step carries the record's problems, and queued says why dispatch stopped" {
+@test "pipeline: a step or stage carries the record's problems, and queued says why dispatch stopped" {
   pipeline_fixture
-  jq -c '(.steps[] | select(.step == "running")) += {problems_n: 1, problems: [{ts: "t", subject: "r1", kind: "failed", why: "died", n: 1}]}' "$RJSON" > "$RJSON.new"
+  jq -c '(.steps[] | select(.step == "running")) += {problems_n: 1, problems: [{ts: "t", subject: "r1", kind: "failed", why: "died", n: 1}]}
+    | .steps += [{step: "dispatch", problems_n: 2}]' "$RJSON" > "$RJSON.new"
   mv "$RJSON.new" "$RJSON"
   export BENCH_STOPPED_CMD="echo {\"line\":\"Dispatch\\u0020stopped\"}"
   run "$SUBJECT" pipeline --json
@@ -358,7 +359,9 @@ pipeline_flow_fixture() {
   assert_output '[["inbox",null,0,null],["backlog",null,0,null],["queued",null,0,"Dispatch stopped"],["running",1,1,null],["review",null,0,null],["waiting",null,0,null],["done",null,0,null]]'
   run "$SUBJECT" pipeline
   assert_line 'blocked at queued: Dispatch stopped'
-  assert_line 'problems over 24h: running 1'
+  # the text view shows a stage's row and problems as it does a step's (P5 review)
+  assert_line 'problems over 24h: running 1, dispatch 2'
+  assert_line --regexp '^dispatch +-'
 }
 
 # ar-4387: any start ends the hold (agent-proof.sh), so a hold that stands is stopped. It once read "held,
@@ -485,6 +488,15 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --json
   assert_failure 1
   assert_output --partial "the stage registry $SANDBOX/stages.json cannot be read"
+  # so is a stage with no id, and the chain KPIs then read ? for every key instead of going missing
+  echo '{"states": [{"id": "queued"}], "stages": [{"from": "queued", "to": "done"}]}' > "$SANDBOX/stages.json"
+  run "$SUBJECT" pipeline --json
+  assert_failure 1
+  source "$SUBJECT"
+  run chain_pipeline "$T0"
+  assert_output --partial 'cannot be read'
+  run --separate-stderr chain_pipeline "$T0"
+  assert_output "$(printf '%s\n' chain_drift=? chain_inbox_drift=? step_age_p90_{backlog,queued,running,review,waiting}=? queue_net_24h=?)"
 }
 
 @test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {

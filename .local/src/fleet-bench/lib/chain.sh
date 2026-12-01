@@ -318,13 +318,16 @@ chain_queue() {
 }
 
 # chain_pipeline <now> -> chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (pipeline_json).
-# Each step's measure (pipeline_json), its age p90, 0 for an empty step: ? only when its WIP could not be read.
+# Each step's measure (pipeline_json), its age p90, 0 for an empty step: ? when its WIP could not be read, and
+# every key ? when the rollup failed (an unreadable stage registry), so no key goes missing and forces a recount.
 chain_pipeline() {
-  pipeline_json "$1" | jq -r 'def n: if . == null then "?" else . end;
+  local pl
+  pl=$(pipeline_json "$1") || pl='{}'
+  jq -r 'def n: if . == null then "?" else . end; def step($s): [.steps[]? | select(.step == $s)] | first;
     "chain_drift=\(.drift | n)",
     "chain_inbox_drift=\(.inbox_drift | n)",
-    (.steps[] | select(.step | IN("backlog", "queued", "running", "review", "waiting")) | "step_age_p90_\(.step)=\(.measure | n)"),
-    (.steps[] | select(.step == "queued") | "queue_net_24h=\(if .in_24h == null or .out_24h == null then "?" else .in_24h - .out_24h end)")'
+    (. as $p | ("backlog", "queued", "running", "review", "waiting") as $s | "step_age_p90_\($s)=\($p | step($s).measure | n)"),
+    (step("queued") | "queue_net_24h=\(if .in_24h == null or .out_24h == null then "?" else .in_24h - .out_24h end)")' <<<"$pl"
 }
 
 # inbox_lines -> the lines that wait untriaged, one JSON array of their texts: the outbox plus every
@@ -362,9 +365,10 @@ ingest_flow() {
 }
 
 # pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the stage registry, in its order; says so
-# and fails when it cannot be read or names no state.
+# and fails when it cannot be read, names no state, or has a state or stage with no id.
 pipeline_registry() {
-  jq -ce '{states: [.states[].id | strings], stages: [.stages[] | {id, from, to}]} | select((.states | length) > 0)' "$(stage_file)" 2>/dev/null ||
+  jq -ce '{states: [.states[].id], stages: [.stages[] | {id, from, to}]}
+    | select((.states | length) > 0 and all(.states[], .stages[].id; type == "string"))' "$(stage_file)" 2>/dev/null ||
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }
 
@@ -563,16 +567,16 @@ cmd_pipeline() {
   jq -r 'def m: if . == null then "-" elif . >= 1440 then "\(. / 144 | round / 10)d" elif . >= 60 then "\(. / 6 | round / 10)h" else "\(.)m" end;
     def c: if . == null then "-" else tostring end;
     "step       wip   age p50   p90  oldest   in/out 1h  in/out 24h  dwell p50   p90   bound",
-    (.steps[] | "\(.step | . + "         " | .[0:8]) \(.wip | c | " " * (5 - length) + .) \(.age_p50_min | m | " " * (9 - length) + .) \(.age_p90_min | m | " " * (5 - length) + .) \(.oldest_min | m | " " * (7 - length) + .) \("\(.in_1h | c)/\(.out_1h | c)" | " " * (11 - length) + .) \("\(.in_24h | c)/\(.out_24h | c)" | " " * (11 - length) + .) \(.dwell_p50_min | m | " " * (10 - length) + .) \(.dwell_p90_min | m | " " * (5 - length) + .) \(.bound | m | " " * (7 - length) + .)"),
+    (.steps[], .stages[]? | "\(.step // .stage | . + "         " | .[0:8]) \(.wip | c | " " * (5 - length) + .) \(.age_p50_min | m | " " * (9 - length) + .) \(.age_p90_min | m | " " * (5 - length) + .) \(.oldest_min | m | " " * (7 - length) + .) \("\(.in_1h | c)/\(.out_1h | c)" | " " * (11 - length) + .) \("\(.in_24h | c)/\(.out_24h | c)" | " " * (11 - length) + .) \(.dwell_p50_min | m | " " * (10 - length) + .) \(.dwell_p90_min | m | " " * (5 - length) + .) \(.bound | m | " " * (7 - length) + .)"),
     "",
     (.bottleneck | if . then "bottleneck: \(.step), age p90 \(.age_p90_min | m) against a bound of \(.bound | m) (\(.ratio)x)"
                    else "bottleneck: none, every step with a bound is inside it" end),
     (.headline | if . then "headline: \(.text)" else "headline: none, no step is stopped or past its bound" end),
     "score: \([.steps[], .stages[]? | (.step // .stage) as $id | if .verdict == "-" then "\($id) -" else "\($id) \(if .score == null then "" else "\(.score * 100 | round)% " end)\(.verdict)" end] | join(", "))",
     (.steps[] | select(.blocked) | "blocked at \(.step): \(.blocked)"),
-    ([.steps[] | select(.in_24h != null and .step != "done" and .in_24h > .out_24h) | "\(.step) +\(.in_24h - .out_24h)"]
+    ([.steps[], .stages[]? | select(.in_24h != null and .step != "done" and .in_24h > .out_24h) | "\(.step // .stage) +\(.in_24h - .out_24h)"]
       | if length > 0 then "growing over 24h: \(join(", "))" else empty end),
-    ([.steps[] | select((.problems_n // 0) > 0) | "\(.step) \(.problems_n)"]
+    ([.steps[], .stages[]? | select((.problems_n // 0) > 0) | "\(.step // .stage) \(.problems_n)"]
       | if length > 0 then "problems over 24h: \(join(", "))" else empty end),
     "drift: \(.drift | c) queue items the record and the queue folders place apart (it sees queue items from \(.items_since // "-"))",
     (.doors_24h | if . == null then "doors 24h: the ingest record is unreadable"
