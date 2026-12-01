@@ -60,13 +60,14 @@ function actSaid(bar) {
   return !s ? "" : s.err ? errPanel(s.msg, { cls: "msg" }) : `<div class="msg">${esc(s.msg)}</div>`;
 }
 
-async function actRun(bar, name, params) {
+// Run a row from its bar: the bar asked already, so ui.js's actRun posts with no prompt of its own.
+async function actGo(bar, name, params) {
   const r = actRow(name), key = actKey(bar, name, params), b = actT.bars[bar];
   actT.arm = null;
   actT.busy = key;
   b?.redraw();
   try {
-    const out = await post(`/api/action/${encodeURIComponent(name)}`, { ...params, confirm: r.confirm !== "no" });
+    const out = await actRun(name, { ...params, confirm: r.confirm !== "no" });
     actT.said[bar] = { msg: `${r.label}: done${out && out.output ? "\n" + out.output : ""}`, err: false };
   } catch (e) {
     actT.said[bar] = { msg: `${r.label} failed. ${e.message}`, err: true };
@@ -89,7 +90,7 @@ function actClick(e) {
     const arm = actArmed(key);
     if (!arm) return;
     if (r.confirm === "twice" && arm.step === 1) { arm.step = 2; b?.redraw(); return; }
-    actRun(bar, name, { ...params, ...arm.typed });
+    actGo(bar, name, { ...params, ...arm.typed });
     return;
   }
   // The typed params are taken now: arming redraws the bar, and the input with it.
@@ -98,7 +99,7 @@ function actClick(e) {
   const missing = (r.params || []).find((p) => p.required && !(p.name in params) && !(p.name in typed));
   delete actT.said[bar];
   if (missing) { actT.said[bar] = { msg: `${r.label} needs a ${missing.name}.`, err: true }; b?.redraw(); return; }
-  if (r.confirm === "no") { actRun(bar, name, { ...params, ...typed }); return; }
+  if (r.confirm === "no") { actGo(bar, name, { ...params, ...typed }); return; }
   actT.arm = { key, step: 1, typed };
   b?.redraw();
 }
