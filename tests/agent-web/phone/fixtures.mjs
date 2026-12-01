@@ -221,7 +221,18 @@ const sessions = {
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
-const capacity = { parts: [{ text: "39 live", warn: false, start: "", confirm: "" }, { text: "2 slots free", warn: true, start: "", confirm: "" }], unlinked: 0, live: 39, errors: [] };
+const capacity = { parts: [{ text: "39 live", warn: false, action: null, confirm: "" }, { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], unlinked: 0, live: 39, errors: [] };
+// GET /api/action: hub-core action_table rows as a page reads them, the ones the bars draw.
+const row = (name, label, on, o = {}) => ({ name, label, describe: `${label.toLowerCase()} it`, danger: false, confirm: "once", on, params: [], ...o });
+const TARGET = [{ name: "target", kind: "word", required: true }];
+const actionRows = [
+  row("runner-run", "Run now", "runner", { params: TARGET }), row("runner-stop", "Stop", "runner", { danger: true, confirm: "twice", params: TARGET }),
+  row("runner-restart", "Restart", "runner", { params: TARGET }), row("runners-reload", "Reload", "runners"),
+  row("dispatch-reap", "Reap", "dispatch", { danger: true, confirm: "twice" }), row("dispatch-restore", "Restore", "dispatch", { params: [{ name: "server", kind: "word", required: false }] }),
+  row("dispatch-start", "Start now", "item", { params: TARGET }),
+  row("shepherd-skip", "Skip", "due", { params: [{ name: "line", kind: "text", required: true }, { name: "why", kind: "text", required: true }] }),
+  row("shepherd-say", "Nudge", "session", { params: [{ name: "target", kind: "target", required: true }, { name: "text", kind: "text", required: true }] }),
+];
 const watch = { state: { sessions: rows(39, (i) => ({ target: `lab/agent-${i}:1`, bucket: pick(BUCKET, i), age_min: 30 + i * 20 })), vocab: { buckets: sessions.buckets }, generated_at: iso(NOW) }, transitions: [],
   // hub_core::boards::lanes: one lane per live session over the last day, as served.
   lanes: { t0: (NOW - 86400) * 1000, until: NOW * 1000, lanes: [] } };
@@ -661,7 +672,7 @@ export const FIXTURES = {
   "/api/home": home, "/api/home/cards": homeCards, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/queue": queue, "/api/queue/stats": queueStats, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/candidates?counts=1": candCounts, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
-  "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
+  "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/action": actionRows, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
   "/api/alerts": alerts, "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/log/work": logWork, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
