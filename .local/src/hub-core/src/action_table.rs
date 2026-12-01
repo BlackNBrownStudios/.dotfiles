@@ -10,7 +10,8 @@
 //! of the same rows (`agentctl <action>` falls through to it), so a row runs the same from a
 //! terminal, the hub TUI and agent-web.
 //!
-//! The rows are the session actions (`session_actions::Action`, which words them), then each later
+//! The rows are the session actions (`session_actions::Action`, which words them), the briefing's
+//! batch take, holds (any resource) and a runner's budget raise, then each later
 //! phase of the agent-web epic's rows (P4: [`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
@@ -22,9 +23,9 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+use crate::settings_live::{self, Holds};
 
 mod notes;
 mod sessions;
@@ -38,6 +39,10 @@ pub type Args = BTreeMap<String, String>;
 #[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
+    /// The day's briefing, on its Decisions.
+    Briefing,
+    /// A standing hold, or the resource a new one is set on.
+    Hold,
     /// One agentctl runner, by its conf name.
     Runner,
     /// Every runner at once (the Runners list).
@@ -98,11 +103,12 @@ pub enum Kind {
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// Digits with at most one decimal point: a dollar amount.
+    Number,
     /// Words the human types (a why, a nudge) or a line as a tool printed it: one line, no
     /// control characters, not read as an option.
     Text,
-    /// One positional argument (a reason, a fact): [`Kind::Text`] cut to a name's length with no
-    /// `--` word, as `session-snapshot` globs ` --dry-run ` out of its whole argv.
+    /// A positional argument (a reason, a fact): a short line, no `--` word (`sessions::is_arg`).
     Arg,
     /// A pull request as `OWNER/REPO#N`, the form `watch-companion-loop resolve --pr` takes.
     Pr,
@@ -122,15 +128,16 @@ pub struct Param {
     pub required: bool,
 }
 
-/// What a row's build reads: the runner, the read of the sessions it plans against, the KIND of a
-/// runner's conf, the fleet state document's sessions and a session's working directory (a test,
-/// or the hub's own fake, swaps each).
+/// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
+/// holds, the fleet state's sessions and a session's cwd (a test, or the hub's fake, swaps each).
 pub struct Ctx<'a> {
     pub runner: &'a dyn Runner,
     pub gather: fn(&dyn Runner) -> Snapshot,
     /// A runner's conf KIND (`oneshot`, `persistent`, `call`), None when it has no conf.
     pub kind: fn(&str) -> Option<String>,
-    pub state: fn() -> Vec<Value>,
+    pub now: fn() -> i64,
+    pub holds: fn() -> Holds,
+    pub state: fn() -> Vec<serde_json::Value>,
     pub cwd_of: fn(&str) -> Option<String>,
 }
 
@@ -140,25 +147,16 @@ impl<'a> Ctx<'a> {
             runner,
             gather: sa::gather,
             kind: conf_kind,
+            now: || chrono::Utc::now().timestamp(),
+            holds: settings_live::holds_now,
             state: sessions::fleet_state,
             cwd_of: sessions::cwd_of,
         }
     }
 }
 
-/// The KIND of `~/.config/agentctl/agents/<name>.conf` (agentctl's own default, oneshot, when the
-/// conf names none), or None when there is no such conf.
-pub fn conf_kind(name: &str) -> Option<String> {
-    let paths = crate::fleet::Paths::from_env();
-    let text = std::fs::read_to_string(paths.agents.join(format!("{name}.conf"))).ok()?;
-    let home = std::env::var("HOME").unwrap_or_default();
-    let kind = crate::fleet::parse_conf(name, &text, &home, &paths.jobs.agentctl).kind;
-    Some(if kind.is_empty() {
-        "oneshot".into()
-    } else {
-        kind
-    })
-}
+mod conf;
+pub use conf::conf_kind;
 
 /// What a row does: the commands that own the verb, or a read-only status a surface prints.
 #[derive(Clone, Copy)]
@@ -845,10 +843,13 @@ fn project_and_setting_rows() -> Vec<Def> {
     ]
 }
 
+mod hold_rows;
+
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
     t.extend(sessions::ROWS.iter().copied());
+    t.extend(hold_rows::rows());
     t.extend(agentctl_rows());
     t.extend(dispatch_rows());
     t.extend(shepherd_rows());
@@ -880,11 +881,8 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Target => line(VALUE_MAX),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
         Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
-        Kind::Arg => {
-            line(VALUE_MAX)
-                && !v.starts_with('-')
-                && !v.split_whitespace().any(|w| w.starts_with("--"))
-        }
+        Kind::Number => hold_rows::is_amount(v),
+        Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
         }
@@ -957,6 +955,8 @@ pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    mod hold_rows;
+
     use super::*;
     use std::cell::RefCell;
 
@@ -1035,7 +1035,11 @@ mod tests {
     #[test]
     fn a_param_the_row_does_not_declare_or_a_bad_value_is_refused_before_anything_runs() {
         let fake = Fake(RefCell::new(vec![]));
-        let ctx = quiet(&fake);
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
         let park = find("park").unwrap();
         let go = |a: &Args| run(&park, a, true, &ctx);
         assert_eq!(go(&args(&[])).unwrap_err(), "park needs target");
@@ -1067,7 +1071,11 @@ mod tests {
     #[test]
     fn an_action_that_asks_for_a_confirm_is_refused_without_one() {
         let fake = Fake(RefCell::new(vec![]));
-        let ctx = quiet(&fake);
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
         let stop = find("stop").unwrap();
         let a = args(&[("target", "lab/z:1")]);
         assert_eq!(
@@ -1117,7 +1125,11 @@ mod tests {
     #[test]
     fn a_watch_still_red_is_recheck_s_answer_and_not_a_failure() {
         let fake = Fake(RefCell::new(vec![]));
-        let ctx = quiet(&fake);
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
         let ok = |name: &str, a: &Args| {
             let d = find(name).unwrap();
             let Build::Do(b) = d.build else {
@@ -1174,7 +1186,11 @@ mod tests {
     #[test]
     fn run_now_starts_a_oneshot_pass_and_restarts_a_persistent_runner() {
         let fake = Fake(RefCell::new(vec![]));
-        let ctx = quiet(&fake);
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
         let go = |n: &str, a: &[(&str, &str)]| run(&find(n).unwrap(), &args(a), true, &ctx);
         go("runner-run", &[("target", "fleet-dispatch")]).unwrap();
         go("runner-run", &[("target", "inbox-triage")]).unwrap();
@@ -1215,7 +1231,11 @@ mod tests {
     #[test]
     fn the_intake_view_is_a_read_with_no_confirm_and_runs_no_write() {
         let fake = Fake(RefCell::new(vec![]));
-        let ctx = quiet(&fake);
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
         let v = find("intake").unwrap();
         assert_eq!(
             (v.kind(), v.confirm, v.on.name()),
@@ -1264,20 +1284,13 @@ mod tests {
         assert_eq!(names.len(), t.len(), "two rows share a name");
     }
 
-    /// A context on `fake` with no fleet state and no session directories.
-    fn quiet(fake: &Fake) -> Ctx<'_> {
-        Ctx {
-            runner: fake,
-            gather,
-            kind,
-            state: Vec::new,
-            cwd_of: |_| None,
-        }
-    }
-
     fn ran(name: &str, a: &[(&str, &str)]) -> Result<Vec<String>, String> {
         let fake = Fake(RefCell::new(vec![]));
-        let ctx = quiet(&fake);
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
         run(&find(name).unwrap(), &args(a), true, &ctx)?;
         Ok(fake.0.into_inner())
     }
@@ -1431,11 +1444,7 @@ mod tests {
     /// (`~/.agent/plans/_live/pasted-content-id-3a2d-s-ctrl-o-purrfect-peach.md`) whose row
     /// replaces the hint. A phase deletes its entries when it lands; the test also fails on an
     /// entry no hint names any more.
-    const PENDING: &[(&str, &str)] = &[
-        ("agent-ask batch", "P2"),
-        ("agent-hold release", "P2"),
-        ("agentctl budget", "P2"),
-    ];
+    const PENDING: &[(&str, &str)] = &[];
 
     /// The controls the live (non-test, non-comment) string lines of `src` name.
     fn hints(src: &str) -> Vec<&'static str> {

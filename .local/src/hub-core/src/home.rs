@@ -1191,7 +1191,7 @@ pub fn needs(
             Kind::Budget,
             format!("budget:{runner}"),
             format!(
-                "{runner} stopped at its daily budget: {}. To go on today: agentctl budget {runner} raise <usd>.",
+                "{runner} stopped at its daily budget: {}. To go on today: Raise today on its card in Home (agent-web).",
                 str_of(b, "detail").trim_end_matches('.')
             ),
             b["at"].as_i64(),
@@ -1363,7 +1363,7 @@ fn hold_needs(state: &Value) -> Vec<Need> {
             ask: None,
             project: String::new(),
             text: short(&format!(
-                "Hold {resource}, {}: {}. Release it once its work is done: agent-hold release {resource} (agent-hold show {resource}).",
+                "Hold {resource}, {}: {}. Release it once its work is done: Release on its card in Home or Settings (agent-web).",
                 str_of(h, "held"),
                 str_of(h, "reason").trim_end_matches('.')
             )),

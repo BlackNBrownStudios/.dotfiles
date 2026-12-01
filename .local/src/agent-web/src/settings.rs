@@ -17,7 +17,7 @@ use hub_core::projects;
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_live::{
-    self, HoldReq, Live, ModeReq, PauseReq, QuarantineReq, ReleaseReq, UnquarantineReq, WatchReq,
+    self, Live, ModeReq, PauseReq, QuarantineReq, UnquarantineReq, WatchReq,
 };
 use hub_core::settings_page::{self, Event, Page};
 use serde::Deserialize;
@@ -55,8 +55,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/end", routing::post(end))
         .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
-        .route("/api/settings/hold", routing::post(hold))
-        .route("/api/settings/release", routing::post(release))
         .route("/api/settings/pause", routing::post(pause))
         .route("/api/settings/resume", routing::post(resume))
         .route("/api/settings/mode", routing::post(mode))
@@ -152,16 +150,6 @@ pub async fn live() -> ApiResult<Json<Live>> {
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json((*l).clone()))
-}
-
-/// Hold dispatch for a span (`agent-hold set dispatch --by human --until`).
-pub async fn hold(Json(b): Json<HoldReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::hold(&System, &b)).await
-}
-
-/// End a hold in force that is not a claim.
-pub async fn release(Json(b): Json<ReleaseReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::release(&System, &b)).await
 }
 
 /// `agentctl pause`: no runner starts a session.

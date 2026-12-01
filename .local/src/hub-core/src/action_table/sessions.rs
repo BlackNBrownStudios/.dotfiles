@@ -261,6 +261,12 @@ fn resume(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     Ok(vec![checked_step(&argv)])
 }
 
+/// Not read as an option: `session-snapshot` globs ` --dry-run ` out of its whole argv, so a
+/// reason holds no `--` word anywhere.
+pub(super) fn is_arg(v: &str) -> bool {
+    !v.starts_with('-') && !v.split_whitespace().any(|w| w.starts_with("--"))
+}
+
 /// The fleet state document's sessions.
 pub(super) fn fleet_state() -> Vec<Value> {
     session_table::read_state(&crate::boards::fleet_state()).0
@@ -373,11 +379,11 @@ mod tests {
 
     fn ctx(f: &Fake) -> Ctx<'_> {
         Ctx {
-            runner: f,
             gather,
             kind: |_| None,
             state,
             cwd_of: |sid| (sid == "gone-2222").then(|| "/home/u/.worktrees/dotfiles-x".into()),
+            ..Ctx::new(f)
         }
     }
 

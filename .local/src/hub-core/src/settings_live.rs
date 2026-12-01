@@ -16,8 +16,9 @@ use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::at;
 use crate::vocab::Level;
 
-/// The one resource the page holds: the full stop of new sessions (`agent-hold set dispatch`).
-pub const HOLDABLE: &str = "dispatch";
+/// The hold dispatch's gate reads: the full stop of new sessions (`agent-hold set dispatch`).
+/// Any resource may be held (`action_table`'s `hold-set`); this is the one the page names.
+pub const DISPATCH: &str = "dispatch";
 /// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
 pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
 /// A pause this old is a forgotten one: `agentctl liveness` reports it at the same age.
@@ -199,7 +200,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         .collect();
     Holds {
         error: None,
-        dispatch_held: rows.iter().any(|r| r.resource == HOLDABLE),
+        dispatch_held: rows.iter().any(|r| r.resource == DISPATCH),
         rows,
         hours: HOLD_HOURS.to_vec(),
     }
@@ -382,24 +383,20 @@ fn reason_of(raw: &str) -> Result<String, String> {
     })
 }
 
-/// A request to hold dispatch for a span.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A request to hold a resource for a span.
+#[derive(Clone, Debug, Default)]
 pub struct HoldReq {
     pub resource: String,
     pub hours: u32,
-    #[serde(default)]
     pub reason: String,
 }
 
-/// `agent-hold set dispatch --by human --until @<epoch> <reason>`: the human's hold ends on its own
-/// within a day, as `agent-hold` demands of one set by the human (agent-web is no agent session, so
-/// it needs no quote).
+/// `agent-hold set <resource> --by human --until @<epoch> <reason>`: the human's hold ends on its
+/// own within a day, as `agent-hold` demands of one set by the human (agent-web is no agent
+/// session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
-    if req.resource != HOLDABLE {
-        return Err(format!(
-            "only {HOLDABLE} is held from here; other holds are set with agent-hold"
-        ));
+    if !crate::session_actions::is_word(&req.resource) {
+        return Err(format!("{:?} is not a resource name", req.resource));
     }
     if !HOLD_HOURS.contains(&req.hours) {
         return Err(format!(
@@ -409,7 +406,14 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     }
     let reason = reason_of(&req.reason)?;
     let until = format!("@{}", now + i64::from(req.hours) * 3600);
-    let mut a = argv_of(&["agent-hold", "set", HOLDABLE, "--by", "human", "--kind"]);
+    let mut a = argv_of(&[
+        "agent-hold",
+        "set",
+        &req.resource,
+        "--by",
+        "human",
+        "--kind",
+    ]);
     a.extend([
         "resource".into(),
         "--until".into(),
@@ -421,8 +425,7 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
 }
 
 /// A request to release a hold.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub struct ReleaseReq {
     pub resource: String,
 }
@@ -610,18 +613,9 @@ pub fn unquarantine_argv(w: &Watches, req: &UnquarantineReq) -> Result<Vec<Strin
     ]))
 }
 
-/// Set a hold on dispatch.
-pub fn hold(runner: &dyn Runner, req: &HoldReq) -> Result<String, String> {
-    runner.run(&hold_argv(req, chrono::Utc::now().timestamp())?)
-}
-
-/// Release a hold in force.
-pub fn release(runner: &dyn Runner, req: &ReleaseReq) -> Result<String, String> {
-    let h = holds_of(&Paths::from_env(), chrono::Utc::now().timestamp());
-    if let Some(e) = h.error {
-        return Err(e);
-    }
-    runner.run(&release_argv(&h, req)?)
+/// The holds in force now (`action_table`'s `hold-release` checks its target against them).
+pub fn holds_now() -> Holds {
+    holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
 }
 
 pub fn pause(runner: &dyn Runner, req: &PauseReq) -> Result<String, String> {
