@@ -169,6 +169,7 @@ agent-queue	running_from	.local/src/agent-queue/lib/admission.sh
 agent-queue	pull_ok	.local/src/agent-queue/lib/admission.sh
 agent-queue	board_only_say	.local/src/agent-queue/lib/admission.sh
 agent-queue	cmd_admission	.local/src/agent-queue/lib/admission.sh
+agent-queue	admission_exemptions	.local/src/agent-queue/lib/admission.sh
 agent-queue	overflow_row	.local/src/agent-queue/lib/admission.sh
 agent-queue	add_writes_work	.local/src/agent-queue/lib/admission.sh
 agent-queue	work_machine_guard	.local/src/agent-queue/lib/admission.sh

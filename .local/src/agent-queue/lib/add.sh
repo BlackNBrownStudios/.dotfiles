@@ -654,16 +654,23 @@ add_admit() {
   fi
   # Admission: every add that is not running or the board's own pull counts against the cap
   # (see admit); a queue item's session adding without --from is recorded as from the item.
+  # What skips the cap is a row of admission.json (QUEUE.md "Admission"), read by id: no row, no skip.
   capped=1
-  case "$from" in trainee | auto:epics | auto:validate | canary) capped='' ;; esac
-  # agent-land's merge-owed steps and the human's `fleet-dispatch start` are never held by the cap.
-  ! caller_land || capped=''
-  ! caller_start || capped=''
-  [[ "$from" != board:* ]] || ! plan_phase_task "$text" || capped=''
-  { [ -z "$running" ] && [ -z "$ADD_HOLD$AFTER_ROWS" ] && [ -z "${AQ_ADMITTED:-}" ] && [ "$mode" != job ]; } || capped=''   # a job item runs no session: it holds none of the room the cap protects
+  case "$from" in
+    trainee) ! admission_exempt aq-cap-trainee || capped='' ;;
+    canary) ! admission_exempt aq-cap-canary || capped='' ;;
+    auto:epics) ! admission_exempt aq-cap-auto-epics || capped='' ;;
+    auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
+  esac
+  ! caller_land || ! admission_exempt aq-cap-land || capped=''
+  ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
+  [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
+  [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
+  [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
   # A plan's phase goes in past the cap, as its board pull does: a phase held at the cap would leave the phases
   # after it nothing to wait on, since they chain by item after: (add_plan_queue).
-  [ -z "${AQ_ITEM_PLAN:-}" ] || capped=''
+  { [ -z "${AQ_ADMITTED:-}" ] && [ -z "${AQ_ITEM_PLAN:-}" ]; } || ! admission_exempt aq-cap-plan-add || capped=''
+  [ "$mode" != job ] || ! admission_exempt aq-cap-job || capped=''
   [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
   [ -z "$capped" ] || adm_held="$(admission_held)" || exit $?
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"

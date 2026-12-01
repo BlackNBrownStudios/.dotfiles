@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Only the board fills the queue: agent-queue's pull_ok and lib/caller.sh's caller_pull, caller_start, caller_land and caller_hand decide
+# Only the board fills the queue: agent-queue's pull_ok (each of its terms a row of admission.json) and lib/caller.sh's caller_pull, caller_start, caller_land and caller_hand decide
 # which adds may go in (the caller's kind is derived by agent-panel caller, never claimed in an env var), and every other
 # add files a board row and exits 5. Three things depend on that rule and drift from it silently, so this file pins each:
 #   (a) every script that calls `agent-queue add` is one the rule admits (--running, a tool that runs under
@@ -135,7 +135,9 @@ check_callers() { # <root>...
 # `;` separates because a case arm (`in hand | resume)`) holds a `|`.
 COND=(
   'pull_ok;[ -n "$1" ];`--running`;--running'
-  'pull_ok;caller_pull;the board'"'"'s own pull;-'
+  'pull_ok;caller_is dispatch;-;-'
+  'pull_ok;caller_land;-;-'
+  'pull_ok;caller_start;the board'"'"'s own pull;-'
   'pull_ok;caller_hand;and the human;-'
   'pull_ok;[ -n "${AQ_ITEM_PLAN:-}" ];a plan'"'"'s phases;--plan'
   'caller_pull;[ "$CALLER_KIND" = dispatch ];kind `dispatch`;-'
@@ -162,7 +164,7 @@ conds() {
   local fn
   for fn in pull_ok caller_pull caller_start caller_land caller_hand; do
     fn_body "$([ "$fn" = pull_ok ] && echo "$1" || echo "$CLIB")" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
-      grep -oE '\[ [^]]+ \]|caller_(pull|start|land|hand)' | sed -E "s/^/$fn;/"
+      grep -oE '\[ [^]]+ \]|caller_is [a-z]+|caller_(pull|start|land|hand)' | sed -E "s/^/$fn;/"
   done | sort -u
 }
 
@@ -213,7 +215,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: a new condition in pull_ok fails the pin" {
-  sed 's/^pull_ok() { \[ -n "\$1" \] ||/pull_ok() { [ -n "$1" ] || [ "$2" = canary ] ||/' "$AQ" > "$BATS_TEST_TMPDIR/aq"
+  sed 's/aq-pull-running; } ||/aq-pull-running; } || [ "$2" = canary ] ||/' "$AQ" > "$BATS_TEST_TMPDIR/aq"
   run check_conds "$BATS_TEST_TMPDIR/aq"
   assert_failure
   assert_output --partial '> pull_ok;[ "$2" = canary ]'
