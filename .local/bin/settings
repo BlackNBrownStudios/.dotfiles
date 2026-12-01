@@ -26,6 +26,11 @@
 #   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
 #                                                 key with an override or window in force: how a runner
 #                                                 started by its unit takes a live budget or tunable
+#   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
+#                                                 GROUP.* key with an override or window in force: how a reader
+#                                                 that holds the defaults itself (model-lane, over lanes.yaml)
+#                                                 takes the live layer in one read; the conf name is the key's dot
+#                                                 path in a json or yaml conf
 #
 # KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
@@ -484,8 +489,9 @@ promote_fail() { die "$1${PROMOTE_OPENED:+ (already open: $PROMOTE_OPENED)}"; }
 promote_plan() {
     local key=$1 conf=${_ST_CONF[$1]} grp=${1%%.*} op=default arg="" reg fix
     if [[ -n "$conf" ]]; then
-        case "${_SC_KIND[$conf]:-}" in
+        case "${_SC_FORM[$conf]:-}" in
             json) op=json ;;
+            yaml) die "$key's default is a value in $(settings_conf_file "$key"), a yaml conf, which promote does not write yet: change it there by PR, then settings end $key" ;;
             opts) die "$key's default is a token on a line of $(settings_conf_file "$key"), which promote does not write yet: change it there by PR, then settings end $key" ;;
             *) op=line ;;
         esac
@@ -493,7 +499,7 @@ promote_plan() {
         return
     fi
     if [[ -n "${_SC_DIR[$grp]:-}" ]]; then
-        [[ "${_SC_KIND[$grp]:-}" != json ]] || die "$key has no value in the $grp json conf to change: add it there by PR, then settings end $key"
+        [[ -z "${_SC_FORM[$grp]:-}" ]] || die "$key has no value in the $grp ${_SC_FORM[$grp]} conf to change: add it there by PR, then settings end $key"
         op=conf arg=$grp
     fi
     reg=$(readlink -f "$SETTINGS_REGISTRY")
@@ -627,6 +633,18 @@ cmd_env() {
     return "$rc"
 }
 
+# cmd_overrides GROUP -> the live layer of GROUP, for a reader that holds its defaults; exit 1, naming the row,
+# on a malformed override of one, which stops the reader as a bad conf line would
+cmd_overrides() {
+    [[ $# -eq 1 && "$1" =~ ^[a-z][a-z0-9_-]*$ ]] || usage
+    _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
+    local rows k v
+    rows=$(settings_overrides "$1") || exit 1
+    while IFS=$'\t' read -r k v; do
+        [[ -z "$k" ]] || printf '%s\t%s\t%s\t%s\n' "$k" "$v" "$(settings_conf_name "$k")" "${_ST_TYPE[$k]}"
+    done <<< "$rows"
+}
+
 case "${1:-}" in
     ''|--json|--group) cmd_list "$@" ;;
     get) shift; cmd_get "$@" ;;
@@ -636,5 +654,6 @@ case "${1:-}" in
     stale) shift; cmd_stale "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     env) shift; cmd_env "$@" ;;
+    overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac

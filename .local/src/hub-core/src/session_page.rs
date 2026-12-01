@@ -78,6 +78,58 @@ pub struct SessionPage {
     pub outcome: String,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
+    /// What the page's session actions read from the fleet state, flat beside the rest.
+    #[serde(flatten)]
+    pub now: Now,
+}
+
+/// A session as the fleet state document has it now.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Now {
+    /// Whether it is live (in the state document), and so takes the session rows of the action
+    /// table; an ended one takes only a resume.
+    pub live: bool,
+    /// Its fact, which a mark or an escalation is checked against.
+    pub fact: String,
+    /// Its labels (`fleet-sessions label`), in the order set.
+    pub labels: Vec<String>,
+}
+
+impl Now {
+    /// Read off its state row, or the empty Now of a session with none.
+    pub fn of(live: Option<&Value>) -> Now {
+        let Some(s) = live else {
+            return Now::default();
+        };
+        Now {
+            live: true,
+            fact: known(&s["fact"]).unwrap_or("").to_string(),
+            labels: s["labels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect(),
+        }
+    }
+}
+
+/// The page's outcome text: the card, why it could not be read, or that none is written yet.
+fn outcome_text(
+    card: Option<Result<String, String>>,
+    ended: bool,
+    fail: &mut impl FnMut(&str, String),
+) -> String {
+    match card {
+        Some(Ok(c)) => c,
+        Some(Err(e)) if !e.contains(NO_ROW) => {
+            fail("outcome card", e);
+            "could not be read".to_string()
+        }
+        _ if ended => NO_CARD.to_string(),
+        _ => String::new(),
+    }
 }
 
 /// The row a page id names: a session id, a live row's target or an ended row's item.
@@ -183,15 +235,7 @@ pub fn read(
     if let Err(e) = &uses {
         fail("transcript", e.clone());
     }
-    let outcome = match card {
-        Some(Ok(c)) => c,
-        Some(Err(e)) if !e.contains(NO_ROW) => {
-            fail("outcome card", e);
-            "could not be read".to_string()
-        }
-        _ if ended => NO_CARD.to_string(),
-        _ => String::new(),
-    };
+    let outcome = outcome_text(card, ended, &mut fail);
     Some(SessionPage {
         name: name(&row),
         session_id: row.session_id.clone(),
@@ -202,6 +246,7 @@ pub fn read(
         parts,
         outcome,
         errors,
+        now: Now::of(live),
     })
 }
 
@@ -1089,5 +1134,22 @@ mod tests {
         let p = read(&tools(), &d, SID, &[row], &[s], &no_registry()).unwrap();
         let warned: Vec<&str> = p.parts.iter().filter(|x| x.warn).map(|x| x.label).collect();
         assert_eq!(warned, ["Worktree", "Spend", "Asks"]);
+    }
+
+    #[test]
+    fn a_live_page_carries_the_fact_and_labels_its_actions_read_flat_in_its_json() {
+        let d = no_ledger();
+        let mut s = state();
+        s["labels"] = json!(["manual", "chat"]);
+        let p = read(&tools(), &d, SID, &[live_row()], &[s], &no_registry()).unwrap();
+        assert!(p.now.live);
+        assert_eq!(p.now.fact, "WORKING idle 3m");
+        assert_eq!(p.now.labels, ["manual", "chat"]);
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(
+            v["fact"], "WORKING idle 3m",
+            "the page reads p.fact, not p.now.fact"
+        );
+        assert_eq!(Now::of(None), Now::default());
     }
 }

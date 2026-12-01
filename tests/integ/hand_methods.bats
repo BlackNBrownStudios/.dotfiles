@@ -303,3 +303,39 @@ allowed() { assert_success; assert_output ""; }
   run bash -c "jq -nc '{tool_name:\"Read\",tool_input:{file_path:\"gh run watch\"}}' | python3 '$GUARD'"
   allowed
 }
+
+@test "a row with setting: takes its mode from hook.<setting>.MODE: deny by default, report logs under the setting's name, off allows" {
+  export SETTINGS_REGISTRY="$REPO/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
+  cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
+---
+name: fixture
+description: test fixture
+metadata:
+  replaces:
+    - match: 'run-everything'
+      use: let CI run it
+      setting: test-suite
+    - match: 'both-given'
+      use: x
+      setting: test-suite
+      mode: deny
+---
+body
+EOS
+  run run_guard 'run-everything now'
+  denied
+  run run_guard 'both-given now'
+  allowed
+  printf 'hook.test-suite.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  run run_guard 'run-everything now'
+  allowed
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = test-suite ]
+  printf 'hook.test-suite.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  rm -f "$SETTINGS_HOOK_REPORT"
+  run run_guard 'run-everything now'
+  allowed
+  [ ! -e "$SETTINGS_HOOK_REPORT" ]
+  printf 'hook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run run_guard 'let x=1; -executeMethod ' /tmp
+  allowed
+}
