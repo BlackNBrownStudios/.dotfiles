@@ -328,17 +328,19 @@ LIB
   # the last pass tagged from 04:30Z to 04:36Z on the 30th, in the record's own form (nanoseconds, a local
   # offset); d-2 was added before it, d-3 while it ran (it read the board at the start, so never saw d-3);
   # d-4 has no event and was written on the 29th (a since day counts from its end, local time: UTC here),
-  # d-5 on the 30th, d-6 says neither; d-7 moved here after the pass read this board (ar-6525), d-8 before
+  # d-5 on the 30th, d-6 says neither; d-7 moved here after the pass read this board (ar-6525), d-8 before;
+  # d-9 was reopened after the pass (closed when it read the board), d-10 before
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
     {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
-    ("d-6", "d-7", "d-8" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+    ("d-6", "d-7", "d-8", "d-9", "d-10" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   {
     jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-7", by: "s1", origin: "agent-queue"}, ({ts: "2026-11-30T05:00:00Z", id: "d-7"}, {ts: "2026-11-29T12:00:00Z", id: "d-8"} | . + {action: "rehomed", from: "other", to: "game", by: "s2"})'
+    jq -cn '({ts: "2026-11-30T23:49:02.390554535-08:00", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-10"}) | . + {action: "reopened", by: "ask-u0flgw"}'
     jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
@@ -346,12 +348,12 @@ LIB
   } > "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
-  assert_output "$(printf '%s\n' 'prio_default 4' '  unrecorded 3  d-4 d-6 d-8' '  agent-queue 1  d-2')"
+  assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 4  d-4 d-6 d-8' '  agent-queue 1  d-2')"
   # negative control: with no pass in the record every row counts, as before
   sed -i '/inbox-priority/d' "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
-  assert_output "$(printf '%s\n' 'prio_default 7' '  unrecorded 4  d-4 d-5 d-6' '  agent-queue 3  d-2 d-3 d-7')"
+  assert_output "$(printf '%s\n' 'prio_default 9' '  unrecorded 6  d-4 d-5 d-6' '  agent-queue 3  d-2 d-3 d-7')"
 }
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
