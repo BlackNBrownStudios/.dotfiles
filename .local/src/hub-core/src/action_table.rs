@@ -490,7 +490,7 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     ])
 }
 
-/// A row on a project, a setting or the lease: one CLI, asked once unless it says otherwise.
+/// A row on a project, a setting, the lease or the intake: one CLI, asked once unless it says otherwise.
 fn row(
     (name, label, describe): (&'static str, &'static str, &'static str),
     on: Record,
@@ -501,6 +501,7 @@ fn row(
     let noun = match on {
         Record::Setting => "setting",
         Record::Lease => "lease",
+        Record::Intake => "intake",
         _ => "project",
     };
     Def {

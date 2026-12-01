@@ -126,76 +126,54 @@ fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(one(argv))
 }
 
-type Do = fn(&Def, &Args, &Ctx) -> Result<Vec<Step>, String>;
-
-fn row(
+/// A view row on the intake: no params, no write, asked nothing (the row's do-build is replaced).
+fn view(
     (name, label, describe): (&'static str, &'static str, &'static str),
-    confirm: Confirm,
-    params: &'static [Param],
-    cli: &'static [&'static str],
-    build: Do,
+    build: fn(&Args, &Ctx) -> Result<String, String>,
 ) -> Def {
     Def {
-        name,
-        label,
-        describe,
-        danger: false,
-        confirm,
-        on: Record::Intake,
-        noun: "intake",
-        params,
-        cli,
-        build: Build::Do(build),
+        confirm: Confirm::No,
+        build: Build::View(build),
+        ..super::row((name, label, describe), Record::Intake, &[], &[], change)
     }
 }
 
 /// The intake views (P10's status, this phase's review), then the review's buttons in the order
-/// the panel draws them.
+/// the panel draws them. Each button asks once but the answer change, which writes only the kept
+/// answer and files nothing.
 pub(super) fn rows() -> Vec<Def> {
+    let on = Record::Intake;
     vec![
-        Def {
-            name: "intake",
-            label: "Intake",
-            describe: "The outbox, the lines waiting in each project's inbox, today's intake cap, the held adds and the inbox-* runners",
-            danger: false,
-            confirm: Confirm::No,
-            on: Record::Intake,
-            noun: "intake",
-            params: &[],
-            cli: &[],
-            build: Build::View(|_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner)))),
-        },
-        Def {
-            name: "intake-review",
-            label: "Intake review",
-            describe: "Every line waiting in the outbox and the project inboxes, with the answer a triage dry run kept for it",
-            danger: false,
-            confirm: Confirm::No,
-            on: Record::Intake,
-            noun: "intake",
-            params: &[],
-            cli: &[],
-            build: Build::View(|_, ctx| Ok(intake_review::render(&intake_review::read(ctx.runner)))),
-        },
-        row(
+        view(
+            ("intake", "Intake", "The outbox, the lines waiting in each project's inbox, today's intake cap, the held adds and the inbox-* runners"),
+            |_, ctx| Ok(crate::intake::render(&crate::intake::read(ctx.runner))),
+        ),
+        view(
+            ("intake-review", "Intake review", "Every line waiting in the outbox and the project inboxes, with the answer a triage dry run kept for it"),
+            |_, ctx| Ok(intake_review::render(&intake_review::read(ctx.runner))),
+        ),
+        super::row(
             ("intake-propose", "Propose", "A triage dry run: one model call answers each waiting line with no kept answer, and files nothing"),
-            Confirm::Once, PROPOSE, &["agentctl-inbox-triage --dry-run"], propose,
+            on, PROPOSE, &["agentctl-inbox-triage --dry-run"], propose,
         ),
-        row(
-            ("intake-change", "Change answer", "Set your own answer for one line: file it as other words or on another project, a dup of a row, or a skip and why"),
-            Confirm::No, CHANGE, &["agentctl-inbox-triage --change"], change,
-        ),
-        row(
+        Def {
+            confirm: Confirm::No,
+            ..super::row(
+                ("intake-change", "Change answer", "Set your own answer for one line: file it as other words or on another project, a dup of a row, or a skip and why"),
+                on, CHANGE, &["agentctl-inbox-triage --change"], change,
+            )
+        },
+        super::row(
             ("intake-apply", "Apply", "File the approved lines by their kept answers, as a sweep files them; a line changed since is left"),
-            Confirm::Once, APPLY, &["agentctl-inbox-triage apply"], apply,
+            on, APPLY, &["agentctl-inbox-triage apply"], apply,
         ),
-        row(
+        super::row(
             ("outbox-move", "Move", "Move the outbox line to a project's inbox, where it waits for that inbox's sweep"),
-            Confirm::Once, MOVE, &["notes outbox move"], move_line,
+            on, MOVE, &["notes outbox move"], move_line,
         ),
-        row(
+        super::row(
             ("outbox-drop", "Drop", "Take the outbox line out, filing nothing"),
-            Confirm::Once, DROP, &["notes outbox drop"], drop_line,
+            on, DROP, &["notes outbox drop"], drop_line,
         ),
     ]
 }

@@ -9,7 +9,8 @@
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::routing::get as read;
+use axum::{Json, Router};
 use hub_core::intake_review;
 use hub_core::outbox::{self, View};
 use hub_core::session_actions::System;
@@ -19,6 +20,13 @@ use crate::{bad, cli, ApiResult};
 
 /// The most text the page may save; the outbox holds asks waiting a sweep, not documents.
 const MAX_TEXT: usize = 64 * 1024;
+
+/// The outbox's routes: the doc and its save, and the Intake panel's read.
+pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new()
+        .route("/api/outbox", read(get).put(save))
+        .route("/api/outbox/review", read(review))
+}
 
 pub async fn get() -> ApiResult<Json<View>> {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();

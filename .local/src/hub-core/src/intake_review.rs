@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::gateway::Conf;
+use crate::intake::RUNNERS;
 use crate::session_actions::Runner;
 
 /// The triager, whose verbs the review rows run and whose report the view reads.
@@ -24,7 +25,6 @@ const RUNNER: &str = "inbox-triage";
 const OUTBOX_LIST: &[&str] = &["notes", "outbox", "list", "--json"];
 const REPORT: &[&str] = &[TRIAGE, "--report", "--json"];
 const SWITCHES: &[&str] = &["notes", "projects", "--switches"];
-const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
 
 #[derive(Deserialize)]
 struct Waiting {

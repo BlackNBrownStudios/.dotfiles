@@ -25,7 +25,8 @@ pub const READS: [&[&str]; 5] = [
 ];
 const CAP: &[&str] = &["notes", "ingest", "cap", "--days", "1", "--json"];
 const ADMISSION: &[&str] = &["agent-queue", "admission", "--json"];
-const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
+/// `agentctl list --json`, which the intake review reads for the runner's switch too.
+pub(crate) const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
 
 /// The runners that work the intake share this prefix (`inbox-triage`, `inbox-plan`, ...).
 const RUNNER_PREFIX: &str = "inbox-";
