@@ -36,9 +36,15 @@ pub const DOMAINS: [&str; 12] = [
     "k3s", "machines", "ci", "projects", "prod", "llm", "agents", "spend", "platform", "queue",
     "home", "other",
 ];
-/// The row types only the human can do (notes-cli README, "The task row": `run decide check`).
-/// A human-sheet row of another type is work an agent can take, so it never needs the human.
-pub const HUMAN_TYPES: [&str; 3] = ["run", "decide", "check"];
+/// Is `kind` a row type only the human can do: its `human_only` in fleet-dispatch's kinds.json,
+/// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
+/// is work an agent can take, so it never needs the human.
+pub fn human_only(kind: &str) -> bool {
+    crate::text::kinds()
+        .get(kind)
+        .is_some_and(|v| v["human_only"] == Value::Bool(true))
+}
+
 /// The priorities a human-sheet row needs before it joins NEEDS YOU; a `#normal`, untagged
 /// (notes-cli `md::DEFAULT_PRIORITY`) or `#low` row waits on the sheet. A row that truly blocks
 /// the human is triaged to `#high`. Why: `#normal` is the default for new work, so counting it
@@ -109,7 +115,7 @@ pub enum Kind {
     /// A queue item waiting with no session or ask shown for it.
     Queue,
     /// An open `#urgent` or `#high` row of a project's human sheet that only the human can do
-    /// (`HUMAN_TYPES`), with no ask, session or queue item shown for it.
+    /// ([`human_only`]), with no ask, session or queue item shown for it.
     Sheet,
     /// A hold the human set that has stood a day (`holds::Hold::standing`): it waits on their
     /// release. Alerts shows it red too, beside the holds an agent set.
@@ -771,14 +777,12 @@ fn pr_item_failed(i: &Item) -> bool {
         && i.tag_list().any(|t| t == "tier3")
 }
 
-/// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a `HUMAN_TYPES` type.
+/// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
     r.lane == "human"
         && r.state == "open"
         && SHEET_PRIORITIES.contains(&r.priority.as_str())
-        && r.r#type
-            .as_deref()
-            .is_some_and(|t| HUMAN_TYPES.contains(&t))
+        && r.r#type.as_deref().is_some_and(human_only)
 }
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {

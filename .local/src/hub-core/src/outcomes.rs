@@ -37,7 +37,7 @@ pub struct Ranked {
 impl Ranked {
     /// The row as the TUI prints it: friction, id, project, wall time, cost, PRs, then why.
     pub fn line(&self) -> String {
-        let wall = crate::display::fmt::dur_min(self.duration_s.map(|s| (s / 60.0) as i64));
+        let wall = agent_core::fmt::dur_min(self.duration_s.map(|s| (s / 60.0) as i64));
         let cost = self.cost_usd.map_or("-".into(), |c| format!("${c:.2}"));
         let prs = match (self.prs_merged, self.prs_open, self.prs_closed_unmerged) {
             (Some(m), Some(o), Some(c)) => format!("{m}/{}", m + o + c),

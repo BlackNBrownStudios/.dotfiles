@@ -178,7 +178,7 @@ pub(crate) mod tests {
                     "problems_n": null})
             })
             .collect();
-        let dur = |m: f64| crate::display::fmt::dur_min(Some(m.round() as i64));
+        let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));
         let worst = rows
             .iter()
             .filter(|r| r.3 >= 1.0)

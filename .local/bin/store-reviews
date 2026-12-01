@@ -16,7 +16,9 @@ set -uo pipefail
 # shellcheck source=../lib/store-apps.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"
 # shellcheck source=../lib/fmt.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # uri_enc; JQ_EPOCH reads createdDate ("2026-11-14T09:30:00-08:00")
+# A createdDate JQ_EPOCH cannot read fails the count, so the row says so instead of dropping the review.
+ASC_AT=' def at: epoch // error("createdDate is no time");'
 # shellcheck source=../lib/store-auth.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/prom-textfile.sh
@@ -82,9 +84,6 @@ row() {
   else jq -c '. + {error: "review answer could not be counted"}' <<<"$1"; fi
 }
 http_why() { local d; d="$(store_api_error "$2")"; printf 'HTTP %s%s' "$1" "${d:+: $d}"; }
-# createdDate carries an offset ("2026-11-14T09:30:00-08:00"), which fromdateiso8601 does not take.
-ASC_EPOCH_JQ='def epoch: capture("^(?<t>[0-9-]+T[0-9:]+)(\\.[0-9]+)?(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
-  | (.t + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end);'
 
 steam() {
   local a="$1" app f n=0 cur='*' code
@@ -147,13 +146,13 @@ app_store() {
     [ "$code" = 200 ] || { row "$a" "$(http_why "$code" "$f")"; return; }
     [ "$n" -gt 1 ] || jq -e '.meta.paging.total | type == "number"' "$f" >/dev/null 2>&1 \
       || { row "$a" "review answer has no paging total"; return; }
-    url="$(jq -r --argjson since "$SINCE" "$ASC_EPOCH_JQ"'
-      select((.data | length) > 0 and (.data[-1].attributes.createdDate | epoch) >= $since) | .links.next // empty' "$f" 2>/dev/null)" \
+    url="$(jq -r --argjson since "$SINCE" "$JQ_EPOCH$ASC_AT"'
+      select((.data | length) > 0 and (.data[-1].attributes.createdDate | at) >= $since) | .links.next // empty' "$f" 2>/dev/null)" \
       || { row "$a" "review answer could not be counted"; return; }
     [ -n "$url" ] || break
   done
-  row "$a" "" "$(jq -sc --argjson since "$SINCE" "$ASC_EPOCH_JQ"'
-    .[0].meta.paging.total as $t | [.[].data[]?.attributes | select((.createdDate | epoch) >= $since)] as $r
+  row "$a" "" "$(jq -sc --argjson since "$SINCE" "$JQ_EPOCH$ASC_AT"'
+    .[0].meta.paging.total as $t | [.[].data[]?.attributes | select((.createdDate | at) >= $since)] as $r
     | {listed: true, total: $t, recent: ($r | length), recent_positive: ($r | map(select(.rating >= 4)) | length)}' "$TMP"/asc."$2".* 2>/dev/null)"
 }
 

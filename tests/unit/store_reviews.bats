@@ -198,6 +198,15 @@ steam_page() {
   assert_equal "$(app shape-city app_store)" '{"listed":true,"total":3,"recent":2,"recent_positive":1}'
 }
 
+@test "an app store review whose createdDate is no time is an error, never a dropped review" {
+  keys
+  reply play 200 '{"reviews": []}'
+  reply asc 200 '{"data": [{"attributes": {"rating": 5, "createdDate": "last tuesday"}}], "meta": {"paging": {"total": 1}}}'
+  run "$SR"
+  assert_success
+  assert_equal "$(app shape-city app_store)" '{"error":"review answer could not be counted"}'
+}
+
 @test "two apps of one product on a store write one summed series; an uncountable answer is an error" {
   keys
   jq '.trackers.apociseum.targets += [{"id": "demo", "live": {"steam": {"app": 5376831}}}]' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"

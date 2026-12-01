@@ -35,7 +35,7 @@ impl Score {
             words.push("session".to_string());
         }
         if phases > 0 {
-            words.push(crate::display::fmt::counted(phases as usize, "phase"));
+            words.push(agent_core::fmt::counted(phases as usize, "phase"));
         }
         if dependents > 0 {
             words.push(format!("{dependents} queued"));

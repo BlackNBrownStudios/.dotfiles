@@ -29,7 +29,7 @@
 //! runs, every finished one (`all_finished`), once each, through `fetched`, and keeps one row per
 //! execution (a `repeatIteration` and a case's `label` are read here for it).
 
-use crate::display::fmt::counted;
+use agent_core::fmt::counted;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;

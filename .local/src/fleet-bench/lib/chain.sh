@@ -7,7 +7,7 @@
 wants_stats() {
   [ -r "$BENCH_INGEST" ] || return 1
   jq -Rnc --arg since "$(date -d "@$(( $1 - CHAIN_DAYS * 86400 ))" +%F)" --argjson fix "$FIX_SINCE" "$JQ_LIB"'
-    [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or ((try ((.ts // "") | sub("\\.[0-9]+"; "") | iso_epoch) catch $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
+    [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or (((.ts | epoch) // $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
          | {from: (.from // "?"), stamped: ($want or ((.text // "") | test("#requested")))}] as $w
     | {total: ($w | length), unstamped: ($w | map(select(.stamped | not)) | length),
        by_project: ($w | group_by(.from) | map({key: .[0].from, value: {total: length, unstamped: map(select(.stamped | not)) | length}}) | from_entries)}' "$BENCH_INGEST"
@@ -199,7 +199,7 @@ row_reopens() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
   { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
     reduce (inputs | fromjson? | select((.id // "") != "" and (.from // "") != "" and (.ts | type) == "string")
-        | {k: "\(.from):\(.id)", t: (.ts | sub("\\.[0-9]+"; "") | try iso_epoch catch empty)}) as $e ({};
+        | {k: "\(.from):\(.id)", t: (.ts | epoch // empty)}) as $e ({};
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
 }
 
@@ -354,7 +354,7 @@ ingest_flow() {
   # the date prefix is a cheap first cut, two days back so no time zone loses an event; the epoch decides
   jq -Rnc --argjson t "$1" --arg day "$(date -d "@$(($1 - 172800))" +%F)" --argjson runners "$runners" "$JQ_LIB"'
     [inputs | fromjson? | objects | select((.ts | type) == "string" and .ts[0:10] >= $day)
-     | select((.ts | sub("\\.[0-9]+"; "") | try iso_epoch catch 0) as $e | $e > $t - 86400 and $e <= $t)] as $ev
+     | select(((.ts | epoch) // 0) as $e | $e > $t - 86400 and $e <= $t)] as $ev
     | {doors: ([$ev[] | select(.action | IN("added", "filed")) | {door: door($runners), line: (.action == "added" and .stage == "intake")}]
                | group_by(.door) | map({door: .[0].door, rows: map(select(.line | not)) | length, lines: map(select(.line)) | length})
                | sort_by([-(.rows + .lines), .door])),
@@ -416,7 +416,7 @@ pipeline_json() {
      --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") \
      --slurpfile b <(printf '%s' "$board") --slurpfile r <(printf '%s' "$rec") --slurpfile v <(printf '%s' "${verdicts:-null}") \
      --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile q <(printf '%s' "${adm:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
-    def epoch: strings | sub("\\.[0-9]+"; "") | try iso_epoch catch empty;   # Z or a local offset
+    def ts_epoch: strings | epoch // empty;   # fmt.sh epoch, and nothing for a missing or unreadable time
     def mins: ($t - .) / 60 | floor;
     def pct($p): sort | if length == 0 then null else .[([length * $p / 100 | ceil, 1] | max) - 1] end;
     def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
@@ -428,10 +428,10 @@ pipeline_json() {
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
       else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
     $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v
-    | ($g[0] | if . == null then null else map(. + {e: (.ts | epoch)}) end) as $g
+    | ($g[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)}) end) as $g
     | $q[0] as $q
-    | ($p[0] | if . == null then null else map(. + {e: (.ts | epoch)} | select(.e > $t - 86400)) end) as $p
-    | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | epoch | mins)} end;
+    | ($p[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)} | select(.e > $t - 86400)) end) as $p
+    | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | ts_epoch | mins)} end;
     ($a // [] | map(rowkey | strings) | INDEX(.)) as $live
     | ($b // [] | map(select(on_board($prof) and ($live["\(.project):\(.id)"] | not)))) as $open
     | $stop.since as $since
@@ -442,7 +442,7 @@ pipeline_json() {
                     why: (if $g == null then null else [$g[] | select(.e > $t - 86400 and (.action | IN("dup", "dropped", "refused", "left", "sweep-stopped"))) | .action] | tally end)} end),
        backlog: (if $b == null or $a == null or $prof == "" then null
                  else ($v // [] | map(select(.lane == "agent")) | map({key: "\(.project):\(.key)", value: .}) | from_entries) as $vk
-                   | $open | {n: length, ages: map((.since // "") + "T00:00:00Z" | epoch | mins),
+                   | $open | {n: length, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
                        why: (if $v == null then null else map($vk["\(.project):\(.id)"] | if . then "\(.verdict): \(.rule)" else "no verdict yet" end) | tally end)} end),
        admission: (if $q == null then null else {n: $q.held, ages: [], why: ($q.why | to_entries | map({reason: .key, n: .value}) | top)} end),
        queued: (held("queued"; "ready") | if . == null then . else . + {why: ($a | map(select(.state == "queued")
@@ -451,11 +451,11 @@ pipeline_json() {
                   else {n: $hr.runnable, ages: [],
                         why: (if $p == null then null else ($p | map(select(.e > $t - 3600) | pass_why))
                               | if length == 0 then [{reason: "no pass in the last hour", n: 0}] else tally end end)} end),
-       running: (held("running"; "started") | if . == null or $d == null then . else . + {why: ($d | map(select((.finished | epoch) > $t - 86400) | .end_reason | strings) | tally)} end),
+       running: (held("running"; "started") | if . == null or $d == null then . else . + {why: ($d | map(select((.finished | ts_epoch) > $t - 86400) | .end_reason | strings) | tally)} end),
        review: (held("review"; "review") | if . == null or $g == null then . else . + {why: ([$g[] | select(.e > $t - 86400 and .action == "land-failed")
                   | "land failed, " + (.why // "" | split(" (")[0] | gsub("[0-9]+"; "N") | .[0:60])] | tally)} end),
        waiting: held("waiting"; "waiting"),
-       done: (if $d == null then null else {n: ($d | map(select((.finished | epoch) > $t - 86400)) | length), ages: []} end)} as $now
+       done: (if $d == null then null else {n: ($d | map(select((.finished | ts_epoch) > $t - 86400)) | length), ages: []} end)} as $now
     | ($r.steps // [] | INDEX(.step)) as $flow
     | [$steps | split(" ")[] | . as $s | $now[$s] as $w | ($flow[$s] // {}) as $f
        | (($lim["step_age_p90_\($s)_max"] | numbers) // null) as $bound | ($w.ages // [] | pct(90)) as $p90

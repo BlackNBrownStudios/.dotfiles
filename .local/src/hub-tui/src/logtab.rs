@@ -60,9 +60,7 @@ fn work_row(r: &Work, today: &str, p: Palette) -> Vec<Cell> {
         cell(r.kind.as_deref().unwrap_or(""), p.dim()),
         cell(r.ci.as_deref().unwrap_or(""), p.dim()),
         pr,
-        r.cost
-            .map_or(String::new(), hub_core::display::fmt::usd)
-            .into(),
+        r.cost.map_or(String::new(), agent_core::fmt::usd).into(),
     ]
 }
 

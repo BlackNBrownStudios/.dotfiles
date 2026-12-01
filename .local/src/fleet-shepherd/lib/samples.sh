@@ -2,14 +2,15 @@
 # fleet-shepherd lib/samples.sh: The checks' acting samples: budget, PR park, takeover, close and shared-row samples, the pane helpers, settle, and the say and budget subcommands.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# item_budget <item json>: print its `<size> <usd>`, by the `#size/` tag of its task
+# item_budget <item json>: print its `<size> <usd>`, by the `#size/` tag of its task (row_size_set);
+# an xl item has no budget of its own, so it gets the unsized one
 item_budget() {
-  local size
-  size="$(jq -r '(.task // "" | capture("#size/(?<s>[sml])\\b") | .s) // ""' <<<"$1")"
-  case "$size" in
-    s) echo "s $FLEET_SHEPHERD_BUDGET_S" ;;
-    m) echo "m $FLEET_SHEPHERD_BUDGET_M" ;;
-    l) echo "l $FLEET_SHEPHERD_BUDGET_L" ;;
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in
+    S) echo "s $FLEET_SHEPHERD_BUDGET_S" ;;
+    M) echo "m $FLEET_SHEPHERD_BUDGET_M" ;;
+    L) echo "l $FLEET_SHEPHERD_BUDGET_L" ;;
     *) echo "unsized $FLEET_SHEPHERD_BUDGET_USD" ;;
   esac
 }

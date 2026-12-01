@@ -1084,6 +1084,20 @@ $(date -d '2026-10-28 07:00' +%s)"
   [ "$night" -eq $((asks + 1)) ]
 }
 
+@test "agents.runners headline: a night with no bad or waiting verdict says all ok; each flagged class counts in agent-proof.sh's order, a zero left out" {
+  mkdir -p "$DAYLOG_AGENTS_DIR"
+  run_row '2026-10-27 22:00' dream WORKED
+  run_row '2026-10-28 03:00' inbox-triage NOOP
+  "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
+  run "$SUBJECT" show --date 2026-10-28
+  assert_line '- Last night (20:00-07:00): 2 passes, all ok, no call priced'
+  run_row '2026-10-28 04:00' dream BLOCKED
+  run_row '2026-10-28 05:00' dream STALLED
+  "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
+  run "$SUBJECT" show --date 2026-10-28
+  assert_line '- Last night (20:00-07:00): 4 passes, 1 stalled, 1 blocked, no call priced'
+}
+
 @test "agents.runners negative controls: no runs.jsonl is no passes, an unreadable judge-eval is ?, a broken log keeps the last rollup" {
   "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   run rec -c '[.unreadable, .agents.runners.passes]' 2026-10-28

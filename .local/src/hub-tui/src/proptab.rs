@@ -67,7 +67,7 @@ impl ProposalsView {
                     r.stream.clone().into(),
                     r.project.clone().into(),
                     r.title.text().into(),
-                    hub_core::display::fmt::dur_since(r.at(), now).into(),
+                    agent_core::fmt::dur_since(r.at(), now).into(),
                     r.verb.clone().into(),
                 ]
             })

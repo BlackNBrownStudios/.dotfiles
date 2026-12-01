@@ -1125,7 +1125,7 @@ fn gaps(rows: &[Release]) -> String {
     let causes: Vec<String> = n.iter().map(|(w, c)| format!("{w} ({c})")).collect();
     format!(
         "{} not read: {}",
-        crate::display::fmt::counted(total, "channel"),
+        agent_core::fmt::counted(total, "channel"),
         causes.join(", ")
     )
 }

@@ -34,8 +34,7 @@ ask_kpi() {
         chat: (((.[23] // "") | startswith("in session")) or ((.[14] // "") | test("replied in session"))),
         batched: (.[4] != "approval" and (.[32] // "") == "" and ((.[33] // "") | IN("self", "repo", "fleet")))}
      | select(.c != "")
-     | .c |= ask_epoch | .a |= (if . == "" then null else ask_epoch end)
-     | .x |= (if . == "" then null else ask_epoch end)] as $r
+     | .c |= epoch | .a |= epoch | .x |= epoch] as $r
     | def w($d): ($t - $d * 86400) as $s
         | {human_answered_per_day: ([$r[] | select((.batched | not) and (.status == "answered" or .chat) and IN(.by; "human", ""))
                                      | (.a // .x) | select(. != null and . > $s and . <= $t)] | length / $d | round1),
@@ -67,7 +66,7 @@ sandbox_kpi() {
   [ -s "$BENCH_CALLS" ] || { echo '{}'; return 0; }
   jq -nc --argjson t "$1" "$JQ_LIB"'
     [inputs | objects | select((.agent // "") != "" and (.harness == "claude" or .harness == "codex") and (.at | type) == "string")
-     | {agent, sb: ((.sandbox // "") != ""), e: (try (.at | iso_epoch) catch null)} | select(.e)] as $c
+     | {agent, sb: ((.sandbox // "") != ""), e: (.at | epoch)} | select(.e)] as $c
     | def w($d): [$c[] | select(.e > $t - $d * 86400 and .e <= $t)] | group_by(.agent) | map(max_by(.e).sb)
         | if length == 0 then null else (map(select(.)) | length) * 100 / length | round1 end;
     {sandboxed_lane_pct: {"7d": w(7), "28d": w(28)}}' "$BENCH_CALLS" 2>/dev/null || echo '{}'
@@ -330,7 +329,7 @@ models_json() {
                c: (if $cl then cls else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $all
     | ($all | map(select(.outcome != "cancelled"))) as $done
     | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret
-    | ($runs | map(select(($vix[.id] | not) and (.ts | sub("\\+00:00$"; "Z") | fromdateiso8601) >= $since)
+    | ($runs | map(select(($vix[.id] | not) and (.ts | epoch) >= $since)
         | . + {h: run_type, ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted")})) as $rs
     # $firsts: the first rated run of each item on any pair (eval lane left out), so an item a trainee had
     # rejected is a miss for the trainee pair and no first success for the claude run that landed it.
@@ -676,7 +675,7 @@ source_attr() {
     def dirkey: if (.dir // "") == "" then "claude" else .dir | sub("/+$"; "") | split("/") | last | ltrimstr(".") end;
     ($rows // []) as $R
     | ([$R[] | select(.kind == "claude") | {key: dirkey, value: .name}, {key: .name, value: .name}] | from_entries) as $acct
-    | def acct: $acct[(. // "") | ltrimstr(".")];
+    | def acct: (. // "") as $a | $acct[if $a == "default" then "claude" else ($a | sub("/+$"; "") | split("/") | last) // "" | ltrimstr(".") end];
       def on: (.harness // "claude") as $h | if $h == "claude" then .account | acct else $hs[$h] // (.account | acct) end;
       ($o | INDEX(.session_id)) as $os
     | ($o | map(select((.updated_epoch // 0) > $since and .updated_epoch <= $t)
@@ -784,7 +783,6 @@ sizes_json() {
      --argjson since "$since" --argjson bsince "$bands_since" \
      --slurpfile items <(printf '%s\n' "$items") --slurpfile rows <(printf '%s\n' "$rows") "$JQ_LIB"'
     def pct($p): sort | if length == 0 then null else .[((length * $p) | ceil) - 1] end;
-    def epoch: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) end;
     def hours: if . == null then null else (. / 3600 * 10 | round / 10) end;
     $rows[0] as $R
     | [$items[0][] | select(.status != "cancelled") | ((.finished | epoch) // 0) as $fin
@@ -951,15 +949,11 @@ cmd_inflow() {
   jq -rn --arg p "$project" --argjson days "$days" --argjson t "$(now)" --arg json "$json" \
     --slurpfile e "$BENCH_READ_CACHE/inflow.events" --slurpfile f "$BENCH_READ_CACHE/inflow.board" "$JQ_LIB"'
     def day: .[0:10];
-    # an event'"'"'s moment: ts carries the writer'"'"'s UTC offset, so strings do not order across a DST change
-    def at: sub("\\.[0-9]+"; "") | if test("Z$") then fromdateiso8601
-      else capture("^(?<d>.*)(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})$")
-        | (.d + "Z" | fromdateiso8601) - (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end;
     def close_kind: if (.pr // "") != "" or ((.why // "") | test("^pr:|/pull/")) then "closed by PR" else "done, no PR" end;
     # how the row ended after its last reopen: the last closing event, else null. A settled event closes only
     # when it carries a PR (closed on merge proof); the others un-start the row (item failed, cancelled, orphaned)
     def ended($evs):
-      ($evs | map(select(.action != "added" and .action != "filed" and (.action != "settled" or (.pr // "") != ""))) | sort_by(.ts | at)) as $x
+      ($evs | map(select(.action != "added" and .action != "filed" and (.action != "settled" or (.pr // "") != ""))) | sort_by(.ts | epoch)) as $x
       | ($x | map(.action == "reopened") | rindex(true)) as $r
       | ($x | if $r == null then . else .[$r + 1:] end | map(select(.action != "reopened")) | last)
       | if . == null then null elif .action == "dropped" then "dropped" elif .action == "dup" then "dup"
@@ -971,7 +965,7 @@ cmd_inflow() {
     | ([$e[] | select(.action == "added") | .id | id_num | numbers] | min // 0) as $logged   # a filed event can re-file an old id
     | ([$e[] | select(.action == "added") | .ts | day] | min) as $began_day
     | ([$days, (if $began_day == null then 1 else ((($t - ($began_day + "T12:00:00Z" | fromdateiso8601)) / 86400 | floor) + 1) end)] | min) as $covered
-    | def first_ev($evs): ($evs // [] | map(select(.action == "added" or .action == "filed")) | sort_by(.ts | at) | first);
+    | def first_ev($evs): ($evs // [] | map(select(.action == "added" or .action == "filed")) | sort_by(.ts | epoch) | first);
       ($open | map(. as $r | first_ev($by[$r.id]) as $f
         | {id: $r.id, source: row_source($f; $r.raw; $logged; $r.id), since: $r.since})) as $censused
     | ($t - $days * 86400 | strflocaltime("%Y-%m-%d")) as $from

@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::display::fmt::{dur_min, usd};
 use agent_core::account::GATEWAY;
+use agent_core::fmt::{dur_min, usd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

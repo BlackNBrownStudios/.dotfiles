@@ -271,7 +271,7 @@ impl Row for Machine {
             "next" => self
                 .next
                 .as_ref()
-                .map_or(Val::None, |n| Val::Text(n.line(crate::display::fmt::age))),
+                .map_or(Val::None, |n| Val::Text(n.line(agent_core::fmt::age))),
             "up" => self.boot.into(),
             _ => Val::None,
         }
