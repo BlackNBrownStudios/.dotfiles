@@ -250,6 +250,26 @@ pub fn intake_open() -> Result<bool> {
     Ok(*OPEN.get_or_init(|| open))
 }
 
+/// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
+/// than this and urgent says nothing about what starts first) and `kpi.stale_urgent_d_max` (an urgent
+/// row open longer is not being treated as urgent), each the `kpi-thresholds` line under any live
+/// override, through the `settings` CLI. A value that cannot be read is an error, never a default.
+pub fn urgent_bars() -> Result<(usize, i64)> {
+    #[cfg(test)]
+    return Ok((5, 3)); // no `settings` CLI on PATH in a unit test
+    #[cfg(not(test))]
+    {
+        let max = settings_cli_get("kpi.urgent_per_board_max")?;
+        let days = settings_cli_get("kpi.stale_urgent_d_max")?;
+        Ok((
+            max.parse()
+                .with_context(|| format!("kpi.urgent_per_board_max printed {max:?}"))?,
+            days.parse()
+                .with_context(|| format!("kpi.stale_urgent_d_max printed {days:?}"))?,
+        ))
+    }
+}
+
 #[cfg(test)]
 const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
 

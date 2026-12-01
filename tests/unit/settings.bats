@@ -30,9 +30,12 @@ seed_runner_confs() {
     id=${k#runner.}; key=${id#*.}; id=${id%%.*}
     [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
   done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
-  # the kpi conf's one line (the buzz budget), the KPI thresholds file
+  # the kpi conf, the KPI thresholds file: the buzz budget, then one line of 1 for every other bar a row reads
   mkdir -p "$HOME/.config/agentctl"
   printf 'buzzes_per_day_max=15\n' >> "$HOME/.config/agentctl/kpi-thresholds"
+  while IFS= read -r k; do
+    [[ "$k" == buzzes_per_day_max ]] || printf '%s=1\n' "$k" >> "$HOME/.config/agentctl/kpi-thresholds"
+  done < <(jq -r '.settings[] | select(.conf == "kpi") | .key | split(".")[-1]' "$SETTINGS_REGISTRY")
 }
 
 H=3600
@@ -654,4 +657,43 @@ runner_registry() {
   SETTINGS_REGISTRY=$reg settings_covers hook.planted-stop
   SETTINGS_REGISTRY=$reg settings_covers runner.dream.SCHEDULE
   SETTINGS_REGISTRY=$reg run ! settings_covers runner.dream.COMMAND
+}
+
+@test "settings kpi FILE: the file's name=value lines with each live kpi override laid over its line; a locked bar, a comment and a line of no row stay as written" {
+  printf '# a comment\ncost_per_pr_max=4.0\ndup_pairs_max=0\nno_such_bar_max=3\n' > "$SANDBOX/kpi"
+  run "$ST" kpi "$SANDBOX/kpi"
+  assert_success
+  assert_output "$(printf 'cost_per_pr_max=4.0\ndup_pairs_max=0\nno_such_bar_max=3')"
+  printf 'kpi.cost_per_pr_max|9|0||t\nkpi.chain_drift_max|99|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$ST" kpi "$SANDBOX/kpi"
+  assert_success
+  assert_output "$(printf 'cost_per_pr_max=9\ndup_pairs_max=0\nno_such_bar_max=3')"
+  assert_equal "$(settings_kpi_lines "$SANDBOX/kpi" | head -1)" cost_per_pr_max=9
+  # an override that is not of its type stops the read, naming the row
+  printf 'kpi.cost_per_pr_max|banana|0||t\n' > "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ST" kpi "$SANDBOX/kpi"
+  assert_failure 1
+  [[ "$stderr" == *"a kpi.cost_per_pr_max row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+}
+
+@test "the ratchet bars and the checks wait cap are locked rows: no value, and a set is refused" {
+  local k
+  for k in kpi.dup_pairs_max kpi.chain_drift_max kpi.chain_inbox_drift_max kpi.worktrees_held_max kpi.worktrees_held_over_7d_max kpi.ask_wait_p90_min_max land.CHECKS_WAIT_TIMEOUT; do
+    run "$ST" set "$k" 99
+    assert_failure
+    assert_equal "$(settings_get "$k")" ''
+  done
+  run "$ST" set kpi.cost_per_pr_max 9
+  assert_success
+  assert_equal "$(settings_get kpi.cost_per_pr_max)" 9
+}
+
+@test "the session, land, queue and gh rows read their registry default when nothing overrides them" {
+  assert_equal "$(settings_get session.AWAY_AFTER_MIN)" 60
+  assert_equal "$(settings_get session.FLEET_IDLE_MIN)" 20
+  assert_equal "$(settings_get session.FLEET_IDLE_CLOSE_MIN)" 60
+  assert_equal "$(settings_get session.AGENT_BROWSER_CAP)" 4
+  assert_equal "$(settings_get land.REVIEW_SHARE)" 10
+  assert_equal "$(settings_get queue.AQ_HELD_DAYS)" 7
+  assert_equal "$(settings_get gh.BUDGET_RESERVE)" 1000
 }

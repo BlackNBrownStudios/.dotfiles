@@ -123,17 +123,20 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 . "$SESSIONS_BIN/../lib/fleet-worker-panel.sh"
 
 # --- thresholds (env overrides) --------------------------------------------------------
-: "${FLEET_IDLE_MIN:=20}"   # idle fewer minutes than this -> still WORKING (just ended a turn)
+: "${FLEET_IDLE_MIN:=$(settings_get session.FLEET_IDLE_MIN)}"   # idle fewer minutes than this -> still WORKING (just ended a turn); the setting is the default, the env wins
 # The close verdict (CLOSE_JQ): a session with nothing left to land or answer in its pane closes
 # once quiet this long, quiet being the smaller of idle and age (provisional, 2026-11-17: the human
 # asked for one static timer in place of the human and coordinator keeps; revisit if a window closes
 # while the human is mid-way through it). A session in manual permission mode is not on it: #2377
 # dropped that keep unasked, and it closed the human's chat three times on 2026-11-30.
-: "${FLEET_IDLE_CLOSE_MIN:=60}"
+: "${FLEET_IDLE_CLOSE_MIN:=$(settings_get session.FLEET_IDLE_CLOSE_MIN)}"   # session.FLEET_IDLE_CLOSE_MIN in the settings registry; the env wins
 # A session the human labelled `chat` (fleet-sessions label <who> +chat) is their conversation and
 # stays until quiet this many hours, then closes like any other (provisional, 2026-11-18: the human
 # asked for 24h on a chat and 60m on everything else, hand-opened sessions included; revisit if a
 # chat closes while the human still means to come back to it, or chats pile up overnight).
+for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP; do
+  [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
+done
 : "${FLEET_CHAT_CLOSE_H:=24}"
 : "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
 : "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (gate_text, live_wait)

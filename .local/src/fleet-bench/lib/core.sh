@@ -128,6 +128,10 @@ kpi_now() {
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
 
+# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (settings_kpi_lines): the one
+# reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
+kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
+
 # kv_json -> key=value lines on stdin as one object; a value that is not a number is null
 kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
 

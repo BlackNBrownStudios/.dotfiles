@@ -70,6 +70,20 @@ version() {
   assert_success
 }
 
+@test "fleet-close-diff: a version whose default is the session.FLEET_IDLE_CLOSE_MIN setting is read with the setting in force" {
+  export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
+  version "$BATS_TEST_TMPDIR/a" "$KEEP" '$(settings_get session.FLEET_IDLE_CLOSE_MIN)'
+  version "$BATS_TEST_TMPDIR/b" "$KEEP" 3
+  # the registry's 60 against b's 3: s2 (quiet 90m) is closed by both, s1 (5m) by b only
+  run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
+  assert_failure 1
+  assert_output $'lab/a:1\tDONE\tkeep -> now\tquiet -> done'
+  # a standing override moves a's default to b's
+  printf 'session.FLEET_IDLE_CLOSE_MIN|3|0||t\n' >"$SETTINGS_OVERRIDES"
+  run "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
+  assert_success
+}
+
 @test "fleet-close-diff: rows with no session id are keyed by target" {
   jq -n '{sessions: [
     {session_id: null, target: "lab/a:1", bucket: "DONE", idle_min: 5, age_min: 500},

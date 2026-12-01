@@ -153,6 +153,9 @@ PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>:
 . "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/settings.sh
 . "$SHEPHERD_BIN/../lib/settings.sh"   # settings_get: the ghost-run cancel switch
+# The quiet minutes before a session closes: fleet-sessions' close verdict reads the same setting. The env wins, for a test.
+: "${FLEET_IDLE_CLOSE_MIN:=$(settings_get session.FLEET_IDLE_CLOSE_MIN)}"
+[[ "$FLEET_IDLE_CLOSE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the session.FLEET_IDLE_CLOSE_MIN setting, else the env)" >&2; exit 1; }
 # shellcheck source=../lib/tmux-servers.sh
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # shellcheck source=../lib/launch-ready.sh

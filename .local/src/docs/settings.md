@@ -86,8 +86,18 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
 | `intake.daily_cap` | its row | `notes` gate (`intake_daily_cap` runs `settings get intake.daily_cap`) |
 | `intake.open` | its row (`open`) | `notes` gate (`intake_open` runs `settings get intake.open`), before the per-project tag and the cap: `paused` refuses every new agent row on every board; `--want human`, an `agent-queue` story row of an item already started and a plan phase pass (`admission.json` `notes-cap-story`, `notes-cap-plan`) |
+| `land.REVIEW_SHARE` | its row | `agent-land` reads it once at start; `AGENT_LAND_REVIEW_SHARE` wins |
+| `queue.AQ_HELD_DAYS` | its row | `agent-queue`'s `aq_held_days` (the admission log's window and `admission`'s held count); `AGENT_QUEUE_HELD_DAYS` wins |
+| `gh.BUDGET_RESERVE` | its row | the `gh` wrapper, only when a read could wait (the budget is under its reading, no human at a terminal); `GH_BUDGET_RESERVE` wins; an unreadable value defers nothing and says so on stderr |
+| `session.AWAY_AFTER_MIN`, `session.FLEET_IDLE_MIN`, `session.FLEET_IDLE_CLOSE_MIN`, `session.AGENT_BROWSER_CAP` | their rows | `fleet-presence` (`AWAY_AFTER_MIN`), `fleet-sessions` and `fleet-shepherd` (the idle minutes; `fleet-close-diff` follows the version it compares), `fleet-sessions`' browsers lib; each name's env variable wins, and a value that is not a whole number stops the tool, never a default in code |
 
 Four dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PROFILES`, `DISPATCH_ROLLUP_BOARD` and `DISPATCH_ROLLUP_TAGS` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row and every kinds.json kind has its `enabled` row. `settings promote` refuses these groups: the dispatch conf is not in this repo and the JSON confs have no line to write, so a value worth keeping is a PR to the file itself, then `settings end KEY`.
+
+## KPI bars, sessions and landing
+
+Each line of `kpi-thresholds` (`confs.kpi`, env `AGENTCTL_KPI_DIR`) is a row `kpi.<name>`: a number a person tunes, so `settings set` and the Settings tab change a bar with no PR, who `human` (an agent could loosen a bar to go green). The conf line is the default and the KPI's target; an override moves the bar the readers see, not the line. Every reader takes the bars through `settings kpi FILE` (`settings_kpi_lines`), which prints the file's `name=value` lines with each live override laid over its line, so a reader that filters, greps or `kv_json`s the lines (fleet-bench's `kpi_lines`, `skill-drift --dups --check`, `comms-lint`) needs no key by key lookup, and a test's own threshold file still works. `notes doctor` and the board's urgent guard read `kpi.urgent_per_board_max` and `kpi.stale_urgent_d_max` through `settings get`; a read that fails is a warning, never a number in code.
+
+A ratchet bar only moves by a PR, so its row is locked: the ratchet bars of kpi-thresholds only move down, by a PR, and are never raised or set from a page. They are `dup_pairs_max`, `chain_drift_max`, `chain_inbox_drift_max`, `worktrees_held_max`, `worktrees_held_over_7d_max` and `ask_wait_p90_min_max`. A locked row has no override, so `settings kpi` prints its conf line as written. `land.CHECKS_WAIT_TIMEOUT` is locked too: a red is never passed by raising a timeout (`ci.md`).
 
 ## CI per machine
 

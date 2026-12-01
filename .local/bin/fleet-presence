@@ -13,7 +13,10 @@
 
 set -uo pipefail
 
-: "${AWAY_AFTER_MIN:=60}"   # the one home: every reader (dispatch, agent-queue, machine-mode) runs this
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"
+# session.AWAY_AFTER_MIN is the one home: every reader (dispatch, agent-queue, machine-mode) runs this; the env wins, for a test
+: "${AWAY_AFTER_MIN:=$(settings_get session.AWAY_AFTER_MIN)}"
 # Runtime dir, so a reboot clears it: a stale time would read as away right after login. It holds
 # the epoch desktop input stopped; empty or absent means active.
 RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -78,6 +81,7 @@ cmd_status() {
   read -r epoch source < <({ [ -z "$l" ] || echo "$l"; reported_activity; } | sort -n | tail -n 1)
   # No client, no desktop session and no report: nobody is at this machine or any that publishes.
   [ -n "${epoch:-}" ] || { echo "away - none"; return 0; }
+  [[ "$AWAY_AFTER_MIN" =~ ^[0-9]+$ ]] || { echo "unread - session.AWAY_AFTER_MIN is not a whole number (settings get session.AWAY_AFTER_MIN)"; return 0; }
   age=$(( now - epoch ))
   [ "$age" -ge 0 ] || age=0
   age=$(( age / 60 ))
