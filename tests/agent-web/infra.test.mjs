@@ -108,7 +108,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   const h = section(ci);
   assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
   assert.match(h, /<div class="panel down">[\s\S]*HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
-  assert.match(h, /<td class="n warn">1h 57m!<\/td>/);
+  assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
   assert.match(h, /<td class="wrap">nobody<\/td>/);

@@ -68,7 +68,7 @@ test("a session card with no summary is titled by its plan, then its target; its
 
 test("an ask card: first sentence as title, age, who filed it, then the rest of the question", () => {
   const html = askHtml(ask());
-  assert.match(html, /^<div class="card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h<\/span><\/div>/);
+  assert.match(html, /^<div class="card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h00m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle">Ship it\?<\/div>/);
   assert.match(html, /<div class="q md">.*CI is green\..*<\/div>/s);
   assert.doesNotMatch(html, /<div class="q md">[^<]*<p>Ship it/, "the title sentence is not repeated");
