@@ -114,7 +114,8 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   id="${row#game:}"
   grep -qF 'feat(menu): new art' "$dir/agent/README.md" || fail "no story row: $(cat "$dir/agent/README.md")"
   run details "$id"
-  assert_output "$(printf '%s\n' 'Paint the menu.' 'Use the house palette.')"
+  # The last detail names the item for triage (file_story), as an outbox line would.
+  assert_output "$(printf '%s\n' 'Paint the menu.' 'Use the house palette.' 'item: menu-art')"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-probe.md" || fail "a canary item got a row"
   ! grep -qF 'canary probe' "$dir/agent/README.md" || fail "a canary item got a row"
   grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000003-docs-pass.md" || fail "an auto:docs-cleanup item got no row"
