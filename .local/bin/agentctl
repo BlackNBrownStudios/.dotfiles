@@ -41,6 +41,9 @@ mkdir -p "$STATE_DIR"
 # running, so a paused fleet is still watched and its tmpfs and disks still reaped.
 # It is runtime state, not config: pausing must not dirty a tracked conf.
 PAUSE_FILE="$STATE_DIR/PAUSED"
+# Each pause and resume, one timestamped line: the pause's ExecCondition skips a start with no log
+# line, so a gap it left was traced only through session transcripts (2026-11-29, ar-7124).
+PAUSE_LOG="$STATE_DIR/pause.log"
 
 # A pause is a lever for a hot hour, not a way to switch the fleet off: `agentctl liveness`
 # reports one older than this, because a forgotten pause stops every scheduled runner
@@ -51,6 +54,12 @@ LIVENESS_PAUSE_MAX_S=86400
 # (proof_report's bad_streak). last-outcome changes only on the runner's next pass, so one bad
 # pass whose fault was fixed after it paged until that pass, up to a day for a daily runner.
 LIVENESS_BAD_STREAK=2
+
+# Skipped starts in a row (skip_streak in the runner's state dir) while this machine holds the fleet
+# lease and no pause is on: a liveness fault from this many. Nothing but a gate that failed skips a
+# start then (lock busy, no remote answered), and liveness forgave each such skip for a day, so a
+# lease holder whose gate kept failing ran no singleton lane and paged nothing (ar-7124).
+LIVENESS_SKIP_STREAK=3
 
 die() { printf 'agentctl: %s\n' "$*" >&2; exit 1; }
 
@@ -511,6 +520,7 @@ cmd_report() {
             # different fixes and looked identical before. A run that STARTS declares
             # PENDING and is expected to overwrite it.
             _outcome_seed "$name"
+            rm -f "$STATE_DIR/$name/skip_streak"
             _ledger_start "$name"
             STATUS_PUBLISH_ASYNC=1 ;;
         stop)
@@ -518,17 +528,28 @@ cmd_report() {
             # worth a glyph, which is the distinction `inactive` alone can never make.
             # exec-condition is a skip: the pause switch, or a singleton on a machine that does
             # not hold the fleet lease (fleet-lease), which is no fault while another holds it.
+            # A skip this machine cannot explain (it holds the lease, no pause, the runner is on)
+            # adds to skip_streak, which liveness pages on; any other skip ends the streak.
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                local lease lrc
+                local lease lrc skips=0 sf="$STATE_DIR/$name/skip_streak"
                 if [ -e "$PAUSE_FILE" ]; then kvs+=(state=idle detail=paused)
                 else
                     lease=$(fleet-lease held 2>&1) && lrc=0 || lrc=$?
                     case $lrc in
                         1) kvs+=(state=idle "detail=${lease#fleet-lease: }") ;;
                         2) kvs+=(state=error "detail=${lease#fleet-lease: }") ;;
+                        0) if [ "$(settings_runner_enabled "$name" "$CONFIG_DIR/$name.conf")" = yes ]; then
+                               skips=$(cat "$sf" 2>/dev/null) && [[ "$skips" =~ ^[0-9]+$ ]] || skips=0
+                               skips=$((skips + 1))
+                               mkdir -p "${sf%/*}" && printf '%s' "$skips" > "$sf"
+                               kvs+=(state=idle "detail=skipped on the fleet lease holder ($skips in a row)")
+                           else
+                               kvs+=(state=idle "detail=a start condition skipped it")
+                           fi ;;
                         *) kvs+=(state=idle "detail=a start condition skipped it") ;;
                     esac
                 fi
+                [ "$skips" -gt 0 ] || rm -f "$sf"
             elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
                 kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
             else
@@ -964,13 +985,16 @@ timer_seed() {
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
 #   - a pause older than LIVENESS_PAUSE_MAX_S
+#   - on the fleet lease holder with no pause on, LIVENESS_SKIP_STREAK starts in a row skipped
+#     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
+#     no other trace
 # A start the pause skipped (Result=exec-condition) is the pause working, not a fault, while
 # the pause is on and for a day after the skipped fire; past that the missed run is a fault.
 # Fails closed: an empty roster, or nobody reporting, is exit 1, because "no runner reports"
 # looks exactly like "the reporting broke".
 cmd_liveness() {
     local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped since paused=0 seed
+    local running skipped skips since paused=0 seed
     now=$(date +%s)
     if [ -e "$PAUSE_FILE" ]; then
         paused=1
@@ -1016,6 +1040,12 @@ cmd_liveness() {
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
         skipped=0
+        skips=$(cat "$STATE_DIR/$n/skip_streak" 2>/dev/null) || skips=0
+        if [ "$held" = 1 ] && [ "$paused" = 0 ] && [[ "$skips" =~ ^[0-9]+$ ]] && [ "$skips" -ge "$LIVENESS_SKIP_STREAK" ]; then
+            printf '%s: %s starts in a row skipped on the fleet lease holder with no pause on (its start checks: %s)\n' \
+                "$n" "$skips" "$STATE_DIR/$n.stderr.log"
+            rc=1; continue
+        fi
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$paused" = 1 ] || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_PAUSE_MAX_S" ]; }; then
             skipped=1
@@ -1070,6 +1100,7 @@ cmd_pause() {
         -*) printf 'agentctl pause: a reason cannot start with "-" (%s; put -- before it), so PAUSED is left as it was\n%s\n' "$1" "$usage" >&2; return 2 ;;
     esac
     printf '%s%s\n' "$(date -Is)" "${1:+ $*}" > "$PAUSE_FILE"
+    printf '%s pause%s\n' "$(date -Is)" "${1:+ $*}" >> "$PAUSE_LOG"
     printf 'agentctl: paused - no oneshot runner starts until: agentctl resume\n'
     local n crit=()
     for n in $(list_agent_names); do
@@ -1084,6 +1115,7 @@ cmd_resume() {
         -h | --help) printf '%s\n' "$usage"; return 0 ;;
         -*) printf 'agentctl resume: unknown option %s, so the pause stands\n%s\n' "$1" "$usage" >&2; return 2 ;;
     esac
+    [ ! -e "$PAUSE_FILE" ] || printf '%s resume\n' "$(date -Is)" >> "$PAUSE_LOG"
     rm -f "$PAUSE_FILE"
     printf 'agentctl: resumed\n'
 }
