@@ -543,23 +543,33 @@ impl App {
         true
     }
 
-    /// Reports' own keys: Left and Right switch Today and Archive, each from its top.
-    pub(super) fn reports_key(&mut self, k: KeyEvent) -> bool {
-        if self.tab != Tab::Reports
-            || k.modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    /// Reports' and Settings' own keys: Left and Right step the inner tab, each from its top.
+    pub(super) fn inner_key(&mut self, k: KeyEvent) -> bool {
+        let (tab, on) = match self.tab {
+            Tab::Reports => (reportstab::tab(), &mut self.on.reports),
+            Tab::Settings => (crate::settingstab::tab(), &mut self.on.settings),
+            _ => return false,
+        };
+        if k.modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            || !matches!(k.code, KeyCode::Left | KeyCode::Right)
         {
             return false;
         }
-        match k.code {
-            KeyCode::Left | KeyCode::Right => {
-                let back = k.code == KeyCode::Left;
-                self.reports_inner =
-                    crate::innertabs::step(reportstab::tab(), self.reports_inner, back);
-                self.scroll = 0;
-                true
-            }
-            _ => false,
+        *on = crate::innertabs::step(tab, on, k.code == KeyCode::Left);
+        self.scroll = 0;
+        true
+    }
+
+    /// A request's word on Reports or Settings: the inner tab it names. On Reports a past day is
+    /// Archive and any other word Today; on Settings a word naming none leaves it as it is.
+    pub(super) fn name_inner(&mut self, q: &str) {
+        self.scroll = 0;
+        if self.tab == Tab::Reports {
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.on.reports = reportstab::inner_of(q, &today);
+        } else if let Some(id) = crate::innertabs::named(crate::settingstab::tab(), q) {
+            self.on.settings = id;
         }
     }
 

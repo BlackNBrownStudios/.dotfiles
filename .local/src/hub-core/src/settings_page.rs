@@ -29,6 +29,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("locked", "Locked"),
 ];
 
+/// The registry groups the Settings Intake inner tab draws (the daily cap and the queue cap); every
+/// other group is Fleet's. agent-web and hub-tui both read it from `Group::inner`.
+pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Schedule {
@@ -102,6 +106,8 @@ pub struct Group {
     pub id: String,
     pub title: Shown,
     pub items: Vec<Item>,
+    /// The Settings inner tab that draws it: `intake` (`INTAKE_GROUPS`) or `fleet`.
+    pub inner: &'static str,
 }
 
 /// The counts above the table.
@@ -139,6 +145,13 @@ pub struct ProjectRow {
     pub prio: &'static str,
     /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
     pub focus_until: String,
+}
+
+impl ProjectRow {
+    /// `profile/name`, as a table names the project.
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.profile, self.name)
+    }
 }
 
 /// The Projects inner tab: a per-project switch table. Its own `error`, so a failed stats read leaves
@@ -371,6 +384,11 @@ pub fn page(s: Result<Settings, String>) -> Page {
                 id: id.to_string(),
                 title: Shown::name(&heading(id)),
                 items: vec![it],
+                inner: if INTAKE_GROUPS.contains(&id) {
+                    "intake"
+                } else {
+                    "fleet"
+                },
             }),
         }
     }
@@ -629,6 +647,24 @@ mod tests {
         assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
         assert_eq!(it[4].range, "true, false");
         assert_eq!(slack.default_text, "5");
+    }
+
+    #[test]
+    fn the_intake_and_queue_caps_are_the_intake_inner_tab_and_the_rest_fleet() {
+        let s: Settings = serde_json::from_str(
+            r#"{"now":1795516600,"settings":[
+              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
+              {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
+              {"key":"queue.cap","group":"queue","type":"int","value":30,"default":30,"source":"default"}],
+              "schedule":[]}"#,
+        )
+        .unwrap();
+        let p = page(Ok(s));
+        let inner: Vec<_> = p.groups.iter().map(|g| (g.id.as_str(), g.inner)).collect();
+        assert_eq!(
+            inner,
+            [("pace", "fleet"), ("intake", "intake"), ("queue", "intake")]
+        );
     }
 
     #[test]
