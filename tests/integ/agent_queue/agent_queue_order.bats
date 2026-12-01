@@ -244,6 +244,21 @@ load 'common'
   assert_failure
 }
 
+@test "a live classes.<class>.min_live and classes.<class>.share setting lays over classes.json for the mix, the file staying as it was" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  jq -n '{on: true, window_days: 7, classes: [
+    {name: "feature", share: 10, default: true},
+    {name: "unity", share: 20, projects: ["unity-core-playground"], min_live: 0}]}' > "$AGENT_QUEUE_CLASSES"
+  run "$AQ" mix --json
+  assert_success
+  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[20,0]'
+  printf 'classes.unity.min_live|3|0||t\nclasses.unity.share|35|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$AQ" mix --json
+  assert_success
+  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[35,3]'
+  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' "$AGENT_QUEUE_CLASSES")" '[20,0]'
+}
+
 # ar-4436: once a cpu hold lifted (2026-11-30), the P1 of a plan (class feature) waited 33m behind 11 starts of
 # classes under their min_live, and tripped chain-lag: the mix ranked the next step of started work as fresh intake.
 @test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a held phase, a plain --after follow-up and a low phase keep their place (ar-4436)" {
