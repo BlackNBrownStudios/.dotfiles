@@ -4,9 +4,9 @@
 # added "never explain ... unless asked"), and two sandbox clones stand in for the config repos.
 
 setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
   export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"

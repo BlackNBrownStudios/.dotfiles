@@ -289,7 +289,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ "$(asks | wc -l)" = 1 ]
   [ -n "$(item queued hb)" ]
   # Answered return, its resume sends hb back to its row, after the failed one.
-  "$SANDBOX/bin/agent-ask" answer "$id" return >/dev/null
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" return >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" settle-after ha "$id"
   assert_success

@@ -284,7 +284,7 @@ wt_foreign_lock() {
 }
 
 # The one state word gc prints per tree, derived each pass and never stored. The states table
-# in .local/src/tmux/README.md names the same words; tests/unit/worktree.bats pins the two.
+# in .local/src/tmux/README.md names the same words; tests/unit/worktree/*.bats pins the two.
 # shellcheck disable=SC2034 # read by cmd_gc in done.sh
 WT_GC_STATES='landed husk claimed held not-a-worktree'
 

@@ -119,6 +119,8 @@ class_rank() { awk -F'\t' -v c="$1" '$1 == c { print $2 }' <<<"$DESK_CLASSES"; }
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fmt.sh"
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"   # fm_set
+# shellcheck source=../lib/caller.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/caller.sh"   # caller_in_session
 FM_FLAT=1   # a hold is flat: no line of it is a body
 
 # hold_locked <command>...: the command under the lock fm_set takes ($HOLD_ROOT/.lock), for a write of a hold file that is not a key rewrite (set's replace, release's removal).
@@ -269,11 +271,11 @@ cmd_set() {
     [ "$u" -le $((now + HOLD_UNTIL_MAX_SECS)) ] || { echo "agent-hold set: --until is at most 24h ahead; set it again when it ends" >&2; exit 2; }
   fi
   # The human's word is checked the way agent-ask checks a relayed answer: outside an agent session
-  # (no CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM) it is the human's own shell; inside one it takes
+  # (no claude ancestor and no queue item: agent-panel caller) it is the human's own shell; inside one it takes
   # --quote, words the transcript shows the human typed here in the last hour (agent-ask said, the
   # relay's check, shared). A dispatched session has no human at it, so it never sets one.
   local in_agent=""
-  [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ] || in_agent=1
+  ! caller_in_session || in_agent=1
   if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
     echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
   fi

@@ -18,7 +18,7 @@
 # (before the checks, the PR body gets the line "Item: <slug>" unless it has it, so a reader holding
 # only the PR finds its work item; a stale "Item:" line is rewritten, except on a merged PR where another queue item's line stays), review (a tier-3 item's body has a
 # "Review:" line, review_gate), loose (a plan phase's item filed no open agent row its plan does not take, loose_gate), shape (no function or file over its cap gets longer and no copy is added, shape-grow, run by CI where a workflow names it and here otherwise; each "Split:" or "Dup:" escape line names an open or started row that names what it covers, shape_gate), checks (the PR's checks pass: CI, a required check; a cancelled check is no pass, waited on while a run on the head goes on, and on GitHub so is a failed one while a run of its workflow and event started after it goes on, and a cancelled matrix job of an older run of its workflow is no verdict (pr-ci.sh); a green watch waits while a check the base requires is not listed on the head yet, a push's runs open one by one (required_unlisted), and while an open run on the head has no check for its jobs yet, a re-run or a workflow with none listed (rerun_pending); a tier-3 item, or one landed with --ran-checks, needs checks that ran), validate (critical work by judge.sh judge_work_level, a PR with gate-guard's label and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` commit status on this head, validate_gate; that agent posts it with --verdict from its validate item's session, review_verdict), merge (--squash, or with --merge-commit a merge commit,
-# for a landing train whose member PRs read MERGED only while their heads stay reachable; --admin adds gh's --admin, which skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks step above; --match-head-commit HEAD, then gh pr view must say MERGED), proof (the PR's merge commit is
+# for a landing train whose member PRs read MERGED only while their heads stay reachable; --admin adds gh's --admin, which skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks step above, save a required check none of the base's last merged PRs reported (dead_required); --match-head-commit HEAD, then gh pr view must say MERGED), proof (the PR's merge commit is
 # on origin/<base>, by agent-merge-proof.sh), live (dotfiles-autopull --now --bg fast-forwards, in the background, the stowed
 # checkout when this repo is ~/.dotfiles or ~/.dotfiles-private, links what it added, rebuilds the
 # Rust tools (notes through notes-bootstrap), restarts agent-web on a new binary and a persistent agentctl runner on a new script; it logs its result to autopull.log, and the landing prints a line, never a failure), item (the queue item gets pr:<owner>/<repo>#<pr>,
@@ -91,14 +91,14 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 . "$LAND_BIN/../lib/plan-phases.sh"
 # shellcheck source=../lib/judge.sh
 . "$LAND_BIN/../lib/judge.sh"
+# shellcheck source=../lib/caller.sh
+. "$LAND_BIN/../lib/caller.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/ask-store.sh
 . "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/moved-misses-pick.sh
 . "$LAND_BIN/../lib/moved-misses-pick.sh"
-# shellcheck source=../lib/human-ask.sh
-. "$LAND_BIN/../lib/human-ask.sh"   # headless_run: whether a headless Claude run is calling (the --admin gate)
 # shellcheck source=../lib/pr-slug.sh
 . "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by
 # Once its PR is merged (pr_landed, set past the refusals), a failure left only the record, and a
@@ -146,6 +146,9 @@ CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}"
 # The same count bounds the wait for a required check to register on a head that lists none of it yet
 # (required_unlisted).
 CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}"
+# How many merged PRs into <base> dead_required reads for a required check that never reports.
+CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
+dead_seen=''
 # A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail:
 # it reads again, up to CHECKS_NET_TRIES times in one wait. It hit binks #1531 three times on
 # 2026-11-13. Only the last line is classified, and on GitHub only when no check reads as failed,
@@ -291,13 +294,11 @@ fi
 R=()
 [ -z "$repo" ] || R=(-R "$repo")
 if [ "${#admin[@]}" -gt 0 ]; then
-  aorigin=$(jq -r '.origin // ""' <<<"$it") lorigin=''
-  if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then
-    lorigin=$(aq_retry show "$AGENT_QUEUE_ITEM" --json 2>/dev/null | jq -r '.origin // "unknown"') || lorigin=unknown
-    [ -n "$lorigin" ] || lorigin=unknown
-  fi
-  { ! headless_run && admin_origin_ok "$aorigin" && admin_origin_ok "$lorigin"; } ||
-    die "--admin is the human's: queue item $item${aorigin:+ is origin $aorigin}${lorigin:+, the launch item ${AGENT_QUEUE_ITEM} is origin $lorigin}; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop"
+  # The caller is the human when agent-panel caller says so (a terminal, or a session whose launch item has origin hand
+  # or resume: the derivation reads it), whatever its environment claims; the landed item's own origin is a second fact.
+  aorigin=$(jq -r '.origin // ""' <<<"$it")
+  { caller_is human && admin_origin_ok "$aorigin"; } ||
+    die "--admin is the human's: queue item $item${aorigin:+ is origin $aorigin}, caller kind $(caller_kind); only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop"
 fi
 # Every real step reads this checkout (head, forge remote, merge proof); --repo only redirects gh.
 # Outside a checkout a merged PR got through repo, merge and body, then failed proof (ar-2371).

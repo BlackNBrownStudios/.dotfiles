@@ -45,12 +45,34 @@ rerun_pending() {
   sleep "$CHECKS_QUEUED_POLL"
 }
 
+# dead_required <names json>: whether none of the last CHECKS_DEAD_PRS PRs merged into <base> reported
+# any of these checks, so its app is gone and the ruleset only names it: fleet-platform's main kept
+# "GitGuardian Security Checks" after the app stopped reporting on every PR from 2026-10-09, and each
+# release merge stopped here. Read once per run; a failed read is retried next poll, never cached. Only
+# --admin merges past one, as GitHub's --admin does; a check that reports and fails is listed, so it
+# never reaches this. Rulesets are GitHub only, so gh is the forge here, and this reads check names, not a PR state.
+dead_required() {
+  if [ -z "$dead_seen" ]; then
+    dead_seen=$(gh pr list "${R[@]}" --base "$base" --search is:merged --limit "$CHECKS_DEAD_PRS" --json statusCheckRollup 2>&1) || {
+      echo "checks: reading $remote/$base's last merged PRs for a dead check failed: $(lastline "$dead_seen")"
+      dead_seen=''
+      return 1
+    }
+  fi
+  jq -e --argjson n "$1" 'length > 0 and ([.[].statusCheckRollup[]? | (.name // .context)] as $s | all($n[]; . as $m | any($s[]; . == $m) | not))' <<<"$dead_seen" >/dev/null 2>&1
+}
+
 required_unlisted() {
   local missing
   checks_policy
   [ -n "$required_names" ] && [ "$required_names" != '[]' ] || return 1
   missing=$(jq -r --argjson n "$required_names" '[.[].name] as $l | $n - $l | join(", ")' <<<"$1" 2>/dev/null) || fail checks "reading the checks after the watch: not a check list: $(lastline "$1")"
   [ -n "$missing" ] || return 1
+  # unlisted > 0: one poll has passed with every listed check done, so a late-registering workflow had its chance
+  if [ "${#admin[@]}" -gt 0 ] && [ "$unlisted" -gt 0 ] && dead_required "$(jq -c --argjson n "$required_names" '$n - [.[].name]' <<<"$1")"; then
+    echo "checks: $remote/$base requires $missing, which none of its last $CHECKS_DEAD_PRS merged PRs reported (a removed app); --admin merges past it"
+    return 1
+  fi
   ((++unlisted <= CHECKS_FIRST_RUN_TRIES)) || fail checks "required check $missing never registered on the head $(git rev-parse --short HEAD) in $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s, so $remote/$base would refuse the merge: gh run list --commit $(git rev-parse HEAD) shows whether its workflow ran"
   echo "checks: green so far, but $remote/$base requires $missing, which the head has not registered yet; waiting on it"
   sleep "$CHECKS_QUEUED_POLL"

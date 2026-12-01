@@ -128,6 +128,31 @@ load 'common'
   for k in parked codex fresh kept; do [ -n "$(qitem running "$k")" ] || fail "reaped $k"; done
 }
 
+# ar-7078: fleet-shepherd's budget park of ar-5774 in dotfiles-agent-52 (2026-11-25) held it running with no
+# Claude until the human requeued it on 11-30, and its ledger also covered ar-6522, a later item in that lane.
+@test "reap: a park ledger holds only the Claude it names, and a budget park lapses after DISPATCH_ORPHAN_HOURS" {
+  project game beta "$SANDBOX/repos/game"
+  local n
+  for n in 1 2 3 4; do started_item "p$n" "lab:game-agent-$n"; sed -i "s/^session: .*/&\nsessions: sid-$n/" "$(qitem running "p$n")"; done
+  printf 'game-agent-%s\n' 1 2 3 4 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  mkdir -p "$HOME/.agent/parked"
+  printf 'session_id=sid-old\nwhy=budget\nparked=%s\n' "$(date +%s)" > "$HOME/.agent/parked/game-agent-1:%1"   # another Claude's
+  printf 'session_id=sid-2\nwhy=budget\nparked=%s\n' "$(date +%s)" > "$HOME/.agent/parked/game-agent-2:%2"
+  printf 'session_id=sid-3\nwhy=budget\nparked=%s\n' "$(( $(date +%s) - (DISPATCH_ORPHAN_HOURS + 1) * 3600 ))" > "$HOME/.agent/parked/game-agent-3:%3"
+  printf 'session_id=sid-4\nwhy=human\nparked=%s\n' "$(( $(date +%s) - (DISPATCH_ORPHAN_HOURS + 1) * 3600 ))" > "$HOME/.agent/parked/game-agent-4:%4"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"s9\"}"'
+  stub agent-ask 'exit 0'
+  export DISPATCH_REAP_CONFIRM=0   # the second witness has its own test
+  run cmd_reap
+  run cmd_reap
+  assert_success
+  [ -z "$(qitem running p1)" ] || fail "another Claude's park ledger held p1"
+  [ -z "$(qitem running p3)" ] || fail "a budget park past DISPATCH_ORPHAN_HOURS held p3"
+  # NEGATIVE CONTROLS: a fresh budget park of the item's own Claude, and a human park of any age, still hold.
+  [ -n "$(qitem running p2)" ] || fail "a fresh budget park did not hold p2"
+  [ -n "$(qitem running p4)" ] || fail "a human park lapsed"
+}
+
 @test "reap: a Codex item whose tmux session a Claude item took over settles once its run is gone, on two reaps (ar-1087)" {
   project game beta "$SANDBOX/repos/game"
   started_item cxgone lab:game-agent-7 && started_item cxlive lab:game-agent-8 && started_item claudeitem lab:game-agent-7

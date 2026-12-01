@@ -36,7 +36,7 @@ SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # An assignment's value is an atomic group (a run of $(...), quoted strings and other non-space
 # characters, a stray quote included), so it matches one way and is never re-split: as alternatives
 # that `\S*` also matched, each quoted value doubled the paths and 20 of them before a `gh pr` hit
-# jq's retry-limit-in-match (ar-920). The 60-assignment case in session_outcomes.bats is the guard.
+# jq's retry-limit-in-match (ar-920). The 60-assignment case in session_outcomes/*.bats is the guard.
 SO_PR_JQ='
   def pr_cmd: test("(^|[\\n;&|({`!]|\\b(ba|z)?sh\\s+-[a-z]*c\\s+[\"\u0027]?|\\bssh\\s+(-\\S+\\s+)*\\S+\\s+[\"\u0027]?)\\s*((\\w+=(?>(\\$\\([^)]*\\)|\"[^\"]*\"|\u0027[^\u0027]*\u0027|\\S)*)|env|command|exec|time|then|do|else|sudo|nohup|timeout\\s+\\S+|xargs(\\s+-\\S+)*)\\s+)*gh\\s+pr\\s+(create|merge)\\b")
     or (test("\\bcurl\\b") and test("/pulls(/[0-9]+/merge)?([\"\u0027?\\s]|$)")

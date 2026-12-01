@@ -202,6 +202,70 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
 }
 
+# ar-7078: ar-6900 was requeued for its final landing, waited on ask MiA7JX, and the first run the answer
+# started parked in review as its second: the `was:` of its note still held the requeue.
+@test "reap: a partial's first run after an ask's answer goes back for its final landing; only the note's head counts" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing'
+  id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  # NEGATIVE CONTROL: the requeue is still in the note, behind the ask's; a whole-note match read it as this run's.
+  [[ "$(agent-queue show fix-crash --json | jq -r .note)" == *"was: "*"ended: its final landing"* ]] || fail 'the requeue left the note'
+  ( unset AGENT_ASK_NO_RESUME; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
+  agent-queue move fix-crash running --if queued >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_not_called 'ptask game --agent add chore(land)'
+}
+
+# ar-7078: ar-4985 parked in review on 2026-11-24 01:46 with .dotfiles#3343 open; it merged at 03:02 and the
+# item sat a week, its note still reading "requeued".
+@test "reap: a parked partial says so in its note, and goes back once the rest of its PRs merged after it parked" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#13 landed_by=s1=o/game#12 >/dev/null
+  run cmd_reap
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r .state <<<"$it")" review
+  run note_head "$it"
+  assert_output 'session game-agent-1 ended again without its final landing; parked in review until its after: item or the rest of its PRs land'
+  agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
+  # NEGATIVE CONTROLS: its PR still open, merged before it parked, or every PR already landed: it stays parked,
+  # and the park note is written once.
+  echo 'OPEN -' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  echo 'MERGED 2025-12-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  agent-queue set fix-crash 'landed_by=s1=o/game#12 s2=O/game#13' >/dev/null
+  echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  refute_output --partial 'requeued queue item fix-crash'
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r .state <<<"$it")" review
+  [[ "$(jq -r .note <<<"$it")" != *"ended again"*"ended again"* ]] || fail 'the park note was written twice'
+  agent-queue set fix-crash landed_by=s1=o/game#12 >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#13 merged)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
+  # That run also ends without the landing: it parks again, and the merge it acted on does not send it back.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  run cmd_reap
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+}
+
 # Review of ar-6520: reap visits a waiting item each pass, so an ask closed without an answer (cancelled,
 # superseded) or answered before the move releases it there, not only through requeue_waiting.
 @test "reap: a partial waiting on an ask that closes with no delivered answer goes back for its final landing on the next pass" {

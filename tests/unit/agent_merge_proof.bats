@@ -9,7 +9,7 @@
 # thing in the pipeline that asks the repository.
 #
 # So the tests are written REFUSALS-FIRST. A gate that cannot say no is not a
-# gate, and the passing case is the easy half -- exactly the shape worktree.bats
+# gate, and the passing case is the easy half -- exactly the shape tests/unit/worktree/*.bats
 # uses for its reaper. Three outcomes are pinned separately and deliberately:
 #
 #   0  proof, printable and recordable
@@ -33,7 +33,7 @@ setup() {
   sandbox_init basic
 
   # No global git config exists under the sandbox HOME, so identity comes from
-  # the env (same reason as worktree.bats).
+  # the env (same reason as tests/unit/worktree/*.bats).
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
   export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 

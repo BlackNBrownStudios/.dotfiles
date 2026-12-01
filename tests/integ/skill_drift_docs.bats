@@ -186,11 +186,11 @@ knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-
   assert_output 'bin/tool:5 ~/real/f.txt:2-9 ~/real/f.txt:4'
 }
 
-@test "ADMIT: a --from add with no pull is board-only, the passing forms are not" {
+@test "ADMIT: a --from add with no --running is board-only, the passing forms are not" {
   printf '%s\n' \
     'Queue it: `agent-queue add --priority high --from board:p:<owner row> --slug x "t"`.' \
     'Take it: `agent-queue add --running --from board:p:1 "t"`.' \
-    'Promote: `AGENT_QUEUE_PULL=dispatch agent-queue add --from board:p:2 "t"`.' \
+    'Promote: `AGENT_QUEUE_PULL=dispatch agent-queue add --from board:p:2 "t"`: an env var admits nothing.' \
     'By hand: `agent-queue add --from human "t"`, or `agent-queue add --from <src> "t"`.' \
     'Shepherd: `agent-queue add --from shepherd "t"` files a board row (exit 5).' \
     '```bash' \
@@ -200,5 +200,5 @@ knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-
   DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
   assert_failure 1
   run jq -r '[.findings[] | select(.type == "ADMIT") | "\(.item) \(.detail | split("`")[1])"] | join("\n")' <<< "$output"
-  assert_output "$(printf 'doc.md:1 --from board:p:<owner row>\ndoc.md:7 --from auto:x')"
+  assert_output "$(printf 'doc.md:1 --from board:p:<owner row>\ndoc.md:3 --from board:p:2\ndoc.md:7 --from auto:x')"
 }

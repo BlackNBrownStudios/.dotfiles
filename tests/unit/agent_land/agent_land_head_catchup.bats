@@ -677,7 +677,7 @@ EOS
 }
 
 @test "--admin passes gh's --admin to the merge, after the checks" {
-  run "$LAND" 42 --item ship --admin
+  AGENT_CALLER_FAKE='{"kind":"human"}' run "$LAND" 42 --item ship --admin
   assert_success
   assert_line 'landed #42'
   run grep -c 'pr merge 42 --squash --admin --match-head-commit 0123456789abcdef' "$LOG"
@@ -693,20 +693,20 @@ EOS
   run grep -c 'pr merge' "$LOG"
   assert_output 0
   "$SANDBOX/bin/agent-queue" set ship origin=hand >/dev/null
-  CLAUDE_CODE_ENTRYPOINT=sdk-cli run "$LAND" 42 --item ship --admin
+  AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' run "$LAND" 42 --item ship --admin
   assert_failure
-  assert_output --partial "--admin is the human's"
+  assert_output --partial "caller kind machine"
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }
 
-@test "--admin through an item with no origin is refused when the session's launch item was dispatched (ar-6083)" {
-  # ship carries no origin, as an item a session files itself with --running does.
+@test "--admin through an item with no origin is refused when the caller is a session, not the human (ar-6083, ar-6691)" {
+  # ship carries no origin, as an item a session files itself with --running does; the caller is the session on launcher.
   item launcher
   "$SANDBOX/bin/agent-queue" set launcher origin=run >/dev/null
-  AGENT_QUEUE_ITEM=launcher run "$LAND" 42 --item ship --admin
+  AGENT_CALLER_FAKE='{"kind":"session","item":"launcher","claude":true}' run "$LAND" 42 --item ship --admin
   assert_failure
-  assert_output --partial "the launch item launcher is origin run"
+  assert_output --partial "caller kind session"
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }

@@ -2,7 +2,7 @@
 # agentctl-inbox-plan: a #plan row gets its plan as detail lines and loses the tag, through
 # `notes ptask --exact edit` and `ptask add` only.
 #
-# The real notes against a sandbox vault, as inbox_triage.bats: the CI rust job builds notes
+# The real notes against a sandbox vault, as tests/integ/inbox_triage/*.bats: the CI rust job builds notes
 # and sets NOTES_BIN; without it every case skips.
 
 setup() {
@@ -99,6 +99,7 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
 }
 
 @test "the daily cap: a split row the board refuses stays on the plan as a held line, and split: counts only the rows added (ar-6670)" {
+  export AGENT_CALLER_FAKE='{"kind":"machine"}' # the runner's own rows, not a person's
   printf 'intake_daily_cap = 1\n' | cat - "$NOTES_CONFIG" >"$NOTES_CONFIG.new" && mv "$NOTES_CONFIG.new" "$NOTES_CONFIG"
   agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
   answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'

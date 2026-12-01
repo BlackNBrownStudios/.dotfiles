@@ -648,7 +648,6 @@ fleet-dispatch	item_size	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_pinned	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	runnable	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	start_pull	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	queue_headroom	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	main	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	prio_rank_set	.local/src/fleet-dispatch/lib/row-facts.sh
@@ -1107,6 +1106,8 @@ fleet-dispatch	settle_answered_gates	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	follow_moved_gates	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	repose_ask	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	reconcile_plans	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	plan_filed_mark	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	plans_filed_today	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	plan_file_loose	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	plan_fix_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	epic_verify_task	.local/src/fleet-dispatch/lib/reconcile.sh

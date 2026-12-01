@@ -118,7 +118,7 @@ triage_route() {
     if key_watch "$key" >/dev/null; then
       case "$route" in
         # The note opens on the agent's work, never on the human: the dispatch judge skips a row that
-        # reads as the human's (policy.md agent_only; fleet_bench.bats "triage: an alert, owned").
+        # reads as the human's (policy.md agent_only; fleet_bench_routes.bats "triage: an alert, owned").
         alert) note="agent work, one ask for the human's part: $fix; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any" ;;
         owned:?*) note="owned by ${route#owned:}: $fix; get that work running, or fix it here" ;;
       esac
