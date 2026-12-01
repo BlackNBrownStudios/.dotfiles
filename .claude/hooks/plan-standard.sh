@@ -90,11 +90,11 @@ fi
 own_board=$(project_board "$project")
 if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
   while IFS= read -r ph; do
-    w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph")
+    w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph" | tr "[:upper:]" "[:lower:]")
     { [ -n "$w" ] && project_known "$w"; } || continue
     b=$(project_board "$w")
     [ -z "$b" ] || [ "$b" = "$own_board" ] ||
-      gaps+=("phase \"${ph:0:80}\" changes $w: split it into its own plan on the $b board, under a $w epic; a plan files every phase on one board ($own_board)")
+      gaps+=("phase \"${ph:0:80}\" changes $w: split it into its own plan on the $b board, under an epic there; a plan files every phase on one board ($own_board)")
   done < <(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=list "$_PLAN_PHASES_AWK" | sed -n 's/^open\t//p')
 fi
 
