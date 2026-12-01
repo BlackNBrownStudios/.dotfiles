@@ -57,9 +57,21 @@ stage_of() {
   lab_head_tag "$page" $LAB_STAGES
 }
 
-# dispatchable <stage>: agents build from dev on; a draft is still a concept, and no stage is
-# a question for the human, so neither gets a session.
+# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row
+# dispatches, stage_scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
+
+# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
+# rollup row (stage_rollup_row) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
+stage_scope() {
+  dispatchable "$1" && return 0
+  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
+}
+
+# stage_rollup_row <row text> -> rc 0 for the row project-stage-check files for a stage's gaps,
+# `chore(stage): meet the <target> stage standard` (stages.md, "Requirements").
+stage_rollup_row() { [[ "${1#- \[ \] }" == 'chore(stage): meet the '*' stage standard'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
@@ -420,11 +432,15 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
+# usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
+# the first `lines`: --help prints all of it, an error path the first 19 as before.
+usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
+
 main() {
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
-    run) lease_guard "$1" || return $(($? == 2)) ;;   # another holder is no fault, a lease no remote can say is
+    run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
     reap | start | fill | promote | pull-after | exits | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
@@ -502,7 +518,7 @@ main() {
     canary-close) shift; cmd_canary_close "$@" ;;
     run-log) shift; cmd_run_log "$@" ;;
     backfill-end) shift; cmd_backfill_end "$@" ;;
-    -h | --help) sed -n '2,48p' "$0" ;;
-    *) sed -n '2,20p' "$0" >&2; return 2 ;;
+    -h | --help) usage ;;
+    *) usage 19 >&2; return 2 ;;
   esac
 }

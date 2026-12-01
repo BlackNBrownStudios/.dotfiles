@@ -13,7 +13,7 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Part | Modules |
 |---|---|
 | Home | `home`, `cards`, `vitals`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `briefing` |
-| Daily and Reports | `focus`, `outbox`, `intake`, `reports`, `proposals` |
+| Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline` |
 | Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `fleet` |

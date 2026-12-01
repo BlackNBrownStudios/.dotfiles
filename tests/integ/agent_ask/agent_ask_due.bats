@@ -530,6 +530,7 @@ SH
 
 @test "delay: demote counts in-window answers, agreeing or not, and precedents read an in-window override" {
   delay_setup
+  agent_conf_set ask-judge PRECEDENTS 30
   export AGENT_ASK_LIVE_BAR=5 AGENT_ASK_DEMOTE_MIN=2 AGENT_ASK_DEMOTE_PRECISION=85
   local a b; a="$(armed sid-1 'fix the flake?')"; b="$(armed sid-2 'fix this flake?')"
   "$AGENT_ASK" settle-session sid-1 answered "fix"

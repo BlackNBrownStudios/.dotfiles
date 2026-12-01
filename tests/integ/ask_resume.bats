@@ -176,6 +176,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 live_judge() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
   sandbox_runner_on ask-judge
+  agent_conf_set ask-judge PRECEDENTS 30   # the setting runner.ask-judge.PRECEDENTS, which the judge reads
   cat > "$BATS_TEST_TMPDIR/judge" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'

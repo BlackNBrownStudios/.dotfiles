@@ -19,8 +19,10 @@ sources_elsewhere() {
 }
 
 # sources -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" per line of the
-# sources file, max_live the computed cap (cap_of) and basis how it was reached. A
-# line that cannot be read says so on stderr and is skipped, so a typo never becomes a silent row.
+# sources file, max_live the computed cap (cap_of) and basis how it was reached. Each cap is the setting
+# source.<name>.<opt>: a live override of one (SOURCE_OVERRIDES, `source.<name>.<opt>=<value>` words read
+# once at start) is laid after the line's own tokens, so it wins. A line that cannot be read says so on stderr and is skipped, so a typo
+# never becomes a silent row.
 sources() {
     [[ -f "$SRC_CONF" ]] || return 0
     local name kind ref opts opt reserve max_live parent alert priority rpm run_rpm run_usd rpd basis seen=''
@@ -37,6 +39,7 @@ sources() {
         fi
         seen+=" $name"
         reserve='' max_live='' parent='' alert='' priority='' host='' rpm='' run_rpm='' run_usd='' rpd=''
+        for opt in ${SOURCE_OVERRIDES:-}; do [[ "$opt" != "source.$name."* ]] || opts+=" ${opt#"source.$name."}"; done
         for opt in $opts; do
             case "$opt" in
                 host=*) host=${opt#host=} ;;

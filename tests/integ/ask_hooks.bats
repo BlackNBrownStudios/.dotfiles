@@ -45,15 +45,13 @@ stop_payload() { printf '{"session_id":"sid-1","transcript_path":"%s","stop_hook
   assert_output ''
 }
 
-@test "the check stays quiet when nothing asks, headless, on re-entry, or skipped" {
+@test "the check stays quiet when nothing asks, headless, or on re-entry" {
   run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
   assert_output ''
   : > "$NOTES_FIXTURE/agent-panel.asks"
   run bash "$CHECK" <<<"$(stop_payload)"
   assert_output ''
   run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload true)"
-  assert_output ''
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_SKIP_ASK_GATE=1 bash "$CHECK" <<<"$(stop_payload)"
   assert_output ''
 }
 

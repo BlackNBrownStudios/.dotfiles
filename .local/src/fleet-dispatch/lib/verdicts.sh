@@ -80,7 +80,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
   if [ -n "$DISPATCH_SCHEMA" ]; then
-    # The rule is held to the policy's ids too: "(stage)" (now stage-scope), copied with the policy's parentheses, was
+    # The rule is held to the policy's ids too: "(stage)" (now stage-limit), copied with the policy's parentheses, was
     # an error verdict on 2026-11-14 that kept runner-score red for a day.
     jq --argjson n "$n" --argjson rules "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
         | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end' "$DISPATCH_SCHEMA" > "$wd/schema.json" ||
@@ -157,7 +157,7 @@ human_exit() {
   if [ "$rc" = 3 ]; then echo sheet; else echo improve; fi
 }
 
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on, not on
+# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
 # DISPATCH_OFF_PROJECTS), which skip_exits' size exit keeps to.
 exits_eligible() {
   local elig='' ep es ec
@@ -607,6 +607,16 @@ latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
   jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
+}
+
+# legal_pr_verdict <project> <lane> <key> -- rc 0 when the row drafts a site's privacy or terms pages: its latest verdict
+# is a dispatch under policy.md's legal-pr rule, or its earlier item (a restart after a `failed` verdict finds none in
+# force) carries the tag. promote tags its item `legal-pr`, item_brief runs that PR-only and parks the PR for the
+# human, who approves the text before it merges (ask VrW5JU, ar-7194).
+legal_pr_verdict() {
+  agent-queue show "$3" --json 2>/dev/null | jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' >/dev/null 2>&1 ||
+    latest_verdicts | jq -e --arg p "$1" --arg l "$2" --arg k "$3" \
+      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

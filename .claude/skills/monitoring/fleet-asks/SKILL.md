@@ -78,7 +78,7 @@ A fact settles a pending ask (the tool is installed, the PR merged, the run rebu
 
 ## The Stop check
 
-`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. `CLAUDE_SKIP_ASK_GATE=1` exists for a turn that is not waiting on the human.
+`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. `hook.ask-filed.MODE` (`settings set`, `off` or `report`) is the one switch; the old `CLAUDE_SKIP_ASK_GATE` is gone.
 
 ## Do NOT
 

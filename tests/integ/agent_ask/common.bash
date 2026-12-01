@@ -9,6 +9,8 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
+  agent_conf_set ask-judge PRECEDENTS 30
 }
 
 # judge_off: an overrides file with the judge switched off, so one command runs unjudged while the test

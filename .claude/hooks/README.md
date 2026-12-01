@@ -34,7 +34,7 @@ SessionStart snapshots tracked and untracked file state with `stop-session-chang
 
 A timed-out check with no reported failures is logged and recorded as SKIPPED, does not block, and is never cached as a passing run. TAP failures printed before timeout still block.
 
-Project-type detection lives **inside each check** (e.g. `[ -f package.json ] || exit 0`), so the coordinator stays project-agnostic. To add a check, drop `<NN>-<name>.sh` into `stop-checks.d/` and `chmod +x`. Checks run in parallel — order is informational only.
+Project-type detection lives **inside each check** (e.g. `[ -f package.json ] || exit 0`), so the coordinator stays project-agnostic. To add a check, drop `<NN>-<name>.sh` into `stop-checks.d/` and add its `hook.<name>.MODE` registry row (off and report are `settings set`, never `chmod -x`: bash runs a file whatever its mode). Checks run in parallel — order is informational only.
 
 Current checks: `10-git-workflow.sh` (unpushed commits, which only warn while a background run of this session is live, read as a process holding its `tasks/<id>.output` open; a queue item's session pushes them instead and records `branch:` on its item, and is blocked when the item names it in `lost:`). Nothing runs typecheck, lint, cargo, python, go or the bats fast tier at Stop, or on `git push` or `gh pr create`: the CI fast job on hosted runners is the gate (a session reads its bats red at CI, minutes later), the way Unity's gate runs only on the pool (`unity-core-playground` `docs/operations/ci.md` rule 2). The Stop check covers the dirty tree only, so a red in work committed and pushed in one turn is caught and fixed in CI.
 

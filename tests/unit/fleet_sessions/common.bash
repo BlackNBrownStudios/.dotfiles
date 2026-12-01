@@ -6,6 +6,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  agent_conf_seed   # fleet-shepherd due reads its pass timing as settings
   export FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   export FLEET_MAIN_TTL=0 # each test's gh answers decide
   # The run ledger stand-in: `runs <repo>` answers every $LEDGER_DIR/<branch>.json (see ledger),
