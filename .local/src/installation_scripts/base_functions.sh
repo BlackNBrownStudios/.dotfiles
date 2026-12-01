@@ -409,7 +409,7 @@ build_local_rust_tools() {
     mkdir -p "$HOME/.local/bin"
 
     # name:relative-source-dir pairs
-    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "timebox:.local/src/timebox")
+    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "agent-action:.local/src/hub-core" "timebox:.local/src/timebox")
     local entry name src
     for entry in "${tools[@]}"; do
         name="${entry%%:*}"
