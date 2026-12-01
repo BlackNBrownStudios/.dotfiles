@@ -62,8 +62,16 @@ A worktree is not the deployed copy: links point at the main checkout, so run a 
 - Caps: a runner over its budget exits 75 and pages once; `agentctl budget <name> raise <usd>` lifts it until midnight.
 - Roll back by reverting the PR on `main` (a new revert PR, never a rewrite of pushed history), pulling in the checkout, and running `agentctl reload`.
 
+## Beta record
+
+The beta row of `.local/src/docs/stages.md` that no check can prove (kind `human`), as last verified on 2026-12-01 (ar-6288, epic ar-5121):
+
+- External-channel pipeline: none to run. agent-runtime is infra, so it skips the store rows (`stages.md`, "Infra projects").
+- One rollback done: #2829 (`c5236197ad`, 2026-11-20) reverted a change on `main` through a new PR, and `agent-land`'s live step deployed the revert.
+- Load test at the brief's number (`2026-11-05-one-end-to-end-project-view.md`: a project page opens in under 2 seconds): fails on real use. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); in the 7 days to 2026-12-01 it logged 16 slow opens of `/api/projects/agent-runtime/page`, all on 11-29 and 11-30, mean 8.0 s, max 24.5 s. Measure it again with `journalctl --user -u agent-web --since -7days | rg 'projects/[^/]+/page .*slow'`. Fast opens are not logged, so this counts the slow opens and gives no share of all opens.
+
 ## Not yet in place
 
 - No deploy workflow runs on merge: the forge API check for it is still "not yet" in `.local/src/docs/stages.md`. `agent-land`'s live step deploys on the merging machine only, and `agentctl reload` stays a hand step.
-- No perf baseline on the target. Spend and call volume are watched instead (`~/.config/agentctl/SENTINEL.md`, "Spend alerts").
+- No perf baseline beyond the project page timings in "Beta record". Spend and call volume are watched instead (`~/.config/agentctl/SENTINEL.md`, "Spend alerts").
 - Secrets: none are held by either tree. Route and gateway keys are machine-local files under `~/.local/state/`, per machine and never synced; there is no `secrets-sync --check` yet (stage row "P4").
