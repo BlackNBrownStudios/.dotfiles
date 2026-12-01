@@ -434,7 +434,8 @@ _outcome_promote() {
 
 # _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
 # row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
-# than proof_report, so it stands: liveness fails closed.
+# than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is
+# no fault itself, so cmd_liveness falls through to its fire check for it on purpose.
 _outcome_standing() {
     local s
     s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
@@ -1038,7 +1039,7 @@ cmd_liveness() {
         reported=$((reported + 1))
         case "$(cat "$f")" in
             # FAILED is delivery-loop's word for a pass that ran and failed.
-            STALLED|FAILED) _outcome_standing "$n" && { printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; } ;;
+            STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { printf '%s: PENDING but not running\n' "$n"; rc=1; }; continue ;;
