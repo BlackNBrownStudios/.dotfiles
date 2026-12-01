@@ -11,12 +11,14 @@
 //! terminal, the hub TUI and agent-web.
 //!
 //! The rows are the session actions (`session_actions::Action`, which words them), then each later
-//! phase of the agent-web epic's rows (P7: the project, setting and lease rows; P10: the intake
-//! view), each `do` row with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row`
-//! fails when a hub-core hint tells the human to run a CLI command that has no row and is not on
-//! its `PENDING` list.
+//! phase of the agent-web epic's rows (P5: Sentinel's and the pager's, `watch-companion-loop` and
+//! `agent-notify`; P7: the project, setting and lease rows; P10: the intake view), each `do` row
+//! with the CLI it replaces in `cli`. `every_hint_that_names_a_cli_has_a_row` fails when a hub-core
+//! hint tells the human to run a CLI command that has no row and is not on its `PENDING` list.
 
 use std::collections::BTreeMap;
+
+use serde::Serialize;
 
 use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 
@@ -24,9 +26,16 @@ use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
 pub type Args = BTreeMap<String, String>;
 
 /// The record an action sits on, so a page draws its button on that record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Record {
     Session,
+    /// One Sentinel watch.
+    Watch,
+    /// Sentinel as a whole: its pass over every watch.
+    Sentinel,
+    /// agent-notify's pages that ntfy has not taken yet.
+    Pager,
     /// A project of the notes index: `target` is its name, `profile` its notes profile.
     Project,
     /// A key of the settings registry: `target` is the key.
@@ -47,7 +56,8 @@ impl Record {
 
 /// How hard the page asks before it runs the action. [`run`] refuses an action that needs a
 /// confirm when the request carries none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Confirm {
     No,
     /// One prompt saying what the action does.
@@ -57,17 +67,20 @@ pub enum Confirm {
 }
 
 /// What a param may hold, checked before the row builds anything.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A record's name as a page links it: one line, no control characters.
     Target,
     /// A name that can sit in an argv without being read as an option or a path.
     Word,
+    /// A pull request as `OWNER/REPO#N`, the form `watch-companion-loop resolve --pr` takes.
+    Pr,
     /// A positive number of hours, a fraction allowed (`notes projects --hours` reads an f64).
     Hours,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Param {
     pub name: &'static str,
     pub kind: Kind,
@@ -97,7 +110,9 @@ pub enum Build {
     View(fn(&Args, &Ctx) -> Result<String, String>),
 }
 
-/// One action.
+/// One action. It serializes as a page reads it (`GET /api/action`): what it asks and records,
+/// without the audit noun, the CLI it stands for or how it is built.
+#[derive(Serialize)]
 pub struct Def {
     pub name: &'static str,
     pub label: &'static str,
@@ -106,10 +121,13 @@ pub struct Def {
     pub confirm: Confirm,
     pub on: Record,
     /// The audit noun: the action is logged as `<noun>.<past tense of name>`.
+    #[serde(skip)]
     pub noun: &'static str,
     pub params: &'static [Param],
     /// The CLI commands (`<tool> <verb>`) this row stands for, which a hint may name.
+    #[serde(skip)]
     pub cli: &'static [&'static str],
+    #[serde(skip)]
     pub build: Build,
 }
 
@@ -139,6 +157,25 @@ const ACCOUNT: Param = Param {
 };
 const ON_SESSION: &[Param] = &[TARGET];
 const ON_SESSION_TO_ACCOUNT: &[Param] = &[TARGET, ACCOUNT];
+/// A watch by its file name, which `watch-companion-loop` checks against its registry.
+const WATCH: Param = Param {
+    name: "target",
+    kind: Kind::Word,
+    required: true,
+};
+/// The watch to recheck, or none for every tripped one.
+const WATCH_OR_TRIPPED: &[Param] = &[Param {
+    required: false,
+    ..WATCH
+}];
+const WATCH_BY_PR: &[Param] = &[
+    WATCH,
+    Param {
+        name: "pr",
+        kind: Kind::Pr,
+        required: true,
+    },
+];
 
 fn session_def(a: Action) -> Def {
     Def {
@@ -196,6 +233,91 @@ fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String>
         &snap.sessions(),
         &snap.accounts,
     )
+}
+
+/// One fixed command plus the params it takes, in `params` order: `--pr` before the PR.
+fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let base: &[&str] = match def.name {
+        "recheck" => &["watch-companion-loop", "recheck"],
+        "resolve" => &["watch-companion-loop", "resolve"],
+        "sentinel-run" => &["watch-companion-loop", "run"],
+        "flush" => &["agent-notify", "flush"],
+        n => return Err(format!("no command for {n}")),
+    };
+    let mut argv = sa::argv(base);
+    if def.name == "recheck" && !args.contains_key("target") {
+        argv.push("--tripped".into());
+    }
+    for p in def.params {
+        if let Some(v) = args.get(p.name) {
+            if p.name == "pr" {
+                argv.push("--pr".into());
+            }
+            argv.push(v.clone());
+        }
+    }
+    // Recheck and resolve print each watch's state and exit 1 while one is still red.
+    let ok: &[i32] = if def.on == Record::Watch { &[1] } else { &[] };
+    Ok(vec![Step {
+        argv,
+        check: true,
+        ok,
+    }])
+}
+
+/// Sentinel's and the pager's rows: each runs the CLI verb as the human would, and the CLI keeps
+/// its own refusals (a watch it does not know, a PR that has not merged, a pass already running).
+fn sentinel_rows() -> [Def; 4] {
+    [
+        Def {
+            name: "recheck",
+            label: "Recheck",
+            describe: "Probe the watch now, whatever its interval; with no watch named, every tripped one.",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Watch,
+            noun: "watch",
+            params: WATCH_OR_TRIPPED,
+            cli: &["watch-companion-loop recheck"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "resolve",
+            label: "Resolve",
+            describe: "Once its fix PR has merged, count the watch's events only from that merge, then recheck it.",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Watch,
+            noun: "watch",
+            params: WATCH_BY_PR,
+            cli: &["watch-companion-loop resolve"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "sentinel-run",
+            label: "Run a pass",
+            describe: "One Sentinel pass over every due watch now, as its daemon runs on each tick; it may page.",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Sentinel,
+            noun: "sentinel",
+            params: &[],
+            cli: &["watch-companion-loop run"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "flush",
+            label: "Resend now",
+            describe: "Resend the pages ntfy has not taken yet, as Sentinel's loop does on each pass.",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Pager,
+            noun: "pager",
+            params: &[],
+            cli: &["agent-notify flush"],
+            build: Build::Do(build_argv),
+        },
+    ]
 }
 
 /// The project's name and its notes profile, which every `notes projects` row takes.
@@ -267,7 +389,11 @@ pub const PROMISE_NONE: &str = "none";
 pub const RELEASE_LEVELS: [&str; 3] = ["patch", "minor", "major"];
 
 fn one(argv: Vec<String>) -> Vec<Step> {
-    vec![Step { argv, check: true }]
+    vec![Step {
+        argv,
+        check: true,
+        ok: &[],
+    }]
 }
 
 fn strings(v: &[&str]) -> Vec<String> {
@@ -350,10 +476,12 @@ fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         Step {
             argv: strings(&["fleet-lease", "renew"]),
             check: true,
+            ok: &[],
         },
         Step {
             argv: strings(&["fleet-lease", "status"]),
             check: false,
+            ok: &[],
         },
     ])
 }
@@ -424,6 +552,7 @@ fn project_and_setting_rows() -> Vec<Def> {
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
     let mut t: Vec<Def> = Action::ALL.into_iter().map(session_def).collect();
+    t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
     t.push(intake_view());
     t
@@ -445,6 +574,7 @@ fn valid(kind: Kind, v: &str) -> bool {
     match kind {
         Kind::Target => v.chars().count() <= VALUE_MAX && !v.chars().any(char::is_control),
         Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Pr => is_pr(v),
         // Plain decimal hours; notes owns the range (`commit_window`).
         Kind::Hours => {
             v.len() <= 8
@@ -452,6 +582,21 @@ fn valid(kind: Kind, v: &str) -> bool {
                 && v.parse::<f64>().is_ok_and(|h| h > 0.0)
         }
     }
+}
+
+/// `OWNER/REPO#N`, each name a word and N a number.
+fn is_pr(v: &str) -> bool {
+    let Some((repo, n)) = v.split_once('#') else {
+        return false;
+    };
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    v.len() <= VALUE_MAX
+        && sa::is_word(owner)
+        && sa::is_word(name)
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
 }
 
 /// The args with the empty ones dropped, or why they are refused: a name the row does not
@@ -603,6 +748,99 @@ mod tests {
             .unwrap_err()
             .contains("no live or parked session"));
         assert!(fake.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn each_sentinel_and_pager_row_runs_the_verb_the_human_would() {
+        // The row, its params and the argv it runs.
+        type Case = (
+            &'static str,
+            &'static [(&'static str, &'static str)],
+            &'static str,
+        );
+        let cases: [Case; 5] = [
+            (
+                "recheck",
+                &[("target", "disk-full")],
+                "watch-companion-loop recheck disk-full",
+            ),
+            ("recheck", &[], "watch-companion-loop recheck --tripped"),
+            (
+                "resolve",
+                &[("target", "spend"), ("pr", "kb/dotfiles#4319")],
+                "watch-companion-loop resolve spend --pr kb/dotfiles#4319",
+            ),
+            ("sentinel-run", &[], "watch-companion-loop run"),
+            ("flush", &[], "agent-notify flush"),
+        ];
+        for (name, a, want) in cases {
+            assert_eq!(ran(name, a), Ok(vec![want.to_string()]), "{name}");
+        }
+        assert_eq!(audit_action(&find("recheck").unwrap()), "watch.rechecked");
+        assert_eq!(audit_action(&find("sentinel-run").unwrap()), "sentinel.ran");
+        assert_eq!(audit_action(&find("flush").unwrap()), "pager.flushed");
+        assert_eq!(find("resolve").unwrap().confirm, Confirm::Once);
+        assert_eq!(find("recheck").unwrap().confirm, Confirm::No);
+    }
+
+    #[test]
+    fn a_watch_still_red_is_recheck_s_answer_and_not_a_failure() {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            runner: &fake,
+            gather,
+        };
+        let ok = |name: &str, a: &Args| {
+            let d = find(name).unwrap();
+            let Build::Do(b) = d.build else {
+                panic!("{name} is a view")
+            };
+            b(&d, a, &ctx).unwrap()[0].ok
+        };
+        let w = args(&[("target", "spend"), ("pr", "kb/dotfiles#1")]);
+        assert_eq!(ok("recheck", &args(&[])), [1]);
+        assert_eq!(ok("resolve", &w), [1]);
+        assert!(ok("sentinel-run", &args(&[])).is_empty());
+        assert!(ok("flush", &args(&[])).is_empty());
+        // The real runner keeps the states a red exit printed, and still fails on any other code.
+        let red = sa::argv(&["sh", "-c", "echo spend TRIP; exit 1"]);
+        assert_eq!(sa::System.run_ok(&red, &[1]).unwrap().trim(), "spend TRIP");
+        assert!(sa::System.run(&red).is_err());
+        let refused = sa::argv(&["sh", "-c", "echo no watch named x >&2; exit 2"]);
+        assert_eq!(
+            sa::System.run_ok(&refused, &[1]),
+            Err("no watch named x".into())
+        );
+    }
+
+    #[test]
+    fn a_watch_or_pr_that_could_be_read_as_an_option_is_refused_before_anything_runs() {
+        let bad: [&[(&str, &str)]; 8] = [
+            &[("target", "--all")],
+            &[("target", "../x")],
+            &[("target", "spend")],
+            &[("target", "spend"), ("pr", "kb/dotfiles")],
+            &[("target", "spend"), ("pr", "kb/dotfiles#")],
+            &[("target", "spend"), ("pr", "-x/dotfiles#1")],
+            &[("target", "spend"), ("pr", "kb/a/b#1")],
+            &[("target", "spend"), ("pr", "kb/dotfiles#1 --why")],
+        ];
+        for a in bad {
+            assert!(ran("resolve", a).is_err(), "{a:?}");
+        }
+        assert!(ran("flush", &[("target", "x")])
+            .unwrap_err()
+            .contains("no param 'target'"));
+    }
+
+    #[test]
+    fn the_listing_is_every_row_with_its_confirm_and_record() {
+        let l = table();
+        let v = serde_json::to_value(l.iter().find(|r| r.name == "resolve").unwrap()).unwrap();
+        assert_eq!(v["confirm"], "once");
+        assert_eq!(v["on"], "watch");
+        assert_eq!(v["params"][1]["kind"], "pr");
+        assert!(v.get("cli").is_none() && v.get("noun").is_none() && v.get("build").is_none());
     }
 
     #[test]

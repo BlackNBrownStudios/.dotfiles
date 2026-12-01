@@ -165,6 +165,8 @@ pub fn past(verb: &str) -> String {
         "tag" => "tagged".into(),
         "cancel" => "canceled".into(),
         "approve-plan" => "plan-approved".into(),
+        // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
+        v if v == "run" || v.ends_with("-run") => "ran".into(),
         v if v.ends_with('e') => format!("{v}d"),
         v => format!("{v}ed"),
     }
@@ -193,12 +195,16 @@ mod tests {
             ("demote", "demoted"),
             ("edit", "edited"),
             ("tag", "tagged"),
+            ("recheck", "rechecked"),
+            ("resolve", "resolved"),
+            ("sentinel-run", "ran"),
+            ("flush", "flushed"),
         ];
         for (v, p) in cases {
             assert_eq!(past(v), p, "{v}");
         }
-        for a in crate::session_actions::Action::ALL {
-            assert!(!past(a.name()).contains("eed"), "{}", a.name());
+        for d in crate::action_table::table() {
+            assert!(!past(d.name).contains("eed"), "{}", d.name);
         }
     }
 
