@@ -45,11 +45,11 @@ budget_sample() {
     fi
     if out="$(claude-acct park "$target" --why budget 2>&1)"; then
       budget_mark "$slug" "$n" parked "budget: parked $target ($why, $bucket)"
-      [ "$st" = pending ] || budget_page "$target parked at its budget" "$why, $bucket. Resume it with claude-acct unpark $target; it runs one more budget before the next checkpoint."
+      [ "$st" = pending ] || budget_page "Session parked at its budget: $target" "$why, $bucket. Resume it with claude-acct unpark $target; it runs one more budget before the next checkpoint."
     elif [[ "$out" == *"busy mid-turn"* || "$out" == *"background shells"* ]]; then
       [ "$st" = pending ] && continue
       budget_mark "$slug" "$n" pending "budget: $target ($why, $bucket) parks once its turn ends"
-      budget_page "$target is past its budget" "$why, $bucket. It parks once its turn ends; claude-acct unpark $target resumes it."
+      budget_page "Session past its budget: $target" "$why, $bucket. It parks once its turn ends; claude-acct unpark $target resumes it."
     else
       budget_mark "$slug" "$n" left "budget: could not park $target ($why): ${out##*: }"
     fi
