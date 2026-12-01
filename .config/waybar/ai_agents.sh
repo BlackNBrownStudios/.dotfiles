@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Waybar module: the agents chip (custom/ai-agents), the one overview of live agent sessions.
-# The bar is the robot, the fleet total and two counts, "<robot> 34  ~:22  <check>:1": ~ working (amber)
-# and the check mark ready (LANDED or DONE, green), each shown at 0 so the bar keeps its shape. What
-# needs the human is custom/needs (needs.sh), Home's one count, so a NEEDS session here is "waiting"
-# and has no number on the bar. The robot is the fleet's health: red when every fleet_sessions.prom is
+# The bar is the robot, the fleet total and each non-zero part of it, "<robot> 31  ~12 !6 x4 <check>3 c4":
+# ~ working (amber), ! waiting on the human and x stuck (yellow), the check mark ready to close (LANDED
+# or DONE, green), c chat (the human's own idle conversations) and + any other bucket (dim; ? stays the unread mark). The parts
+# are the Sessions card's, which split every live session with no overlap, so they always sum to the
+# total; a part at 0 is not shown. The robot is the fleet's health: red when every fleet_sessions.prom is
 # older than STATE_LATE_SECS, amber with a STALLED session, no session numbers or a stale file beside a
 # fresh one (a former lease holder's leftover), green otherwise.
-# The hover opens with one sentence (waiting, stuck, working), then any warning, then the Machines
+# The hover opens with one sentence, the same parts in words from the same figures, then any warning, then the Machines
 # block (one line per machine: its sessions, a worker's free slots or else its tmux spaces, the count
 # per model, the stuck ones), then a section per stage, worst first, each row ending in its model and
 # a short host tag, filled to the bar channel's line cap (summary_bar.sh); a last line counts what was
 # cut and points at the click (agent-panel, every session).
 # The counts are hub-core's Sessions card figures (agent-web's `/widget.json?figures=true`: headline, working,
-# need_you, stalled, ready_to_close; every host, less the fleet's own), which summary/cards carries to
+# need_you, stalled, ready_to_close, chat, other; every host, less the fleet's own), which summary/cards carries to
 # Prometheus, live topics only, as health.sh reads its Health figures; this script counts no session.
 # Rows and the Machines lines are `hub bar --json` (`.sessions`, `.hosts`) from the summary/bar topic,
 # which carries the task and reason no label can; hub-core counts the Machines figures, not this script.
@@ -38,7 +39,7 @@ STATE_LATE_SECS=300
 now="${AGENTS_NOW:-$(date +%s)}"
 title="<b>Sessions:</b>"
 MTIME='node_textfile_mtime_seconds{file=~".*/fleet_sessions.prom"}'
-q="$MTIME"' or ({__name__=~"mqtt_figures_sessions_(headline|working|need_you|stalled|ready_to_close)", topic=~"agents_.+_summary_cards"} and on (topic) cc:agents_topic_live)'
+q="$MTIME"' or ({__name__=~"mqtt_figures_sessions_(headline|working|need_you|stalled|ready_to_close|chat|other)", topic=~"agents_.+_summary_cards"} and on (topic) cc:agents_topic_live)'
 
 if ! raw="$(prom_q "$q")"; then
   emit "$ICON $(paint "$C_YEL" '?')" "$title cannot read $PROM_URL" warn
@@ -71,15 +72,16 @@ fig() {
       | .value[1] | tonumber | floor] | unique | if length > 1 then "!" else .[0] // "-" end' <<< "$raw"
 }
 total=$(fig headline) n_work=$(fig working) n_wait=$(fig need_you) n_stalled=$(fig stalled) n_ready=$(fig ready_to_close)
+n_chat=$(fig chat) n_other=$(fig other)
 figs_ok=1 in_progress=0
-for v in "$total" "$n_work" "$n_wait" "$n_stalled" "$n_ready"; do
+for v in "$total" "$n_work" "$n_wait" "$n_stalled" "$n_ready" "$n_chat" "$n_other"; do
   [[ "$v" =~ ^[0-9]+$ ]] || figs_ok=0
 done
 if ((figs_ok)); then
   # in progress is what an agent or the human still has to move: working, waiting and stalled
   in_progress=$((n_work + n_wait + n_stalled))
 else
-  total='?' n_work='?' n_wait='?' n_stalled='?' n_ready='?'
+  total='?' n_work='?' n_wait='?' n_stalled='?' n_ready='?' n_chat='?' n_other='?'
 fi
 
 # No textfile on Prometheus at all is a missing feed, not an empty fleet.
@@ -92,15 +94,29 @@ fi
 
 bar_caps
 summary_read "$now" bar
-waiting="$n_wait waiting" stuck="$n_stalled stuck"
-((figs_ok)) && ((n_wait > 0)) && waiting="$(paint "$C_YEL" "$waiting")"
-((figs_ok)) && ((n_stalled > 0)) && stuck="$(paint "$C_YEL" "$stuck")"
-tip="$title $waiting, $stuck, $n_work working."
-if [ -n "$BAR" ]; then
-  tip+=" As of $(date -d "@$BAR_AT" +%H:%M), $total sessions."
+# One line per part: figure, bar glyph, hover words, colour. The bar and the hover's first sentence
+# both show each non-zero part, so the two read the same and add up to the total.
+bar_parts='' tip_parts=''
+if ((figs_ok)); then
+  while IFS='|' read -r v glyph words colour; do
+    ((v > 0)) || continue
+    bar_parts+="  $(paint "$colour" "$glyph$v")"
+    tip_parts+="${tip_parts:+, }$(paint "$colour" "$v $words")"
+  done <<EOP
+$n_work|~|working|$C_YEL
+$n_wait|!|waiting on you|$C_YEL
+$n_stalled|x|stuck|$C_YEL
+$n_ready|$READY|ready to close|$C_GRN
+$n_chat|c|chat|$C_DIM
+$n_other|+|other|$C_DIM
+EOP
+  tip="$title $total = ${tip_parts:-none}."
 else
-  tip+=" $total sessions in all."
+  bar_parts="  $(paint "$C_YEL" '?')"
+  tip="$title the counts are not published."
 fi
+# The rows below come from summary/bar, a separate send that can lag the figures by a pass.
+[ -z "$BAR" ] || tip+=" Rows as of $(date -d "@$BAR_AT" +%H:%M)."
 while IFS= read -r l; do why+=("$l"); done < <(bar_detail session)
 for w in "${why[@]}"; do tip+=$'\n'"$w"; done
 
@@ -157,7 +173,7 @@ if [ -n "$BAR" ]; then
   | map("\n" + .) | join("")' <<< "$BAR")"
 fi
 
-text="$(paint "${LEVEL_COLOUR[$level]}" "$ICON") $total  $(paint "$C_YEL" "~:$n_work")  $(paint "$C_GRN" "$READY:$n_ready")"
+text="$(paint "${LEVEL_COLOUR[$level]}" "$ICON") $total$bar_parts"
 class="${LEVEL_CLASS[$level]}"
 ((level == 0 && in_progress == 0)) && class=inactive
 emit "$text" "$tip" "$class"

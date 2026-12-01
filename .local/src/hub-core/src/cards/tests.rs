@@ -105,6 +105,36 @@ fn ready_to_close_counts_live_finished_rows_and_the_fleets_own_sit_outside() {
 }
 
 #[test]
+fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included() {
+    let rows = vec![
+        live("WORKING", "a"),
+        live("WORKING", "b"),
+        live("NEEDS", "c"),
+        live("STALLED", "d"),
+        SessionRow {
+            done: true,
+            ..live("DONE", "e")
+        },
+        live("CHAT", "f"),
+        live("CHAT", "g"),
+        live("PARKED", "h"),
+        live("", "i"),
+    ];
+    let c = sessions(&rows);
+    let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
+    let parts: i64 = c
+        .parts
+        .iter()
+        .map(|p| p.value.parse::<i64>().unwrap())
+        .sum();
+    assert_eq!(c.big, "9");
+    assert_eq!(parts, 9, "every live session is in exactly one part");
+    assert_eq!(figs.get("sessions_chat"), Some(&2));
+    assert_eq!(figs.get("sessions_other"), Some(&2));
+    assert_eq!(figs.get("sessions_working"), Some(&2));
+}
+
+#[test]
 fn a_live_landed_session_counts_as_done_not_working() {
     let vocab = crate::vocab::Vocab::from_state(&serde_json::json!({"vocab": {
             "buckets": ["NEEDS", "LANDED", "WORKING"], "finished": ["DONE", "LANDED"]}}));
