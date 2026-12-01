@@ -8,6 +8,8 @@
 #       the queue-doc workflow runs it where it is, and a skip fails that run).
 # Not here yet: that the QUEUE.md diagram's arrows and the Words stage entries name exactly these stages. That
 # check needs ar-7237 P1's names merged (plan P1, "needs ar-7237 P1 merged"), and is added once they are.
+# DOTFILES_PRIVATE names the overlay checkout (default ~/.dotfiles-private, the main checkout, which lacks the file
+# until the private PR lands); run it from a worktree with DOTFILES_PRIVATE pointing at the sibling private worktree.
 # Each check takes the file as an argument, so a negative control runs it on a planted copy.
 
 setup() {
@@ -32,7 +34,12 @@ check_schema() {
     (.stages[]? | . as $s
       | ["id", "from", "to", "owner", "code", "hold"][]
       | select(($s[.] | type) != "string" or ($s[.] | length) == 0) | "stage \($s.id // "?"): no \(.)"),
-    (.stages[]? | select((.tag | type) != "string" and .tag != null) | "stage \(.id // "?"): tag is neither a string nor null"),
+    (.stages[]? | select((has("tag") | not) or ((.tag | type) != "string" and .tag != null)) | "stage \(.id // "?"): tag is missing or neither a string nor null"),
+    (.stages[]? | select(.from == .to) | "stage \(.id // "?"): from and to are the same"),
+    (.stages[]? | select((.ledger.actions // []) | any(type != "string")) | "stage \(.id // "?"): a ledger action is not a string"),
+    ((.ledger_other // [])[] | select((.stage | type) != "string" or (.why | type) != "string" or ((.actions // []) | length == 0 or any(type != "string")))
+      | "ledger_other \(.stage // "?"): needs a stage, a why and string actions"),
+    ((.not_stages // [])[] | select((.id | type) != "string" or (.why | type) != "string") | "not_stages \(.id // "?"): needs an id and a why"),
     (.stages[]? | select((.folds | type) != "array") | "stage \(.id // "?"): folds is not a list"),
     (.stages[]? | select((.ledger.stage | type) != "string" or (.ledger.actions | type) != "array" or (.ledger.actions | length) == 0)
       | "stage \(.id // "?"): ledger needs a stage and a non-empty actions list"),
@@ -61,6 +68,14 @@ check_schema() {
   assert_output --partial 'stage planted: from or to is no state or point'
   assert_output --partial 'hold dispatch is shared by dispatch and planted'
   assert_output --partial 'ledger action land merged is listed twice'
+}
+
+@test "negative control: a stage with no tag key, a non-string action and a not_stages row with no why are reported" {
+  jq '.stages[1] |= del(.tag) | .stages[2].ledger.actions += [7] | .not_stages += [{"id": "x"}]' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_schema "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'stage promote: tag is missing'
+  assert_output --partial 'stage dispatch: a ledger action is not a string'
+  assert_output --partial 'not_stages x: needs an id and a why'
 }
 
 @test "negative control: a stage listed twice and a state out of order are reported" {
