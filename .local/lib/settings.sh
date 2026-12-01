@@ -121,14 +121,21 @@ settings_refusal() {
     return 1
 }
 
-# settings_covers NAME -> exit 0 when the registry speaks for NAME, the key a surface would have (a
-# hook, guard, stop script, runner conf line or KPI bar: settings_coverage.bats): a row of NAME or
-# under NAME., or a glob of the registry's `pending` list, the surfaces with no row yet, which only
-# shrinks
-settings_covers() {
+# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME.
+settings_has_row() {
     _settings_ready || return 1
     local k
     for k in "${_ST_KEYS[@]}"; do [[ "$k" == "$1" || "$k" == "$1".* ]] && return 0; done
+    return 1
+}
+
+# settings_covers NAME -> exit 0 when the registry speaks for NAME, the key a surface would have (a
+# hook, guard, stop script, runner conf line or KPI bar: settings_coverage.bats): a row of NAME or
+# under it, or a glob of the registry's `pending` list, the surfaces with no row yet, which only
+# shrinks
+settings_covers() {
+    settings_has_row "$1" && return 0
+    local k
     for k in "${_ST_PENDING[@]}"; do
         # shellcheck disable=SC2053 # a pending entry is a glob
         [[ "$1" == $k ]] && return 0
@@ -227,7 +234,6 @@ settings_type_words() {
 # (for a set: the read path checks the type only, so a bound tightened later never stops a reader)
 settings_check() {
     settings_has "$1" || { echo "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"; return 1; }
-    if settings_locked "$1"; then settings_locked_words "$1"; return 1; fi
     settings_type_ok "$1" "$2" || { echo "$1 takes $(settings_type_words "$1"), not '$2'"; return 1; }
     local min=${_ST_MIN[$1]} max=${_ST_MAX[$1]}
     if [[ -n "$min" ]] && ! awk -v v="$2" -v m="$min" 'BEGIN {exit !(v + 0 >= m + 0)}'; then

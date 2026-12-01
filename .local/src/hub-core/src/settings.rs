@@ -173,23 +173,11 @@ fn is_time(s: &str) -> bool {
     }
 }
 
-/// The registry row of a key that may be set or ended: a locked key is refused here, in the CLI's
-/// words (`settings_locked_words`), before an argv is built.
 fn known<'a>(s: &'a Settings, key: &str) -> Result<&'a Setting, String> {
-    let k = s
-        .settings
+    s.settings
         .iter()
         .find(|k| k.key == key)
-        .ok_or_else(|| format!("{key} is not a setting in the registry"))?;
-    if k.locked() {
-        return Err(format!(
-            "{key} is locked: {} It changes only by a PR to {} (rule {})",
-            k.reason.as_deref().unwrap_or("its row gives no reason"),
-            k.file.as_deref().unwrap_or("its file"),
-            k.rule.as_deref().unwrap_or("none")
-        ));
-    }
-    Ok(k)
+        .ok_or_else(|| format!("{key} is not a setting in the registry"))
 }
 
 /// A decimal as `settings` takes it: digits, at most one inner point, an optional leading minus.
@@ -211,6 +199,10 @@ fn words(k: &Setting) -> String {
         "enum" => format!("one of {}", vs()),
         "list" if k.values.is_some() => format!("a comma-separated list of {}", vs()),
         "list" => "a comma-separated list".into(),
+        "locked" => format!(
+            "no value: it is locked and changes only by a PR to {}",
+            k.file.as_deref().unwrap_or("its file")
+        ),
         _ => "a value its registry row cannot type".into(),
     }
 }
@@ -472,19 +464,18 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_key_is_refused_before_argv_in_the_clis_words_and_ending_it_too() {
+    fn a_locked_key_takes_no_value_and_its_end_is_left_to_the_cli_which_refuses_and_logs_it() {
         let c = conf();
         let k = "hook.release-guard.MODE";
-        let why = set_argv(&c, &set_of(k, "off", "", "")).unwrap_err();
         assert_eq!(
-            why,
-            "hook.release-guard.MODE is locked: A pushed tag cannot be taken back. It changes only by a PR to .claude/hooks/release-guard.py (rule hook-release-guard)"
+            set_argv(&c, &set_of(k, "off", "", "")).unwrap_err(),
+            "hook.release-guard.MODE takes no value: it is locked and changes only by a PR to .claude/hooks/release-guard.py, not 'off'"
         );
         let end = End {
             key: k.into(),
             from: None,
         };
-        assert_eq!(end_argv(&c, &end).unwrap_err(), why);
+        assert_eq!(end_argv(&c, &end).unwrap(), ["settings", "end", k]);
         // negative control: a settable key in the same registry still builds its argv
         assert!(set_argv(&c, &set_of("dispatch.MODE", "hold", "", "")).is_ok());
     }

@@ -111,7 +111,7 @@ const SETTINGS_WHO = { human: "the human, here: the CLI refuses an agent session
 
 // A locked row: a safety switch with no value to set. It shows why, the file a PR changes and its rule.
 function settingsLocked(it) {
-  const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> <span class="pill">locked</span>`;
+  const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ${statePill("locked")}`;
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     kvLine("Why locked", esc(it.reason)) + kvLine("Changed by", `a PR to <code>${esc(it.file)}</code>`) + kvLine("Rule", `<code>${esc(it.rule)}</code>`) +
     kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) + settingsHistory(it);
@@ -119,11 +119,11 @@ function settingsLocked(it) {
 }
 
 function settingsItem(it) {
-  if (it.locked) return settingsLocked(it);
+  if (it.kind === "locked") return settingsLocked(it);
   const cls = SETTINGS_SOURCE[it.source] || "muted";
   const sum = `<span class="sname">${esc(it.label)}</span> <span class="muted">${esc(it.key)}</span> ` +
     `<b>${esc(it.value_text)}</b> <span class="${cls}">${esc(it.source_text)}</span>` +
-    (it.stale ? ` <span class="pill warn">stale</span>` : "") + (it.who === "human" ? ` <span class="pill">human</span>` : "");
+    (it.stale ? ` <span class="pill warn">stale</span>` : "") + (it.who === "human" ? ` ${statePill("human")}` : "");
   const promote = it.source === "override"
     ? kvLine("Make it the default", `<code>settings promote ${esc(it.key)}</code> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +

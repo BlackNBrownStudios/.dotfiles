@@ -32,13 +32,7 @@ hook_surfaces() {
 }
 
 # has_row KEY -> exit 0 when a registry row is KEY or under it; a guard's row may drop the -guard
-has_row() {
-  local k
-  for k in "$1" "${1%-guard}"; do
-    settings_keys | grep -qxE -- "$(sed 's/[.]/\\./g' <<<"$k")(\..+)?" && return 0
-  done
-  return 1
-}
+has_row() { settings_has_row "$1" || settings_has_row "${1%-guard}"; }
 
 # uncovered ROOT -> each surface under ROOT with no row and no pending entry
 uncovered() {

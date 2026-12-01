@@ -80,8 +80,7 @@ pub struct Item {
     pub who: String,
     /// The `rules.jsonl` id behind its `who`, or behind the lock.
     pub rule: String,
-    /// A safety switch: shown with `reason` and `file`, set by no one, changed only by a PR to `file`.
-    pub locked: bool,
+    /// A locked row's (kind `locked`, a safety switch set by no one): the file a PR changes, and why.
     pub file: String,
     pub reason: String,
     /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
@@ -179,6 +178,7 @@ fn range(k: &Setting) -> String {
         }
         "bool" => "true, false".into(),
         "enum" | "list" => k.values.clone().unwrap_or_default().join(", "),
+        "locked" => format!("PR to {}", k.file.as_deref().unwrap_or("its file")),
         _ => String::new(),
     }
 }
@@ -258,18 +258,16 @@ fn health(s: &Settings, k: &Setting, unreadable: bool, stale: bool) -> (&'static
     }
 }
 
-/// The source the page shows: a locked row's is "locked", an unreadable row's "unreadable".
+/// The source the page shows: an unreadable row's is "unreadable" (a locked row is never one).
 fn source_of(k: &Setting, unreadable: bool) -> &'static str {
-    if k.locked() {
-        "locked"
-    } else if unreadable {
-        "unreadable"
-    } else {
-        match k.source.as_str() {
-            "window" => "window",
-            "override" => "override",
-            _ => "default",
-        }
+    if unreadable {
+        return "unreadable";
+    }
+    match k.source.as_str() {
+        "window" => "window",
+        "override" => "override",
+        "locked" => "locked",
+        _ => "default",
     }
 }
 
@@ -299,28 +297,19 @@ fn item(s: &Settings, k: &Setting) -> Item {
         default: k.default.clone(),
         default_text: text(&k.default),
         source: source_of(k, unreadable),
-        source_text: if locked {
-            "locked".into()
-        } else {
-            source_text(k)
-        },
+        source_text: source_text(k),
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
         since: held.and_then(|r| r.from).map_or("-".into(), at),
         min: k.min,
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
-        range: if locked {
-            format!("PR to {}", k.file.as_deref().unwrap_or("its file"))
-        } else {
-            range(k)
-        },
+        range: range(k),
         description: k.description.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
         rule: k.rule.clone().unwrap_or_default(),
-        locked,
         file: k.file.clone().unwrap_or_default(),
         reason: k.reason.clone().unwrap_or_default(),
         level,
@@ -584,7 +573,7 @@ mod tests {
         assert_eq!(ids, [("pace", "Pace"), ("locked", "Locked")]);
         let it = items(&p);
         let lock = it[1];
-        assert!(lock.locked);
+        assert_eq!(lock.kind, "locked");
         assert_eq!(
             (lock.source, lock.level, lock.range.as_str()),
             ("locked", "ok", "PR to .claude/hooks/release-guard.py"),
@@ -601,7 +590,7 @@ mod tests {
         assert!(lock.schedule.is_empty());
         assert_eq!(p.tally.unreadable, 0);
         // negative control: the settable row keeps its who and its default schedule row
-        assert!(!it[0].locked);
+        assert_ne!(it[0].kind, "locked");
         assert_eq!(
             (it[0].who.as_str(), it[0].rule.as_str()),
             ("human", "settings-who-human")
