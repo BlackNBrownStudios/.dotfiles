@@ -171,6 +171,31 @@ load 'main'
   assert_equal "$stderr" ''
 }
 
+@test "candidates: a draft project's stage rollup row dispatches, its other rows do not, and a project with no stage gets neither (ar-7190)" {
+  board_workers
+  mkdir -p "$SANDBOX/repos/sketch" "$SANDBOX/repos/nostage"
+  project sketch draft "$SANDBOX/repos/sketch"
+  project nostage - "$SANDBOX/repos/nostage"
+  row sketch agent sk-1 "- [ ] chore(stage): meet the dev stage standard #of/sk-9 #size/m <!-- id:sk-1 -->"
+  row sketch agent sk-2 "- [ ] fix(ui): the button is off <!-- id:sk-2 -->"
+  row nostage agent ns-1 "- [ ] chore(stage): meet the dev stage standard #size/m <!-- id:ns-1 -->"
+
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r '"\(.project)/\(.key)=\(.stage)"' <<<"$output" | paste -sd,)" 'sketch/sk-1=draft'
+  # The tier-3 walk (t3_rows) reads the same rule.
+  row sketch agent sk-3 "- [ ] chore(stage): meet the beta stage standard #tier/3 <!-- id:sk-3 -->"
+  row sketch agent sk-4 "- [ ] fix(ci): retry the runner probe #tier/3 <!-- id:sk-4 -->"
+  pr_lane_verdict sk-3 ci true S sketch
+  pr_lane_verdict sk-4 ci true S sketch
+  run t3_rows ''
+  assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | paste -sd,)" 'sketch/sk-1,sketch/sk-3'
+  # Negative control: at dev the plain row dispatches too (sk-3 and sk-4 hold verdicts).
+  printf 'Version: v1.0.0 #dev\n' > "$SANDBOX/sheets/sketch/README.md"
+  run cmd_candidates
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-1,sk-2'
+}
+
 @test "candidates: a worker with no projects or only_tag is unlimited by them" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"

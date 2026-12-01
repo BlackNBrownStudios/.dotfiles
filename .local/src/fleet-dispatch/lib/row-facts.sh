@@ -517,7 +517,7 @@ judged_keys() {
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
-  local judged table prof name sheet _v stage repo lane key text rank worker tier line today nobody active poff recs
+  local judged table prof name sheet _v stage rollup_only repo lane key text rank worker tier line today nobody active poff recs
   local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
@@ -536,8 +536,8 @@ cmd_candidates() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       ! floor_pass || floor_project "$name" || continue
-      stage=$(stage_of "$sheet")
-      dispatchable "$stage" || continue
+      stage=$(stage_of "$sheet") rollup_only=''
+      if ! dispatchable "$stage"; then stage_work_only "$stage" || continue; rollup_only=1; fi
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
       repo=$(repo_dir "$name")
@@ -557,6 +557,7 @@ cmd_candidates() {
         while IFS=$'\t' read -r key text; do
           [ -n "$key" ] || continue
           case "$text" in '- [ ]'*) ;; *) continue ;; esac
+          [ -z "$rollup_only" ] || stage_rollup_row "$text" || continue
           plan=${PLN["$name"$'\t'"$lane"$'\t'"$key"]:-0}
           [ "$plan" = 0 ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_off_set "$name" "$key" "$text"; off=$OFF kind=$KIND
