@@ -74,7 +74,7 @@
 #                          judge each GitHub run the runner exporter lists as stuck (queued, no jobs)
 #                          for FLEET_SHEPHERD_GHOST_AGE_H or more, as GitHub reads it now: still
 #                          queued, made that long ago and with no job is a ghost. Each verdict is a
-#                          line of $LEDGER/ghost-runs.tsv. Only with FLEET_SHEPHERD_GHOST_CANCEL=1 a
+#                          line of $LEDGER/ghost-runs.tsv. Only with runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL at 1 a
 #                          ghost is cancelled, force-cancelled when cancel answers HTTP 409, and
 #                          deleted when force-cancel answers 409 too and GitHub still reads it as a
 #                          ghost; a delete GitHub answers 403 "Could not delete the workflow run" is undeletable, asked again
@@ -151,6 +151,8 @@ GHOSTS="$LEDGER/ghost-runs.tsv" # <epoch>\t<verdict>\t<run url>\t<why>[; <GitHub
 PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>: every pass, once scored; fleet-bench canary shepherd reads the lane columns by position
 # shellcheck source=/dev/null
 . "$SHEPHERD_BIN/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/settings.sh
+. "$SHEPHERD_BIN/../lib/settings.sh"   # settings_get: the ghost-run cancel switch
 # shellcheck source=../lib/tmux-servers.sh
 . "$SHEPHERD_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # shellcheck source=../lib/launch-ready.sh
@@ -198,9 +200,8 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 # forge="github" rows: a Forgejo row is stuck because no live runner takes its labels, a runner to
 # bring back, and is never cancelled. A jobless run has no test job, so it is no gate on any branch
 # (ci.md). Provisional, 2026-11-23: 24h is the plan's floor (the exporter calls a jobless run stuck at
-# 1h). Cancels are off until a day of the dry-run log (GHOSTS) has been read; the conf turns them on.
+# 1h). Cancels are the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL (conf line 1, 0 is the dry run).
 : "${FLEET_SHEPHERD_GHOST_AGE_H:=24}"
-: "${FLEET_SHEPHERD_GHOST_CANCEL:=0}"
 : "${FLEET_SHEPHERD_UNHANDLED_MIN:=60}" # a due line left this long with no answer pages the human, once; DEBOUNCE_MIN more for a line the debounce can hold
 # A skip lasts while its line is due, and at most this long; then the line goes to the next pass
 # plain, with the old why in the log, to act on or skip again. Provisional, 2026-11-18: %247 sat
