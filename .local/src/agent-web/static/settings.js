@@ -140,7 +140,7 @@ function settingsItem(it, extra = "") {
     (it.stale ? ` <span class="pill warn">stale</span>` : "") + (it.who === "human" ? ` ${statePill("human")}` : "") + extra;
   const said = sset.said[it.key];
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<button class="btn sm" data-promote="${esc(it.key)}"${sset.busy === it.key ? " disabled" : ""}>Promote</button> opens the PR that writes it into its conf default (a key whose default is a registry row is refused)`) +
+    ? kvLine("Make it the default", `<button class="btn sm" data-promote="${esc(it.key)}"${sset.busy === it.key ? " disabled" : ""}>Promote</button> opens the PR (one per repo that holds its default: its conf, or its registry row and the fixture), and the override ends once the last merges`) +
       (said ? `<div class="muted wrap">${esc(said)}</div>` : "") : "";
   const inner = (it.description ? `<div>${esc(it.description)}</div>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
