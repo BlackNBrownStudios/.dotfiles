@@ -26,9 +26,12 @@
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
+#   fleet-node headroom
+#       this machine's spare cores now: its core count less its 15-minute load, one decimal, negative on an
+#       overloaded machine. Local, no network. The fleet lease holder compares it with its peers' (fleet-lease).
 #   fleet-node publish
-#       write what `ready` found to lease-ready/<host> in the store and push it (fleet-node-publish.timer,
-#       every machine), so any peer can count the others.
+#       write what `ready` found, and the headroom, to lease-ready/<host> in the store and push it
+#       (fleet-node-publish.timer, every machine), so any peer can count the others.
 #   fleet-node peers [--names] [--tools]
 #       one line per machine that published: lease-ready, never holds the lease (no-lease), not ready and
 #       why, or silent for too long; then "N lease-ready of M". Exit 1 when N is under FLEET_LEASE_MIN_READY
@@ -42,6 +45,11 @@ set -euo pipefail
 : "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a taker (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
 : "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
+# publish rewrites a record at once when its headroom moved this many cores, so a peer's published reading is
+# never further off than this, well under the lead the fleet lease holder hands over on (fleet-lease PREFER_MARGIN);
+# a smaller move waits for the refresh, so a steady peer still costs two store commits an hour.
+: "${FLEET_READY_HEADROOM_STEP:=2}"
+: "${FLEET_LOADAVG:=/proc/loadavg}"
 STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
 READY_DIR="$STORE/lease-ready"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
@@ -230,6 +238,15 @@ tools_needs() {
   return 0
 }
 
+# headroom -> this machine's cores less its 15-minute load, one decimal; rc 1 when either is unreadable.
+headroom() {
+  local l15 cores
+  read -r _ _ l15 _ 2>/dev/null <"$FLEET_LOADAVG" && [[ "$l15" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+  cores=${FLEET_NODE_CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null)}
+  [[ "$cores" =~ ^[0-9]+$ ]] || return 1
+  awk -v c="$cores" -v l="$l15" 'BEGIN { printf "%.1f\n", c - l }'
+}
+
 # lease_needs -> every line `fleet-node ready` prints.
 lease_needs() {
   missing
@@ -240,24 +257,28 @@ lease_needs() {
   web_needs
 }
 
-# publish -> this machine's record in lease-ready/<host>: whether it may hold the lease (no no-lease marker)
-# and what `ready` found lacking. Written whole, and only when it differs from the last or the last is
-# FLEET_READY_REFRESH_S old, so a steady peer costs two store commits an hour.
+# publish -> this machine's record in lease-ready/<host>: whether it may hold the lease (no no-lease marker),
+# what `ready` found lacking, and its headroom (null when unreadable). Written whole, and only when it differs
+# from the last, its headroom moved FLEET_READY_HEADROOM_STEP cores, or the last is FLEET_READY_REFRESH_S old.
 publish() {
   [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "fleet-node: this machine's name $HOST cannot name a record" >&2; return 2; }
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$STORE/.sync" ] || { echo "fleet-node: $STORE is no store peer, so nothing was published" >&2; return 2; }
-  local needs tneeds cand=true f="$READY_DIR/$HOST" now rec old
+  local needs tneeds cand=true f="$READY_DIR/$HOST" now rec hr
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
   [ -f "$STORE/.sync/peer" ] && [ ! -e "$STORE/.sync/no-lease" ] || cand=false
   needs=$(lease_needs)
   tneeds=$(tools_needs)
+  hr=$(headroom) || hr=null
   now=$(date +%s)
-  rec=$(jq -cn --arg host "$HOST" --argjson cand "$cand" --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
+  rec=$(jq -cn --arg host "$HOST" --argjson cand "$cand" --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" --argjson hr "$hr" \
     '{host: $host, at: $at, candidate: $cand, ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))),
-      tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != "")))}')
-  if [ -f "$f" ] && old=$(jq -c 'del(.at)' "$f" 2>/dev/null) && [ "$old" = "$(jq -c 'del(.at)' <<<"$rec")" ] &&
-    [ $((now - $(jq -r '.at // 0' "$f"))) -lt "$FLEET_READY_REFRESH_S" ]; then
+      tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != ""))), headroom: $hr}')
+  if [ -f "$f" ] && jq -e --argjson n "$rec" --argjson now "$now" --argjson refresh "$FLEET_READY_REFRESH_S" --argjson step "$FLEET_READY_HEADROOM_STEP" '
+    del(.at, .headroom) == ($n | del(.at, .headroom)) and $now - (.at // 0) < $refresh
+    and ((.headroom | type) == ($n.headroom | type))
+    and (if ($n.headroom | type) == "number" then (.headroom - $n.headroom | if . < 0 then 0 - . else . end) < $step else true end)' \
+    "$f" >/dev/null 2>&1; then
     return 0
   fi
   mkdir -p "$READY_DIR"
@@ -302,6 +323,7 @@ peers() {
 
 case "${1:-}" in
   publish) publish ;;
+  headroom) headroom || { echo "fleet-node: cannot read the load ($FLEET_LOADAVG) or the core count" >&2; exit 1; } ;;
   peers)
     shift
     for a in "$@"; do
@@ -335,7 +357,7 @@ case "${1:-}" in
     sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"
     ;;
   *)
-    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|publish|peers [--names] [--tools]" >&2
+    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|headroom|publish|peers [--names] [--tools]" >&2
     exit 2
     ;;
 esac

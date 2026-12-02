@@ -19,6 +19,9 @@ setup() {
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
+  # A fixed load (4.00 over 15 minutes) on 16 cores, so a record's headroom is 12.0 on every run.
+  echo '1.00 2.00 4.00 1/100 100' >"$SANDBOX/loadavg"
+  export FLEET_LOADAVG="$SANDBOX/loadavg" FLEET_NODE_CORES=16
 }
 
 # sign_in_all -> a token for every account, gh, the overlay and codex present.
@@ -501,4 +504,39 @@ tools_all() {
   assert_line 'node1: lease-ready and tools-ready'
   run "$FLEET_NODE" peers --tools --names
   assert_output node1
+}
+
+@test "headroom is the cores less the 15-minute load, and an unreadable load is an error, not a number" {
+  run "$FLEET_NODE" headroom
+  assert_success
+  assert_output 12.0
+  echo '30.5 29.0 27.30 1/100 100' >"$SANDBOX/loadavg"
+  run "$FLEET_NODE" headroom
+  assert_output -- -11.3
+  FLEET_LOADAVG="$SANDBOX/none" run "$FLEET_NODE" headroom
+  assert_failure 1
+  assert_output --partial 'cannot read the load'
+}
+
+@test "publish records the headroom, and rewrites a record for a move of 2 cores, not a smaller one" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  "$FLEET_NODE" publish
+  run jq -r .headroom "$HOME/.agent/lease-ready/node1"
+  assert_output 12
+  # 1.5 cores less: inside the step, so the record and its reading stay as they were.
+  echo '1.00 2.00 5.50 1/100 100' >"$SANDBOX/loadavg"
+  "$FLEET_NODE" publish
+  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" 12
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 1
+  # 2 cores from the published 12: rewritten at once.
+  echo '1.00 2.00 6.00 1/100 100' >"$SANDBOX/loadavg"
+  "$FLEET_NODE" publish
+  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" 10
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 2
+  # A load it cannot read is recorded as null, and is a change too.
+  FLEET_LOADAVG="$SANDBOX/none" "$FLEET_NODE" publish
+  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" null
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 3
 }

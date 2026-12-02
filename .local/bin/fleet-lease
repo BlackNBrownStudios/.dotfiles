@@ -4,7 +4,8 @@
 #   fleet-lease <lane>           exit 0 when this machine may run <lane> now: the units' ExecCondition
 #   fleet-lease renew            renew each lease when held, take it when free, and start or stop the
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
-#                                a machine another holds a lease from removes that lease's textfiles
+#                                a machine another holds a lease from removes that lease's textfiles; the
+#                                fleet holder hands `fleet` to a peer with more headroom (PREFER_* below)
 #   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
@@ -18,7 +19,8 @@
 # or every-node and LEASE=fleet|tools; no conf, no SCOPE or no LEASE is a singleton on `fleet`. A
 # lease is the branch lease/<name> on the store's remotes, taken by a push without force, so exactly
 # one of two takers lands. <lane> exits 0 run, 1 another machine holds its lease, 2 cannot tell;
-# systemd skips on 1 and 2.
+# systemd skips on 1 and 2. `fleet` goes where the room is: its holder hands it over to the ready peer
+# that has published the most headroom (fleet-node headroom), once that lead held a margin for a window.
 # Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
 set -uo pipefail
 
@@ -50,6 +52,18 @@ UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
 TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
 # product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
 TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom}"
+# The fleet holder hands `fleet` to a ready peer that has published PREFER_MARGIN more cores of headroom
+# (fleet-node headroom: cores less the 15-minute load) than this machine has now, for PREFER_WINDOW_S
+# straight, so the portable lanes run where the room is. Both are the hysteresis: the margin is over twice
+# the singletons' own load (Sentinel and agent-web, about 4 cores between them on 2026-11-30), so the move
+# cannot turn the lead around, and the window outlasts a load spike. A margin of 0 turns it off. `tools`
+# never moves this way: it stays where the tools are.
+PREFER_MARGIN="${FLEET_LEASE_PREFER_MARGIN:-8}"
+PREFER_WINDOW_S="${FLEET_LEASE_PREFER_WINDOW_S:-1800}"
+# A peer's record older than this is not read: fleet-node publish rewrites one at least every 30 minutes,
+# on a 10-minute timer.
+PREFER_FRESH_S="${FLEET_LEASE_PREFER_FRESH_S:-2400}"
+READY_DIR="$STORE/lease-ready"
 SYNC_DIR="$STORE/.sync"
 PEER="$SYNC_DIR/peer"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
@@ -145,20 +159,22 @@ read_lease() {
   echo "$tip ${h:--} $e"
 }
 
-# push <remote> <parent tip or -> <expires>: a lease commit on that tip, pushed without force. Rc 0
-# only when the remote took it.
+# push <remote> <parent tip or -> <expires> [holder]: a lease commit on that tip naming <holder> (this
+# machine by default), pushed without force. Rc 0 only when the remote took it.
 push() {
-  local blob tree commit p=()
+  local blob tree commit p=() who="${4:-$ME}" msg
   [ "$2" = - ] || p=(-p "$2")
-  blob=$(printf 'holder=%s\nexpires=%s\n' "$ME" "$3" | L hash-object -w --stdin) &&
+  msg="$who holds $NAME until $(hm "$3")"
+  [ "$who" = "$ME" ] || msg="$msg, handed over by $ME"
+  blob=$(printf 'holder=%s\nexpires=%s\n' "$who" "$3" | L hash-object -w --stdin) &&
     tree=$(printf '100644 blob %s\tlease\n' "$blob" | L mktree) &&
-    commit=$(L commit-tree "$tree" "${p[@]}" -m "$ME holds $NAME until $(hm "$3")") || return 1
+    commit=$(L commit-tree "$tree" "${p[@]}" -m "$msg") || return 1
   net "$1" -C "$LDIR" push -q "$(url_of "$1")" "$commit:$REF" 2>/dev/null
 }
 
-# take_on <remote> <expires> [over] -> rc 0 this machine holds it there until <expires>, 1 another
-# holds it (HOLDER, HELD_TO), 3 the remote did not answer, 4 it refused both writes. With `over` it
-# writes whatever is there.
+# take_on <remote> <expires> [over] [holder] -> rc 0 this machine (or <holder>, a handover) holds it there
+# until <expires>, 1 another holds it (HOLDER, HELD_TO), 3 the remote did not answer, 4 it refused both
+# writes. With `over` it writes whatever is there.
 take_on() {
   local r="$1" exp="$2" tip h e
   for _ in 1 2; do
@@ -168,7 +184,7 @@ take_on() {
       HOLDER=$h HELD_TO=$e
       return 1
     fi
-    push "$r" "$tip" "$exp" && return 0
+    push "$r" "$tip" "$exp" "${4:-$ME}" && return 0
     # Rejected: another machine moved the branch since the fetch; the next fetch reads who.
   done
   # It answered but never took a write: no other remote may decide for it.
@@ -221,6 +237,79 @@ take() {
     1) save "$HOLDER" "$HELD_TO" backup; return 1 ;;
   esac
   return 2
+}
+
+# busy -> the first oneshot singleton lane of the current lease running here (agentctl@<lane>), nothing when
+# none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once.
+busy() {
+  local c n
+  for c in "$CONF_DIR"/*.conf; do
+    [ -f "$c" ] && ! grep -qE "^KIND=[\"']?persistent" "$c" || continue
+    n=${c##*/}; n=${n%.conf}
+    [ "$(scope "$n")" = singleton ] && [ "$(lease_of "$n")" = "$NAME" ] || continue
+    systemctl --user is-active -q "agentctl@$n.service" 2>/dev/null && { echo "$n"; return 0; }
+  done
+  return 0
+}
+
+# lead <mine> -> "<host> <headroom>" of the fresh, ready candidate peer that published the most headroom,
+# when it is PREFER_MARGIN cores or more over <mine>; nothing when none is. A record that does not parse
+# is skipped.
+lead() {
+  local f
+  for f in "$READY_DIR"/*; do
+    [ -f "$f" ] || continue
+    jq -c 'select(type == "object")' "$f" 2>/dev/null || :
+  done | jq -rs --arg me "$ME" --argjson mine "$1" --argjson m "$PREFER_MARGIN" --argjson now "$(now)" --argjson fresh "$PREFER_FRESH_S" '
+    map(select(.host != $me and (.host | type) == "string" and (.host | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$"))
+      and .candidate == true and .ready == true and (.headroom | type) == "number"
+      and $now - (.at // 0) <= $fresh and .headroom >= $mine + $m))
+    | max_by(.headroom) // empty | "\(.host) \(.headroom)"' 2>/dev/null
+}
+
+# hand_over <peer>: name <peer> the holder for a TTL on the remote that decides (origin, then backup over
+# it), so its next renew or gate renews the lease as its own; rc 1, the lease left as it was, when a lane
+# started meanwhile or the remote did not take it. This machine's record names <peer> first, so a gate
+# here stops passing before the peer can start a lane.
+hand_over() {
+  local to=$1 exp r=origin h e rr rc
+  exp=$(( $(now) + TTL_S ))
+  load_conf
+  url_of origin >/dev/null || r=backup
+  read -r h e rr 2>/dev/null < "$LOCAL" || :
+  save "$to" "$exp" "$r"
+  if [ -z "$(busy)" ]; then
+    take_on "$r" "$exp" '' "$to"; rc=$?
+  else
+    rc=5
+  fi
+  case "$rc" in
+    0) [ "$r" = backup ] || ! url_of backup >/dev/null || take_on backup "$exp" over "$to" || :
+       return 0 ;;
+    1) save "$HOLDER" "$HELD_TO" "$r" ;;
+    *) [ -z "${rr:-}" ] || save "$h" "$e" "$rr" ;;
+  esac
+  return 1
+}
+
+# prefer -> rc 0 when this holder handed the current lease to a peer with more headroom (PREFER_*), and
+# says so; rc 1 when it keeps it. prefer-<lease> ("<since> <last seen>") times the lead; one seen again
+# after a gap over the TTL (the renewer stopped) starts its window over.
+prefer() {
+  local st="$SYNC_DIR/prefer-$NAME" mine best since='' last='' t
+  [ "$NAME" = fleet ] && [ "$PREFER_MARGIN" != 0 ] || return 1
+  if ! mine=$("$NODE" headroom 2>/dev/null) || ! [[ "$mine" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] ||
+    ! best=$(lead "$mine") || [ -z "$best" ]; then
+    rm -f "$st"; return 1
+  fi
+  t=$(now)
+  read -r since last 2>/dev/null < "$st" || :
+  [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] || since=$t
+  printf '%s %s\n' "$since" "$t" > "$st"
+  [ $(( t - since )) -ge "$PREFER_WINDOW_S" ] && [ -z "$(busy)" ] || return 1
+  hand_over "${best%% *}" || return 1
+  rm -f "$st"
+  echo "fleet-lease: handed the $NAME lease to ${best%% *}: it published ${best#* } cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
 }
 
 # lock: this machine's lease lock, held to exit, so the timer and a gate never race each other.
@@ -310,6 +399,9 @@ renew_one() {
       *) held && h=1 ;;
     esac
   fi
+  if [ "$h" = 1 ] && prefer; then h=0; unpublish; fi
+  # A lead's window counts only while this machine holds the lease.
+  [ "$h" = 1 ] || rm -f "$SYNC_DIR/prefer-$NAME"
   follow "$h"
 }
 
