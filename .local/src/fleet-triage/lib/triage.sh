@@ -28,30 +28,31 @@ upsert_why() {
 # no longer a prefix of, since board_upsert finds a row by its key.
 upsert_split() {
   local head=${2%%, *} title
-  title=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent propose -- "$head" 2>/dev/null) && [ -n "$title" ] || return 1
+  title=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent propose -- "$head") && [ -n "$title" ] || return 1
   [[ "${title,,}" == "${1,,}"* ]] || return 1
   if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
 }
 
 # board_upsert <rows: key TAB text TAB priority, one a line> keeps exactly one open agent-board row
 # per key, matched as a lowercase title prefix (each key's shape is in lib/board-keys.sh, so the
-# backlog triager leaves the row's prefix alone). Each row is its title, the rest of the finding on a
-# detail line (upsert_split): a row whose title moved, or that takes its reason, is edited in place
-# with the rest as a new detail line, and one whose title matches writes nothing, so a change in the
-# rest alone is not written. An
-# add runs only for a key with no open row, and passes the key (`ptask add --key`), so the writer takes no other key's row for its near twin (ar-4296: two alerts
-# on one label, or one alert on two hosts, were twins, and the second had no row for days); an exit
-# 3 that still comes is a red with no row, and no item, since triage_promote queues a key's own row:
-# a failed write, never filed. A key with no open row but one closed in
-# the board feed's window (upsert_closed) has that row reopened and its text refreshed, never a new
-# row: a cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
-# 2026-11-18). A row whose condition cleared is triage_retire's. Every row is #size/s. A key upsert_split
-# finds no title for is a failed write. A reopen that
-# fails is said and the key is filed as a new row, and a row whose add or edit fails is said and
-# skipped, so one stuck row never stops the pass (ar-4064: one failed add skipped every red fix
-# promotion after it). An add the board's daily cap refuses (exit 6) is said, counted in
-# UPSERT_CAPPED and tried again next pass; a firing alert's row and a red marked urgent pass the
-# cap.
+# backlog triager leaves the row's prefix alone). Each row is its title, the rest of the finding on
+# a detail line (upsert_split), written by the add or the reopen that files the trip. A row whose
+# title moved, or that takes its reason, is edited in place, and one whose title matches writes
+# nothing, so a change in the rest alone is not written. The edit adds the rest as a detail line
+# only when the row's old title held it, a ", " that no title upsert_split gives has (a row filed
+# before titles were cut), so refreshes never pile up lines. An add runs only for a key with no open row, and passes the key (`ptask add
+# --key`), so the writer takes no other key's row for its near twin (ar-4296: two alerts on one
+# label, or one alert on two hosts, were twins, and the second had no row for days); an exit 3 that
+# still comes is a red with no row, and no item, since triage_promote queues a key's own row: a
+# failed write, never filed. A key with no open row but one closed in the board feed's window
+# (upsert_closed) has that row reopened and its text refreshed, never a new row: a cause that is red
+# again is the same work (alertmanager-fleet was filed 27 times in 7 days, 2026-11-18). A row whose
+# condition cleared is triage_retire's. Every row is #size/s. A key upsert_split finds no title for
+# is a failed write. A reopen that fails is said and the key is filed as a new row, and a row whose
+# add or edit fails is said and skipped, so one stuck row never stops the pass (ar-4064: one failed
+# add skipped every red fix promotion after it). An add the board's daily cap refuses (exit 6) is
+# said, counted in UPSERT_CAPPED and tried again next pass; a firing alert's row and a red marked
+# urgent pass the cap.
 # Each write names its row by id, since `notes ptask edit` refuses a query two open rows match: the
 # key's row is its first open row with an id marker, and only a key whose one row has none (written
 # by hand) is named by its prefix. A twin a race left open on the key (ar-5690) is dropped as a dup
@@ -129,6 +130,7 @@ board_upsert() {
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
+      [[ "$have" == *", "* ]] || detail=()   # a title upsert_split gave holds no ", ", so this row's rest is on its detail line
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text$tag" "${detail[@]}" >/dev/null; then edited=$((edited + 1))
       else say "edit failed for $p"; failed+=("$p"); fi
     fi

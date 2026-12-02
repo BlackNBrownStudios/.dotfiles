@@ -959,6 +959,12 @@ final_item() {
   assert_failure
   run outcome
   refute_output --partial FAILED
+  # a re-trip moves the title, and the edit adds no second detail line: the row's title holds no rest
+  printf '%s' $((T0 - 200000)) > "$TRIAGE_WATCH_STATE/links.since"
+  : > "$NLOG"
+  run "$SUBJECT_TRIAGE" triage
+  run grep -E -- "--agent edit .* --text check\(watch\): links tripped since $(date -d "@$((T0 - 200000))" +%F) #size/s$" "$NLOG"
+  assert_success
   # negative control: a title notes cuts short of the key cannot be found by its key, so it is a failed write
   printf '#!/usr/bin/env bash\n[ "$4" = propose ] && { echo "check(watch): li"; exit 0; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-cut"
   chmod +x "$SANDBOX/bin/notes-cut"
@@ -983,6 +989,9 @@ final_item() {
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
   run grep -c -- '--agent edit ar-777 --text check(watch): links tripped since' "$NLOG"
+  assert_output 1
+  # the old row held the whole finding in its title: the edit cuts it and moves the rest to a detail line
+  run grep -Ec -- '--agent edit ar-777 --text check\(watch\): links tripped since [0-9-]+ #size/s --detail expected: ' "$NLOG"
   assert_output 1
   run grep -c -- '--agent add check(watch): links' "$NLOG"
   assert_output 0
