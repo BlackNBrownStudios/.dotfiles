@@ -1,6 +1,8 @@
 [Unit]
 Description=Parakeet ONNX ASR daemon (gungan dictation backend: batch + live stream)
 Documentation=https://github.com/k2-fsa/sherpa-onnx
+# Armed on every host by the stowed wants link; runs only where home-config role asr-servers built the venv.
+ConditionPathExists=%h/.local/share/asr/parakeet-venv/bin/python
 
 [Service]
 Type=simple
