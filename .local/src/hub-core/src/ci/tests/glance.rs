@@ -617,79 +617,88 @@ fn work_folds_a_runs_shards_on_one_machine_the_most_first() {
     assert_eq!(by["tuf-b550"][0].n, 1);
 }
 
-/// ar-6081: the Unity line is each Unity scale set's jobs of its maxRunners, the fixed build
-/// slots added to build, busy or idle; an offline slot is no capacity.
-#[test]
-fn the_unity_pool_is_its_scale_sets_running_of_max_plus_the_fixed_build_slots() {
+/// A tree resource's series, named as kube-state-metrics names `<domain>/unity-tree`.
+fn tree(r: &str, v: &'static str) -> (Value, &'static str) {
+    (json!({"resource": format!("example_com_{r}")}), v)
+}
+
+/// The Unity sets as the cluster runs them (test 12, build 4, wide 4 maxRunners, a light set
+/// beside them) on 10 test trees and 4 build trees, two test jobs and one build job running.
+fn unity_pool() -> Infra {
     let mut i = Infra {
         ok: true,
         ..Default::default()
     };
-    let build = "self-hosted,linux,unity-build,unity-full";
     i.instant.insert(
         "pools",
         series(vec![
-            pool("arc-unity-test", "unity,arc-unity-test", "11"),
-            pool("arc-unity-build", "arc-unity-build", "5"),
+            pool("arc-unity-test", "unity,arc-unity-test", "12"),
+            pool("arc-unity-build", "arc-unity-build", "4"),
+            pool("arc-unity-wide", "arc-unity-wide", "4"),
             pool("arc-org-light", "light", "23"),
         ]),
     );
+    let trees = vec![tree("unity_tree", "10"), tree("unity_build_tree", "4")];
+    i.instant.insert("unity_trees", series(trees));
     let job = |j: &str| json!({"repo": "game", "job_name": j});
-    i.instant.insert(
-        "runners",
-        series(vec![
-            runner(
-                "arc",
-                "arc-unity-test-runner-a1",
-                "running",
-                "600",
-                "",
-                job("PlayMode 1"),
-            ),
-            runner(
-                "arc",
-                "arc-unity-test-runner-a2",
-                "running",
-                "600",
-                "",
-                job("PlayMode 2"),
-            ),
-            runner(
-                "ms-a2",
-                "ms-a2-unity-pool-1",
-                "running",
-                "60",
-                build,
-                job("Build"),
-            ),
-            runner(
-                "tuf-b550",
-                "tuf-b550-unity-pool-1",
-                "idle",
-                "0",
-                build,
-                json!({}),
-            ),
-            runner(
-                "deskslim-1",
-                "deskslim-1-unity-pool-1",
-                "offline",
-                "0",
-                build,
-                json!({}),
-            ),
-        ]),
-    );
+    let run = |name: &str, j: &str| runner("arc", name, "running", "600", "", job(j));
+    let runners = vec![
+        run("arc-unity-test-runner-a1", "PlayMode 1"),
+        run("arc-unity-test-runner-a2", "PlayMode 2"),
+        run("arc-unity-build-runner-b1", "Build"),
+    ];
+    i.instant.insert("runners", series(runners));
     i.derive();
-    let u = i.ci.glance.unity.clone().unwrap();
+    i
+}
+
+/// The Unity pool runs at most the warm trees its pods request, whatever the maxRunners: test 12
+/// on 10 trees runs 10, and build and wide share the build trees (2026-12-02: "11 of 20 max"
+/// while the trees let 14 run).
+#[test]
+fn the_unity_pool_ceiling_is_its_trees_not_its_max_runners_summed() {
+    let u = unity_pool().ci.glance.unity.unwrap();
     let sets: Vec<(&str, u32, u32)> = u
         .sets
         .iter()
         .map(|s| (s.name.as_str(), s.running, s.max))
         .collect();
-    assert_eq!(sets, [("build", 1, 7), ("test", 2, 11)]);
-    assert_eq!((u.running, u.max), (3, 18));
+    assert_eq!(sets, [("build", 1, 4), ("test", 2, 12), ("wide", 0, 4)]);
+    assert_eq!((u.running, u.ceiling), (3, Some(14)));
+    assert_eq!(
+        u.line,
+        "Unity 3 running of 14: build+wide 1/4 build trees (maxRunners 8), test 2/10 trees (maxRunners 12)"
+    );
     assert!(Infra::default().ci.glance.unity.is_none());
+}
+
+/// Unread trees give no ceiling, and the line says so rather than print the maxRunners.
+#[test]
+fn unread_unity_trees_give_no_ceiling_never_the_max_runners() {
+    let mut i = unity_pool();
+    i.unread.push(("unity_trees", "timeout".into()));
+    i.derive();
+    let u = i.ci.glance.unity.unwrap();
+    assert_eq!(u.ceiling, None);
+    assert_eq!(
+        u.line,
+        "Unity 3 running of -: build+wide 1/- build trees unread (maxRunners 8), test 2/- trees unread (maxRunners 12)"
+    );
+}
+
+/// A read that returns no series for a tree resource is unread too, never zero trees.
+#[test]
+fn a_unity_tree_resource_with_no_series_is_unread_not_zero() {
+    let mut i = unity_pool();
+    let trees = vec![tree("unity_build_tree", "4")];
+    i.instant.insert("unity_trees", series(trees));
+    i.derive();
+    let u = i.ci.glance.unity.unwrap();
+    assert_eq!(u.ceiling, None);
+    assert_eq!(
+        u.line,
+        "Unity 3 running of -: build+wide 1/4 build trees (maxRunners 8), test 2/- trees unread (maxRunners 12)"
+    );
 }
 
 /// ar-6081: the 1h and 5h pass rates are each kind's weighed by its count in the window, as
@@ -714,4 +723,100 @@ fn the_1h_and_5h_pass_rates_are_weighed_by_each_kinds_count() {
         head.contains(", 4 done 1h (75% passed), 10 done 5h, "),
         "{head}"
     );
+}
+
+/// Unity job pods for `unity_pool`: `placed` test pods on `node`, a CI node, one test pod and
+/// one light pod with no node; each test pod requests a test tree.
+fn unity_pods(i: &mut Infra, placed: usize, node: &str) {
+    let (mut pods, mut req) = (vec![], vec![]);
+    let mut add = |name: String, node: &str, phase: &str, cpu: &str, mem: &str, tree: bool| {
+        let (p, r) =
+            crate::jobpods::tests::pod(&name, "EphemeralRunner", &name, node, phase, cpu, mem);
+        pods.push(p);
+        req.extend(r);
+        if tree {
+            let t = json!({"pod": name, "resource": "example_com_unity_tree"});
+            req.extend(series(vec![(t, "1")]));
+        }
+    };
+    for n in 0..placed {
+        let name = format!("arc-unity-test-runner-t{n}");
+        add(name, node, "Running", "3.75", "12200000000", true);
+    }
+    add(
+        "arc-unity-test-runner-wait".into(),
+        "",
+        "Pending",
+        "3.75",
+        "12200000000",
+        true,
+    );
+    add(
+        "arc-org-light-runner-wait".into(),
+        "",
+        "Pending",
+        "1.69",
+        "1300000000",
+        false,
+    );
+    i.instant.insert("job_pods", pods);
+    i.instant.insert("job_requests", req);
+    let alloc = crate::jobpods::tests::alloc(node, "32", "98768805888");
+    i.instant.insert("ci_alloc", alloc);
+    i.derive();
+}
+
+/// ar-7399: a Unity test pod pending while every test tree is taken waits for a tree, not for
+/// room: "waiting for room: arc-unity-test (3.75 cpu 11G)" hid that the trees, not the nodes,
+/// held it. A light pod beside it still waits for room.
+#[test]
+fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
+    let mut i = unity_pool();
+    unity_pods(&mut i, 10, "ms-a2");
+    let g = &i.ci.glance;
+    assert_eq!(
+        g.pending_line.as_deref(),
+        Some("waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light (1.69 cpu 1.2G)")
+    );
+    let t = g
+        .pending
+        .iter()
+        .find(|p| p.kind == "arc-unity-test")
+        .unwrap();
+    assert_eq!(t.trees.as_deref(), Some("10/10 trees taken"));
+
+    // No node offering a tree is a wait for a tree too, never `0/0`.
+    let mut i = unity_pool();
+    let trees = vec![tree("unity_tree", "0"), tree("unity_build_tree", "4")];
+    i.instant.insert("unity_trees", series(trees));
+    unity_pods(&mut i, 0, "ms-a2");
+    assert_eq!(
+        i.ci.glance.pending_line.as_deref(),
+        Some("waiting for a tree: arc-unity-test (no trees offered); waiting for room: arc-org-light (1.69 cpu 1.2G)")
+    );
+}
+
+/// With a tree free, unread trees, or the taken trees on a node that offers none (ms-a2
+/// cordoned while another node offers the 10 the fixture reads), the trees are not shown full,
+/// so the pod waits for room as before.
+#[test]
+fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
+    let room =
+        Some("waiting for room: arc-org-light (1.69 cpu 1.2G), arc-unity-test (3.75 cpu 11G)");
+    let mut i = unity_pool();
+    unity_pods(&mut i, 9, "ms-a2");
+    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+
+    let mut i = unity_pool();
+    i.unread.push(("unity_trees", "timeout".into()));
+    unity_pods(&mut i, 10, "ms-a2");
+    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+
+    let mut i = unity_pool();
+    i.instant.insert(
+        "node_state",
+        vec![crate::jobpods::tests::node_state("ms-a2", "cordoned")],
+    );
+    unity_pods(&mut i, 10, "ms-a2");
+    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
 }

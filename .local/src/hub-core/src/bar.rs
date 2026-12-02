@@ -165,13 +165,58 @@ pub struct BarHost {
     /// is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
+    /// The one line the dropdown prints under the machine: why it takes no session, when it last
+    /// booted, the alerts firing with its name, its 7-day failure rate. None when the snapshot has
+    /// nothing to say of it, or is stale or unread.
+    pub note: Option<String>,
+}
+
+/// One worker as the last dispatch pass wrote it (`fleet-dispatch` `host_rows`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Slot {
+    pub name: String,
+    pub max_live: Option<i64>,
+    pub free: Option<i64>,
+    /// `host_why`: why it takes no session now, empty when it takes one.
+    pub why: String,
+    /// Epoch seconds of its last boot, from the probe.
+    pub boot: Option<i64>,
+    /// Alerts firing with its name as their label.
+    pub alerts: Vec<String>,
+    /// Sessions that ended `failed`, and that ended at all, on it in the last 7 days.
+    pub fails: Option<(i64, i64)>,
+}
+
+impl Slot {
+    /// The line under the machine, parts joined by commas; None with nothing to say.
+    fn note(&self, now: i64) -> Option<String> {
+        let mut parts: Vec<String> = vec![];
+        // Alerts and the rate come first: the width cap cuts the end of the line, and a long `why`
+        // would take the parts the line is for.
+        if !self.alerts.is_empty() {
+            parts.push(format!("{} firing", self.alerts.join(", ")));
+        }
+        if let Some((failed, total)) = self.fails.filter(|(_, t)| *t > 0) {
+            parts.push(format!(
+                "{failed} of {total} sessions failed in 7d ({:.1}%)",
+                failed as f64 * 100.0 / total as f64
+            ));
+        }
+        if let Some(b) = self.boot {
+            parts.push(format!("booted {} ago", agent_core::fmt::age(now - b)));
+        }
+        if !self.why.is_empty() {
+            parts.push(self.why.clone());
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
 }
 
 /// The workers' slots as the last dispatch pass read them (`fleet-dispatch` `hosts_write`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Workers {
-    /// (name, max_live, free) per worker in the roster.
-    pub rows: Vec<(String, Option<i64>, Option<i64>)>,
+    /// One row per worker in the roster.
+    pub rows: Vec<Slot>,
     /// The file's mtime, None when the rows came from no file.
     pub written: Option<std::time::SystemTime>,
 }
@@ -185,7 +230,25 @@ impl Workers {
             .iter()
             .filter_map(|h| {
                 let name = h["name"].as_str().filter(|n| !n.is_empty())?;
-                Some((name.to_string(), h["max_live"].as_i64(), h["free"].as_i64()))
+                Some(Slot {
+                    name: name.to_string(),
+                    max_live: h["max_live"].as_i64(),
+                    free: h["free"].as_i64(),
+                    why: h["why"].as_str().unwrap_or("").to_string(),
+                    boot: h["boot"].as_i64(),
+                    alerts: h["alerts"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str())
+                                .map(String::from)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    fails: h["fails"]["failed"]
+                        .as_i64()
+                        .zip(h["fails"]["total"].as_i64()),
+                })
             })
             .collect();
         Ok(Workers {
@@ -307,7 +370,7 @@ pub fn build(
             vec![]
         }
     };
-    bar.hosts = hosts(&bar.sessions, &slots);
+    bar.hosts = hosts(&bar.sessions, &slots, now);
     bar
 }
 
@@ -335,25 +398,26 @@ fn counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Count> {
 }
 
 /// The Machines roll-up: every host a session names, and every worker in the slots snapshot, which
-/// gives a worker its `max_live` and `free` (a worker with no session still shows its slots).
-fn hosts(sessions: &[BarSession], slots: &[(String, Option<i64>, Option<i64>)]) -> Vec<BarHost> {
+/// gives a worker its `max_live`, `free` and `note` (a worker with no session still shows its slots).
+fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
     let mut names: Vec<&str> = sessions.iter().map(|s| s.host.as_str()).collect();
-    names.extend(slots.iter().map(|(n, _, _)| n.as_str()));
+    names.extend(slots.iter().map(|s| s.name.as_str()));
     names.sort_unstable();
     names.dedup();
     let mut out: Vec<BarHost> = names
         .into_iter()
         .map(|name| {
             let on: Vec<&BarSession> = sessions.iter().filter(|s| s.host == name).collect();
-            let slot = slots.iter().find(|(n, _, _)| n == name);
+            let slot = slots.iter().find(|s| s.name == name);
             BarHost {
                 name: name.to_string(),
                 live: on.len(),
                 spaces: counts(on.iter().map(|s| space(&s.target))),
                 models: counts(on.iter().map(|s| s.runs_on.as_str())),
                 stuck: on.iter().filter(|s| s.bucket == STUCK).count(),
-                max_live: slot.and_then(|s| s.1),
-                free: slot.and_then(|s| s.2),
+                max_live: slot.and_then(|s| s.max_live),
+                free: slot.and_then(|s| s.free),
+                note: slot.and_then(|s| s.note(now)),
             }
         })
         .collect();
@@ -726,7 +790,38 @@ mod tests {
         assert_eq!(Workers::parse("[]").unwrap().rows, vec![]);
         let w =
             Workers::parse(r#"[{"name":"r","max_live":3,"free":null},{"max_live":1}]"#).unwrap();
-        assert_eq!(w.rows, vec![("r".to_string(), Some(3), None)]);
+        assert_eq!(
+            w.rows,
+            vec![Slot {
+                name: "r".into(),
+                max_live: Some(3),
+                ..Slot::default()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_worker_row_reads_its_why_boot_alerts_and_failure_rate() {
+        let w = Workers::parse(
+            r#"[{"name":"r","why":"r did not answer","boot":1000,"alerts":["HostDownUnexplained"],
+                 "fails":{"failed":34,"total":447}},
+                {"name":"q","why":"","boot":null,"alerts":[],"fails":null}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            w.rows[0].note(1000 + 3 * 3600).unwrap(),
+            "HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%), booted 3h ago, r did not answer"
+        );
+        // Negative controls: a row with nothing to say has no note, and a zero total is no rate.
+        assert_eq!(w.rows[1].note(5000), None);
+        let none = Slot {
+            fails: Some((0, 0)),
+            ..Slot::default()
+        };
+        assert_eq!(none.note(5000), None);
+        // A snapshot from before these fields reads as nothing to say, not as an error.
+        let old = Workers::parse(r#"[{"name":"r","max_live":3,"free":1}]"#).unwrap();
+        assert_eq!(old.rows[0].note(5000), None);
     }
 
     #[test]
