@@ -45,6 +45,40 @@ fn gate_pause(gate: &str) -> String {
     format!("Dispatch paused: {gate}")
 }
 
+/// The exceptions with the waiting item put on the gate line, and whether it was.
+fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Vec<Line>, bool) {
+    let (Some(g), Some(i)) = (gate, item) else {
+        return (exceptions.to_vec(), false);
+    };
+    let mut folded = false;
+    let shown = exceptions
+        .iter()
+        .map(|e| match e.text == g {
+            true => {
+                folded = true;
+                Line {
+                    text: format!("{g}. {i}"),
+                    ..e.clone()
+                }
+            }
+            false => e.clone(),
+        })
+        .collect();
+    (shown, folded)
+}
+
+/// How a starve is said: the gate that paused the pass when one did (its Do is the fix, and the
+/// starve's own cannot help while a gate holds), else the starve itself. The line's key follows.
+fn starve_says<'a>(paused: &Option<String>, gate: &'a str) -> (String, &'a str) {
+    match paused {
+        Some(p) => (gate_pause(p), gate),
+        None => (
+            "An urgent or high item sat ready too long, and nothing started it".into(),
+            "starved",
+        ),
+    }
+}
+
 /// The Do for each exception: what shows or fixes its cause, said after the point. Content, so
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
@@ -283,16 +317,8 @@ impl Verdict {
                     held_key,
                 );
             } else if starved {
-                // A gate that paused the pass is the cause, and its Do is the fix: the starve's
-                // own Do (run fleet-dispatch) cannot help while the gate holds.
-                match &paused {
-                    Some(p) => flag(Level::Red, gate_pause(p), held_key),
-                    None => flag(
-                        Level::Red,
-                        "An urgent or high item sat ready too long, and nothing started it".into(),
-                        "starved",
-                    ),
-                }
+                let (what, key) = starve_says(&paused, held_key);
+                flag(Level::Red, what, key);
             } else if blocked {
                 let p = paused.as_ref().map_or(String::new(), |p| format!(": {p}"));
                 flag(
@@ -378,40 +404,13 @@ impl Verdict {
         }
         let head = self.head();
         let starved = self.starved();
-        // A gate pause that starved the queue is one line, the exception `from_series` raised for
-        // it: the gate, then the item it keeps waiting.
-        let gate_line = self
-            .paused
-            .as_ref()
-            .filter(|_| starved && self.held() == 0)
-            .map(|p| gate_pause(p));
-        // A hold, a starve or a BLOCKED pass: something keeps ready work from starting.
-        let item = (self.get("dispatch.runnable").is_some()
-            && (self.held() > 0 || starved || self.blocked()))
-        .then(|| {
-            let verb = if gate_line.is_some() {
-                "ready"
-            } else {
-                "waiting"
-            };
-            self.waiting(ready().borrow(), starved, verb)
-        })
-        .flatten();
-        let folded = |e: &Line| match (&gate_line, &item) {
-            (Some(g), Some(i)) if &e.text == g => Some(Line {
-                text: format!("{g}. {i}"),
-                ..e.clone()
-            }),
-            _ => None,
-        };
-        let shown = |e: &Line| folded(e).unwrap_or_else(|| e.clone());
+        let gate_line = self.gate_starve();
+        let item = self.stalled_item(ready, gate_line.is_some());
+        let (shown, folded) = fold_item(&self.exceptions, gate_line.as_deref(), item.as_deref());
         let mut out = vec![head.map_or(Line::plain(Level::Ok, "Flowing".into()), |i| {
-            shown(&self.exceptions[i])
+            shown[i].clone()
         })];
-        if let Some(text) = item
-            .clone()
-            .filter(|_| !self.exceptions.iter().any(|e| folded(e).is_some()))
-        {
+        if let Some(text) = item.filter(|_| !folded) {
             let level = if starved { Level::Red } else { Level::Warn };
             out.push(Line {
                 to: "#flow/next".into(),
@@ -420,11 +419,11 @@ impl Verdict {
             });
         }
         out.extend(
-            self.exceptions
-                .iter()
+            shown
+                .into_iter()
                 .enumerate()
                 .filter(|(i, _)| Some(*i) != head)
-                .map(|(_, e)| shown(e)),
+                .map(|(_, e)| e),
         );
         if let Some(p) = &self.paused {
             // A hold, a BLOCKED pass or a starve already said its gate.
@@ -443,6 +442,28 @@ impl Verdict {
             ..Line::plain(Level::Nodata, format!("{a}: no room, {why}"))
         }));
         out
+    }
+
+    /// The line `from_series` raised for a gate pause that starved the queue (no hold), when one did.
+    fn gate_starve(&self) -> Option<String> {
+        let gate = self.paused.as_deref();
+        gate.filter(|_| self.starved() && self.held() == 0)
+            .map(gate_pause)
+    }
+
+    /// The item a hold, a starve or a BLOCKED pass keeps waiting, named only then; `fold` words it
+    /// "ready", for the gate line it joins.
+    fn stalled_item<R: std::borrow::Borrow<crate::bar::Ready>>(
+        &self,
+        ready: impl FnOnce() -> R,
+        fold: bool,
+    ) -> Option<String> {
+        let stalled = self.held() > 0 || self.starved() || self.blocked();
+        if self.get("dispatch.runnable").is_none() || !stalled {
+            return None;
+        }
+        let verb = if fold { "ready" } else { "waiting" };
+        self.waiting(ready().borrow(), self.starved(), verb)
     }
 
     /// The urgent item kept waiting (or with a starve, the oldest high one when no urgent item
