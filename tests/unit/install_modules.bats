@@ -107,22 +107,33 @@ overlay_install() {
   assert_output --partial "secret scan is off"
 }
 
-@test "with gh signed in, the private overlay is cloned by gh, not over ssh" {
-  # A fleet worker signed in to gh over https has no github.com host key, so the
-  # ssh clone failed and the overlay never arrived (razer-laptop, 2026-11-13).
+@test "with gh signed in, the private overlay is cloned over https with gh's credentials" {
+  # A worker signed in to gh has no github.com host key, so an ssh clone fails (razer-laptop,
+  # 2026-11-13), and `gh repo clone` follows the login's git_protocol, ssh on hp-victus (hc-1365).
   sandbox_init
   [ "$HOME" != "$(getent passwd "$(id -u)" | cut -d: -f6)" ]
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/stow"
+  # gh's own clone succeeds here, as it does on a login over https, so the base fails on the call.
   gh_script "echo \"gh \$*\" >>\"$BATS_TEST_TMPDIR/calls\"; [ \"\$1 \$2\" = \"repo clone\" ] && git init -q \"\$4\"; exit 0"
   printf '#!/bin/sh\necho "ssh $*" >>"%s/calls"\nexit 255\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/ssh"
+  local real_git
+  real_git=$(command -v git)
+  cat >"$BATS_TEST_TMPDIR/bin/git" <<STUB
+#!/bin/sh
+case " \$* " in
+  *" clone "*) echo "git \$*" >>"$BATS_TEST_TMPDIR/calls"; for a; do last=\$a; done; exec "$real_git" init -q "\$last" ;;
+esac
+exec "$real_git" "\$@"
+STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/"*
   deploy_skills() { :; }
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" run setup_dotfiles_private
   assert_success
   [ -d "$HOME/.dotfiles-private/.git" ]
   run cat "$BATS_TEST_TMPDIR/calls"
-  assert_output --partial "gh repo clone Kblack0610/.dotfiles-private $HOME/.dotfiles-private"
+  assert_output --partial "credential.https://github.com.helper=!gh auth git-credential clone https://github.com/Kblack0610/.dotfiles-private.git $HOME/.dotfiles-private"
+  refute_output --partial "repo clone"
   refute_output --partial "ssh "
 }
 

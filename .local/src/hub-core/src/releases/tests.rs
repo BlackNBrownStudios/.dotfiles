@@ -827,3 +827,44 @@ fn an_app_without_a_badge_says_no_check_and_a_failed_read_says_not_read() {
         .all(|a| a.checks.says == "not read" && a.checks.level == Level::Warn));
     assert_eq!(r.errors, ["app checks: vm: refused"]);
 }
+
+#[test]
+fn deploys_today_counts_the_ok_ones_since_midnight_per_app_busiest_first() {
+    let dep = |state: &str, at: i64| Deploy {
+        state: state.into(),
+        at,
+        ..Deploy::default()
+    };
+    let chan = |history: Vec<Deploy>| Release {
+        deploys: Deploys {
+            history,
+            ..Deploys::default()
+        },
+        ..Release::default()
+    };
+    let app = |project: &str, channels: Vec<Release>| App {
+        project: project.into(),
+        channels,
+        ..App::default()
+    };
+    let r = Releases {
+        apps: vec![
+            app("b", vec![chan(vec![dep("ok", 150), dep("ok", 99)])]),
+            // Two channels sum; a failed or unfinished one and one before midnight count for none.
+            app(
+                "a",
+                vec![
+                    chan(vec![dep("ok", 100), dep("fail", 200), dep("pending", 200)]),
+                    chan(vec![dep("ok", 300)]),
+                ],
+            ),
+            app("none", vec![chan(vec![dep("ok", 10)])]),
+        ],
+        ..Releases::default()
+    };
+    assert_eq!(
+        r.deploys_today(100),
+        [("a".to_string(), 2), ("b".to_string(), 1)]
+    );
+    assert!(Releases::default().deploys_today(0).is_empty());
+}

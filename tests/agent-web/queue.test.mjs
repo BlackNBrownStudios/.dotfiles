@@ -48,7 +48,7 @@ const nodes = (over = {}) => [
   node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "flow", state: "", section: "" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "flow", state: "running", section: "running" } }),
   node("waiting", "waiting", { count: "2", hot: true, to: { tab: "home", state: "", section: "" } }),
-  node("done", "done 24h", { count: "9" }),
+  node("done", "done today", { count: "9" }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots. Clears when a session ends.";
 const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), unplaced: [], worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
@@ -139,13 +139,13 @@ const items = [
   item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
   item("q1", { timing: { in_state: 10 } }),
 ];
-const data = { at: 1793942700, sections: sections(items), table, needs_you: 1, done_today: 9, cancelled_today: 2, finished_at: "#log/work", sel: null };
+const data = { at: 1793942700, sections: sections(items), table, needs_you: 1, done_today: 9, checks_today: 2, finished_at: "#log/work", sel: null };
 // The server's answer for these rows; `rest` adds to the answer, `over` to a section's summary.
 const answer = (list, { over, rest } = {}) => ({ ...data, sections: sections(list, over), ...rest });
 // `load({ items })` seats the sections these rows fall in; a finished row a link opened is `opened`.
 const load = (d = data, over = {}) => {
   run("st.tab = 'flow'; st.arg = ''; st.views.flow = ''; Object.assign(qcd, { data: null, err: null, msg: '', promoting: null })");
-  Object.assign(run("qst"), { sections: d.items ? sections(d.items, d.over) : d.sections, table: d.table || table, needs: d.needs_you ?? 1, done: d.done_today ?? 9, cancelled: d.cancelled_today ?? 2, finishedAt: "#log/work", sel: "", selRow: null, err: null, stats: {}, open: {}, hist: {}, candCounts: null, candErr: null, ...over });
+  Object.assign(run("qst"), { sections: d.items ? sections(d.items, d.over) : d.sections, table: d.table || table, needs: d.needs_you ?? 1, done: d.done_today ?? 9, checks: d.checks_today ?? 2, finishedAt: "#log/work", sel: "", selRow: null, err: null, stats: {}, open: {}, hist: {}, candCounts: null, candErr: null, ...over });
 };
 const opened = (i) => load({ items: [] }, { sel: i.slug, selRow: i });
 const draw = () => { run("qst.render()"); return parts["q-list"].innerHTML; };
@@ -221,7 +221,7 @@ test("the Queue is a section per state, worst first, each with only its own colu
 
 test("finished work is a count linked to Log, never a section; a count not read draws nothing", () => {
   load();
-  assert.match(draw(), /<div class="cline qdone">Done 9, cancelled 2 today <a class="glink" href="#log\/work">open in Log<\/a><\/div>/);
+  assert.match(draw(), /<div class="cline qdone">Done 9 shipped, 2 checks today <a class="glink" href="#log\/work">open in Log<\/a><\/div>/);
   assert.doesNotMatch(draw(), /id="sec-(done|log)"/);
   load(data, { done: null });
   assert.doesNotMatch(draw(), /qdone|Done \d/, "unread says nothing, never 0");
