@@ -761,7 +761,7 @@ land_brief() {
 
 # ask_rule [<row>] -- a question blocks only the step that needs it. Reap (settle_item, ask_home) returns a
 # session's item to its board row behind the ask once the session is gone, so the session never moves it
-# itself; an item with no row or an open PR parks in waiting/ instead, so with no <row> the window stays
+# itself; an item with no row, an open PR or pushed work parks in waiting/ instead, so with no <row> the window stays
 # open. With a row the session ends with /wind-down auto, whose teardown reopens it on the answer
 # (agent-ask reopen-on-answer).
 # no_human <slug> -- the same for a headless harness, whose run ends when it stops: reap puts the item

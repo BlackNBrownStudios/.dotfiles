@@ -145,7 +145,7 @@ load 'common'
   assert_output --partial 'already opened o/game#12: check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
-@test "reap: a gone session's item held by the ask its ask: field names, with no PR, goes back to its board row gated on it; with no row it waits in waiting/" {
+@test "reap: a gone session's item held by the ask its ask: field names, with no PR, goes back to its board row gated on it; with no row or a pushed branch it waits in waiting/" {
   project game beta "$SANDBOX/repos/game"
   started_item p lab:game-agent-1 '' '' human waiting
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
@@ -157,13 +157,19 @@ load 'common'
   assert_called "tag --add ask/$id/yes/no gm-4"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" end_reason)" returned
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-p.md 2>/dev/null)" ] || fail "a wait on the human was left in queued/"
-  # An item with no row has nothing to carry the gate: it waits in waiting/ on the ask.
+  # An item with no row has nothing to carry the gate, and one with a pushed branch has work a new item
+  # would not start from: each waits in waiting/ on the ask.
   started_item q lab:game-agent-2
   agent-queue set q ask="$id" >/dev/null
+  started_item b lab:game-agent-3
+  agent-queue set b ask="$id" row=game:gm-8 branch=agent-3-fix >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
   assert_output --partial "queue item q waiting on ask $id (game-agent-2 ended)"
-  assert_equal "$(agent-queue show q --json | jq -r .state)" waiting
+  assert_output --partial "queue item b waiting on ask $id (game-agent-3 ended)"
+  assert_equal "$(agent-queue show q --json | jq -r .state) $(agent-queue show b --json | jq -r .state)" "waiting waiting"
+  assert_not_called "tag --add ask/"
 }
 
 # ar-7309: the items `requeue --ask` held in queued/ go where a wait on the human lives, once, in reap.

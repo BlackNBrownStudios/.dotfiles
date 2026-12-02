@@ -649,10 +649,11 @@ settle_provider() {
 # (agent-queue return --gate): dispatch promotes the row once the human answers, and ask_decisions carries the
 # answer into the new brief. One the row cannot carry waits in waiting/ on the ask, as settle_partial parks a
 # partial landing, and the answer sends it back to the queue with the decision (agent-ask requeue_waiting): an
-# open PR (a returned item would leave it stranded, and adopt-prs would give it a lander past the ask) and an
-# item with no row (a validate, red or after-deploy item, whose fields a row cannot carry). A queued item (the
-# sweep, reap_ask_held) is returned only while still queued (AQ_RETURN_QUEUED). Prints where it went; fails
-# when neither took it, or when a waiting item's row refused it.
+# open PR (a returned item would leave it stranded, and adopt-prs would give it a lander past the ask), work a
+# new item would not start from (a pushed `branch:` or a `salvage:`), and an item with no row (a validate, red or
+# after-deploy item, whose fields a row cannot carry). A queued item (the sweep, reap_ask_held) is returned only
+# while still queued (AQ_RETURN_QUEUED). Prints where it went; fails when neither took it, when a waiting item's
+# row refused it, or when the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
 ask_home() {
   local err cur
   if row_carries "$2"; then
@@ -664,6 +665,7 @@ ask_home() {
     cur=$(item_state "$1")
     [ "$cur" != "done" ] || { echo "returned behind ask ${3%%=*}, but: ${err##*$'\n'}"; return 0; }
     [ "$cur" = "$4" ] || return 1
+    case "$err" in *"already clear"* | *"can never clear"*) return 1 ;; esac
   fi
   # Already in waiting/, its row refused it: reap_stuck holds it, rather than a note and a log line every pass.
   [ "$4" != waiting ] || return 1
@@ -672,9 +674,13 @@ ask_home() {
   echo "waiting on ask ${3%%=*}"
 }
 
-# row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has no PR and
-# a row, `row:` or a `from: board:` (agent-queue item_row).
-row_carries() { jq -e '(.pr // "") == "" and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null; }
+# row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has a row
+# (`row:` or a `from: board:`, agent-queue item_row) and no work a new item would lose (a PR, a pushed
+# `branch:`, a `salvage:`).
+row_carries() {
+  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == ""
+    and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null
+}
 
 # reap_ask_held -- the queued items a pending ask holds (`requeue --ask` put them there until ar-7309) go where
 # ask_home puts a wait on the human. Nothing queues one any more, so once those are gone it finds none: an
@@ -684,7 +690,10 @@ reap_ask_held() {
   while IFS=$'\t' read -r slug ask; do
     it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || continue
     if out=$(ask_home "$slug" "$it" "$ask" queued "queued on ask ${ask%%=*}"); then logline "reap: queue item $slug $out"
-    else logline "reap: queue item $slug stays queued on ask ${ask%%=*}: neither its row nor waiting/ took it"; fi
+    else
+      reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $slug stays queued on ask ${ask%%=*}: neither its row nor waiting/ took it" \
+        "chore(review): queue item $slug has stayed queued on ask ${ask%%=*} for ${DISPATCH_ORPHAN_HOURS}h with no row or waiting/ taking it; return it or close it"
+    fi
   done < <(agent-queue list --json --state queued 2>/dev/null |
     jq -r '(.hold // "" | tostring | capture("^ask:(?<a>[^ ]+) \\(pending\\)").a) as $a | [.slug, $a] | @tsv' 2>/dev/null)
 }
@@ -695,18 +704,18 @@ reap_ask_held() {
 # (where a --pr-only run leaves it; waiting/ is only for an item whose session needs the human), CLOSED is failed; a state its forge cannot read (so_pr_view), or a bare pr: whose PR
 # lacks the item's stamp, leaves it for the next pass. No PR but a `report` (a doc+ask kind's
 # doc, a stack-review report) is done ok: that was the deliverable. A review item with neither stays
-# parked, and so does a waiting one with a pending ask; a waiting one with no ask goes back to queued/
-# once (ar-5661). Any other item with neither is failed, the reason in note.
+# parked, and so does a waiting one whose pending ask its row cannot carry; a waiting one with no ask goes
+# back to queued/ once (ar-5661). Any other item with neither is failed, the reason in note.
 # Every move is a compare-and-set on the state read here (`--if`), and a note is written only after
 # it: an item its session closed or a human requeued meanwhile is left as it is. So is one already queued
 # when read here: item_sessions lists none, so its session (on an ask) or a human requeued it after that
 # list, and it waits for its next start, PR or not (consoles-p3 failed so, 2026-11-13, ar-2267). merged: goes first,
 # since agent-queue closes an item with a PR ok only once it has one; it is the PR's fact either way.
 # A Codex or opencode run that ends without closing also records why (item_end, --end): this is the only live writer of
-# end_reason, and the reason is named in the note. A run that was blocked, not wrong, goes back to queued/
-# instead of failing: one with a pending ask for its item is held on that ask (PR or not), and one that
-# ended at the plan's usage limit, after a partial landing, or before its `after:` item finished, waits
-# there for its next start.
+# end_reason, and the reason is named in the note. A run that was blocked, not wrong, is not failed: one
+# with a pending ask for its item goes where ask_home puts a wait on the human (its board row behind the ask,
+# else waiting/; a review item too), and one that ended at the plan's usage limit, after a partial landing,
+# or before its `after:` item finished, goes back to queued/ for its next start.
 # Each note is added in front of the one the session left (note_add), never over it.
 settle_item() {
   local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after; st=$(item_state "$1")
