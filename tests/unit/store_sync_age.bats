@@ -326,3 +326,24 @@ notes_setup() {
   assert_failure 1
   assert_line --index 1 --regexp '^unreadable: .*notes-sync/sync.log is missing'
 }
+
+@test "--origin reads a lost side as current, since the sync goes on; without it the lost side is red (ar-7271)" {
+  printf '[2026-11-17 11:50:00] [h] COMPLETE: Sync finished\n' > "$LOG"
+  mkdir -p "$BATS_TEST_TMPDIR/lost" && : > "$BATS_TEST_TMPDIR/lost/queue__running__x.md.lost-1"
+  run "$BIN" "$LOG"
+  assert_failure 1
+  assert_output --partial "lost a side"
+  run "$BIN" --origin "$LOG"
+  assert_success
+  assert_output --partial "10 min ago"
+  # A conflict and a stale sync stay red under --origin.
+  : > "$BATS_TEST_TMPDIR/conflict"
+  run "$BIN" --origin "$LOG"
+  assert_failure 1
+  assert_output --partial "merge conflict"
+  rm "$BATS_TEST_TMPDIR/conflict"
+  printf '[2026-11-17 11:15:00] [h] COMPLETE: Sync finished\n' > "$LOG"
+  run "$BIN" --origin "$LOG"
+  assert_failure 1
+  assert_output --partial "stale"
+}

@@ -339,6 +339,14 @@ watch_gate() {
 # prints the add to run by hand). Never fails the landing: the merge stands.
 unlisted_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
+  # The agent store (`.agent`) is not on the Forgejo host the exporter reads (its repo API and git
+  # answer 404 there; the store remote is forge-primary) and has no workflows, so FORGEJO_REPOS cannot list it:
+  # the exporter would only add a source that never answers (ar-7236). No row is filed for it; if the store
+  # moves onto that host, drop this case and list it.
+  if [ "${1##*/}" = .agent ]; then
+    echo "prs: $1 is the agent store: no CI and off the exporter's forge, so no ledger row is filed" >&2
+    return 0
+  fi
   echo "prs: $1 is in no schedules-sync repos list, so the run ledger never reads it and fleet-bench's cleanup hold reads it as unread: add it to the exporter's FEED_REPOS or FORGEJO_REPOS (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else to a prsOnly tracker in project-map.json" >&2
   local row="fix(ledger): $1 is in no schedules-sync repos list, so nothing guards its main after a cleanup merge: add it to the exporter's repo list (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else a prsOnly tracker in project-map.json #high #size/s"
   out=$(notes ptask "$board" --agent add --why runtime-fault "$row" 2>&1 </dev/null) || rc=$?

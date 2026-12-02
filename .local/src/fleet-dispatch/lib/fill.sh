@@ -392,6 +392,19 @@ promote_held() {
   return 0
 }
 
+# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
+# project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
+# tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
+# #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
+# passed parent_gate. An epic never gets here: take_epic reads off_project itself.
+row_start_gate() {
+  local off
+  off=$(off_project "$1")
+  [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
+  parent_gate "$1" "$2" || return 1
+  [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -399,7 +412,7 @@ promote_held() {
 # (load_gates) is refused before the start, the human's Start too: the gate is the row's own word that
 # it waits. One exception: `start --now` (START_NOW, set by cmd_start alone, never a fill) takes a
 # pending #after/ as clear and logs it, since an order between rows is not a decision; an ask, rbw,
-# hold or dead gate still refuses. A parent is refused the same way (parent_gate). The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
+# hold or dead gate still refuses. A parent and an off project's row are refused the same way (row_start_gate). The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
 # reads), all but a time of day, which would hold the item again the next morning; once the item is
 # queued their hashtags come off the row. A hand start (PROMOTE_RESTART, cmd_start alone) also takes a row
 # left started by its own item that closed cancelled or failed (row_restart), filing a fresh item, never claiming it again;
@@ -454,7 +467,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  parent_gate "$project" "$key" || return 1
+  row_start_gate "$project" "$key" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -566,9 +579,10 @@ promoted_log() {
   else logline "filled queue item $slug from $project $lane row${tags:+ ($tags)}: $id"; fi
 }
 
-# cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the
-# human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. No load
-# gate: the item starts like any board item (a row gate not yet clear refuses it, promote). Who runs it
+# cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] (--raw LINE | --row ID) -- queue one row as the
+# human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. --row reads the line
+# by its id: the door `agent-queue add --row` names when it refuses an add that is not --running (ar-7240). No load
+# gate: the item starts like any board item (a row gate not yet clear refuses it, promote, as does an off project, --restart too). Who runs it
 # decides how agent-queue treats the add (agent-panel caller: a machine or a session under fleet-dispatch is a
 # capped pull like dispatch's own, fleet-triage triage's reds, and so is a one-shot the human started, on its item;
 # the human with no item is a hand start past the cap).
@@ -576,21 +590,27 @@ promoted_log() {
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
 cmd_promote() {
-  local project='' prof='' lane=human raw='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART='' PROMOTE_HAND=1   # promote() reads them; local, so they hold for this call alone
+  local project='' prof='' lane=human raw='' id='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART='' PROMOTE_HAND=1   # promote() reads them; local, so they hold for this call alone
   while [ $# -gt 0 ]; do
     case "$1" in
       --agent) lane=agent; shift; continue ;;
       --restart) PROMOTE_RESTART=1; shift; continue ;;
-      --project | --profile | --raw | --tags | --model) [ $# -ge 2 ] || { say "promote: $1 needs a value"; return 2; } ;;
+      --project | --profile | --raw | --row | --tags | --model) [ $# -ge 2 ] || { say "promote: $1 needs a value"; return 2; } ;;
       *) say "promote: unknown argument: $1"; return 2 ;;
     esac
-    case "$1" in --project) project=$2 ;; --profile) prof=$2 ;; --raw) raw=$2 ;; --tags) tags=$2 ;; --model) PROMOTE_MODEL=$2 ;; esac
+    case "$1" in --project) project=$2 ;; --profile) prof=$2 ;; --raw) raw=$2 ;; --row) id=${2,,} ;; --tags) tags=$2 ;; --model) PROMOTE_MODEL=$2 ;; esac
     shift 2
   done
-  [ -n "$project" ] && [ -n "$raw" ] || { say "promote: --project and --raw are required"; return 2; }
-  board=$(rows "$prof" "$project" "$lane")
-  key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
-  [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
+  [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
+  [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
+  if [ -n "$id" ]; then
+    raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
+    [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
+  else
+    board=$(rows "$prof" "$project" "$lane")
+    key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
+    [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
+  fi
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" \
     '{profile: $profile, project: $project, lane: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
 }
@@ -608,7 +628,7 @@ cmd_promote() {
 # --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
-  local id='' board c pri err kept='' rc queue_only='' a off
+  local id='' board c pri err kept='' rc queue_only='' a
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -631,10 +651,6 @@ cmd_pull_after() {
   # session it launches does not keep the row pipe.
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
-    # An off project's rows stay with the human here as in a pass (off_project): an ok close of a Unity
-    # item queued and started its next row past DISPATCH_OFF_PROJECTS (2026-11-29, the Unity pause).
-    off=$(off_project "$(jq -r .project <<<"$c")")
-    [ -z "$off" ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $off"; continue; }
     PROMOTED=''
     # Its reason goes to the log too: the closing session's stderr is gone once it ends. AQ_ROOM_KEEP
     # stops this pull's adds returning the rows it already queued to make room (agent-queue make_room).
