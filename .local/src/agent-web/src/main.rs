@@ -1148,7 +1148,9 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
 /// The pipeline line (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot and the stage
 /// registry with its holds.
 async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
-    let queue = s.queue.queue().await;
+    // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
+    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
+    queue.verdict = Some(verdict);
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();

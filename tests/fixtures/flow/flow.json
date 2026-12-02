@@ -7,7 +7,7 @@
     {"id": "queued", "label": "up next", "store": "~/.agent/queue/queued/", "bound": "step_age_p90_queued_max"},
     {"id": "running", "label": "running", "store": "~/.agent/queue/running/", "bound": "step_age_p90_running_max"},
     {"id": "review", "label": "on a PR", "store": "~/.agent/queue/review/", "bound": "step_age_p90_review_max"},
-    {"id": "waiting", "label": "needs you", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max"},
+    {"id": "waiting", "label": "waiting", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max"},
     {"id": "done", "label": "done 24h", "store": "~/.agent/queue/done/", "bound": null}
   ],
   "points": ["want"],

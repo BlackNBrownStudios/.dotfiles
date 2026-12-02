@@ -393,7 +393,7 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     assert_eq!(c.lists.last().unwrap().head, "Flow");
     assert_eq!(
         (flow(&c)[0].text.as_str(), flow(&c)[0].sub.as_str()),
-        ("Bottleneck: needs you, age p90 9h00m (225% of 4h00m).", "")
+        ("Bottleneck: waiting, age p90 9h00m (225% of 4h00m).", "")
     );
     // A snapshot that could not be read is said on the card, never as no bottleneck.
     let c = queue(&held, Some(&Err("state.json: bad json".into())), 0);
@@ -470,7 +470,8 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
 }
 
 #[test]
-fn queue_rows_are_the_flow_verdict_with_its_do_and_the_card_wears_the_worst() {
+fn the_card_wears_the_verdict_worst_and_its_flow_row_is_the_headline_while_the_lines_are_the_rails()
+{
     use crate::flow::tests::{pipe, queue as q};
     use crate::prom::Series;
     let s = |topic: &str, name: &str, v: f64| Series {
@@ -501,31 +502,27 @@ fn queue_rows_are_the_flow_verdict_with_its_do_and_the_card_wears_the_worst() {
     ));
     let c = queue(&held, Some(&Ok(Some(pipe(2.25)))), 1000);
     assert_eq!(c.level, Level::Red, "a hold that starved the queue is red");
+    // The verdict's lines are drawn under their nodes on the Flow tab, so the card says only the
+    // snapshot's headline, never a second copy of each line.
     let rows: Vec<_> = flow(&c)
         .iter()
         .map(|r| (r.level, r.text.as_str(), r.sub.as_str()))
         .collect();
-    assert_eq!(
-        rows[0],
-        (
-            Level::Red,
-            "Dispatch paused 10m: load 30 is over its cap of 25",
-            "See the fleet-pace skill"
-        )
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, Level::Warn);
+    assert!(rows[0].1.starts_with("Bottleneck: waiting, "), "{rows:?}");
+    // With no headline it counts the exceptions in the verdict's worst tone, and says where they are.
+    let c2 = queue(&held, None, 1000);
+    let rows: Vec<_> = flow(&c2)
+        .iter()
+        .map(|r| (r.level, r.text.as_str()))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, Level::Red);
+    assert!(
+        rows[0].1.ends_with("exception(s), drawn on the Flow tab"),
+        "{rows:?}"
     );
-    assert_eq!(
-        rows[rows.len() - 2],
-        (
-            Level::Warn,
-            "1 shepherd due line(s) unhandled",
-            "Use the shepherd skill, triage"
-        )
-    );
-    assert!(rows
-        .last()
-        .unwrap()
-        .1
-        .starts_with("Bottleneck: needs you, "));
     let part = |l: &str| {
         c.parts
             .iter()

@@ -308,14 +308,14 @@ pub fn queue(
     now: i64,
 ) -> Card {
     use crate::queue::State;
-    let (running, review, queued) = (
-        q.count(State::Running),
-        q.count(State::Review),
-        q.count(State::Queued),
-    );
+    let (running, review) = (q.count(State::Running), q.count(State::Review));
     // On deck is the queued items nothing holds, as waybar's Q: counts them; the rest are held.
     // With no stats read the card says "queued" and counts them all, never a runnable number.
-    let (on_deck, held) = (q.on_deck(), q.held());
+    let crate::queue::Queued {
+        all: queued,
+        ready: on_deck,
+        held,
+    } = q.queued_counts();
     let mut c = Card::new(
         "queue",
         "Queue",
@@ -403,19 +403,18 @@ pub fn queue(
         .rows(
             format!(
                 "Up next: {} ready, {} urgent, {} high",
-                ready.total, ready.urgent, ready.high
+                on_deck.map_or(ready.total, |n| n as usize),
+                ready.urgent,
+                ready.high
             ),
             said(next.take(SHOWN_FIRST).collect(), "Nothing ready"),
         );
     let mut flow = vec![];
+    // The one verdict is the snapshot's headline; the verdict's own lines are drawn under the rail
+    // node each names (`flow::Rail`), so here they only set the card's level and its Room parts.
+    let exceptions = q.verdict.as_ref().map_or(0, |v| v.exceptions.len());
     if let Some(v) = &q.verdict {
         c = room(c, v);
-        // Every line, uncapped: a hidden exception is one the human cannot act on.
-        flow = v
-            .lines(|| &ready)
-            .into_iter()
-            .map(|l| row(l.text, l.act, l.level, None))
-            .collect();
         let verdict = v.level();
         let rank = crate::queue_verdict::rank;
         if c.level == Level::Nodata || rank(verdict) > rank(c.level) {
@@ -423,12 +422,36 @@ pub fn queue(
         }
     }
     let read = pipeline.map(Result::as_ref);
+    let mut headline = false;
     if let Some(Ok(Some(p))) = read {
         // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
         if let Some(text) = p.headline_line(crate::flow::step_label) {
             let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
             let level = if stopped { Level::Red } else { Level::Warn };
             flow.push(row(text, String::new(), level, None));
+            headline = true;
+        }
+    }
+    // No headline: flowing, unless the verdict holds exceptions the Flow tab draws under their nodes.
+    if !headline {
+        if let Some(v) = &q.verdict {
+            flow.push(match exceptions {
+                0 if v.error.is_none() => row("Flowing", String::new(), Level::Ok, None),
+                0 => row(
+                    v.error
+                        .clone()
+                        .map_or(String::new(), |e| format!("No flow verdict: {e}")),
+                    String::new(),
+                    Level::Warn,
+                    None,
+                ),
+                n => row(
+                    format!("{n} exception(s), drawn on the Flow tab"),
+                    String::new(),
+                    v.level(),
+                    None,
+                ),
+            });
         }
     }
     c = c.rows("Flow", flow);

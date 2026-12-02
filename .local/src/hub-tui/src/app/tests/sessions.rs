@@ -114,7 +114,7 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
             .collect::<Vec<_>>()
     };
     let t = top(&mut a);
-    assert!(t[0].starts_with("PIPELINE  reading"), "{t:?}");
+    assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
     assert!(
         t[1].starts_with("INBOX -> intake -> agent backlog -> promote -> up next"),
         "{t:?}"
@@ -1034,7 +1034,7 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
     let lines: Vec<&str> = s.lines().collect();
     assert!(
             lines[0].contains(
-                "1 Home  2 Reports  3 Log  4 Queue  5 Sessions  6 Projects  7 Releases  8 Alerts  9 Infra  0 Schedules  Costs  Stack"
+                "1 Home  2 Reports  3 Log  4 Flow  5 Sessions  6 Projects  7 Releases  8 Alerts  9 Infra  0 Schedules  Costs  Stack"
             ),
             "{s}"
         );

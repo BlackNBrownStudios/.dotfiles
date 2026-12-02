@@ -36,6 +36,7 @@ pub fn fixture() -> Queue {
                 act: "See the fleet-pace skill".into(),
                 run: "",
                 to: String::new(),
+                node: "dispatch",
             }],
             ..Default::default()
         }),
@@ -189,7 +190,7 @@ fn the_table_opens_exceptions_first_with_every_column() {
 }
 
 #[test]
-fn the_flow_verdict_lines_wear_their_level() {
+fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
     let p = Palette { no_color: false };
     let fg = |q: &Queue, head: &str| {
         let lines = page(
@@ -203,18 +204,19 @@ fn the_flow_verdict_lines_wear_their_level() {
             None,
         )
         .0;
-        let l = lines
-            .iter()
-            .find(|l| plain(l).starts_with(head))
-            .expect("a verdict line");
-        l.style.patch(l.spans[0].style).fg
+        let l = lines.iter().find(|l| plain(l).starts_with(head))?;
+        Some(l.style.patch(l.spans[0].style).fg)
     };
     let mut q = fixture();
-    assert_eq!(fg(&q, "Dispatch "), p.warn().fg, "a pause reads amber");
-    // NEGATIVE CONTROL: with no exception the one line is Flowing, green, not amber.
+    assert_eq!(
+        fg(&q, "dispatch: Dispatch "),
+        Some(p.warn().fg),
+        "a pause reads amber"
+    );
+    // NEGATIVE CONTROL: with no exception the verdict says nothing: no Flowing line, no step line.
     q.verdict = Some(Verdict::default());
-    assert_eq!(fg(&q, "Flowing."), p.good().fg);
-    assert_ne!(p.good().fg, p.warn().fg);
+    assert_eq!(fg(&q, "Flowing"), None);
+    assert_eq!(fg(&q, "dispatch: "), None);
 }
 
 #[test]
@@ -497,6 +499,10 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     ] {
         assert!(s.contains(want), "{want} missing from\n{s}");
     }
+    // The rail above the table has a step called waiting too: read the timeline from the detail.
+    let s = &s[s
+        .find("\nqueued ")
+        .unwrap_or_else(|| panic!("no timeline\n{s}"))..];
     let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h}\n{s}"));
     let order = [
         "queued ",
@@ -518,7 +524,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
         let row = s.lines().find(|l| l.starts_with(&format!("{stage} ")));
         assert!(row.is_some_and(|l| l.contains(gap)), "{stage}\n{s}");
     }
-    assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
+    assert!(line(s, "merged ").contains("abcdef1234"), "{s}");
     assert!(!s.contains("STATE "), "the detail replaces the table\n{s}");
     assert!(
         !s.contains("HISTORY"),

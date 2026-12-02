@@ -1,5 +1,5 @@
 //! The flow strip: where work sits between a captured thought and a landed PR, as one row of
-//! chips (`inbox | intake | agent backlog | promote | up next | dispatch | running | on a PR | needs you | land | done 24h | drain`).
+//! chips (`inbox | intake | agent backlog | promote | up next | dispatch | running | on a PR | waiting | land | done 24h | drain`).
 //! The chips are the stage registry's (`stage_switch::Stages`): a chip per state in its order and
 //! words, and a chip per stage just before the state it moves work to, which reads stopped while its
 //! hold stands (plan lib-caller-sh-69-caller-hand-breezy-prism P4). Only the drain is the strip's own.
@@ -7,7 +7,7 @@
 //! Queue card takes its bottleneck (`cards::queue`), from this one builder, so the hub TUI and agent-web cannot
 //! word or count it differently.
 //!
-//! Where each number comes from: the queue's own chips (up next, running, on a PR, needs you) are the live
+//! Where each number comes from: the queue's own chips (up next, running, on a PR, waiting) are the live
 //! queue, the count of the state (the Home and waybar number), so the section under running or on a PR can hold fewer: its stuck rows sit under Stuck (done 24h is agent-queue's rolling count,
 //! and its chip opens Log, which owns finished work); inbox and agent backlog are fleet-bench's
 //! snapshot (`pipeline`), the only owner of those two; done 24h and the drain are
@@ -65,7 +65,7 @@ impl Chip {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Strip {
     pub chips: Vec<Chip>,
-    /// `Bottleneck: needs you, age p90 9h (225% of 4h): ...`, the snapshot's headline.
+    /// `Bottleneck: waiting, age p90 9h (225% of 4h): ...`, the snapshot's headline.
     pub headline: Option<String>,
     /// When fleet-bench last wrote the snapshot the inbox and agent backlog chips read.
     pub as_of: Option<String>,
@@ -136,7 +136,16 @@ fn state_chip(id: &str, label: &str, queue: Option<&Queue>) -> Chip {
         "queued" => (n(State::Queued), queue_to("ready")),
         "running" => (n(State::Running), queue_to("running")),
         "review" => (n(State::Review), queue_to("on a PR")),
-        "waiting" => (n(State::Waiting), queue_to("needs you")),
+        // What waits on the human is Home's Needs you, the one place that lists and answers it
+        // (dashboards rule 2): the box keeps the queue's count and opens Home.
+        "waiting" => (
+            n(State::Waiting),
+            Some(Target {
+                tab: "home",
+                state: "",
+                section: "",
+            }),
+        ),
         // Finished work is Log's, not a section of the Queue tab.
         "done" => (
             recent.map(|r| r.done_24h.to_string()),
@@ -223,7 +232,7 @@ impl Strip {
 }
 
 /// A pipeline step in the strip's own words, the registry's: the record's `queued` is "up next" and
-/// `waiting` "needs you". With no registry the step's own name.
+/// `waiting` "waiting". With no registry the step's own name.
 pub fn step_label(step: &str) -> String {
     crate::stage_switch::registry().map_or(step.to_string(), |r| r.label(step).to_string())
 }
@@ -303,6 +312,19 @@ pub struct Node {
     pub problems: Vec<Trouble>,
     /// The step with the most problems, when it is another one.
     pub elsewhere: Option<String>,
+    /// The flow verdict's lines about this node (`queue_verdict`), each with its Do: what the Flow
+    /// tab draws under the node, where the Queue tab's banners used to be.
+    pub said: Vec<Said>,
+}
+
+/// One line of the flow verdict as a surface draws it: a sentence with its Do, its tone, the page
+/// that shows its cause and the runner whose Run now answers it (`queue_verdict::Line`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Said {
+    pub line: String,
+    pub tone: crate::vocab::Level,
+    pub to: String,
+    pub run: &'static str,
 }
 
 /// The line: every step but the drain, which rides in up next's detail.
@@ -313,6 +335,8 @@ pub struct Rail {
     pub loops: Vec<Node>,
     /// The ways out of the line, one per registry exit in its order.
     pub exits: Vec<Node>,
+    /// The verdict lines that name no node: the verdict could not be read. Nothing wrong says nothing.
+    pub unplaced: Vec<Said>,
     /// Why the loops' and exits' counts read `-`: the snapshot has none, or could not count them.
     pub moves_note: Option<String>,
     /// The node that starts open: the one the headline names, else the one with the most problems.
@@ -444,7 +468,19 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
         problems_n: s.and_then(|s| s.problems_n).unwrap_or(0),
         problems: s.map_or(vec![], |s| s.problems.iter().map(Trouble::from).collect()),
         elsewhere: None,
+        said: vec![],
     }
+}
+
+/// A state's sub-count (`12 ready` under queued, `3 stuck` under running): said after its age, and
+/// as the first detail line. None, or a part of none, says nothing; the count above it is whole.
+fn part(n: &mut Node, count: Option<u64>, word: &str) {
+    let Some(c) = count.filter(|c| *c > 0 || word == "ready") else {
+        return;
+    };
+    let said = format!("{c} {word}");
+    n.sub = format!("{} {said}", n.sub);
+    n.facts.insert(n.facts.len().min(1), said);
 }
 
 /// Why the items in `state` sit there, most common first. None when none does.
@@ -534,6 +570,7 @@ fn lane(kind: &'static str, m: &MoveDef, n: Option<u64>, stages: &Stages) -> Nod
         problems_n: 0,
         problems: vec![],
         elsewhere: None,
+        said: vec![],
     }
 }
 
@@ -616,11 +653,33 @@ impl Rail {
             .map(|c| node(c, step_of(p, &c.key), drain))
             .collect();
         if let Some(q) = queue.filter(|q| q.list_read()) {
+            let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
             for n in nodes.iter_mut() {
                 match n.key.as_str() {
                     "waiting" => n.facts.extend(why(q, State::Waiting, "Why waiting")),
                     "review" => n.facts.extend(why(q, State::Review, "Why on a PR")),
+                    // The count is every item in the state; ready and stuck are its parts.
+                    "queued" => part(n, q.queued_counts().ready, "ready"),
+                    "running" => part(n, Some(q.stuck_running(at) as u64), "stuck"),
                     _ => {}
+                }
+            }
+        }
+        let mut unplaced = vec![];
+        if let Some(v) = queue.and_then(|q| q.verdict.as_ref()) {
+            let lines =
+                v.lines(|| crate::bar::ready(queue.expect("a verdict came from the queue"), now));
+            for l in lines {
+                let said = Said {
+                    line: l.said(),
+                    tone: crate::vocab::Level::from(l.level),
+                    to: l.to,
+                    run: l.run,
+                };
+                match nodes.iter_mut().find(|n| n.key == l.node) {
+                    Some(n) => n.said.push(said),
+                    None if l.level != crate::home::Level::Ok => unplaced.push(said),
+                    None => {}
                 }
             }
         }
@@ -644,6 +703,7 @@ impl Rail {
             nodes,
             loops,
             exits,
+            unplaced,
             moves_note,
             headline: strip.headline,
             as_of: strip.as_of,
@@ -716,7 +776,7 @@ pub(crate) mod tests {
         st.set_pipeline(&Ok(Some(pipe(0.5))));
         assert_eq!(
             st.line(),
-            "inbox 4 | intake - | agent backlog 312 | promote 0 | up next 2 | dispatch 21 | running 1 | on a PR 1 | needs you 1 | land - | done 24h 280 | drain 6h +41/-52 shrinking"
+            "inbox 4 | intake - | agent backlog 312 | promote 0 | up next 2 | dispatch 21 | running 1 | on a PR 1 | waiting 1 | land - | done 24h 280 | drain 6h +41/-52 shrinking"
         );
         let to: Vec<_> = st
             .chips
@@ -734,7 +794,7 @@ pub(crate) mod tests {
                 Some(("flow", "")),
                 Some(("flow", "running")),
                 Some(("flow", "on a PR")),
-                Some(("flow", "needs you")),
+                Some(("home", "")),
                 None,
                 Some(("log", "")),
                 Some(("flow", "")),
@@ -745,7 +805,7 @@ pub(crate) mod tests {
             .iter()
             .filter_map(|c| c.to.map(|t| t.section))
             .collect();
-        assert_eq!(at, ["", "next", "", "running", "pr", "needs", "", ""]);
+        assert_eq!(at, ["", "next", "", "running", "pr", "", "", ""]);
         assert!(st.chips.iter().all(|c| !c.hot) && st.headline.is_none());
     }
 
@@ -762,11 +822,11 @@ pub(crate) mod tests {
         assert_eq!(
             hot,
             ["waiting"],
-            "the record's `waiting` is the needs-you chip"
+            "the record's `waiting` is the waiting chip"
         );
         assert_eq!(
             st.headline.as_deref(),
-            Some("Bottleneck: needs you, age p90 9h00m (225% of 4h00m)."),
+            Some("Bottleneck: waiting, age p90 9h00m (225% of 4h00m)."),
             "the record's step is named as its chip"
         );
     }
@@ -776,7 +836,7 @@ pub(crate) mod tests {
         let mut st = Strip::build(None, &stages());
         assert_eq!(
             st.line(),
-            "inbox - | intake - | agent backlog - | promote - | up next - | dispatch - | running - | on a PR - | needs you - | land - | done 24h - | drain -"
+            "inbox - | intake - | agent backlog - | promote - | up next - | dispatch - | running - | on a PR - | waiting - | land - | done 24h - | drain -"
         );
         // No snapshot: the queue's chips stand and inbox and agent backlog stay `-`.
         let mut q = Strip::build(Some(&queue()), &stages());
@@ -1196,7 +1256,7 @@ pub(crate) mod tests {
         let cancelled = r.exits.iter().find(|n| n.key == "exit:cancelled").unwrap();
         assert_eq!(
             cancelled.facts[0],
-            "leaves from up next or running or on a PR or needs you"
+            "leaves from up next or running or on a PR or waiting"
         );
         assert_eq!(r.moves_note, None);
         // The entries open in one walk: steps, loops, exits.
@@ -1227,11 +1287,135 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn queued_says_its_ready_part_and_running_its_stuck_part_after_the_age_and_waiting_opens_home()
+    {
+        use crate::queue::{Sitting, Stats};
+        let mut q = queue();
+        q.stats = Some(Stats {
+            sitting: Some(Sitting {
+                queued: 2,
+                runnable: 1,
+                ..Sitting::default()
+            }),
+            ..Stats::default()
+        });
+        q.items[0].started = Some("2026-11-06T10:00:00Z".into());
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
+            .unwrap()
+            .timestamp();
+        let at_rest = Rail::build(Some(&q), Some(&Ok(Some(stuck()))), &stages(), now);
+        assert!(
+            !node_at(&at_rest, "running").sub.contains("stuck"),
+            "a run nothing has flagged is not stuck"
+        );
+        q.sessions = Some(std::collections::HashMap::from([(
+            "a".to_string(),
+            crate::queue::Health {
+                bucket: "STALLED".into(),
+                ..Default::default()
+            },
+        )]));
+        let r = Rail::build(Some(&q), Some(&Ok(Some(stuck()))), &stages(), now);
+        let queued = node_at(&r, "queued");
+        assert!(queued.sub.ends_with(" 1 ready"), "{}", queued.sub);
+        assert_eq!(
+            queued.count.as_deref(),
+            Some("2"),
+            "the box is the whole state"
+        );
+        assert_eq!(
+            queued.facts[1], "1 ready",
+            "its detail names the part first after the count line"
+        );
+        // NEGATIVE CONTROL: nothing stuck says nothing, never `0 stuck`; and a queue with no stats
+        // has no ready part to say.
+        let running = node_at(&r, "running");
+        assert!(running.sub.ends_with(" 1 stuck"), "{}", running.sub);
+        assert_eq!(
+            node_at(&r, "running").count.as_deref(),
+            node_at(&at_rest, "running").count.as_deref()
+        );
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), &stages(), 0);
+        assert!(!node_at(&r, "queued").sub.contains("ready"));
+        // The waiting box opens Home, where the asks are, not a section of this tab.
+        assert_eq!(
+            node_at(&r, "waiting")
+                .to
+                .as_ref()
+                .map(|t| (t.tab, t.section)),
+            Some(("home", ""))
+        );
+    }
+
+    #[test]
+    fn each_verdict_line_rides_its_node_and_a_verdict_about_itself_rides_the_rail() {
+        use crate::queue_verdict::{Line, Verdict};
+        let line = |level, text: &str, node: &'static str| Line {
+            level,
+            text: text.into(),
+            act: String::new(),
+            to: "#flow/next".into(),
+            run: "",
+            node,
+        };
+        let mut q = queue();
+        q.verdict = Some(Verdict {
+            exceptions: vec![
+                line(crate::home::Level::Warn, "Dispatch paused 10m", "dispatch"),
+                line(
+                    crate::home::Level::Warn,
+                    "1 shepherd due line(s) unhandled",
+                    "running",
+                ),
+            ],
+            ..Verdict::default()
+        });
+        let r = Rail::build(Some(&q), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
+        let said = |k: &str| -> Vec<String> {
+            node_at(&r, k).said.iter().map(|s| s.line.clone()).collect()
+        };
+        assert_eq!(said("dispatch"), ["Dispatch paused 10m."]);
+        assert_eq!(said("running"), ["1 shepherd due line(s) unhandled."]);
+        assert_eq!(node_at(&r, "dispatch").said[0].to, "#flow/next");
+        assert!(r.unplaced.is_empty());
+        // NEGATIVE CONTROL: a flowing verdict says nothing anywhere, and one that could not be read
+        // rides the rail as a line of its own, under no node.
+        q.verdict = Some(Verdict::default());
+        let r = Rail::build(Some(&q), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
+        assert!(r.nodes.iter().all(|n| n.said.is_empty()) && r.unplaced.is_empty());
+        q.verdict = Some(Verdict {
+            error: Some("prometheus is down".into()),
+            ..Verdict::default()
+        });
+        let r = Rail::build(Some(&q), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
+        assert!(r.nodes.iter().all(|n| n.said.is_empty()));
+        assert_eq!(r.unplaced.len(), 1);
+        assert!(r.unplaced[0]
+            .line
+            .starts_with("No flow verdict: prometheus is down"));
+        // A line for a node the registry lacks is still said, never dropped.
+        q.verdict = Some(Verdict {
+            exceptions: vec![line(
+                crate::home::Level::Warn,
+                "Dispatch paused 10m",
+                "nowhere",
+            )],
+            ..Verdict::default()
+        });
+        let r = Rail::build(Some(&q), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
+        assert_eq!(r.unplaced.len(), 1);
+    }
+
+    #[test]
     fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
         // fleet-bench writes null loops and exits when the ledger cannot be read.
         let r = Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
         assert!(r.loops.iter().chain(&r.exits).all(|n| n.count.is_none()));
-        assert!(r.moves_note.as_deref().unwrap().contains("could not count"));
+        assert!(r
+            .moves_note
+            .as_deref()
+            .unwrap()
+            .contains("no counts for them"));
         // No snapshot at all: the lines read `-` and the snapshot's own absence is what is said.
         let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
         assert!(none.loops.iter().all(|n| n.count.is_none()) && none.moves_note.is_none());

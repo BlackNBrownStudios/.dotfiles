@@ -546,16 +546,6 @@ pub fn page(
         .as_ref()
         .map_or(String::new(), |s| format!("  {}", s.line()));
     out.push(clip_line(heading("AGENT QUEUE", rest, p), w));
-    if let Some(v) = &q.verdict {
-        let lines = hub_core::queue_verdict::worst_first(
-            v.lines(|| hub_core::bar::ready(q, now)),
-            hub_core::queue_verdict::BANNER_LINES,
-        );
-        for l in lines {
-            let style = crate::hometab::level_style(l.level, p);
-            out.push(clip_line(Line::styled(l.said(), style), w));
-        }
-    }
     out.push(status_line(v, p, w));
     let all = q.rows(at(now));
     let rows = v.drawn(&all);
