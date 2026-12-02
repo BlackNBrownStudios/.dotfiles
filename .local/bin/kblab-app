@@ -160,12 +160,12 @@ sections() {
 
 # served <url>: the url's host is one of home-config's sites (gen-ha-launcher.py --list-sites).
 served() {
-    local gen="${HOME_CONFIG:-$HOME/dev/home/home-config}/scripts/ingress/gen-ha-launcher.py" sites host
+    local gen="${HOME_CONFIG:-$HOME/dev/home/home-config}/scripts/ingress/gen-ha-launcher.py" sites host site
     [ -f "$gen" ] || die "home-config not found: $gen"
     sites=$("$gen" --list-sites) || die "could not list sites from $gen"
     host=$(url_host "${1%%[?#]*}")
-    while IFS=$'\t' read -r _ _ url; do
-        [ "$(url_host "${url%%[?#]*}")" = "$host" ] && return 0
+    while IFS=$'\t' read -r _ _ site; do
+        [ "$(url_host "${site%%[?#]*}")" = "$host" ] && return 0
     done <<<"$sites"
     return 1
 }
