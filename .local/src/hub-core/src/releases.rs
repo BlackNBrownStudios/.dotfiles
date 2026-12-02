@@ -142,6 +142,15 @@ pub struct Deploys {
 }
 
 impl Deploys {
+    /// The deployments that succeeded since `midnight` (epoch seconds, local): a failed or unfinished
+    /// one is no deploy. The one count the Done today card's Deploys line reads.
+    pub fn today(&self, midnight: i64) -> usize {
+        self.history
+            .iter()
+            .filter(|d| d.state == "ok" && d.at >= midnight)
+            .count()
+    }
+
     /// The PREV cell: `not read` when the read failed, else `none` when there is none.
     fn prev_text(&self, none: &str) -> String {
         match (&self.error, &self.prev) {
@@ -771,6 +780,19 @@ pub struct Releases {
 }
 
 impl Releases {
+    /// The deploys since `midnight` per app, over its channels, busiest first (the name breaks a
+    /// tie); an app with none is left out.
+    pub fn deploys_today(&self, midnight: i64) -> Vec<(String, usize)> {
+        let mut by: std::collections::BTreeMap<String, usize> = Default::default();
+        for a in &self.apps {
+            let n: usize = a.channels.iter().map(|c| c.deploys.today(midnight)).sum();
+            *by.entry(a.project.clone()).or_default() += n;
+        }
+        let mut out: Vec<(String, usize)> = by.into_iter().filter(|(_, n)| *n > 0).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
     /// An app's word is bad (a drift, a tripped watch) or the snapshot could not be read: the
     /// Apps inner tab's count (`layout::inner_count`), so it shows while another one is open.
     pub fn needs_look(&self) -> bool {

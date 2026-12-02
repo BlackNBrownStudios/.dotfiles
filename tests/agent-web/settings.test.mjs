@@ -303,7 +303,7 @@ const stages = (held = {}) => ({
     stageRow("intake", "backlog", "want -> agent backlog"),
     stageRow("promote", "queued", "agent backlog -> up next"),
     stageRow("dispatch", "running", "up next -> running"),
-    stageRow("land", "done", "on a PR -> done 24h"),
+    stageRow("land", "done", "on a PR -> done today"),
   ].map((r) => ({ ...r, held: held[r.stage] || null })),
 });
 const live = (o = {}) => ({

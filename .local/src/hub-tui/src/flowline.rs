@@ -385,7 +385,7 @@ mod tests {
                 q,
                 run,
                 node("waiting", "needs you", "7", "p90 1.2d"),
-                node("done", "done 24h", "299", "24h"),
+                node("done", "done today", "299", "shipped today"),
             ],
             worst: 2,
             as_of: Some("09:41".into()),
@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(t[0], "FLOW  as of 09:41  [ ] entry  { } problem  o graph");
         assert_eq!(
             t[1],
-            "inbox -> agent backlog -> QUEUED   -> running -> needs you -> done 24h"
+            "inbox -> agent backlog -> QUEUED   -> running -> needs you -> done today"
         );
         assert_eq!(
             t[2],
@@ -414,7 +414,7 @@ mod tests {
         );
         assert_eq!(
             t[3],
-            "ok       p90 18.8d        p90 2.8d    p90 20h    p90 1.2d     24h"
+            "ok       p90 18.8d        p90 2.8d    p90 20h    p90 1.2d     shipped today"
         );
         assert_eq!(t[4], "                          ^^^^^^");
         assert_eq!(t[5], "STOPPED queued: Dispatch stopped 9h50m");
@@ -439,7 +439,7 @@ mod tests {
         );
         assert_eq!(
             t[2],
-            "inbox -> agent backlog -> promote -> queued   -> DISPATCH -> running -> needs you -> done 24h"
+            "inbox -> agent backlog -> promote -> queued   -> DISPATCH -> running -> needs you -> done today"
         );
         // The control: a snapshot with no headline adds no line.
         r.headline = None;

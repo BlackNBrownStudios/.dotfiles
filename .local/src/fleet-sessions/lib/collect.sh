@@ -21,11 +21,11 @@ collect_sources() {
   qhand=""
   [ ! -r "$KINDS" ] || qhand="$(jq -c --slurpfile k "$KINDS" '
   select((.type // "") as $t | $t != "" and $k[0][$t].exit == "doc+ask" and (.report // "") != "" and (.ask // "") != "")' "$CACHE/qall" 2>/dev/null)"
-  # The asks a live item holds through its ask:<id>[=<option>] tag. That item carries the ask on,
-  # so it is no longer an open question of the session that posted it, whatever state the item
-  # reaches before the answer (ar-764).
-  qheld="$(jq -r '(.tags // "") | splits("\\s+")
-  | select(startswith("ask:")) | .[4:] | sub("=.*"; "")' <<<"$qjson" 2>/dev/null)"
+  # The asks a live item holds through its ask:<id>[=<option>] tag, "<ask id>\t<the item's sessions>". That item
+  # carries the ask on, so it is no longer an open question of the session it took it from, whatever state the
+  # item reaches before the answer (ar-764); handed_asks says which sessions those are.
+  qheld="$(jq -r '(.sessions // "") as $s | (.tags // "") | splits("\\s+")
+  | select(startswith("ask:")) | .[4:] | sub("=.*"; "") | "\(.)\t\($s)"' <<<"$qjson" 2>/dev/null)"
   # "<state>\t<session>\t<sessions>\t<slug>\t<finished epoch>" per item, for item_of.
   qitems="$(jq -r '[.state, (.session // "" | if . == "" then "-" else . end),
     (.sessions // "" | if . == "" then "-" else . end), .slug,
@@ -165,7 +165,8 @@ collect_asks() {
   # window must stay open for the answer (the close step "its own asks are its only blockers"). askids: still its own, held_asks' too.
   local held ownids; held="$(held_asks "$qjson" "$item")"; ownids="$({ asks_for "$sid"; item_asks "$qjson" "$item" "$sid" "$panel"; printf '%s\n' "$held"; } | grep . | sort -u)"
   ownask=0; [ -n "$ownids" ] && ownask="$(wc -l <<<"$ownids")"; ownask=$((ownask + 0))
-  askids="$(grep . <<<"$ownids" | { if [ -n "$qheld" ]; then grep -vxF -f <(grep -vxF -f <(printf '%s\n' "$held") <<<"$qheld"); else cat; fi; } | paste -sd, -)"
+  local handed; handed="$(handed_asks "$qheld" "$sid" | grep -vxF -f <(printf '%s\n' "$held") || true)"
+  askids="$(grep . <<<"$ownids" | { if [ -n "$handed" ]; then grep -vxF -f <(printf '%s\n' "$handed"); else cat; fi; } | paste -sd, -)"
   asks=0; [ -n "$askids" ] && asks="$(tr ',' '\n' <<<"$askids" | wc -l)"
   hv=0; [ "$host" = - ] && [ -n "$pane" ] && grep -qxF "${target%%/*}/$pane" <<<"$heavy" && hv=1
   [ -z "$qblind" ] || blind_row
