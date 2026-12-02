@@ -230,6 +230,39 @@ held_return() {
   return 0
 }
 
+# outside_mark -- records on each queued item the other open red that holds it, as agent-queue's
+# `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work, else "finding <held_by>"), and clears
+# it with an `outside_cleared` stamp once that red no longer holds it, so `ready` and the queued age
+# count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The landing queue (DEEP_LANDING) is a
+# dispatch gate, not another red, so it is left out, as are the starved pools an urgent item goes past
+# (pool_pass). The item keeps no hold, so the pass weighs it as before. Unread findings change no mark.
+# Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
+# a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
+# made the p90 436m against its 420m bound, while each outage had its own watch.
+outside_mark() {
+  local it slug why was now cwords='' cread=0
+  load_findings || return 0
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    why=''
+    if cluster_item "$it"; then
+      [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
+      [ -z "$cwords" ] || why="cluster $cwords"
+    fi
+    [ -n "$why" ] || { why=$(DEEP_LANDING='' POOL_PASSED=0 finding_hold "$it"); why=${why:+finding $why}; }
+    was=$(jq -r '.outside_hold // ""' <<<"$it")
+    [ "$why" != "$was" ] || continue
+    slug=$(jq -r .slug <<<"$it")
+    if [ -n "$why" ]; then
+      agent-queue set "$slug" outside_hold="$why" >/dev/null 2>&1 || say "queue item $slug: could not record its outside hold ($why)"
+    else
+      agent-queue set "$slug" outside_hold= outside_cleared="$now" >/dev/null 2>&1 || say "queue item $slug: could not clear its outside hold ($was)"
+    fi
+  done < <(agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.hold == null)' 2>/dev/null)
+  return 0
+}
+
 # floor_open -- the live run sessions, plus what this pass started, are under DISPATCH_RUN_FLOOR: the
 # weekly pace does not hold this start. Load, fleet-assess, the reserve and holds still do.
 # FLOOR_LIVE is the count cmd_run read before its first start, so a start the session list has not
@@ -970,6 +1003,8 @@ floor_gate() {
 # cluster_item <item json> -- rc 0 for cluster work: an item of a project DISPATCH_CLUSTER_PROJECTS
 # names, which waits while the cluster is red or unreadable (pick_item). Every other item starts
 # whatever the cluster says.
+# cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
+cluster_words() { fleet-shepherd infra 2>/dev/null; }
 cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""' <<<"$1") "* ]]; }
 
 # cluster_login_item <item json> -- rc 0 for an item that needs the cluster login (kubeconfig, flux, the Pi
@@ -989,7 +1024,7 @@ load_gateway_down() {
   local infra
   [ "${GATEWAY_READ:-0}" = 1 ] && return 0
   GATEWAY_READ=1 GATEWAY_DOWN=''
-  infra=$(fleet-shepherd infra 2>/dev/null); [ -n "$infra" ] || return 0
+  infra=$(cluster_words); [ -n "$infra" ] || return 0
   GATEWAY_DOWN=$(gateway_why); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
 }
 
