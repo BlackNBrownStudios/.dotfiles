@@ -399,6 +399,35 @@ case "$1" in log) echo run-9 ;; classify)
   assert_failure; assert_output 'it is 3 points, and a trainee takes 1 at most'
 }
 
+# 2026-12-02: inbox-size is off since 2026-11-29, so 218 of 231 rows filed since carry a #size/ tag alone, and the pool read 0 of 129 (ar-7427).
+@test "trainee: a row with no points is taken by its size band when the lane's sizes name it; with no sizes, or another band, it is refused" {
+  trainee_ready
+  agent-queue add --project game --slug t-band --priority low --tags tier1 "Fix the save title #size/s" >/dev/null
+  agent-queue add --project game --slug t-band-m --priority low --tags tier1 "Fix the save footer #size/M" >/dev/null
+  # Negative control first: the lane names no sizes, so a band alone is no points.
+  run trainee_why "$(agent-queue show t-band --json)" gotrain
+  assert_failure; assert_output 'it carries no #pts/N'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":2,"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  TRAINEE_CONF=''
+  run trainee_why "$(agent-queue show t-band --json)" gotrain
+  assert_success
+  # Another band is refused, and the refusal names the bands the lane takes.
+  run trainee_why "$(agent-queue show t-band-m --json)" gotrain
+  assert_failure; assert_output 'it carries no #pts/N, and no #size/ a trainee takes (s)'
+  # The board row's size now wins over the task's tag, as its points do.
+  agent-queue set t-band-m row=game:gm-8 >/dev/null
+  echo '{"project":"game","id":"gm-8","size":"s"}' > "$NOTES_FIXTURE/board.rows"
+  run trainee_why "$(next_items --points | jq -c 'select(.slug == "t-band-m")')" gotrain
+  assert_success
+  # Points, where a row has them, still decide: a 3-point row of band s is over the lane's 2.
+  agent-queue add --project game --slug t-band-3 --priority low --tags tier1 "Fix the save border #pts/3 #size/s" >/dev/null
+  run trainee_why "$(agent-queue show t-band-3 --json)" gotrain
+  assert_failure; assert_output 'it is 3 points, and a trainee takes 2 at most'
+  # The queued pick reads a band-only item too.
+  run trainee_queued_pick gotrain "$(agent-queue show t-band --json)"
+  assert_success; assert_equal "$(jq -r .slug <<<"$output")" t-band
+}
+
 @test "negative control: with no trainee lane a sandboxed harness refuses a one-point row, pinned or routed; with the lane it starts" {
   trainee_ready
   agent-queue add --project game --slug t-pin --agent gotrain --priority urgent --tags tier1 "Fix the menu title #pts/1" >/dev/null
