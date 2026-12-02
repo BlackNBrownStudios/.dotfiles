@@ -474,7 +474,7 @@ make_unfillable_submodule() {
 @test "wt_prepare refetches once after a ref-lock race, and a fetch that still fails names git's cause (ar-3220)" {
   # 2026-12-01 22:08: a session's own fetch moved origin/main while dispatch's wt ran its fetch in
   # the same repo: "cannot lock ref ... is at X but expected Y", and the session was cut off the
-  # local trunk. The stub loses the race on the first fetch only; the retry reads the new value.
+  # local trunk. The git stub loses the race on the first fetch only; the retry reads the new value.
   make_repo
   git clone --quiet "$ORIGIN" "$SANDBOX/other"
   git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
@@ -482,28 +482,29 @@ make_unfillable_submodule() {
   tip=$(git -C "$ORIGIN" rev-parse main)
   wt_gh_has_token() { false; }
   so_forgejo_git_env() { :; }
-  timeout() {
-    shift
-    echo x >>"$SANDBOX/fetches"
-    if [ ! -e "$SANDBOX/raced" ]; then
-      : >"$SANDBOX/raced"
-      echo "error: cannot lock ref 'refs/remotes/origin/main': is at a but expected b" >&2
-      return 1
-    fi
-    command "$@"
-  }
+  mkdir -p "$SANDBOX/bin"
+  REAL_GIT=$(command -v git)
+  export REAL_GIT FETCH_LOG="$SANDBOX/fetches" FETCH_FAIL=race
+  cat >"$SANDBOX/bin/git" <<'STUB'
+#!/bin/sh
+[ "$3" = fetch ] || exec "$REAL_GIT" "$@"
+echo x >>"$FETCH_LOG"
+case "$FETCH_FAIL" in
+race) [ -e "$FETCH_LOG.raced" ] || { : >"$FETCH_LOG.raced"; echo "error: cannot lock ref 'refs/remotes/origin/main': is at a but expected b" >&2; exit 1; } ;;
+fatal) echo "fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid" >&2; exit 128 ;;
+esac
+exec "$REAL_GIT" "$@"
+STUB
+  chmod +x "$SANDBOX/bin/git"
+  export PATH="$SANDBOX/bin:$PATH"
   wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   refute_output --partial 'fetch failed'
-  assert_equal "$(wc -l <"$SANDBOX/fetches")" 2
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+  assert_equal "$(wc -l <"$SANDBOX/fetches")" 2
   # NEGATIVE CONTROL: any other failure is not retried, and the warning carries git's fatal: line
   rm -f "$SANDBOX/fetches"
-  timeout() {
-    echo x >>"$SANDBOX/fetches"
-    printf '%s\n' "fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid" >&2
-    return 128
-  }
+  export FETCH_FAIL=fatal
   wt_prepare "$MAIN" "$WT_ROOT/repo-agent-2" 2 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
