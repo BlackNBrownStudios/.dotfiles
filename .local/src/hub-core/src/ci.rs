@@ -34,7 +34,11 @@ mod placing;
 use placing::*;
 
 mod pools;
+
+mod trees;
 pub use pools::*;
+pub(crate) use trees::tree_end;
+use trees::waiting_pods;
 
 mod pool_match;
 pub use github_hosted::{hosted_running, hosted_unread, Hosted};
@@ -657,7 +661,7 @@ pub struct Glance {
     /// The CI pool in units over the CI machine rows (`jobpods::units`): total, taken by kind,
     /// free and real use, with the words every surface prints. None with no CI node read.
     pub units: Option<Units>,
-    /// Job pods no node has room for, by kind and size (`jobpods::pending`).
+    /// Job pods no node has taken, by kind, size and tree (`jobpods::pending`).
     pub pending: Vec<Pending>,
     /// Workflow runs running and waiting on GitHub (`runs`); None until the exporter reports them.
     pub runs: Option<Runs>,
@@ -674,19 +678,33 @@ pub struct Glance {
     pub unity: Option<Unity>,
     /// GitHub's own runners' jobs running now, by repo (`hosted`).
     pub hosted: Vec<Hosted>,
-    /// The head line and the waiting-for-room line, worded once (`head`, `pending_line`) for the
+    /// The head line and the waiting line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
     pub head: String,
     pub pending_line: Option<String>,
 }
 
 impl Glance {
-    /// `waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)`; None when every pod has a node.
+    /// `waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light x3
+    /// (1.69 cpu 1.2G each)`, each clause only when a pod waits that way; None when every pod
+    /// has a node.
     pub fn pending_line(&self) -> Option<String> {
-        (!self.pending.is_empty()).then(|| {
-            let p: Vec<String> = self.pending.iter().map(Pending::line).collect();
-            format!("waiting for room: {}", p.join(", "))
-        })
+        let (tree, room): (Vec<&Pending>, Vec<&Pending>) =
+            self.pending.iter().partition(|p| p.trees.is_some());
+        let clause = |head: &str, rows: Vec<&Pending>| {
+            (!rows.is_empty()).then(|| {
+                let p: Vec<String> = rows.iter().map(|p| p.line()).collect();
+                format!("{head}: {}", p.join(", "))
+            })
+        };
+        let clauses: Vec<String> = [
+            clause("waiting for a tree", tree),
+            clause("waiting for room", room),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!clauses.is_empty()).then(|| clauses.join("; "))
     }
 
     /// `12/12`: runners up of the roster, `-/-` with no runner read (never a zero standing in).
@@ -906,7 +924,7 @@ pub fn glance(infra: &Infra) -> Glance {
     g.pass = pass_in(|p| p.done, |p| p.pass);
     g.pass_1h = pass_in(|p| p.done_1h, |p| p.pass_1h);
     g.pass_5h = pass_in(|p| p.done_5h, |p| p.pass_5h);
-    g.pending = crate::jobpods::pending(&infra.pods);
+    g.pending = waiting_pods(infra);
     let alias = infra.aliases();
     let mut work = work_by_host(infra.ci.rows.iter().chain(&starting(infra)));
     let mut ci_nodes: BTreeMap<String, Booked> = BTreeMap::new();

@@ -313,3 +313,46 @@ outcome() {
   FLEET_LEASE_STUB_RC=1 run "$AGENTCTL_BIN" liveness
   refute_output --partial 'starts in a row skipped'
 }
+
+@test "on the lease holder, a singleton fire skipped while another machine held the lease is no fault; a later fire is" {
+  # lease_skip <seconds ago> - the stop hook's record of a fire another holder ran
+  lease_skip() { printf 'b holds the fleet lease\n' > "$AGENTCTL_STATE_DIR/$1/lease_skip"; touch -d "@$((NOW - $2))" "$AGENTCTL_STATE_DIR/$1/lease_skip"; }
+  export FLEET_LEASE_STUB_RC=0
+  # Never run here (the lease moved by headroom after its fire on the old holder): briefing, 2026-12-02.
+  rm "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
+  lease_skip alpha 595
+  # Ran here once, its last fire skipped for the old holder: lab-sync, 2026-12-02.
+  runner gamma 'SCHEDULE=weekly'
+  show agentctl-gamma.timer LastTriggerUSec "$(stamp 200000)"
+  outcome gamma WORKED 400000
+  lease_skip gamma 199995
+  # One runner that ran here, so the fail-closed "no runner has reported" line stays out of it.
+  runner delta 'SCHEDULE=hourly'
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  # Negative control: a fire after the lease skip never became a run here.
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 60)"
+  show agentctl-gamma.timer LastTriggerUSec "$(stamp 60)"
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line 'alpha: never reported an outcome'
+  assert_output --partial 'gamma: timer fired'
+  # An every-node lane runs on each machine, so a lease_skip never excuses one.
+  runner beta 'SCHEDULE=daily' 'SCOPE=every-node'
+  show agentctl-beta.timer LastTriggerUSec "$(stamp 600)"
+  outcome beta WORKED 90000
+  lease_skip beta 595
+  run "$AGENTCTL_BIN" liveness
+  assert_output --partial 'beta: timer fired'
+  # A stamp from well after the fire is a later skip (a hand start), and excuses no missed fire.
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 4000)"
+  lease_skip alpha 600
+  run "$AGENTCTL_BIN" liveness
+  assert_line 'alpha: never reported an outcome'
+  # A timer that is not armed stays a fault, whatever the stamp.
+  show agentctl-gamma.timer LastTriggerUSec "$(stamp 200000)"
+  show agentctl-gamma.timer ActiveState inactive
+  run "$AGENTCTL_BIN" liveness
+  assert_output --partial 'gamma: timer not armed'
+}

@@ -111,6 +111,20 @@ head_of() { git -C "$1" rev-parse HEAD; }
   assert_line '~: pruned 1 dangling link(s) (dotfiles-deploy --apply --missing)'
 }
 
+@test "a pass that links a user unit or environment.d file reloads systemd --user, and one that links neither does not" {
+  printf '#!/bin/sh\necho "  linked    ~/.config/environment.d/10-path.conf -> ~/.dotfiles/.config/environment.d/10-path.conf"\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: linked a user unit or environment.d file, reloaded systemd --user'
+  assert_called 'systemctl --user daemon-reload'
+  : >"$NOTES_FIXTURE/calls.log"
+  printf '#!/bin/sh\necho "  linked    ~/.local/bin/new-tool -> ~/.dotfiles/.local/bin/new-tool"\n' >"$SANDBOX/deploy-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_not_called 'systemctl --user daemon-reload'
+}
+
 @test "a failed attach after a fast-forward is named on the line, and the pull still succeeds" {
   printf '#!/bin/sh\necho refused: stub\nexit 2\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
   export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
