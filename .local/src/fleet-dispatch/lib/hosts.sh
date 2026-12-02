@@ -121,9 +121,21 @@ harness_prep() {
   printf '%s\t%s\t%s\n' "$cfg" "$run" "$cdir"
 }
 
+# store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age's red line:
+# a merge conflict with origin, a lost side, or no sync that reached origin in 30 minutes), or nothing while it is
+# current. A worker starts from its own clone, so a start there would not find its item, and reap cannot settle one
+# (store_fresh): 2026-12-01 09:58-17:33 this store sat in conflict while passes kept placing on razer-laptop, 24 of
+# its items read running with no session and 6 slugs got a second active file (ar-7271).
+store_split_why() {
+  local out
+  out=$(store-sync-age </dev/null 2>&1) && return 0
+  echo "this machine's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
+}
+
 probe_hosts() {
   local name place max listed bad repos out h ready why answers
   HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
+  HOST_STORE_WHY=$(store_split_why)
   fleet_hosts >/dev/null
   while IFS='|' read -r name place max listed bad repos; do
     [ "$place" = true ] || continue
@@ -170,6 +182,7 @@ host_why() {
     echo "$1 did not answer over ssh"
     return
   fi
+  [ -z "${HOST_STORE_WHY:-}" ] || { echo "$1: $HOST_STORE_WHY"; return; }
   [ "${HOST_FREE[$1]:-0}" -gt 0 ] || { echo "$1 is at its fleet_max_live"; return; }
   [ "${HOST_FREE[$1]}" -ge "$need" ] || { echo "$1 has ${HOST_FREE[$1]} of its fleet_max_live run units free, and a heavy item needs $need"; return; }
   read -r load cores ready mem conflict notes tctl <<<"$p"
