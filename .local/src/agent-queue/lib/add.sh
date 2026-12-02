@@ -794,9 +794,10 @@ add_story() {
   fi
 }
 
-# self_door <project> <title> <row> <slug> -- a --running record of a row already filed is the board's one other door to
-# the queue besides promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger
-# counts every row that reached the queue, not only dispatch's (ar-7277). Best effort, as every chain_event is.
+# self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
+# promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger counts every row that
+# reached the queue, not only dispatch's (ar-7277). Written once the item has its row:, as item-added is, and best effort
+# like every chain_event: a failed write is a stderr line, never a failed add. A title that names a row is no --row.
 self_door() {
   chain_event promote promoted "$1" "$2" --id "$3" --item "$4" --to running --why "door=self"
 }
@@ -820,7 +821,7 @@ add_write() {
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
   [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
-  [ -z "$running" ] || [ -z "$linked_row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
+  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   if [ -n "$running" ]; then mark_row "$f" run; elif [ -n "$takes" ] && [ -z "${AQ_ITEM_TAKES-}" ]; then mark_takes "$f" start; fi
   [ -z "$story" ] || [ -z "$priority_given" ] || add_row_prio "$f" "$priority"
   [ -z "$running" ] && [ "${AGENT_QUEUE_START:-1}" = 1 ] || return 0

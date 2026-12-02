@@ -773,6 +773,11 @@ notes ptask game --agent unstart gm-5'
   assert_called "ingest record --stage promote --action promoted --from level --item linked --id lv-2 --to running --why door=self -- feat(menu): the row's work"
   run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+  # A title that names an open row links it, but is no --row: no promote step.
+  run "$AQ" add --running --project game --slug named "fix(menu): close it for good (lv-3)"
+  assert_success
+  run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
 }
 
 @test "--row links a row moved to the caller's game, which its code no longer names; open on neither is refused" {
