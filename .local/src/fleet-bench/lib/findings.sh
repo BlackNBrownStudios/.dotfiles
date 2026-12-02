@@ -105,7 +105,12 @@ finding_facts() {
 # A pool whose own cc:pool_slots is 0 is switched off (a scale set at maxRunners 0, Unity off 2026-11-29): no job in it
 # can start, so its starved row is a report that says so, with the pool's own slots, never the fleet slots read as
 # demand (ar-7201: 0/580) and never the human's after the hour (finding_stamp).
-FINDING_JQ='def pool_off($n): "pool off, \($n) jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity";'
+# own_slots: with no matching slots read, a starved pool reads its own slots and the jobs of its kind running. The
+# fleet sum ($fu) counts slots no job of the kind can take (2026-12-01: unity read 22/640 with 12 slots of its own,
+# hc-1457), so it stands in only for a pool with no slots row. A slot runs every kind its caps take, so the kind
+# can fill fewer slots than are taken (ar-3729): finding_rows reads a low share as unread, never as labels.
+FINDING_JQ='def pool_off($n): "pool off, \($n) jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity";
+def own_slots($a; $pool; $fu): ($a["cc:pool_slots"][$pool]) as $s | if $s != null then {u: (($a["cc:pool_busy"][$pool]) // 0), s: $s} else $fu end;'
 
 # finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows.
 finding_rows() {
@@ -124,7 +129,6 @@ finding_rows() {
         | row("blind"; "prom:\(.)"; "report"; {}; "now"; "prometheus"; "\(.) is missing, so the rules that read it are off"; "") ),
       ( select($p[0] != null) | $p[0] as $a | $p[1] as $b | $p[2] as $c
         # The fleet slots: the pools cc:pool_slots lists; pool="gates" has a busy row and no slots (ar-1836).
-        # Only a waiting pool with no slots row of its own falls back to them.
         | ($a["cc:pool_slots"] // {}) as $ps
         | (if ($ps | length) > 0 then {u: (($a["cc:pool_busy"] // {}) | del(.gates) | add // 0), s: ($ps | add)} else {u: null, s: null} end) as $fu
         | ( ($a["cc:pool_oldest_wait_seconds"] // {}) | to_entries[] | .key as $pool | .value as $w
@@ -137,11 +141,8 @@ finding_rows() {
             | ($a["cc:pool_match_slots"][$pool]) as $ms | ($a["cc:pool_match_busy"][$pool]) as $mu | ($a["cc:pool_match_runners"][$pool]) as $mr
             | ([($a["cc:pool_match_labels"] // {}) | keys[] | select(startswith($pool + "/")) | ltrimstr($pool + "/")] | first) as $want
             | ($ms == null and $a["cc:pool_match_unread"] != null) as $unread
-            # No labels read: the pool's own slots and the jobs of its kind running. The fleet sum counts
-            # slots no job of the kind can take (2026-12-01: 22/640 for unity, whose own slots were 12; hc-1457),
-            # so it stands in only for a pool with no slots row. A slot runs the jobs of every kind its caps take, so
-            # the kind's own jobs can fill fewer slots than are taken (ar-3729): that reads as unread, never as labels.
-            | ($ps[$pool]) as $s | (if $s != null then {u: (($a["cc:pool_busy"][$pool]) // 0), s: $s} else $fu end) as $own
+            # No labels read: own_slots. A matching-slots read wins over it.
+            | ($ps[$pool]) as $s | own_slots($a; $pool; $fu) as $own
             | ($s == 0) as $off | (if ($off | not) and $ms != null and $mu != null then {u: $mu, s: $ms} else $own end) as $k
             # A pool or fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
             # bind: capacity when the slots that fit are full, labels when slots sit free, none can
