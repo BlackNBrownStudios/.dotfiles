@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The one list of the work flow (plans lib-caller-sh-69-caller-hand-breezy-prism, ar-7244, and expressive-conjuring-twilight, ar-7261): its states, the arrows between them, the loops back and the exits out. A state is where work sits: its store holds the items, its bound is the kpi-thresholds key for the p90 age of its items. An arrow is a fleet-owned forward move with its owner, its switch (one agent-hold resource) and its ledger stage and actions; each arrow's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every arrow (docs/settings.md, Stage switches). A loop is a move back up the line, an exit a way out of it; each is counted by its ledger event: stage and action, and when `where` is set, every field it names starts with one of its prefixes; when `has` is set, every field it names is set; when `unless` is set, no field it names starts with one of its prefixes. The ledger fields are what notes ingest record accepts. The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/flow_registry.bats pins this file against its public fixture tests/fixtures/flow/flow.json.",
+  "about": "The one list of the work flow (plans lib-caller-sh-69-caller-hand-breezy-prism, ar-7244, and expressive-conjuring-twilight, ar-7261): its states, the arrows between them, the loops back and the exits out. A state is where work sits: its store holds the items, its bound is the kpi-thresholds key for the p90 age of its items. An arrow is a fleet-owned forward move with its owner, its switch (one agent-hold resource) and its ledger stage, actions and `forward` (the events that count its 24h moves: a capture that only reached the inbox, a held promote, a reap and a failed land are no forward move; `distinct` names the field it counts once, dispatch by item); each arrow's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every arrow (docs/settings.md, Stage switches). A loop is a move back up the line, an exit a way out of it; each is counted by its ledger event: stage and action, and when `where` is set, every field it names starts with one of its prefixes; when `has` is set, every field it names is set; when `unless` is set, no field it names starts with one of its prefixes. The ledger fields are what notes ingest record accepts. The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/flow_registry.bats pins this file against its public fixture tests/fixtures/flow/flow.json.",
   "states": [
     {"id": "inbox", "label": "inbox", "store": "the outbox and each project's sheet ## Inbox (notes inbox)", "bound": "step_age_p90_inbox_max"},
     {"id": "backlog", "label": "agent backlog", "store": "the agent board (notes ptask --agent)", "bound": "step_age_p90_backlog_max"},
@@ -20,7 +20,7 @@
       "code": "agents/inbox-triage.conf",
       "hold": "intake",
       "tag": "#intake/paused",
-      "ledger": {"stage": "intake", "actions": ["added", "filed", "dup", "dropped", "left", "asked", "refused", "capped", "planned", "sweep", "sweep-stopped"]},
+      "ledger": {"stage": "intake", "actions": ["added", "filed", "dup", "dropped", "left", "asked", "refused", "capped", "planned", "sweep", "sweep-stopped"], "forward": [{"action": "planned"}, {"action": "filed", "where": {"lane": ["agent"]}}]},
       "folds": ["capture doors", "triage", "plan filing"]
     },
     {
@@ -32,7 +32,7 @@
       "hold": "promote",
       "tag": null,
       "lanes": "the agent board, and a human-sheet row only when the judge picks it for the board worker (a row it skips stays on the sheet, exit hold); the human's own Start passes this hold",
-      "ledger": {"stage": "promote", "actions": ["promoted", "held", "refused"]},
+      "ledger": {"stage": "promote", "actions": ["promoted", "held", "refused"], "forward": [{"action": "promoted"}]},
       "folds": ["fill", "pull-after", "take_epic", "trainee floor", "admission"]
     },
     {
@@ -43,7 +43,7 @@
       "code": "fleet-dispatch run",
       "hold": "dispatch",
       "tag": "#dispatch/off",
-      "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun"]},
+      "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun"], "forward": [{"action": "started"}], "distinct": "item"},
       "folds": ["park and unpark", "reap", "requeue", "rerun"]
     },
     {
@@ -54,7 +54,7 @@
       "code": "agent-land",
       "hold": "land",
       "tag": null,
-      "ledger": {"stage": "land", "actions": ["merged", "land-failed", "settled"]},
+      "ledger": {"stage": "land", "actions": ["merged", "land-failed", "settled"], "forward": [{"action": "merged"}]},
       "folds": ["review gates", "CI wait", "settle (merged -> done: row close on merge proof, orphan un-start, epic verify)"]
     }
   ],
