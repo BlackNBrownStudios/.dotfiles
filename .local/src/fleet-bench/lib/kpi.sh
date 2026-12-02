@@ -303,9 +303,9 @@ lane_runs() {
 }
 
 models_json() {
-  local since esince by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) esince=$(( $1 - BENCH_ESCAPE_DAYS * 86400 )); rt=$(run_type_jq) || return 1
-  jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson esince "$esince" \
-     --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since < esince ? since : esince ))" +%F)" 2>/dev/null) \
+  local since qday eday by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1
+  jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$(date -d "$qday" +%s)" --argjson eday "$(date -d "$eday" +%s)" \
+     --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null) \
      --slurpfile outcomes <(outcomes_latest) \
      --slurpfile runs <(lane_runs) \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
@@ -334,7 +334,7 @@ models_json() {
           // ([$rows[] | .models // [] | .[] | select(startswith("<") | not)] | group_by(.) | max_by(length) | .[0]);
       ($items | map(. + {m: ((((.model | strings | select(length > 0)) // spent_most) | if . then alias else . end) // "unrecorded"), h: run_type,
                c: (if $cl then cls else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $every
-    | ($every | map(select(finished_since($since)))) as $all | ($every | map(select(finished_since($esince) and landed and (canary | not)))) as $elanded
+    | ($every | map(select(finished_since($qday)))) as $all | ($every | map(select(finished_since($eday) and landed and (canary | not)))) as $elanded
     | ($all | map(select(.outcome != "cancelled"))) as $done
     | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret
     | ($runs | map(select(($vix[.id] | not) and (.ts | epoch) >= $since)

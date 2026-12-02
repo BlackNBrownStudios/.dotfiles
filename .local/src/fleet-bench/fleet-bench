@@ -579,8 +579,8 @@ def escape($o): prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(itemkey
 def escaped_cells: (map(select(.reverted or .fixed)) | length) as $e | length as $n
   | {escaped: $e, escaped_n: $n, escaped_rate: (if $n > 0 then $e / $n | round2 else null end), escaped_ci: wilson($e; $n),
      reverts: (map(select(.reverted)) | length), fixed: (map(select(.fixed)) | length)};
-# finished_since($t): a queue item finished at or after $t; one with no finished stamp is in every window
-def finished_since($t): (.finished // null) == null or (.finished | epoch) >= $t;
+# finished_since($t): a queue item finished at or after $t (the local day start agent-queue list --since reads from); one with no finished stamp is in every window
+def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
 # a board feed row on the agent boards of profile $p in a project with automation on: the unit
