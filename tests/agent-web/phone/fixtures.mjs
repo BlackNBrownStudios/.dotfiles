@@ -98,7 +98,7 @@ const QUEUE_SECTIONS = [
   ["next", "Up next", "nx", 582, "queued", (i) => ({ start: i + 1 })],
 ];
 const queue = {
-  at: NOW, table: QUEUE_BAR, needs_you: 6, done_today: 38, cancelled_today: 5, finished_at: "#log/work", sel: null, flow: [],
+  at: NOW, table: QUEUE_BAR, needs_you: 6, done_today: 38, checks_today: 5, finished_at: "#log/work", sel: null, flow: [],
   sections: QUEUE_SECTIONS.map(([id, title, pre, n, state, extra]) => {
     const all = rows(n, (i) => qItem(i, state, extra(i)));
     const t = { ...table(n, QUEUE_COLS), states: [] };
@@ -554,7 +554,7 @@ const settingsLive = {
       { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "intake", held: null },
       { stage: "promote", to: "queued", path: "agent backlog -> up next", hold: "promote", held: null },
       { stage: "dispatch", to: "running", path: "up next -> running", hold: "dispatch", held: { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" } },
-      { stage: "land", to: "done", path: "on a PR -> done 24h", hold: "land", held: null },
+      { stage: "land", to: "done", path: "on a PR -> done today", hold: "land", held: null },
     ],
   },
   holds: {
@@ -669,7 +669,7 @@ const GRID_CARDS = [
   kcard("board", "Board", "4115", "open rows, 277 doing", "bad", [["ok", 3882], ["warn", 232], ["bad", 1]], [["Doing", "277"], ["Requested", "232", "warn"], ["Late", "1", "bad"]], [["submit Shape City", "shape-city - backlog, due 11-17", "bad"], ["one tag table for intake lines", "agent-runtime - next up"]]),
   kcard("queue", "Queue", "12", "queued, 7 running", "warn", [["ok", 7], ["warn", 5]], [["Ready", "9"], ["Held", "3", "warn"], ["Done 24h", "41"]], [["review", "5 waiting 2h"]], { first_head: "Bottleneck" }),
   kcard("alerts", "Alerts", "3", "firing", "bad", [["bad", 1], ["warn", 2]], [["Red", "1", "bad"], ["Amber", "2", "warn"], ["Owned", "1"]], [["gateway 5xx", "home-k3s", "bad"], ["chain-doctor_fail", "stale 2h"]]),
-  kcard("done", "Done today", "85", "PRs merged", "ok", [], [["Shipped", "62"], ["Checks", "9"]], [["unity-core-playground", "30 shipped, 2 checks, 25 PRs", "ok"], ["dotfiles", "21 shipped, 40 PRs", "ok"]], { first_head: "By project", link: "#queue" }),
+  kcard("done", "Done today", "62", "shipped", "ok", [], [["Shipped", "62"], ["Checks", "9"], ["PRs merged", "85"]], [["unity-core-playground", "30 shipped, 2 checks, 25 PRs", "ok"], ["dotfiles", "21 shipped, 40 PRs", "ok"]], { first_head: "By project", link: "#queue" }),
   kcard("health", "Health", "11 of 12", "machines up", "bad", [["ok", 11], ["bad", 1]], [["Domains down", "0"], ["Domains warn", "1", "warn"], ["Domains up", "6"], ["Vitals", "5/6", "warn"]], [["mac-mini", "down 2h", "bad"]], { link: "#infra" }),
   kcard("ci", "CI", "4", "CI running", "bad", [["ok", 5], ["bad", 1]], [["Queued", "1"], ["Runners up", "5/6", "bad"], ["No runner", "0"], ["Stuck", "0"]], [["runner-3 down", "CI runner", "bad"], ["app CI", "oldest queued, 4m x1"]], { link: "#ci" }),
   kcard("costs", "Costs", "$412", "estimated, 24h", "ok", [["ok", 3]], [["5h left", "62%"], ["Week", "41%"], ["Est.", "18%"]], [["agent-runtime", "$210", "ok"]]),

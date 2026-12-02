@@ -29,14 +29,14 @@ const qIsSection = (w) => { const k = String(w).toLowerCase(); return Object.has
 // Re-renders come with every event, so the page keeps what the human folded or opened. Candidates
 // (the board's rows, read on opening) and a task's details start shut.
 // sections: each {id, title, pre, items, table} the server sent; table: the one search bar over
-// them; needs: every item waiting on the human, whatever the view; done, cancelled: today's
+// them; needs: every item waiting on the human, whatever the view; done, checks: today's
 // finished count; sel: the opened row's slug and selRow its row when it is a finished one no
 // section holds. The read is the tab's own (refreshQueue): it also follows section links and reads the stats.
 const qst = tblTab({
   tab: "flow", id: "qt", el: "q-list", on: "flow", scroller: "flow", refresh: () => refreshQueue(), table: (t) => t.table,
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
-    sections: null, table: null, selRow: null, needs: 0, done: null, cancelled: 0, finishedAt: "", sel: "",
+    sections: null, table: null, selRow: null, needs: 0, done: null, checks: 0, finishedAt: "", sel: "",
     stats: null, projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // candCounts: the Candidates heading's counts, read whether the fold is open or shut.
     candCounts: null, candErr: null,
@@ -143,7 +143,7 @@ const refreshQueue = coalesce(async () => {
     if (st.tab === "flow" && st.arg && !qIsSection(st.arg)) p.set("sel", st.arg);
     const q = p.toString();
     d = await api("/api/queue" + (q ? "?" + q : ""));
-    Object.assign(qst, { sections: d.sections, table: d.table, needs: d.needs_you, done: d.done_today, cancelled: d.cancelled_today, finishedAt: d.finished_at, err: null });
+    Object.assign(qst, { sections: d.sections, table: d.table, needs: d.needs_you, done: d.done_today, checks: d.checks_today, finishedAt: d.finished_at, err: null });
     if (d.sel) qst.selRow = d.sel;
   } catch (e) { qst.err = e.message; }
   // A section id (`#flow/stuck`) scrolls there; an old state id was already moved to its section by app.js MOVED.
@@ -314,7 +314,7 @@ function qOpened() {
 }
 
 // Today's finished work, a count linked to Log, which owns it (dashboards rule 2).
-const qDoneLine = () => (qst.done == null ? "" : `<div class="cline qdone">Done ${qst.done}, cancelled ${qst.cancelled} today <a class="glink" href="${esc(qst.finishedAt)}">open in Log</a></div>`);
+const qDoneLine = () => (qst.done == null ? "" : `<div class="cline qdone">Done ${qst.done} shipped, ${qst.checks} checks today <a class="glink" href="${esc(qst.finishedAt)}">open in Log</a></div>`);
 
 // The sections in the server's order, then the finished count; the search and its facets reach every row.
 function qBody() {

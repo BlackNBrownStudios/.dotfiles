@@ -166,9 +166,14 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         ..Default::default()
     });
     assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
-    // Done answers once the queue is read; with no day-log record its PRs are a dash, never 0.
-    assert_eq!((g[0].tab, g[0].big.as_str()), ("done", "-"));
-    assert_eq!(g[0].level, Level::Nodata);
+    // Done answers once the queue is read: the shipped count is its headline, and with no day-log
+    // record the PRs merged are a dash, never 0.
+    assert_eq!((g[0].tab, g[0].big.as_str()), ("done", "0"));
+    assert_eq!(g[0].level, Level::Warn);
+    assert_eq!(
+        g[0].parts.last().map(|p| p.value.as_str()),
+        Some(crate::reading::NOT_READ)
+    );
     assert_eq!((g[1].big.as_str(), g[1].unit.as_str()), ("-", "reading"));
     assert_eq!(g[1].level, Level::Nodata);
     assert_eq!(
@@ -1239,4 +1244,53 @@ fn a_pause_with_no_other_exception_is_still_an_exception_never_flowing() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, Level::Warn);
     assert!(rows[0].1.starts_with("1 exception(s)"), "{rows:?}");
+}
+
+#[test]
+fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
+    let q = crate::queue::Queue::default();
+    let m = vec!["o/app".to_string(); 9];
+    let d = crate::phone::Done::read(Some(&q), Some(&m), 0);
+    let by = vec![("app".to_string(), 2), ("web".to_string(), 1)];
+    let c = done(d.as_ref(), Some(Ok(by)));
+    // 9 PRs merged are detail: nothing shipped, so the headline is 0.
+    assert_eq!(
+        (c.big.as_str(), c.unit.as_str(), c.level),
+        ("0", "shipped", Level::Ok)
+    );
+    let parts: Vec<_> = c
+        .parts
+        .iter()
+        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("Shipped", "0"),
+            ("Checks", "0"),
+            ("PRs merged", "9"),
+            ("Deploys", "3")
+        ]
+    );
+    let rows: Vec<_> = c.lists[1]
+        .rows
+        .iter()
+        .map(|r| (r.text.as_str(), r.sub.as_str()))
+        .collect();
+    assert_eq!(rows, [("app", "2 deploys"), ("web", "1 deploy")]);
+    // Releases unread: the part is a dash and the reason is kept, never a 0.
+    let c = done(d.as_ref(), Some(Err("release-state: boom")));
+    assert_eq!(
+        c.parts.last().map(|p| p.value.as_str()),
+        Some(crate::reading::NOT_READ)
+    );
+    assert!(c
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("release-state")));
+    // Still reading: no Deploys part at all.
+    assert!(done(d.as_ref(), None)
+        .parts
+        .iter()
+        .all(|p| p.label != "Deploys"));
 }

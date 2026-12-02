@@ -176,8 +176,8 @@ pub async fn list(
 /// The tab's rows in sections (`Section::ALL`, worst first): each the rows its state holds under
 /// the shared view, sorted and paged on its own keys, with the controls that drew them (`table`).
 /// `table` is the one search bar over them all (its states and sort are the sections' own).
-/// `needs_you` counts every item whatever the view, for the tab's badge; `done_today` and
-/// `cancelled_today` are the line that links to Log, where finished work lives; `sel` is the item a
+/// `needs_you` counts every item whatever the view, for the tab's badge; `done_today` (shipped) and
+/// `checks_today` (closed with no merge) are the line that links to Log, where finished work lives; `sel` is the item a
 /// link opened, a finished one included.
 fn render(
     items: Vec<Item>,
@@ -189,16 +189,12 @@ fn render(
         .filter(|i| i.state == hub_queue::State::Waiting)
         .count();
     let midnight = hub_core::text::local_day_start(now.timestamp());
-    let (mut done_today, mut cancelled_today) = (0, 0);
-    for i in items.iter().filter(|i| i.state == hub_queue::State::Done) {
-        if i.finished_at().is_some_and(|f| f.timestamp() >= midnight) {
-            if i.cancelled() {
-                cancelled_today += 1;
-            } else {
-                done_today += 1;
-            }
-        }
-    }
+    // The one done: items shipped since midnight and the checks closed with no merge, as hub-core
+    // counts them for the rail, the Done card and the phone, never a count of runs of this page's own.
+    let today = hub_queue::done_today(
+        items.iter().filter(|i| i.state == hub_queue::State::Done),
+        midnight,
+    );
     let queue = hub_queue::Queue {
         items,
         sessions: hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp()),
@@ -252,8 +248,8 @@ fn render(
         "table": bar,
         "sections": sections,
         "needs_you": needs_you,
-        "done_today": done_today,
-        "cancelled_today": cancelled_today,
+        "done_today": today.shipped,
+        "checks_today": today.checks,
         "finished_at": "#log/work",
         "sel": sel.map(|r| row_view(r, now)),
     })
@@ -650,7 +646,9 @@ mod tests {
 
     fn mixed() -> Vec<Item> {
         hub_queue::parse(concat!(
-            r#"{"slug":"d1","state":"done","status":"ok","project":"dotfiles","finished":"2026-11-06T10:00:00Z","task":"fix(a): done"}"#,
+            r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-11-06T10:00:00Z","task":"fix(a): done"}"#,
+            "\n",
+            r#"{"slug":"d3","state":"done","status":"ok","project":"dotfiles","finished":"2026-11-06T10:10:00Z","task":"chore(a): a check"}"#,
             "\n",
             r#"{"slug":"c1","state":"done","status":"cancelled","project":"dotfiles","finished":"2026-11-06T10:30:00Z","task":"fix(a): dropped"}"#,
             "\n",
@@ -693,7 +691,7 @@ mod tests {
             150,
             "the page draws hub-core's minutes"
         );
-        // Done leaves the sections for a count, split from the cancelled ones.
+        // Done leaves the sections for a count: shipped apart from the checks closed with no merge.
         for id in ["needs", "stuck", "running", "pr", "next"] {
             assert!(
                 !slugs(&v, id).iter().any(|s| s == "d1" || s == "c1"),
@@ -701,8 +699,9 @@ mod tests {
             );
         }
         assert_eq!(
-            (&v["done_today"], &v["cancelled_today"]),
-            (&1.into(), &1.into())
+            (&v["done_today"], &v["checks_today"]),
+            (&1.into(), &1.into()),
+            "one shipped (hub-core's rule), one check, the cancelled run counts for neither"
         );
         assert_eq!(v["needs_you"], 1);
         assert_eq!(

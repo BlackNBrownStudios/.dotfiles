@@ -1006,14 +1006,17 @@ fn the_done_card_and_the_done_section_are_one_count() {
     let c = &grid[0];
     assert_eq!(
         (c.tab, c.big.as_str(), c.unit.as_str(), c.level),
-        ("done", "85", "PRs merged", Level::Ok)
+        ("done", "2", "shipped", Level::Ok)
     );
     let parts: Vec<_> = c
         .parts
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
         .collect();
-    assert_eq!(parts, [("Shipped", "2"), ("Checks", "1")]);
+    assert_eq!(
+        parts,
+        [("Shipped", "2"), ("Checks", "1"), ("PRs merged", "85")]
+    );
     let rows: Vec<_> = c.lists[0]
         .rows
         .iter()
@@ -1035,12 +1038,17 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     let mut q = queue_of(vec![]);
     q.errors.push("agent-queue list: boom".into());
     let m = merged(3);
-    let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref());
-    assert_eq!((c.big.as_str(), c.level), ("3", Level::Warn));
-    assert!(
-        c.parts.iter().all(|p| p.value == crate::reading::NOT_READ),
-        "{:?}",
-        c.parts
+    let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref(), None);
+    // The headline is the items shipped, which were not read: the PRs merged are detail.
+    assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
+    let said = |l: &str| c.parts.iter().find(|p| p.label == l).unwrap().value.clone();
+    assert_eq!(
+        (said("Shipped"), said("Checks"), said("PRs merged")),
+        (
+            crate::reading::NOT_READ.into(),
+            crate::reading::NOT_READ.into(),
+            "3".to_string()
+        )
     );
     assert!(c
         .error
@@ -1048,10 +1056,15 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
         .is_some_and(|e| e.contains("agent-queue")));
     // No figure either, so waybar's D: reads -, never a zero (rule 6).
     assert!(!crate::widget_doc::figures(&[c]).contains_key("done_shipped"));
-    let c = crate::cards::done(Done::read(Some(&done_queue()), None, NOW).as_ref());
-    assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
+    let c = crate::cards::done(Done::read(Some(&done_queue()), None, NOW).as_ref(), None);
+    // The queue answered and the day-log did not: the headline stands, the PRs are a dash.
+    assert_eq!((c.big.as_str(), c.level), ("2", Level::Warn));
+    assert_eq!(
+        c.parts.iter().find(|p| p.label == "PRs merged").unwrap().value,
+        crate::reading::NOT_READ
+    );
     assert!(c.error.as_deref().is_some_and(|e| e.contains("day-log")));
-    let c = crate::cards::done(Done::read(None, None, NOW).as_ref());
+    let c = crate::cards::done(Done::read(None, None, NOW).as_ref(), None);
     assert_eq!(c.big, crate::reading::NO_DATA.to_uppercase());
 }
 
