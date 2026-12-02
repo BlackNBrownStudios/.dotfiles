@@ -23,6 +23,26 @@ pub const DEGRADED_TAINT: &str = ".+/degraded";
 /// the same way. Prometheus anchors a regex, so `.+/ci` never matches it.
 pub const CI_OFF_TAINT: &str = ".+/ci-off";
 
+/// The board's queries of the CI nodes' pods and resources, by name (`infra::instant_queries`).
+pub fn queries() -> Vec<(&'static str, String)> {
+    vec![
+        // The CI job pods (ARC runners, the forgejo-runner jobs) with their phase, node and owner,
+        // their requests, and each CI node's allocatable: the machine rows' booked CPU and memory
+        // and the pods waiting for room.
+        ("job_pods", pods_query()),
+        ("job_requests", requests_query()),
+        ("ci_alloc", alloc_query()),
+        // What the pods of other namespaces request on each CI node: taken units too.
+        ("ci_other", other_query()),
+        // Each node NotReady, quarantined (the degraded taint), off for CI (the ci-off taint) or
+        // cordoned, for the machine rows' state.
+        ("node_state", node_state_query()),
+        // The warm Unity trees the CI nodes offer, by tree resource: what the Unity scale sets can
+        // really run, whatever their maxRunners (`ci::unity`).
+        ("unity_trees", trees_query()),
+    ]
+}
+
 /// Each job pod starting, running or waiting for room: its phase, its node (none while
 /// unscheduled) and its owner. Its requests are `requests_query`, apart, so a pod that requests
 /// nothing still counts.
@@ -57,6 +77,17 @@ pub const FORGEJO_POD: &str = "forgejo-runner";
 pub fn alloc_query() -> String {
     format!(
         r#"max by (node, resource) (kube_node_status_allocatable{{resource=~"cpu|memory"}}) and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}"#
+    )
+}
+
+/// The warm Unity trees by tree resource (`<domain>_unity_tree`, `<domain>_unity_build_tree`) on
+/// the CI nodes a pod can land on: none NotReady, quarantined, off for CI or cordoned
+/// (`node_state_query`'s states). A resource the cluster reports only on such nodes is 0, so no
+/// series means no node reports it at all (`ci::unity_trees` reads that as unread).
+pub fn trees_query() -> String {
+    let trees = r#"kube_node_status_allocatable{resource=~".+_unity_(build_)?tree"}"#;
+    format!(
+        r#"sum by (resource) ({trees} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}} unless on (node) kube_node_spec_taint{{key=~"{DEGRADED_TAINT}|{CI_OFF_TAINT}"}} unless on (node) (kube_node_status_condition{{condition="Ready",status="true"}} == 0) unless on (node) (kube_node_spec_unschedulable == 1)) or sum by (resource) ({trees} * 0)"#
     )
 }
 
