@@ -630,16 +630,11 @@ mod tests {
     /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
     /// the link shapes are written once, in hub_core, and these are what it writes.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
-        let tab_names = hub_core::layout::TABS
-            .iter()
-            .map(|t| format!("\"{}\"", t.id))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let tab_site = hub_core::layout::TABS
-            .iter()
-            .map(|t| format!("\"{}\": \"{}\"", t.id, t.site))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
+            hub_core::layout::TABS.iter().map(f).collect::<Vec<_>>().join(", ")
+        };
+        let tab_names = tabs(|t| format!("\"{}\"", t.id));
+        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
         // forecast was only ever a TUI tab; the web never had it.
         let retired = hub_core::layout::RETIRED
             .iter()

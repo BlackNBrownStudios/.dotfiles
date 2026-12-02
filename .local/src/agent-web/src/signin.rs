@@ -8,7 +8,8 @@ use axum::response::{Html, IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::assets::{self, LOGIN};
-use crate::{auth, cookie_header, signed_in, AppState, Here, Shared};
+use crate::hosts::Here;
+use crate::{auth, cookie_header, signed_in, AppState, Shared};
 
 /// `?next=<path>`: the page a sign-in returns to (`auth::next_path` checks it).
 #[derive(Deserialize)]

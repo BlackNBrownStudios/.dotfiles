@@ -228,6 +228,12 @@ impl Sites {
         }
     }
 
+    /// `load` from `AGENT_WEB_SITES_URL` and the last good copy in the config dir.
+    pub fn from_env(scheme: &str) -> Self {
+        let url = std::env::var("AGENT_WEB_SITES_URL").ok().filter(|u| !u.trim().is_empty());
+        Self::load(url, scheme, crate::auth::config_dir().join("sites.json"))
+    }
+
     /// No list and no place to read one: the app as it was before the split.
     pub fn none() -> Self {
         Self {

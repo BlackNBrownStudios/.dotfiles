@@ -91,7 +91,6 @@ def main():
     with scratch_firefox("agent-web-shot", a.width, a.height, prefs, DRAW_TIMEOUT_MS) as m:
         name, value = a.cookie.split("=", 1)
         m.cmd("WebDriver:Navigate", url=a.base + "/healthz")
-        # A `__Host-` cookie is only accepted with Secure (the server sets it so; localhost counts).
         m.cmd("WebDriver:AddCookie", cookie={"name": name, "value": value, "path": "/", "secure": name.startswith("__Host-")})
         hashes = list(a.hashes) + (every_tab(a.base) if a.every_tab else [])
         for h in hashes:
