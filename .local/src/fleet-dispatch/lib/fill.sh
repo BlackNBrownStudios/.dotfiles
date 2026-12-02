@@ -542,8 +542,9 @@ promoted_log() {
   else logline "filled queue item $slug from $project $lane row${tags:+ ($tags)}: $id"; fi
 }
 
-# cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] --raw LINE -- queue one row as the
-# human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. No load
+# cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] (--raw LINE | --row ID) -- queue one row as the
+# human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. --row reads the line
+# by its id: the door `agent-queue add --row` names when it refuses an add that is not --running (ar-7240). No load
 # gate: the item starts like any board item (a row gate not yet clear refuses it, promote, as does an off project, --restart too). Who runs it
 # decides how agent-queue treats the add (agent-panel caller: a machine or a session under fleet-dispatch is a
 # capped pull like dispatch's own, fleet-triage triage's reds, and so is a one-shot the human started, on its item;
@@ -552,21 +553,27 @@ promoted_log() {
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
 cmd_promote() {
-  local project='' prof='' lane=human raw='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART=''   # promote() reads them; local, so they hold for this call alone
+  local project='' prof='' lane=human raw='' id='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART=''   # promote() reads them; local, so they hold for this call alone
   while [ $# -gt 0 ]; do
     case "$1" in
       --agent) lane=agent; shift; continue ;;
       --restart) PROMOTE_RESTART=1; shift; continue ;;
-      --project | --profile | --raw | --tags | --model) [ $# -ge 2 ] || { say "promote: $1 needs a value"; return 2; } ;;
+      --project | --profile | --raw | --row | --tags | --model) [ $# -ge 2 ] || { say "promote: $1 needs a value"; return 2; } ;;
       *) say "promote: unknown argument: $1"; return 2 ;;
     esac
-    case "$1" in --project) project=$2 ;; --profile) prof=$2 ;; --raw) raw=$2 ;; --tags) tags=$2 ;; --model) PROMOTE_MODEL=$2 ;; esac
+    case "$1" in --project) project=$2 ;; --profile) prof=$2 ;; --raw) raw=$2 ;; --row) id=${2,,} ;; --tags) tags=$2 ;; --model) PROMOTE_MODEL=$2 ;; esac
     shift 2
   done
-  [ -n "$project" ] && [ -n "$raw" ] || { say "promote: --project and --raw are required"; return 2; }
-  board=$(rows "$prof" "$project" "$lane")
-  key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
-  [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
+  [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
+  [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
+  if [ -n "$id" ]; then
+    raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
+    [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
+  else
+    board=$(rows "$prof" "$project" "$lane")
+    key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
+    [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
+  fi
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" \
     '{profile: $profile, project: $project, lane: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
 }

@@ -949,7 +949,7 @@ nrun() {
   unset AGENT_CALLER_FAKE
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --row lv-5 --after base --priority normal --slug hand "chore(x): land lv-5 after base lands"
+  run "$AQ" add --project level --after base --priority normal --slug hand "chore(x): land the fix after base lands"
   assert_success
   assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
   assert_not_called '#after/'
