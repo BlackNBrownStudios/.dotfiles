@@ -741,7 +741,7 @@ cmd_fill() {
 # A row with a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
-  local judged="$1" prof name sheet _v stage draft scope repo key text body t line n planned unb dj dsig board gates pidle recs
+  local judged="$1" prof name sheet _v stage draft scope repo key text body t line n x planned unb dj dsig board gates pidle recs
   local prio priority cleanup sprint uncommitted rsize
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
@@ -785,7 +785,8 @@ t3_rows() {
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
         ! floor_pass || floor_row "$name" "$text" "$gates" "$key" || continue
         row_sig_set "$text"; line=$SIG
-        IFS=$'\t' read -r planned unb dj <<<"${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t0\t""'}"
+        x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t0\t""'}
+        IFS=$'\t' read -r planned unb dj <<<"$x"
         detail_sig_set "$dj"; dsig=$DSIG
         held "$name" agent "$key" "$line" "$dsig" && continue
         prio_text_rank_set "$text"; prio=$PRIO
