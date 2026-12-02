@@ -42,7 +42,7 @@ Whether to ask at all, and what the human's reply in chat does to the ask: `~/.c
 
 ## Relay the human's answer
 
-- In an attended session, any message that shows the human pending asks (a list, an answer-pass report, their answers in their own words) carries one `<id> <option>` line per ask it would answer (for example `jDj89B not-now`), shown before their go. Their next words post each line exactly as shown, with `agent-ask answer --by human --quote '<their words>' <id> <option>` (#3830 matches the words to the lines in the text they answered). Never ask for a separate yes: "go", "do it" or "answer them on your recs" is the answer. Why: 2026-12-01 a go on recs was refused because no id had been shown, and the human had to answer twice.
+- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick you hold with `agent-ask answer --by human --quote '<their words>' <id> <option>` and report what was done; never ask for a separate yes (their words must follow the ask's creation, not its showing, and need not name it). Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
 - If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog

@@ -328,13 +328,16 @@ chain_pipeline() {
 }
 
 # inbox_lines -> the lines that wait untriaged, one JSON array of their texts: the outbox plus every
-# project's `## Inbox`. pipeline_json counts them and ages each from the intake record.
+# project's `## Inbox`. pipeline_json counts them and ages each from the intake record. The outbox
+# goes to jq as a file, never --arg: one argument is capped at 128 KB (MAX_ARG_STRLEN), and a
+# 276 KB outbox made jq fail to start, so the inbox step read null (ar-7260). printf is a bash
+# builtin, so it takes the outbox with no exec and no cap; an external command there brings the cap back.
 inbox_lines() {
   local out p
   out=$($BENCH_NOTES_CMD outbox list) || return 1
   for p in $(bench_read $BENCH_PROJECTS_CMD | jq -r '.[].name'); do
     $BENCH_NOTES_CMD ptask "$p" inbox --json 2>/dev/null || :
-  done | jq -sc --arg out "$out" '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
+  done | jq -sc --rawfile out <(printf '%s' "$out") '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
 }
 
 # ingest_flow <now> -> {doors, out} over the 24h of the notes ingest record before <now>; fails when
