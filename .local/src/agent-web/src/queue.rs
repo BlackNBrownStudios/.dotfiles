@@ -1,4 +1,4 @@
-//! The Queue tab: agent-queue's items as one table (`render`), and adding, cancelling and re-ranking them.
+//! The Flow tab: agent-queue's items as one table (`render`), and adding, cancelling and re-ranking them.
 //!
 //! agent-queue is the only writer of `~/.agent/queue` (design: `~/.config/agentctl/QUEUE.md`).
 //! The list, add, cancel and bump go through `hub_core::queue`, which the hub TUI uses too.
@@ -121,7 +121,7 @@ impl Cache {
     }
 }
 
-/// The view over the list: the keys the page keeps in its URL (`#queue?q=&s=`) filter every
+/// The view over the list: the keys the page keeps in its URL (`#flow?q=&s=`) filter every
 /// section alike, each section sorts and pages on its own prefixed keys (`Section::pre`: `nxsort`,
 /// `nxdir`, `nxpg`), and `sel`, an item a link opens: with no `pg` for its section, the page that
 /// holds it is the one served.
@@ -242,7 +242,7 @@ fn render(
             table.facets.clear();
             table.legend = None;
             table.links = table::links(&shown);
-            let per = layout::page_rows(&format!("queue/{}", sec.id()));
+            let per = layout::page_rows(&format!("flow/{}", sec.id()));
             let page = q.key(sec, "pg").parse().unwrap_or_else(|_| {
                 let at = shown
                     .iter()
@@ -401,7 +401,7 @@ async fn read_candidates() -> ApiResult<Arc<Candidates>> {
 }
 
 /// The Candidates table's view keys, under its own prefix in the URL and the API (`cq`, `cs`,
-/// `csort`, `cdir`, `cpg`), since the Queue table holds the plain ones, and `counts=1` asks for
+/// `csort`, `cdir`, `cpg`), since the Flow table holds the plain ones, and `counts=1` asks for
 /// the heading's counts only (`cand_counts`), not the rows.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -788,7 +788,7 @@ mod tests {
 
     #[test]
     fn a_section_pages_at_its_layout_size_and_a_linked_item_opens_on_its_page() {
-        let per = layout::page_rows("queue/next");
+        let per = layout::page_rows("flow/next");
         let lines: Vec<String> = (0..per + 4)
             .map(|i| format!(r#"{{"slug":"q{i}","state":"queued","project":"dotfiles","queued":"2026-11-06T09:{:02}:00Z","task":"feat(b): up"}}"#, i % 60))
             .collect();

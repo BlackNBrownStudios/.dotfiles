@@ -3,8 +3,9 @@
 //! The chips are the stage registry's (`stage_switch::Stages`): a chip per state in its order and
 //! words, and a chip per stage just before the state it moves work to, which reads stopped while its
 //! hold stands (plan lib-caller-sh-69-caller-hand-breezy-prism P4). Only the drain is the strip's own.
-//! The Queue tab leads with it as a `Rail` and Home's Queue card takes its bottleneck (`cards::queue`), from
-//! this one builder, so the hub TUI and agent-web cannot word or count it differently.
+//! The Flow tab (the Queue tab until plan expressive-conjuring-twilight P4) leads with it as a `Rail`, and Home's
+//! Queue card takes its bottleneck (`cards::queue`), from this one builder, so the hub TUI and agent-web cannot
+//! word or count it differently.
 //!
 //! Where each number comes from: the queue's own chips (up next, running, on a PR, needs you) are the live
 //! queue, the count of the state (the Home and waybar number), so the section under running or on a PR can hold fewer: its stuck rows sit under Stuck (done 24h is agent-queue's rolling count,
@@ -15,14 +16,18 @@
 //! its source did not give reads `-`, never 0. A step past its bound is amber (`hot`); a held stage, and
 //! a step the snapshot calls stopped, is red; the snapshot's headline names the worst one.
 //!
-//! The Queue tab leads with the same chips as a `Rail`: one point per step with its score, why it
-//! is stuck, what clears it and what went wrong there, from this one builder for both surfaces.
+//! The Flow tab leads with the same chips as a `Rail`: one point per step with its score, why it
+//! is stuck, what clears it and what went wrong there, and under it a line of the loops back up the
+//! line and a line of the exits out of it, each counted over 24h by the snapshot, from this one
+//! builder for both surfaces.
 
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, Section, State};
 use crate::stage_switch::Stages;
+use agent_core::stages::MoveDef;
 
 /// The tab a chip opens, as a tab or `tab/inner` (`projects/all`, the agent backlog chip's Board),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
@@ -70,7 +75,8 @@ pub struct Strip {
     pub absent: bool,
 }
 
-const QUEUE: &str = "queue";
+/// The tab the chips open: the Flow tab, whose sections hold the queue's items.
+const QUEUE: &str = "flow";
 const PROMOTE: &str = "promote";
 
 fn chip(key: &str, label: &str, value: Option<String>, to: Option<Target>) -> Chip {
@@ -274,7 +280,10 @@ impl From<&Problem> for Trouble {
 /// One point on the line.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Node {
+    /// The registry id; a loop's is `loop:<id>` and an exit's `exit:<id>`, so no two entries share one.
     pub key: String,
+    /// `state`, `arrow`, `loop` or `exit`.
+    pub kind: &'static str,
     pub label: String,
     /// The live count; None reads `-`.
     pub count: Option<String>,
@@ -300,6 +309,12 @@ pub struct Node {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Rail {
     pub nodes: Vec<Node>,
+    /// The moves back up the line, one per registry loop in its order; the count is its 24h moves.
+    pub loops: Vec<Node>,
+    /// The ways out of the line, one per registry exit in its order.
+    pub exits: Vec<Node>,
+    /// Why the loops' and exits' counts read `-`: the snapshot has none, or could not count them.
+    pub moves_note: Option<String>,
     /// The node that starts open: the one the headline names, else the one with the most problems.
     pub worst: usize,
     /// The snapshot's worst step and why, in the rail's words; None while no step is stopped or past
@@ -409,6 +424,7 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
         _ => "-".to_string(),
     };
     let facts = step_facts(c, s, drain);
+    let kind = if c.stage { "arrow" } else { "state" };
     // A held stage says its hold; a step the snapshot calls stopped says why, in the whole text the gate gave.
     let stop = c.stop.clone().or_else(|| {
         s.filter(|s| stopped(s))
@@ -416,6 +432,7 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     });
     Node {
         key: c.key.clone(),
+        kind,
         label: c.label.clone(),
         count,
         sub,
@@ -432,7 +449,7 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
 
 /// Why the items in `state` sit there, most common first. None when none does.
 fn why(queue: &Queue, state: State, head: &str) -> Option<String> {
-    let mut by = std::collections::BTreeMap::new();
+    let mut by = BTreeMap::new();
     for i in queue.in_state(state) {
         if let Some(w) = i.waits_on() {
             *by.entry(w.phrase()).or_insert(0_usize) += 1;
@@ -466,7 +483,118 @@ fn worst_of(nodes: &[Node], p: Option<&Pipeline>) -> usize {
         .unwrap_or(0)
 }
 
+/// A state id as the registry's word for it; a point (`want`) stays as it is.
+fn state_word(stages: &Stages, id: &str) -> String {
+    stages
+        .states
+        .iter()
+        .find(|s| s.id == id)
+        .map_or(id, |s| s.label.as_str())
+        .to_string()
+}
+
+/// `running or on a PR -> up next`, or `leaves from inbox` for an exit, in the states' words.
+fn move_path(stages: &Stages, m: &MoveDef) -> String {
+    let words = |ids: &[String]| {
+        ids.iter()
+            .map(|i| state_word(stages, i))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    match &m.to {
+        Some(to) => format!("{} -> {}", words(&m.from), words(to)),
+        None => format!("leaves from {}", words(&m.from)),
+    }
+}
+
+/// One loop or exit as a node: its count is the snapshot's 24h moves, `-` while it has none.
+fn lane(kind: &'static str, m: &MoveDef, n: Option<u64>, stages: &Stages) -> Node {
+    let mut facts = vec![move_path(stages, m)];
+    if !m.owner.is_empty() {
+        facts.push(format!("owner: {}", m.owner));
+    }
+    facts.push(match n {
+        Some(n) => format!("24h: {n}"),
+        None => "24h: not counted".to_string(),
+    });
+    if let Some(c) = m.causes.as_ref().filter(|c| !c.is_empty()) {
+        facts.push(format!("causes: {}", c.join(", ")));
+    }
+    Node {
+        key: format!("{kind}:{}", m.id),
+        kind,
+        label: m.label(),
+        count: n.map(|n| n.to_string()),
+        sub: "24h".to_string(),
+        hot: false,
+        stopped: false,
+        to: None,
+        stop: None,
+        facts,
+        problems_n: 0,
+        problems: vec![],
+        elsewhere: None,
+    }
+}
+
+/// The lines under the rail: each registry loop or exit with its count from `counts`, in the
+/// registry's order; a snapshot with no counts leaves every one `-`.
+fn lanes(
+    kind: &'static str,
+    defs: &[MoveDef],
+    counts: Option<&BTreeMap<String, u64>>,
+    stages: &Stages,
+) -> Vec<Node> {
+    defs.iter()
+        .map(|m| lane(kind, m, counts.and_then(|c| c.get(&m.id)).copied(), stages))
+        .collect()
+}
+
+/// An arrow counts the moves it made in 24h, not the rows its step holds, and says who runs it and
+/// whether its switch is open (the path, owner and switch lead its detail).
+fn arrow_moves(n: &mut Node, moves: Option<u64>, stages: &Stages) {
+    n.count = moves.map(|m| format!("{m}/24h"));
+    let Some(row) = stages.rows.iter().find(|r| r.stage == n.key) else {
+        return;
+    };
+    let switch = match (&n.stop, moves) {
+        (Some(_), _) => "switch: stopped".to_string(),
+        (None, Some(m)) => format!("switch: open, 24h: {m} moves"),
+        (None, None) => "switch: open, 24h: not counted".to_string(),
+    };
+    n.facts.splice(
+        0..0,
+        [format!("{}, owner: {}", row.path, row.owner), switch],
+    );
+}
+
+/// The note under the loops and exits when the snapshot could not count one of them.
+fn moves_note(p: Option<&Pipeline>, has_lines: bool) -> Option<String> {
+    p.filter(|p| (p.loops.is_none() || p.exits.is_none()) && has_lines)?;
+    Some(
+        "loops and exits: the snapshot has no counts for them (fleet-bench has not counted them, or could not read the ledger)"
+            .to_string(),
+    )
+}
+
+/// The loops and exits lines, from the registry's order and the snapshot's counts.
+fn move_lanes(p: Option<&Pipeline>, stages: &Stages) -> (Vec<Node>, Vec<Node>) {
+    let counts = |pick: fn(&Pipeline) -> Option<&BTreeMap<String, u64>>| p.and_then(pick);
+    (
+        lanes("loop", &stages.loops, counts(|p| p.loops.as_ref()), stages),
+        lanes("exit", &stages.exits, counts(|p| p.exits.as_ref()), stages),
+    )
+}
+
 impl Rail {
+    /// Every entry the line can open: the steps, then the loops, then the exits.
+    pub fn all(&self) -> impl Iterator<Item = &Node> {
+        self.nodes
+            .iter()
+            .chain(self.loops.iter())
+            .chain(self.exits.iter())
+    }
+
     /// The line from the live queue and the snapshot's read; `read` is None until it answers.
     pub fn build(
         queue: Option<&Queue>,
@@ -496,6 +624,11 @@ impl Rail {
                 }
             }
         }
+        for n in nodes.iter_mut().filter(|n| n.kind == "arrow") {
+            arrow_moves(n, step_of(p, &n.key).and_then(|s| s.moves_24h), stages);
+        }
+        let (loops, exits) = move_lanes(p, stages);
+        let moves_note = moves_note(p, !(loops.is_empty() && exits.is_empty()));
         let most = nodes
             .iter()
             .filter(|n| n.problems_n > 0)
@@ -509,6 +642,9 @@ impl Rail {
         Rail {
             worst: worst_of(&nodes, p),
             nodes,
+            loops,
+            exits,
+            moves_note,
             headline: strip.headline,
             as_of: strip.as_of,
             stale: p.is_some_and(|p| p.as_of.is_none_or(|t| now - t > STALE_SECS)),
@@ -594,14 +730,14 @@ pub(crate) mod tests {
                 None,
                 Some(("projects/all", "agents")),
                 None,
-                Some(("queue", "ready")),
-                Some(("queue", "")),
-                Some(("queue", "running")),
-                Some(("queue", "on a PR")),
-                Some(("queue", "needs you")),
+                Some(("flow", "ready")),
+                Some(("flow", "")),
+                Some(("flow", "running")),
+                Some(("flow", "on a PR")),
+                Some(("flow", "needs you")),
                 None,
                 Some(("log", "")),
-                Some(("queue", "")),
+                Some(("flow", "")),
             ]
         );
         let at: Vec<_> = st
@@ -746,6 +882,7 @@ pub(crate) mod tests {
         // Dispatch has no age, only a hold measured against its starved bound.
         (d.age_p90_min, d.bound, d.ratio) = (None, None, None);
         d.verdict = Some("stopped".into());
+        d.moves_24h = Some(1068);
         (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
         d.held = Some("slots, 41 live sessions over the target of 40".into());
         d.held_kind = Some("slots".into());
@@ -824,7 +961,7 @@ pub(crate) mod tests {
         assert_eq!(
             (d.count.as_deref(), d.sub.as_str(), d.stop.as_deref()),
             (
-                Some("21"),
+                Some("1068/24h"),
                 "106%",
                 Some("slots, 41 live sessions over the target of 40")
             )
@@ -832,6 +969,8 @@ pub(crate) mod tests {
         assert_eq!(
             d.facts,
             [
+                "up next -> running, owner: fleet-dispatch run, kick, start",
+                "switch: stopped",
                 "21 items",
                 "main lane held 1h04m, starved after 1h00m",
                 "Passes, last hour: 14 held by slots, 4 started on a floor",
@@ -851,16 +990,22 @@ pub(crate) mod tests {
         (a.age_p90_min, a.bound, a.ratio) = (None, None, None);
         a.wip = Some(7);
         (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
+        a.moves_24h = Some(12);
         a.why = vec![Reason {
             reason: "cap".into(),
             n: 7,
         }];
         let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), 0);
         let n = node_at(&r, "promote");
-        assert_eq!((n.count.as_deref(), n.sub.as_str()), (Some("7"), "14%"));
+        assert_eq!(
+            (n.count.as_deref(), n.sub.as_str()),
+            (Some("12/24h"), "14%")
+        );
         assert_eq!(
             n.facts,
             [
+                "agent backlog -> up next, owner: fleet-dispatch promote (fill.sh)",
+                "switch: open, 24h: 12 moves",
                 "7 items",
                 "7 rows held in 24h, bound 50",
                 "Held, 24h: 7 cap"
@@ -1009,5 +1154,92 @@ pub(crate) mod tests {
         assert_eq!(drain(&r(41, 52)), "6h +41/-52 shrinking");
         assert_eq!(drain(&r(60, 10)), "6h +60/-10 growing");
         assert_eq!(drain(&r(5, 5)), "6h +5/-5 steady");
+    }
+
+    /// A snapshot's loop and exit counts, by registry id.
+    fn counted(p: &mut Pipeline) {
+        let reg = agent_core::stages::fixture();
+        p.loops = Some(reg.loops.iter().map(|m| (m.id.clone(), 3)).collect());
+        p.exits = Some(reg.exits.iter().map(|m| (m.id.clone(), 5)).collect());
+        p.loops.as_mut().unwrap().insert("back-to-queue".into(), 41);
+    }
+
+    #[test]
+    fn a_line_per_registry_loop_and_exit_in_its_order_each_with_its_24h_count() {
+        let reg = agent_core::stages::fixture();
+        let mut p = pipe(0.5);
+        counted(&mut p);
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), 0);
+        let ids = |v: &[Node]| v.iter().map(|n| n.key.clone()).collect::<Vec<_>>();
+        let want = |k: &str, v: &[agent_core::stages::MoveDef]| {
+            v.iter()
+                .map(|m| format!("{k}:{}", m.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&r.loops), want("loop", &reg.loops));
+        assert_eq!(ids(&r.exits), want("exit", &reg.exits));
+        let back = r
+            .loops
+            .iter()
+            .find(|n| n.key == "loop:back-to-queue")
+            .unwrap();
+        assert_eq!(
+            (back.label.as_str(), back.count.as_deref(), back.kind),
+            ("back to queue", Some("41"), "loop")
+        );
+        assert_eq!(back.facts[0], "on a PR -> up next");
+        assert!(back.facts.contains(&"24h: 41".to_string()));
+        assert!(back
+            .facts
+            .iter()
+            .any(|f| f.starts_with("causes: land land-failed")));
+        let cancelled = r.exits.iter().find(|n| n.key == "exit:cancelled").unwrap();
+        assert_eq!(
+            cancelled.facts[0],
+            "leaves from up next or running or on a PR or needs you"
+        );
+        assert_eq!(r.moves_note, None);
+        // The entries open in one walk: steps, loops, exits.
+        assert_eq!(
+            r.all().count(),
+            r.nodes.len() + r.loops.len() + r.exits.len()
+        );
+    }
+
+    #[test]
+    fn a_planted_loop_in_the_registry_adds_one_line_and_an_uncounted_one_reads_dash() {
+        let mut reg = agent_core::stages::fixture();
+        let n = reg.loops.len();
+        reg.loops.push(agent_core::stages::MoveDef {
+            id: "planted-loop".into(),
+            from: vec!["running".into()],
+            to: Some(vec!["queued".into()]),
+            ..Default::default()
+        });
+        let planted = Stages::of(Ok(reg), &Holds::default());
+        let mut p = pipe(0.5);
+        counted(&mut p);
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &planted, 0);
+        assert_eq!(r.loops.len(), n + 1);
+        let l = r.loops.last().unwrap();
+        assert_eq!((l.label.as_str(), l.count.clone()), ("planted loop", None));
+        assert!(l.facts.contains(&"24h: not counted".to_string()));
+    }
+
+    #[test]
+    fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
+        // fleet-bench writes null loops and exits when the ledger cannot be read.
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
+        assert!(r.loops.iter().chain(&r.exits).all(|n| n.count.is_none()));
+        assert!(r
+            .moves_note
+            .as_deref()
+            .unwrap()
+            .contains("has no counts for them"));
+        // No snapshot at all: the lines read `-` and the snapshot's own absence is what is said.
+        let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
+        assert!(none.loops.iter().all(|n| n.count.is_none()) && none.moves_note.is_none());
+        // An arrow with no count reads `-`, not 0.
+        assert_eq!(node_at(&r, "promote").count, None);
     }
 }

@@ -356,6 +356,38 @@ row_start_gate() {
   [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
 }
 
+# promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
+# row stays started, goes back un-started, or goes back with a failed verdict, each said on the log.
+# promote_refused: promote's answer to a refused add; reads promote's locals (rc, out, project, id, title,
+# key, lane, plan, gone) by dynamic scope.
+promote_refused() {
+  promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
+  # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
+  # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
+  # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_HOURS.
+  # A human row goes back now with a failed verdict naming why, marked `hold` since a retry cannot
+  # change it (in_force), so neither is queued again every pass. The human's own Start (cmd_promote)
+  # passes --repeat instead.
+  # A plan row whose phases all landed, or whose plan is gone, has no item for the orphan pass to
+  # close it on, so it goes back with a failed verdict whatever its lane.
+  if [ "$rc" -eq "$AQ_EX_FINISHED" ] || [ -n "$gone" ]; then
+    if [ "$lane" = agent ] && [ -z "$plan" ]; then say "skip $project: row left started for the orphan pass: ${out#agent-queue: }"; return; fi
+    np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
+    mkdir -p "$DIR"
+    jq -cn --arg p "$project" --arg l "$lane" --arg k "$key" --arg r "${out#agent-queue: }" --arg at "$(date -Iseconds)" \
+      '{project: $p, lane: $l, key: $k, verdict: "failed", reason: $r, hold: true, at: $at}' >> "$VERDICTS"
+    say "skip $project: row un-started, recorded failed: ${out#agent-queue: }"
+    return
+  fi
+  # Another live item works the row (an adopt landing that linked it from its PR's Task: line): the row is that
+  # item's, started as it marks it, and its landing closes it. Un-started here it would read free to the next pass.
+  if [ "$rc" -eq "$AQ_EX_OWNED" ]; then say "skip $project: row left started: ${out#agent-queue: }"; return; fi
+  # A restart claimed nothing, so it un-starts nothing: a second start that lost the race to it would un-start the winner's row.
+  if [ -n "$restart" ]; then say "could not queue $project row, left started: $id (its item $id closed $closed, and no fresh one was filed: $out)"; return; fi
+  np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
+  say "could not queue $project row, un-started: $id ($out)"
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -479,30 +511,7 @@ promote() {
     out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
         ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
   fi
-  if [ "$rc" -ne 0 ]; then
-    promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
-    # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
-    # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
-    # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_HOURS. A human row goes back now with a failed verdict naming why, marked
-    # `hold` since a retry cannot change it (in_force), so
-    # neither is queued again every pass. The human's own Start (cmd_promote) passes --repeat instead.
-    # A plan row whose phases all landed, or whose plan is gone, has no item for the orphan pass to
-    # close it on, so it goes back with a failed verdict whatever its lane.
-    if [ "$rc" -eq "$AQ_EX_FINISHED" ] || [ -n "$gone" ]; then
-      if [ "$lane" = agent ] && [ -z "$plan" ]; then say "skip $project: row left started for the orphan pass: ${out#agent-queue: }"; return 1; fi
-      np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
-      mkdir -p "$DIR"
-      jq -cn --arg p "$project" --arg l "$lane" --arg k "$key" --arg r "${out#agent-queue: }" --arg at "$(date -Iseconds)" \
-        '{project: $p, lane: $l, key: $k, verdict: "failed", reason: $r, hold: true, at: $at}' >> "$VERDICTS"
-      say "skip $project: row un-started, recorded failed: ${out#agent-queue: }"
-      return 1
-    fi
-    # A restart claimed nothing, so it un-starts nothing: a second start that lost the race to it would un-start the winner's row.
-    if [ -n "$restart" ]; then say "could not queue $project row, left started: $id (its item $id closed $closed, and no fresh one was filed: $out)"; return 1; fi
-    np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
-    say "could not queue $project row, un-started: $id ($out)"
-    return 1
-  fi
+  if [ "$rc" -ne 0 ]; then promote_refused; return 1; fi
   # The `<state> <slug> -> <file>` line, not the first: a warning on add's stderr may come before it.
   # A chain prints one such line a phase, `held` for each phase it filed on its own row: its first
   # queued phase is what was promoted, and it works its own story row, not this one.

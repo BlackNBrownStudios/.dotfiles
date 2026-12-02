@@ -94,7 +94,7 @@
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
 #       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox or an inbox) gets a story row with its brief: the row is the one record of a brief
-#   link <slug> <board>:<id> [profile=<p>]    give an item that ran with no row its filed story row and mark the row by the item's state (triage's link_item); refused when it has a row
+#   link <slug> <board>:<id> [profile=<p>] [lane=<l>]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
@@ -319,6 +319,11 @@ AQ_EX_SIMILAR=7
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
+# A promote's add (--from board:<project>:<id>) whose row another live item already works or takes (live_owner row):
+# nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
+# the other item's landing, and when that item is returned instead, the row goes back open with its work merged
+# (2026-12-01: ucp-3386 after #3553, ar-6521).
+AQ_EX_OWNED=8
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
 # Provisional, confidence low (rules.jsonl): 120 takes a low item to high at 240m, inside the 420m
 # step_age_p90_queued_max with the 7m dwell p50 of the high tier to spare. Revisit when queued age p90

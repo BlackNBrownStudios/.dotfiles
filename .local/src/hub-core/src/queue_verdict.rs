@@ -70,7 +70,7 @@ fn run(key: &str) -> &'static str {
 fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved" => {
-            "#queue/next"
+            "#flow/next"
         }
         "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
@@ -372,7 +372,7 @@ impl Verdict {
         {
             let level = if starved { Level::Red } else { Level::Warn };
             out.extend(self.waiting(ready().borrow(), starved).map(|text| Line {
-                to: "#queue/next".into(),
+                to: "#flow/next".into(),
                 ..Line::plain(level, text)
             }));
         }
@@ -387,7 +387,7 @@ impl Verdict {
             // A hold or a BLOCKED pass already said its gate.
             if self.held() == 0 && !self.blocked() {
                 out.push(Line {
-                    to: "#queue/next".into(),
+                    to: "#flow/next".into(),
                     ..Line::plain(Level::Warn, format!("Paused: {p}"))
                 });
             }

@@ -217,6 +217,9 @@ case "${args[0]}" in
   log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
   improve)   # exit 3 is the real notes' refusal of health work, when $F/improve.health exists
     [ ! -f "$F/improve.health" ] || { echo "health work, not an improvement" >&2; exit 3; } ;;
+  outbox)   # outbox add <line>: logged; $F/outbox.fail refuses it
+    [ ! -f "$F/outbox.fail" ] || exit 1
+    echo "${args[2]}" >> "$F/outbox.log" ;;
   projects)
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
@@ -300,6 +303,11 @@ case "${args[0]}" in
       drop)   # drop <id> --why <why>: ticked, the why in its marker, as the real CLI keeps it
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
+          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+      reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
+        [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
+        Q="${args[5]}" awk -F'\t' -v OFS='\t' '
+          !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do

@@ -338,7 +338,7 @@ fn a_trip_reads_its_route_row_and_the_fix_filed_for_it() {
     );
     assert_eq!(
         t.item.as_ref().map(Link::href).as_deref(),
-        Some("#queue/ar-1")
+        Some("#flow/ar-1")
     );
     let found = View::new::<Action>("ar-1", "", "", "").apply(&a).len();
     assert_eq!(found, 2, "a search for the fix item finds its trips");

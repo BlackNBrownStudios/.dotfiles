@@ -44,7 +44,7 @@ impl App {
         if t == Tab::Reports {
             self.read_reports();
         }
-        if t == Tab::Queue {
+        if t == Tab::Flow {
             self.read_queue();
             self.read_candidates();
             self.read_pipeline();
@@ -210,7 +210,7 @@ impl App {
         }
     }
 
-    /// The Queue tab's own keys (queuetab.rs): j/k, PgUp/PgDn, space, g/G and Ctrl-d/Ctrl-u
+    /// The Flow tab's own keys (queuetab.rs): j/k, PgUp/PgDn, space, g/G and Ctrl-d/Ctrl-u
     /// pick a row or a candidate, `/ f s S x` are the shared table's, Enter opens a row's detail
     /// and Esc closes it or clears the view, c arms a cancel and +/- move the priority of an
     /// active item, C folds or opens the candidates (open at first) and p promotes one. The draw keeps the selected row
@@ -1022,7 +1022,7 @@ impl App {
             },
             KeyCode::Char('i') => match sel.filter(|a| !a.slug.is_empty()) {
                 Some(a) => {
-                    self.go(Tab::Queue);
+                    self.go(Tab::Flow);
                     self.qv.open(&a.slug);
                 }
                 None => return false,

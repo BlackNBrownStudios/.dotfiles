@@ -57,7 +57,7 @@ const DATA_ROW = "tr:has(> td):not(.tfilters)";
 const TABS = [
   { tab: "home", row: `#home tr.jr` },
   { tab: "reports", row: `#reports tr.wr` },
-  { tab: "queue", row: `#queue tr.qr` },
+  { tab: "flow", row: `#flow tr.qr` },
   { tab: "projects", row: `#p-cards tr.jr` },
   { tab: "projects", name: "projects-all", inner: "all", row: `#p-all tr.jr` },
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
@@ -341,7 +341,7 @@ const DLG_MAX_PX = 560;
 // Each dialog a page head opens: the page, its id, and the field that takes focus and the typed draft.
 const DLGS = [
   { name: "new-row", hash: "projects/all", id: "b-new", field: "#b-text" },
-  { name: "queue", hash: "queue", id: "q-new", field: "#q-task" },
+  { name: "flow", hash: "flow", id: "q-new", field: "#q-task" },
   { name: "build", hash: "releases", id: "rel-new", field: '[data-bf="version"]' },
 ];
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";

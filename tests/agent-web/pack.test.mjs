@@ -70,7 +70,7 @@ const table = (cols) => ({ q: "", state: "", sort: "", dir: "desc", total: 0, sh
 const home = { proposals: [], proposals_head: "", proposals_table: table(["stream", "project", "proposal", "created", "verb"]), streams: [], health: [], errors: [], needs: [], table: table(COLS),
   vitals: { head: "1 of 2 off target", all_ok: false, rows: [{ question: "Outcome", tone: "warn", parts: ["3 of 5"] }] } };
 const card = (tab) => ({ tab, title: tab, big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 3 }], parts: [], lists: [], counted: tab, error: null, link: `#${tab}` });
-const TABS = ["releases", "schedules", "projects", "queue"];
+const TABS = ["releases", "schedules", "projects", "flow"];
 ctx.input = { home, cards: TABS.map(card) };
 vm.runInContext("conn.open = true; st.tab = 'home'; hst.data = input.home; hst.cards = input.cards; hst.cardsErr = null", ctx);
 const redraw = () => vm.runInContext("drawHome()", ctx);
