@@ -48,6 +48,36 @@ pub struct ChainNode {
     pub to: Option<Target>,
 }
 
+impl ChainNode {
+    /// The count as a strip says it: `-` when unread, `1.4k` past 999.
+    pub fn said(&self) -> String {
+        self.count.as_deref().map_or("-".to_string(), compact)
+    }
+
+    /// The node's word where no icon font draws: the chip when it is plain text, else the state's
+    /// label with a capital (`Running`).
+    pub fn plain(&self) -> String {
+        if self.chip.is_ascii() {
+            return self.chip.clone();
+        }
+        let mut cs = self.label.chars();
+        cs.next()
+            .map(|c| c.to_uppercase().chain(cs).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// A whole count past 999 as `1.4k`; any other text as it is.
+fn compact(count: &str) -> String {
+    match count.parse::<u64>() {
+        Ok(n) if n > 999 => {
+            let k = format!("{:.1}", n as f64 / 1000.0);
+            format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
+        }
+        _ => count.to_string(),
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Chain {
     pub nodes: Vec<ChainNode>,
@@ -58,6 +88,9 @@ pub struct Chain {
     /// Why the stage registry or the holds could not be read: with no registry there are no nodes;
     /// with no holds every node with an arrow leaving it is red.
     pub error: Option<String>,
+    /// The one-line form, `In 1.4k Board 13 Q 49 <icon> 27 CI 18 Done 10`: what the tmux status
+    /// line reads. A surface with no icon font joins `Chain::joined(true)` instead.
+    pub line: String,
 }
 
 /// What the rows read besides the Rail: the bar's own session, ready and candidate lists and the
@@ -245,6 +278,63 @@ fn sub_of(key: &str, f: &Feeds) -> Option<String> {
 }
 
 impl Chain {
+    /// The chain's nodes over the Rail alone, for a surface that draws the six counts and no
+    /// dropdown (the Home head, the phone line): the bar's session, ready and candidate lists are
+    /// not read, so each node's rows are only its hold and the Rail's own lines.
+    pub fn strip(rail: &Rail, stages: &Stages, queue: &Queue, now: i64) -> Chain {
+        let ready = Ready::default();
+        Chain::build(
+            rail,
+            stages,
+            &Feeds {
+                queue,
+                sessions: &[],
+                ready: &ready,
+                candidates: &[],
+                merged: None,
+                now,
+            },
+        )
+    }
+
+    /// The strip over the live registry and fleet-bench's snapshot, for a surface that holds
+    /// neither (agent-web's Home head, `hub phone`). A surface that already holds them (the
+    /// hub's Flow line) builds the Rail once and calls `strip`. `backlog` is the caller's
+    /// Candidates read (`Candidates::backlog_at`), so every surface counts the backlog one way.
+    pub fn live(queue: &Queue, backlog: Option<usize>, now: i64) -> Chain {
+        let pipeline = crate::pipeline::read();
+        let stages = Stages::read();
+        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, backlog, now);
+        Chain::strip(&rail, &stages, queue, now)
+    }
+
+    /// The nodes as one line, `In 1.4k Board 13 Q 49 S 27 CI 18 Done 10`; `plain` names a node
+    /// with no plain-text chip by its label (`Running 27`) for a surface with no icon font.
+    pub fn joined(&self, plain: bool) -> String {
+        self.nodes
+            .iter()
+            .map(|n| {
+                let name = if plain { n.plain() } else { n.chip.clone() };
+                format!("{name} {}", n.said())
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Why the worst node is not plain, in one line: `inbox: past its age bound. age p90 2d2h
+    /// (105% of 2d0h)`. A red node outranks an amber one, then registry order. None when every
+    /// node is ok.
+    pub fn notice(&self) -> Option<String> {
+        let worst = self
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.tone, Level::Bad | Level::Warn))
+            .min_by_key(|n| n.tone)?;
+        let said = [worst.why.clone(), worst.rows.first().cloned()];
+        let said: Vec<String> = said.into_iter().flatten().collect();
+        Some(format!("{}: {}", worst.label, said.join(". ")))
+    }
+
     /// The chain from the Rail (the one count of each state) and the bar's feeds. A registry that
     /// could not be read gives no node and says why.
     pub fn build(rail: &Rail, stages: &Stages, f: &Feeds) -> Chain {
@@ -295,12 +385,15 @@ impl Chain {
                 .is_empty()
                 .then(|| "no state in flow.json has a chip".to_string())
         });
-        Chain {
+        let mut c = Chain {
             nodes,
             stale: rail.stale,
             as_of: rail.as_of.clone(),
             error,
-        }
+            line: String::new(),
+        };
+        c.line = c.joined(false);
+        c
     }
 }
 

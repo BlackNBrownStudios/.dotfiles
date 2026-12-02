@@ -29,11 +29,16 @@ let status = {};
 let lanes = {};
 let relpage = {};
 let verpage = {};
+let appsNow = null;
+let refuseSet = "";
+let yes = true;
+const prompts = [];
 const loc = { pathname: "/", hash: "" };
 const ctx = vm.createContext({
   console,
   document: doc,
   window: { addEventListener() {} },
+  confirm: (m) => { prompts.push(m); return yes; },
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
@@ -42,8 +47,9 @@ const ctx = vm.createContext({
   fetch: async (url, o) => {
     asked.push(url);
     if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
+    if (url === "/api/settings/apps/set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
     const text = url.startsWith("/api/builds/log");
-    const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : body;
+    const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
   },
 });
@@ -719,4 +725,82 @@ test("a form the runner would refuse posts nothing and says why", async () => {
     assert.deepEqual(posted, [], JSON.stringify(o));
     assert.match(run("relBuild.msg"), why);
   }
+});
+
+// Flags: home-config's app flags, moved here from Settings > Apps. They are read only while the Flags inner tab shows.
+const shownText = (text) => ({ role: "note", text });
+const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shownText("Tool calls in chat."), confirm: false, ...o });
+const flagData = (flags, o = {}) => ({
+  error: null, repo: "o/home-config", git_ref: "master",
+  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shownText("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shownText("flags: first"), items: flags }],
+  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shownText("In its own admin screen.") }], ...o,
+});
+const showFlags = async (d) => {
+  appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
+  body = data();
+  run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''; relCh = null");
+  Object.assign(run("flst"), { data: d, err: null, msg: {}, busy: "" });
+  Object.assign(relst, { data: body, err: null, sel: null });
+  run("relst.render()");
+  await settled();
+  return box.innerHTML;
+};
+const flip = (key, to) => fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flip]" ? { dataset: { flip: key, to } } : null) } });
+
+test("Flags lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", async () => {
+  const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
+  assert.match(h, /id="sec-flags">Flags <span class="n">1<\/span>/);
+  assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
+  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
+  assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
+});
+
+test("a Flags read that failed says so, and one not yet answered says it is reading", async () => {
+  assert.match(await showFlags(flagData([], { error: "no token: FORGEJO_TOKEN unset" })), /no token: FORGEJO_TOKEN unset/);
+  Object.assign(run("flst"), { data: null, err: null });
+  run("relst.render()");
+  assert.match(box.innerHTML, /Reading the app flags\.\.\./);
+});
+
+test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
+  await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
+  posted.length = 0;
+  flip("a/X_ENABLED", "false");
+  await settled(); await settled();
+  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
+  asked.length = 0; posted.length = 0; yes = false;
+  flip("a/AUTH_DISABLED", "true");
+  await settled(); await settled();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
+  assert.equal(posted.length, 0, "declined, so nothing is committed");
+  yes = true;
+  flip("a/AUTH_DISABLED", "true");
+  await settled(); await settled();
+  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "AUTH_DISABLED", value: "true", confirm: true } });
+  assert.ok(asked.includes("/api/settings/apps"), "the page reads the flags again");
+});
+
+test("a refused flip shows the server's words on its row", async () => {
+  await showFlags(flagData([flag()]));
+  refuseSet = "a/X_ENABLED guards nothing";
+  flip("a/X_ENABLED", "false");
+  await settled(); await settled();
+  assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
+  refuseSet = "";
+});
+
+test("Flags is read only while its inner tab shows", async () => {
+  body = data();
+  run("st.tab = 'releases'; st.arg = ''; st.page = ''");
+  asked.length = 0;
+  run("TABS.releases").onEvent({ kind: "builds" });
+  await settled();
+  assert.ok(!asked.includes("/api/settings/apps"), "with Apps open the flags are not read");
+  run("innerGo('releases', 'flags')");
+  await settled();
+  assert.ok(asked.includes("/api/settings/apps"), asked.join(" "));
+  run("st.arg = ''");
 });

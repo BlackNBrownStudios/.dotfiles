@@ -452,6 +452,27 @@ EOF
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 4 ]
 }
 
+@test "add --plan --dry-run starts nothing, even when some of its phases are already queued; the same add without it starts them (ar-7328)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  printf '# pp\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/pp.md"
+  AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority high >/dev/null
+  # the plan grew: two phases are kept as queued, two are new
+  chain_plan pp
+  sed -i '/^from: /i after: pp-p1' "$(item queued pp-p2)"
+  # a hand add, so the start guard (caller_at_hand) is open and only --dry-run can stop it
+  unset AGENT_CALLER_FAKE; export CLAUDE_CODE_ENTRYPOINT=cli
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high --dry-run
+  assert_success
+  assert_output --partial "kept pp-p1, queued by an earlier add of"
+  assert_not_called 'fleet-dispatch start'
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
+  # NEGATIVE CONTROL: the same add without --dry-run still starts the kept phase
+  run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high
+  assert_success
+  assert_called 'fleet-dispatch start --item pp-p1'
+}
+
 # ar-2922: the add took the lock once per phase and gave up on the first busy one, so one busy queue left P1 only.
 @test "add --plan waits on a held lock and queues every phase once it frees; one that never frees exits 75, not 1" {
   printf '# wl\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n- [ ] 3. three (independent)\n' > "$SANDBOX/wl.md"

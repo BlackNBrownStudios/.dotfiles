@@ -445,6 +445,132 @@ make_unfillable_submodule() {
   assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
 }
 
+@test "wt_prepare fetches the trunk over the host's own credentials, scoped to the fetch (ar-3218)" {
+  # 2026-12-02: razer-laptop, the lease holder, ran wt on the workstation over ssh, where no agent
+  # holds the GitHub key: every `fetch origin` failed with "Permission denied (publickey)" and the
+  # session was cut off the stale local trunk. The origin URL here only the GitHub stub can rewrite.
+  make_repo
+  git clone --quiet "$ORIGIN" "$SANDBOX/other"
+  git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
+  git -C "$SANDBOX/other" push --quiet origin main
+  tip=$(git -C "$ORIGIN" rev-parse main)
+  git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { true; }
+  before=${GIT_CONFIG_COUNT:-0}
+  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
+  run cat "$SANDBOX/err"
+  refute_output --partial 'fetch failed'
+  assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+  assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the fetch's subshell
+}
+
+@test "a recycle in a partial clone fetches the blobs it lacks over the host's own credentials (ar-3218)" {
+  # 2026-12-02 15:28: unity-core-playground on the workstation is a blob:none clone, so the
+  # recycle's switch onto the new trunk fetched missing blobs from origin over ssh, where no agent
+  # holds the key: "could not fetch <sha> from promisor remote", and no session started.
+  make_repo
+  git -C "$ORIGIN" config uploadpack.allowFilter true
+  git -C "$ORIGIN" config uploadpack.allowAnySHA1InWant true
+  rm -rf "$MAIN"
+  git clone --quiet --filter=blob:none "file://$ORIGIN" "$MAIN"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b old origin/main
+  git clone --quiet "$ORIGIN" "$SANDBOX/other"
+  printf 'landed elsewhere\n' >"$SANDBOX/other/file.txt"
+  git -C "$SANDBOX/other" commit --quiet -am landed-elsewhere
+  git -C "$SANDBOX/other" push --quiet origin main
+  git -C "$MAIN" fetch --quiet origin
+  tip=$(git -C "$ORIGIN" rev-parse main)
+  blob=$(git -C "$ORIGIN" rev-parse main:file.txt)
+  git -C "$MAIN" rev-list --objects --missing=print origin/main | grep -qx "?$blob" || fail "the fixture already holds the new blob"
+  git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.file://$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { true; }
+  before=${GIT_CONFIG_COUNT:-0}
+  wt_recycle "$WT_ROOT/repo-agent-1" 1 origin/main
+  assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+  assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" 'landed elsewhere'
+  assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the switch's subshell
+}
+
+@test "wt_prepare refetches once after a ref-lock race, and a fetch that still fails names git's cause (ar-3220)" {
+  # 2026-12-01 22:08: a session's own fetch moved origin/main while dispatch's wt ran its fetch in
+  # the same repo: "cannot lock ref ... is at X but expected Y", and the session was cut off the
+  # local trunk. The git stub loses the race on the first fetch only; the retry reads the new value.
+  make_repo
+  git clone --quiet "$ORIGIN" "$SANDBOX/other"
+  git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
+  git -C "$SANDBOX/other" push --quiet origin main
+  tip=$(git -C "$ORIGIN" rev-parse main)
+  wt_gh_has_token() { false; }
+  so_forgejo_git_env() { :; }
+  mkdir -p "$SANDBOX/bin"
+  REAL_GIT=$(command -v git)
+  export REAL_GIT FETCH_LOG="$SANDBOX/fetches" FETCH_FAIL=race
+  cat >"$SANDBOX/bin/git" <<'STUB'
+#!/bin/sh
+[ "$3" = fetch ] || exec "$REAL_GIT" "$@"
+echo x >>"$FETCH_LOG"
+case "$FETCH_FAIL" in
+race) [ -e "$FETCH_LOG.raced" ] || { : >"$FETCH_LOG.raced"; echo "error: cannot lock ref 'refs/remotes/origin/main': is at a but expected b" >&2; exit 1; } ;;
+fatal) echo "fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid" >&2; exit 128 ;;
+esac
+exec "$REAL_GIT" "$@"
+STUB
+  chmod +x "$SANDBOX/bin/git"
+  export PATH="$SANDBOX/bin:$PATH"
+  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
+  run cat "$SANDBOX/err"
+  refute_output --partial 'fetch failed'
+  assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+  assert_equal "$(wc -l <"$SANDBOX/fetches")" 2
+  # NEGATIVE CONTROL: any other failure is not retried, and the warning carries git's fatal: line
+  rm -f "$SANDBOX/fetches"
+  export FETCH_FAIL=fatal
+  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-2" 2 fresh 2>"$SANDBOX/err"
+  run cat "$SANDBOX/err"
+  assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
+  assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
+  # a killed fetch prints nothing of its own, so the cause names the bound
+  timeout() { return 124; }
+  run wt_fetch "$MAIN" 7 origin
+  assert_failure
+  assert_output 'timed out after 7s'
+}
+
+@test "wt_fetch_pruned fetches over the host's own credentials, and a failure names git's cause (ar-3218)" {
+  make_repo
+  git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
+  export GIT_SSH_COMMAND='sh -c "echo refused-by-ssh >&2; exit 255"' # a broken wiring fails here
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { true; }
+  wt_fetch_pruned "$MAIN"
+  printf '%s\n' "$WT_PRUNED_REPOS" | grep -qxF "$MAIN" || fail "the fetch did not go over the host's credentials"
+  # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
+  unset WT_FETCHED_REPOS WT_PRUNED_REPOS
+  wt_gh_has_token() { false; }
+  run wt_fetch_pruned "$MAIN"
+  assert_output --partial 'fetch --prune failed in'
+  assert_output --partial 'Could not read from remote repository'
+}
+
 @test "a host whose gh holds no token keeps GitHub on its own transport" {
   make_empty_submodule
   github_over_https() { : >"$SANDBOX/https-called"; }

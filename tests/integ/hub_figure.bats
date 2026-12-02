@@ -168,3 +168,21 @@ age() { touch -d "$1 seconds ago" "$HUB_FIGURE_CACHE"; }
   assert_failure 1
   assert_equal "$(calls)" 1
 }
+
+@test "chain_line is the work chain's one line from hub bar, cached apart from the figures" {
+  printf '{"as_of":"x","chain":{"nodes":[],"line":"In 1.4k Board 13 Q 49 Done 10"},"errors":[]}' > "$T/hub.json"
+  run "$SUBJECT" chain_line
+  assert_success
+  assert_output 'In 1.4k Board 13 Q 49 Done 10'
+  grep -qx 'bar --json' "$T/calls"
+  [ -f "$HUB_FIGURE_CACHE.bar" ]
+  run "$SUBJECT" chain_line
+  assert_equal "$(calls)" 1
+}
+
+@test "a bar answer with no chain line is ?, never an empty status" {
+  printf '{"chain":{"nodes":[],"line":""},"errors":[]}' > "$T/hub.json"
+  run "$SUBJECT" chain_line
+  assert_failure 1
+  assert_output '?'
+}

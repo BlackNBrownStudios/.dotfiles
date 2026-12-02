@@ -1213,14 +1213,14 @@ impl App {
     pub(super) fn releases_key(&mut self, k: KeyEvent) -> bool {
         let typing = self.rv.table.typing.is_some();
         let on = self.rv.on();
-        // Left and Right switch the inner tabs (Apps, Flow).
+        // Left and Right switch the inner tabs (Apps, Flow, Flags); Flags is a pointer with no keys of its own.
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
             let to = crate::innertabs::step(releases::tab(), on, k.code == KeyCode::Left);
             self.rv.show(to);
             return true;
         }
-        if on == "flow" {
-            return self.flow_key(k);
+        if matches!(on, "flow" | "flags") {
+            return on == "flow" && self.flow_key(k);
         }
         if self.rv.table.key::<ReleaseApp>(k.code) != Took::No {
             self.sync_changelog();

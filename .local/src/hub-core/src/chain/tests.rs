@@ -268,3 +268,70 @@ fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
     assert!(c.nodes.is_empty());
     assert_eq!(c.error.as_deref(), Some("no state in flow.json has a chip"));
 }
+
+#[test]
+fn the_strip_is_the_rails_six_counts_and_the_chain_the_bar_publishes_says_the_same() {
+    let q = shipped(queue(), NOW);
+    let read = Ok(Some(pipe(0.5)));
+    let st = stages();
+    let r = rail(&q, &read, &st);
+    let strip = Chain::strip(&r, &st, &q, NOW);
+    let full = chain_of(&q, &read, &st);
+    let counts = |c: &Chain| c.nodes.iter().map(|n| n.count.clone()).collect::<Vec<_>>();
+    assert_eq!(counts(&strip), counts(&full));
+    assert_eq!(strip.nodes.len(), 6);
+    for n in &strip.nodes {
+        let on_rail = r.nodes.iter().find(|x| x.key == n.key).unwrap();
+        assert_eq!(n.count, on_rail.count, "{}", n.key);
+    }
+}
+
+#[test]
+fn the_line_names_each_node_and_reads_dash_for_an_unread_count() {
+    let c = chain_of(&shipped(queue(), NOW), &Ok(Some(pipe(0.5))), &stages());
+    assert_eq!(c.line, c.joined(false));
+    assert!(c.line.starts_with("In 4 Board "), "{}", c.line);
+    assert!(c.line.contains("\u{f06a9} "), "{}", c.line);
+    assert!(c.line.ends_with("Done 1"), "{}", c.line);
+    // No icon font: the running node is its label.
+    let plain = c.joined(true);
+    assert!(plain.is_ascii(), "{plain}");
+    assert!(plain.contains("Running "), "{plain}");
+
+    let mut q = queue();
+    q.errors.push(format!("{LIST_FAILED}: exit 1"));
+    let unread = chain_of(&q, &Ok(None), &stages());
+    assert!(unread.line.contains("In -"), "{}", unread.line);
+    assert!(!unread.line.contains(" 0"), "{}", unread.line);
+}
+
+#[test]
+fn counts_past_999_are_said_in_thousands() {
+    assert_eq!(compact("1448"), "1.4k");
+    assert_eq!(compact("12000"), "12k");
+    assert_eq!(compact("999"), "999");
+    assert_eq!(compact("-"), "-");
+}
+
+#[test]
+fn the_notice_names_the_worst_node_and_why_and_a_calm_chain_has_none() {
+    assert_eq!(Chain::default().notice(), None);
+    let mut q = queue();
+    q.errors.push(format!("{LIST_FAILED}: exit 1"));
+    let c = chain_of(&q, &Ok(None), &stages());
+    let said = c.notice().expect("an unread chain says why");
+    assert!(said.contains("not read"), "{said}");
+    assert!(said.starts_with(&c.nodes[0].label), "{said}");
+}
+
+#[test]
+fn a_neutral_node_needs_no_notice() {
+    let mut c = chain_of(&queue(), &Ok(None), &stages());
+    for n in &mut c.nodes {
+        n.tone = Level::Ok;
+    }
+    c.nodes[1].tone = Level::Neutral;
+    assert_eq!(c.notice(), None);
+    c.nodes[2].tone = Level::Warn;
+    assert!(c.notice().is_some_and(|s| s.starts_with(&c.nodes[2].label)));
+}

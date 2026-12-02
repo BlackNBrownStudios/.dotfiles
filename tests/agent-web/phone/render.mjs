@@ -104,7 +104,7 @@ const wide = args.includes("--wide");
 const dark = args.includes("--dark");
 const apiAt = args.indexOf("--api");
 const api = apiAt >= 0 ? args[apiAt + 1].replace(/\/$/, "") : null;
-if (api && !process.env.AGENT_WEB_SESSION) throw new Error("--api needs AGENT_WEB_SESSION, the agent_web cookie of that instance");
+if (api && !process.env.AGENT_WEB_SESSION) throw new Error("--api needs AGENT_WEB_SESSION, the __Host-agent_web cookie of that instance");
 const outAt = args.indexOf("--out");
 const out = outAt >= 0 ? args[outAt + 1] : join(SCRATCH, (control ? "control" : noKit ? "no-kit" : wide ? "wide" : "out") + (dark ? "-dark" : ""));
 
@@ -192,7 +192,7 @@ async function wire(context, page, { index, csp, roles }, seen) {
     if (url.origin !== ORIGIN) return route.abort();
     const path = url.pathname;
     if (api && path.startsWith("/api/")) {
-      const headers = { cookie: `agent_web=${process.env.AGENT_WEB_SESSION}` };
+      const headers = { cookie: `__Host-agent_web=${process.env.AGENT_WEB_SESSION}` };
       return route.fulfill({ response: await route.fetch({ url: api + path + url.search, headers }) });
     }
     if (path === "/") return route.fulfill({ status: 200, contentType: TYPES[".html"], body: index, headers: { ...NOSNIFF, "content-security-policy": csp } });
@@ -462,7 +462,9 @@ async function appsCheck(browser, page0) {
       const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
       try {
         if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
-        await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
+        // The landing page with no fragment: Chromium starts Tab at a fragment's target once the route
+        // draws it, so `/#home` begins inside Home's cards and never comes back to the header in 40 presses.
+        await page.goto(`${ORIGIN}/`, { waitUntil: "load" });
         await page.waitForLoadState("networkidle");
         await page.evaluate(async () => { await document.fonts.ready; });
         const total = await page.locator(APPS.links).count();
