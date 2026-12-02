@@ -91,8 +91,9 @@ case "$1 $2" in
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
-# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails
-'search prs') [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
+# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: GitHub has no such owner
+'search prs') [ ! -f "$NOTES_FIXTURE/search.noowner" ] || { printf 'Invalid search query "( Item:\\" ship\\" ) in:body state:open type:pr user:o".\nThe listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.\n' >&2; exit 1; }
+  [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;

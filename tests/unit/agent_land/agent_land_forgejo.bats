@@ -15,7 +15,7 @@ load 'common'
   assert_line 'merge: #42 MERGED at 01234567'
   assert_line 'item: ship done with pr:o/r#42'
   assert_line --index -1 'landed #42'
-  run grep -c '^gh ' "$LOG"
+  run grep -c '^gh pr' "$LOG"
   assert_output 0
   run grep -c '^curl POST pulls/42/merge {"Do":"squash","head_commit_id":"0123456789abcdef"}$' "$LOG"
   assert_output 1
@@ -238,4 +238,44 @@ load 'common'
   assert_output --partial 'is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists'
   run grep -c '^gh \|^curl ' "$LOG"
   assert_output 0
+}
+
+@test "an open GitHub PR whose body names the item refuses a full Forgejo landing; --partial lands (ar-7279)" {
+  # NEGATIVE CONTROL: before ar-7279 a Forgejo landing searched Forgejo only, so private #106 closed ar-7188
+  # while public #4357, naming it, stayed open and its failed validate had no open item to return to (2026-12-01).
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":57,"repository":{"nameWithOwner":"o/p"},"body":"Docs.\r\nItem: ship\r\n"},{"number":7,"repository":{"nameWithOwner":"o/p"},"body":"Item: ship-two"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'o/p#57 is open and names ship, which a full landing would close: land #42 --partial (agent-land 42 --item ship --partial), then o/p#57 with the full flags (agent-land 57 --repo o/p --item ship)'
+  run grep -c '^gh search prs --owner o ' "$LOG"
+  assert_output 1
+  run grep -e '^curl POST pulls/42/merge' -e '^curl PATCH' "$LOG"
+  assert_failure
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, (.pr // "")] | join("|")' <<<"$output")" 'running|'
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_line 'item: ship partial with pr:o/r#42, left open for the final landing'
+}
+
+@test "a Forgejo landing whose owner GitHub cannot search has no GitHub PRs, so the split search passes it (ar-7279)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  touch "$NOTES_FIXTURE/search.noowner"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
+}
+
+@test "a failed GitHub search refuses a full Forgejo landing with nothing touched (ar-7279)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  touch "$NOTES_FIXTURE/search.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: gh: API rate limit exceeded (HTTP 403); re-run'
+  run grep -e '^curl POST pulls/42/merge' -e '^curl PATCH' "$LOG"
+  assert_failure
 }

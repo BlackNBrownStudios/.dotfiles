@@ -137,16 +137,21 @@ pr_post_status() {
 }
 
 # pr_open_naming ITEM: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
-# repository, body): GitHub's body search on a GitHub landing, plus every open PR of that owner on
-# Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host. Why: the private repo moved to Forgejo,
-# and public #4351 closed ar-7141 while private #103 naming it was open, so its settings rows never
-# merged and the shepherd exited 1 on every run (2026-12-01, ar-646).
+# repository, body): GitHub's body search, plus every open PR of that owner on Forgejo (fj_open_prs)
+# whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the private repo moved to
+# Forgejo, and public #4351 closed ar-7141 while private #103 naming it was open (2026-12-01, ar-646);
+# the mirror case, a Forgejo landing that never searched GitHub, closed ar-7188 on private #106 while
+# public #4357 stayed open (2026-12-01, ar-7279). On a Forgejo landing, an owner GitHub cannot search (no
+# such user) has no GitHub PRs there, so it lists none; any other failure refuses.
 pr_open_naming() {
   local gh_hits='[]' fj_hits='[]'
-  if [ -z "$fj" ]; then
-    gh_hits=$(gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1) ||
-      { printf '%s' "$gh_hits"; return 1; }
-  fi
+  gh_hits=$(gh search prs --owner "${pr_ref%%/*}" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1) || {
+    if [ -n "$fj" ] && [[ "$gh_hits" == *"cannot be searched either because the resources do not exist"* ]]; then
+      gh_hits='[]'
+    else
+      printf '%s' "$gh_hits"; return 1
+    fi
+  }
   fj_hits=$(fj_open_prs "${pr_ref%%/*}") || { printf '%s' "$fj_hits"; return 1; }
   jq -s 'add' <<<"$gh_hits$fj_hits" 2>&1
 }
