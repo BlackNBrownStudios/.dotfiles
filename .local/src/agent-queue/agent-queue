@@ -587,7 +587,7 @@ AQ_EX_WATCH_OPEN=6
 # OUTCOME_JQ: the landing verdict a done item is stamped with (`outcome:`), the one every reader counts
 # (fleet-bench, agent-land, credit-backfill, fleet-dispatch, day-log, hub-core, model-lane): cancelled;
 # unrated for a canary (from: canary, scored by its oracle, not by landing) and for an UNRATED_ENDS end (a
-# cause outside the model); landed for done ok with a PR (agent-land's merge); failed; and an ok close with
+# cause outside the model, landed_by_other's PR included); landed for done ok with a PR (agent-land's merge); failed; and an ok close with
 # no PR reads its kind's `exit` in kinds.json (its `type:`; none or an unknown one is pr): no-pr when that
 # kind ends in a PR, unrated when it ends in a report, a doc or a proof, so a clean check is no miss; a
 # `verify` item is a proof whatever its kind, as fleet-dispatch starts it.
@@ -595,8 +595,8 @@ AQ_EX_WATCH_OPEN=6
 OUTCOME_JQ='def outcome($exits; $unrated):
   if .status == "cancelled" then "cancelled"
   elif .from == "canary" then "unrated"
-  elif .status == "ok" and (.pr // "") != "" then "landed"
   elif (.end_reason // "") | IN($unrated[]) then "unrated"
+  elif .status == "ok" and (.pr // "") != "" then "landed"
   elif .status == "failed" then "failed"
   elif .status != "ok" then null
   elif (" \(.tags // "") " | contains(" verify ")) then "unrated"
