@@ -249,25 +249,30 @@ canary_verdict() {
 # canary verify [id...]: each oracle must fail at base and pass at merge (a task with no merge: with its
 # known answer written in), in a throwaway worktree of the project's checkout; exit 1 when any does not (a task that cannot score anything)
 canary_verify() {
-  local tasks t id repo tmp log b m bad=0 root
+  local tasks t bad=0
   tasks=$(canary_tasks "$@") || return 2
-  [ -n "$tasks" ] || { say "canary: no tasks in $BENCH_CANARY_DIR"; return 2; }
-  root="${XDG_CACHE_HOME:-$HOME/.cache}/fleet-bench/canary-verify"; mkdir -p "$root"
-  while IFS= read -r t; do
-    id=$(jq -r .id <<<"$t")
-    repo=$(canary_repo "$(jq -r .project <<<"$t")") || { echo "BAD $id: no checkout of $(jq -r .project <<<"$t")"; bad=1; continue; }
-    tmp="$root/$id"; log="$root/$id.log"; : >"$log"
-    git -C "$repo" worktree remove --force "$tmp" 2>/dev/null; rm -rf "$tmp"
-    git -C "$repo" worktree add -q --detach "$tmp" "$(jq -r .base <<<"$t")" 2>>"$log" || { echo "BAD $id: no worktree at base"; bad=1; continue; }
-    canary_vendor "$tmp" "$(jq -r .base <<<"$t")" 2>>"$log" || { echo "BAD $id: could not link tests/vendor"; bad=1; continue; }
-    b=0; canary_oracle "$t" "$tmp" "$log" || b=$?
-    m=0; canary_answer "$t" "$tmp" "$log" && { canary_oracle "$t" "$tmp" "$log" || m=$?; } || m=$?
-    git -C "$repo" worktree remove --force "$tmp"
-    after=merge; [ -n "$(jq -r '.merge // empty' <<<"$t")" ] || after=answer
-    if [ "$b" -ne 0 ] && [ "$b" -ne 98 ] && [ "$m" -eq 0 ]; then echo "ok $id: base exit $b, $after passes"
-    else echo "BAD $id: base exit $b, $after exit $m (log $log)"; bad=1; fi
-  done <<<"$tasks"
+  [ -n "$tasks" ] || { say "canary: no tasks"; return 2; }
+  while IFS= read -r t; do canary_verify_task "$t" || bad=1; done <<<"$tasks"
   return "$bad"
+}
+
+# canary_verify_task <task> -> "ok <id>: ..." when its oracle fails at base and passes at merge (or with its answer),
+# else "BAD <id>: ..." and rc 1; canary verify runs it per task, canary harvest on a task before it keeps it
+canary_verify_task() {
+  local t=$1 id repo tmp log b m after root
+  root="${XDG_CACHE_HOME:-$HOME/.cache}/fleet-bench/canary-verify"; mkdir -p "$root"
+  id=$(jq -r .id <<<"$t")
+  repo=$(canary_repo "$(jq -r .project <<<"$t")") || { echo "BAD $id: no checkout of $(jq -r .project <<<"$t")"; return 1; }
+  tmp="$root/$id"; log="$root/$id.log"; : >"$log"
+  git -C "$repo" worktree remove --force "$tmp" 2>/dev/null; rm -rf "$tmp"
+  git -C "$repo" worktree add -q --detach "$tmp" "$(jq -r .base <<<"$t")" 2>>"$log" || { echo "BAD $id: no worktree at base"; return 1; }
+  canary_vendor "$tmp" "$(jq -r .base <<<"$t")" 2>>"$log" || { echo "BAD $id: could not link tests/vendor"; return 1; }
+  b=0; canary_oracle "$t" "$tmp" "$log" || b=$?
+  m=0; canary_answer "$t" "$tmp" "$log" && { canary_oracle "$t" "$tmp" "$log" || m=$?; } || m=$?
+  git -C "$repo" worktree remove --force "$tmp"
+  after=merge; [ -n "$(jq -r '.merge // empty' <<<"$t")" ] || after=answer
+  if [ "$b" -ne 0 ] && [ "$b" -ne 98 ] && [ "$m" -eq 0 ]; then echo "ok $id: base exit $b, $after passes"
+  else echo "BAD $id: base exit $b, $after exit $m (log $log)"; return 1; fi
 }
 
 # canary list [--by harness,model[,pts]] [--json]: each task with its newest score, or with --by one
