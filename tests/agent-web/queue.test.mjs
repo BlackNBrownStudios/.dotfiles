@@ -1,7 +1,8 @@
-// Unit tests for the Queue tab (.local/src/agent-web/static/queue.js), run by `node --test` from
+// Unit tests for the Flow tab (.local/src/agent-web/static/queue.js), run by `node --test` from
 // tests/unit/agent_web_queue.bats. The real scripts load into one vm context; only the DOM is a
 // stub. What a query keeps, how it sorts and the minutes in `timing` are hub-core, tested in Rust;
 // this checks what the page draws from /api/queue and /api/flow and the view keys it sends back.
+// The page is the rail, the picked entry's panel and one table: the picked state's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,10 +16,9 @@ const el = () => new Proxy({}, {
 });
 const on = {};
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
-const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= []).push(f); }, querySelectorAll: (q) => (q.includes("sec-") ? [parts["sec-candidates"]] : []) });
+const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= []).push(f); }, querySelectorAll: () => [] });
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
-let scrolled = 0;
-const parts = { "sec-candidates": { id: "sec-candidates", tagName: "DETAILS", open: false, scrollIntoView() { scrolled++; } }, "qt-head": part(), "qt-facets": part(), "qt-tiles": part(), "qt-body": part(), "q-list": part(), ...Object.fromEntries(["head", "facets", "tiles", "body", "tail", "fold", "sum"].map((k) => [`qc-${k}`, part()])) };
+const parts = { "qt-head": part(), "qt-facets": part(), "qt-tiles": part(), "qt-body": part(), "q-list": part(), ...Object.fromEntries(["head", "facets", "tiles", "body", "tail", "fold"].map((k) => [`qc-${k}`, part()])) };
 const doc = { getElementById: (id) => (id === "flow" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
@@ -28,6 +28,7 @@ const ctx = vm.createContext({
   console,
   document: doc,
   window: { addEventListener() {} },
+  CSS: { escape: (s) => s },
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
@@ -36,24 +37,25 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
 // The shape hub_core::flow::Rail serializes to: six states, four links, each link drawn before
-// the state it feeds.
+// the state it feeds. A state the one table lists opens it under its chip (`flow::STATE_TABLE`).
 const node = (key, label, o = {}) => ({ key, label, count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
 const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
 const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch)";
+const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "daily", state: "", section: "" } }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
-  node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h"], table: { tab: "flow", state: "ready", section: "next" } }),
+  node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h", "Wait median 12m"], table: state("ready") }),
   node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
-    moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }], table: { tab: "flow", state: "running", section: "running" } }),
-  node("review", "on a PR", { count: "22" }),
+    moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }], table: state("running") }),
+  node("review", "on a PR", { count: "22", table: state("on a PR") }),
   node("done", "done today", { count: "27", table: { tab: "log", state: "", section: "" } }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
 const links = (over = {}) => [
@@ -67,9 +69,10 @@ const HEADLINE = "Bottleneck: dispatch held: human: verify.";
 const ORDER = ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"];
 const rail = ({ nodes: n, links: l, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
   as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
-// `picked` "" is an entry the human shut, null the rail's own `open`.
-const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qStrip()`, ctx);
-const pick = (key) => fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: key } } : null) } });
+// The page head and the rail with its panel. `picked` "" is an entry the human shut, null the
+// rail's own `open` (or the state the URL names).
+const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qHead() + qFlow()`, ctx);
+const pick = (key) => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail]" ? { dataset: { rail: key } } : null) } });
 
 test("the rail draws its entries in the order hub-core sends, and the head's entry starts open", () => {
   const html = drawStrip(rail(), "https://g.example");
@@ -81,22 +84,24 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" aria-label="dispatch is held: release it">held<\/button>/);
   assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
-  assert.equal((html.match(/rdetail/g) || []).length, 0, "a shut rail is one row");
-  assert.match(html, /as of 10:20/);
-  assert.match(html, /href="https:\/\/g\.example\/d\/kb-agents-overview"/);
+  assert.equal((html.match(/rdetail|sec-state/g) || []).length, 0, "a shut rail is one row, no panel");
+  assert.match(html, /<div class="kb-pact"><span class="muted fnote">as of 10:20 <a class="glink" href="https:\/\/g\.example\/d\/kb-agents-overview"/, "the age and graph sit in the page head");
   const open = drawStrip(rail(), null, null);
   assert.match(open, /class="rnode arrow stopped sel" data-rail="dispatch"/, "the head's link starts open");
-  assert.match(open, /<div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch\)<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
-  assert.equal((open.match(/rdetail/g) || []).length, 1);
-  assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#flow\/next">open<\/a>/, "a state with no problems links its table");
-  assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#flow\/candidates">open<\/a>/, "agent backlog opens the Candidates");
+  assert.match(open, /<div id="sec-state" class="spanel"><h3 class="sec bad">dispatch <span class="n">660<\/span><\/h3><div class="rdetail"><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch\)<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
+  assert.equal((open.match(/rdetail/g) || []).length, 1, "one panel");
+  assert.match(open, /<span class="abar" data-abar="dispatch">/, "Reap and Restore are dispatch's own controls");
+  assert.doesNotMatch(drawStrip(rail(), null, "queued"), /class="glink"[^>]*>open</, "a state the table lists opens it under its panel, no link");
+  assert.doesNotMatch(drawStrip(rail(), null, "backlog"), />open</, "the agent backlog's panel is the Candidates, no link");
   assert.match(drawStrip(rail(), null, "done"), /<a class="glink" href="#log">open<\/a>/, "done opens Log");
+  assert.match(drawStrip(rail(), null, "inbox"), /<a class="glink" href="#daily">open<\/a>/, "the inbox opens Daily");
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
   const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "none", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
   assert.match(html, /<span class="rsub">paused<\/span>/);
+  assert.match(html, /<h3 class="sec warn">dispatch/);
   assert.doesNotMatch(html, /data-switch="dispatch"/, "a gate pause has no switch");
   assert.match(html, /<div class="rstop">Paused: load 26\.5 is over its cap of 19\.8<\/div>/);
   // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
@@ -182,7 +187,7 @@ test("a picked state opens its moves, the subline another page owns and its prob
   assert.match(html, /<div><a class="glink" href="#home">7 waiting<\/a><\/div>/, "waiting is running's part and links Home");
   assert.match(html, /<div>loop requeue <b>64<\/b>: running -&gt; up next<\/div>/);
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
-  assert.match(html, /Problems, 24h: 11 <a class="glink" href="#flow\/running">open<\/a>/);
+  assert.match(html, /<div class="rphead">Problems, 24h: 11<\/div>/, "the table is under the panel, so the problems link nothing");
   assert.match(html, /<a class="rprob" href="#flow\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
   assert.match(html, /<span class="rprob">00:01  a line  refused  no<\/span>/);
   const long = Array.from({ length: 8 }, (_, i) => ({ text: `p${i}`, item: null }));
@@ -191,16 +196,6 @@ test("a picked state opens its moves, the subline another page owns and its prob
   assert.match(many, /and 3 more/);
   assert.doesNotMatch(drawStrip(rail({ nodes: { running: { problems_n: 5, problems: long.slice(0, 5) } } }), null, "running"), /more</, "the control: five problems say nothing more");
   assert.equal((drawStrip(rail(), null, "gone").match(/rdetail/g) || []).length, 0, "an entry no longer there opens nothing");
-});
-
-test("a click picks an entry, and the open one again shuts it, the head's own included", () => {
-  drawStrip(rail(), null, null);
-  pick("dispatch");
-  assert.equal(run("qfl.node"), "", "the head's entry starts open, so its click shuts it");
-  pick("running");
-  assert.equal(run("qfl.node"), "running");
-  pick("running");
-  assert.equal(run("qfl.node"), "");
 });
 
 test("negative control: no snapshot draws inbox -, never 0, and says so", () => {
@@ -221,39 +216,52 @@ test("a stale or ageless snapshot is red, a failed read says why, and no data ye
   assert.match(drawStrip(null), /class="flow muted">reading</);
 });
 
-// hub_core::queue's COLUMNS, title first. The server sends them all with every section; the page
-// draws the ones its section labels (queue.js Q_COLS).
+test("Flow is said once: the rail's head is a line over it in its tone, and a rail with nothing wrong has none", () => {
+  try {
+    const h = drawStrip(rail());
+    assert.match(h, /<div><div class="cline bad">Bottleneck: dispatch held: human: verify\.<\/div><div class="flow">/, "the head");
+    assert.equal((h.match(/id="sec-flow"/g) || []).length, 1, "one anchor for the page, the head's");
+    const hot = drawStrip(rail({ head: { text: "Bottleneck: up next, 272 items.", tone: "warn", key: "queued" } }));
+    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
+    assert.match(drawStrip(rail({ head: null })), /<div><div class="flow">/, "the control: no head, no line");
+  } finally { run("qfl.data = null; qfl.node = null"); }
+});
+
+// hub_core::queue's COLUMNS, title first. The server sends them all; the page draws the ones its
+// state labels (queue.js Q_COLS).
 const QCOLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
-// The shape hub_core::table::Summary serializes to for one section: its own sort and page, no
-// chips, no facets (the bar holds them).
-const tab = (n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [], columns: QCOLS.map((k) => col(k)), facets: [], ...o });
-// The one search bar's summary: the search and the facets, no chips and no columns.
-const table = { q: "", state: "", sort: "", dir: "", total: 4, shown: 3, states: [], columns: [], facets: [] };
+// The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
+// state), the two facets, every column.
+const tab = (n, o = {}) => ({ q: "", state: "ready", sort: "", dir: "", total: n, shown: n, states: [], columns: QCOLS.map((k) => col(k)), facets: [], links: [], legend: null, ...o });
 const item = (slug, o = {}) => ({ state: "queued", project: "dotfiles", slug, title: { role: "title", text: `title ${slug}` }, priority: "high", ...o });
-// The section that holds an item (hub_core::queue::Section), worst first.
-const SECS = [["needs", "Needs you", "nd"], ["stuck", "Stuck", "sk"], ["running", "Running", "rn"], ["pr", "On a PR", "pr"], ["next", "Up next", "nx"]];
-const secOf = (i) => (i.state === "waiting" ? "needs" : i.stuck ? "stuck" : i.state === "running" ? "running" : i.state === "review" ? "pr" : i.state === "queued" ? "next" : null);
-const sections = (list, over = {}) => SECS.map(([id, title, pre]) => {
-  const its = list.filter((i) => secOf(i) === id);
-  return { id, title, pre, items: its, table: tab(its.length, over[id]) };
-});
 const items = [
-  item("w1", { state: "waiting", type: "feat", size: "m", account: "k1", waits_for: "ask OBAJTo", timing: { in_state: 130, wait: 5, run: 70 } }),
-  item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
-  item("q1", { timing: { in_state: 10 } }),
+  item("q1", { start: 1, timing: { in_state: 10 } }),
+  item("q2", { start: 2, timing: { in_state: 65 } }),
 ];
-const data = { at: 1793942700, sections: sections(items), table, needs_you: 1, done_today: 9, checks_today: 2, finished_at: "#log/work", sel: null };
-// The server's answer for these rows; `rest` adds to the answer, `over` to a section's summary.
-const answer = (list, { over, rest } = {}) => ({ ...data, sections: sections(list, over), ...rest });
-// `load({ items })` seats the sections these rows fall in; a finished row a link opened is `opened`.
-const load = (d = data, over = {}) => {
-  run("st.tab = 'flow'; st.arg = ''; st.views.flow = ''; Object.assign(qcd, { data: null, err: null, msg: '', promoting: null })");
-  Object.assign(run("qst"), { sections: d.items ? sections(d.items, d.over) : d.sections, table: d.table || table, needs: d.needs_you ?? 1, done: d.done_today ?? 9, checks: d.checks_today ?? 2, finishedAt: "#log/work", sel: "", selRow: null, err: null, stats: {}, open: {}, hist: {}, candCounts: null, candErr: null, ...over });
+const running = [
+  item("r1", { state: "running", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
+  item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
+];
+// What /api/queue sends: one state's page of rows and its counts.
+const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, state: st, table: tab(list.length, { state: st, ...o.table }), items: list, all: list.length, stuck: list.filter((i) => i.stuck).length, stuck_on: false, needs_you: 1, sel: null, ...o.rest });
+const data = answer(items);
+// `load(d)` seats a read and the rail, with the URL on the read's state, so the table is the pick.
+const load = (d = data, over = {}, view = `s=${encodeURIComponent(d.state)}`) => {
+  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', promoting: null })`);
+  run(`qfl.data = ${JSON.stringify({ line: rail(), grafana: null })}; qfl.err = null; qfl.node = null`);
+  Object.assign(run("qst"), { table: d.table, items: d.items, state: d.state, all: d.all, stuck: d.stuck, stuckOn: d.stuck_on, needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, ...over });
 };
-const opened = (i) => load({ items: [] }, { sel: i.slug, selRow: i });
+const opened = (i) => load(answer([]), { sel: i.slug, selRow: i });
 const draw = () => { run("qst.render()"); return parts["q-list"].innerHTML; };
-test("Queue search keeps focus, text and selection across queue, candidates and flow refreshes", async () => {
+const heads = (h) => [...h.matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]);
+const target = (attrs, row) => ({
+  dataset: attrs,
+  closest: (sel) => (sel === "[data-tsort]" && "tsort" in attrs) || (sel === "[data-ts]" && "ts" in attrs) ? { dataset: attrs }
+    : sel === "tr.qr" && row ? { dataset: { slug: row } } : null,
+});
+
+test("Flow search keeps focus, text and selection across queue, candidates and flow refreshes", async () => {
   await settle();
   load();
   draw();
@@ -266,13 +274,11 @@ test("Queue search keeps focus, text and selection across queue, candidates and 
   });
   const search = { id: "qt-q", dataset: { tsearch: "" }, value: "title", selectionStart: 1, selectionEnd: 4, closest: () => null };
   doc.activeElement = search;
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands()
-    : url.startsWith("/api/queue/stats") ? { line: "updated stats" }
-    : answer([item("fresh")], { rest: { table: { ...table, q: "title" } } });
+  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : answer([item("fresh")], "ready", { table: { q: "title" } });
   try {
     fire("input", { type: "input", target: search });
     await settle();
-    assert.equal(run("st.views.flow"), "q=title");
+    assert.equal(run("st.views.flow"), "s=ready&q=title");
     assert.equal(doc.activeElement, search, "the query response keeps focus");
     assert.match(parts["qt-body"].innerHTML, /title fresh/, "the query response repaints the rows");
     for (const refresh of ["refreshQueue", "qcd.refresh", "refreshFlow"]) {
@@ -283,52 +289,255 @@ test("Queue search keeps focus, text and selection across queue, candidates and 
       assert.deepEqual([search.selectionStart, search.selectionEnd], [1, 4]);
       assert.match(parts["qt-body"].innerHTML, /title fresh/);
     }
-    assert.match(parts["qt-head"].innerHTML, /updated stats/);
   } finally {
     doc.activeElement = null;
     reply = {};
     for (const [parent, descriptor] of descriptors) Object.defineProperty(parent, "innerHTML", descriptor);
   }
 });
-const target = (attrs, row) => ({
-  dataset: attrs,
-  closest: (sel) => (sel === "[data-tsort]" && "tsort" in attrs) || (sel === "[data-ts]" && "ts" in attrs) ? { dataset: attrs }
-    : sel === "tr.qr" && row ? { dataset: { slug: row } } : null,
-});
 
-test("the Queue is a section per state, worst first, each with only its own columns, and no chip", () => {
+test("the page is one table, the picked state's, under its panel: no section per state, no head count, no done line", () => {
   load();
   const h = draw();
-  assert.doesNotMatch(h, /class="tile|data-ts=|id="sec-table"/, "the sections are the states: no chip, no one table");
-  assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "one search over every section");
-  const at = SECS.map(([id]) => h.indexOf(`id="sec-${id}"`));
-  assert.ok(at.every((x, i) => x > 0 && (!i || x > at[i - 1])), `worst first: ${at}`);
-  assert.match(h, /<h2 class="sec warn" id="sec-needs">Needs you <span class="n">1<\/span><\/h2>/);
-  assert.match(h, /<h2 class="sec" id="sec-running">Running <span class="n">1<\/span><\/h2>/);
-  assert.match(h, /<h2 class="sec" id="sec-next">Up next <span class="n">1<\/span><\/h2>/);
-  const sec = (id) => { const from = h.indexOf(`id="sec-${id}"`), to = h.indexOf("<h2", from + 1); return h.slice(from, to < 0 ? undefined : to); };
-  const heads = (id) => [...sec(id).matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]);
-  assert.deepEqual(heads("needs"), ["title", "project", "waited", "pr"]);
-  assert.deepEqual(heads("running"), ["title", "project", "run", "pr", "session", "ci"]);
-  assert.match(sec("running"), /<td>dotfiles-agent-4<\/td>/, "a running row names its own session");
-  assert.match(sec("running"), /<td class="bad">fail<\/td>/, "a failed CI reads red");
-  // NEGATIVE CONTROL: a row with no session or CI draws a dash in each, never a blank hue.
-  assert.doesNotMatch(sec("needs"), /class="bad"/);
-  assert.deepEqual(heads("next"), ["#", "title", "project", "priority", "waited"]);
-  assert.match(sec("running"), /<button class="thsort" data-tsort="run" data-tdir="desc" title="sort by run">/, "a header sorts its section");
-  assert.match(sec("next"), /<div data-tbl="nx">/, "a section is its own view, apart from the search");
-  assert.match(h, /id="sec-candidates"/);
-  // NEGATIVE CONTROL: a state with no row draws its head with 0 and no table.
-  assert.match(h, /<h2 class="sec" id="sec-stuck">Stuck <span class="n">0<\/span><\/h2>/);
-  assert.ok(!sec("stuck").includes("<table"), "no table for no rows");
+  assert.equal((h.match(/<table/g) || []).length, 1, "one table");
+  assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "one search");
+  const sorts = h.match(/<select class="tsort"[^]*?<\/select>/g) || [];
+  assert.equal(sorts.length, 1, "one phone sort, the bar's");
+  assert.deepEqual([...sorts[0].matchAll(/>sort: ([^<]+)</g)].map((m) => m[1]), ["#", "title", "project", "priority", "in"], "by the state's own columns");
+  assert.doesNotMatch(h, /id="sec-(needs|waiting|stuck|running|pr|next|table|candidates)"|class="csec"/, "no section per state, no Candidates fold");
+  assert.match(h, /<h2 class="sec" id="sec-flow">Flow<\/h2><div class="kb-pact">/, "the head has no count: the rail is the count");
+  assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
+  assert.match(h, /<div id="sec-state" class="spanel"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><div class="rdetail"><div>p90 23m, oldest 23m, limit 7h<\/div><div>Wait median 12m<\/div>/, "the picked state's panel heads the table, its median among its facts");
+  assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
+  assert.doesNotMatch(h, /data-qstuck|data-ts=|class="tile/, "up next has no stuck filter and the table no chips");
+  assert.deepEqual(heads(h), ["#", "title", "project", "priority", "waited"]);
+  assert.match(h, /<tr class="qr" data-slug="q2"><td class="n">2<\/td>.*?<td class="n">1h05<\/td><\/tr>/);
 });
 
-test("finished work is a count linked to Log, never a section; a count not read draws nothing", () => {
+test("each state draws only its columns: running its run, PR and CI, on a PR what it waits on and its age", () => {
+  load(answer(running, "running"));
+  let h = draw();
+  assert.match(h, /<h3 class="sec">running <span class="n">9<\/span><\/h3>/);
+  assert.deepEqual(heads(h), ["title", "project", "run", "pr", "ci"]);
+  assert.match(h, /data-slug="r1">.*?<td class="n">42m<\/td><td><a href="https:\/\/github\.com\/o\/r\/pull\/7"[^>]*>r#7<\/a><\/td><td class="bad">fail<\/td>/, "run, the PR linked, a failed CI red");
+  // NEGATIVE CONTROL: a row with no PR or CI draws a dash in each, never a blank hue.
+  assert.match(h, /data-slug="s1">.*?<td class="n">2h10<\/td><td class="muted">-<\/td><td class="muted">-<\/td>/);
+  const pr = [item("p1", { state: "review", waits_for: "merge of o/r#9", timing: { in_state: 75 } })];
+  load(answer(pr, "on a PR"));
+  h = draw();
+  assert.deepEqual(heads(h), ["title", "project", "waiting on", "age", "pr", "ci"]);
+  assert.match(h, /<td title="merge of o\/r#9">merge of o\/r#9<\/td><td class="n">1h15<\/td>/);
+});
+
+test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
+  load(answer(running, "running"));
+  let h = draw();
+  assert.match(h, /<div class="tiles stiles"><button class="tile on" data-qstuck="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="tile t-warn" data-qstuck="1" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
+  assert.match(h, /<tr class="qr warn" data-slug="s1"><td class="btitle"><div class="c1" title="title s1"><span class="bt">title s1<\/span><\/div><div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "a stuck row is amber, its why under the title");
+  assert.match(h, /<tr class="qr" data-slug="r1">/, "the control: a fine row is not");
+  asked = [];
+  reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, stuck_on: true } });
+  try {
+    fire("click", { target: { dataset: {}, closest: (q) => (q === "[data-qstuck]" ? { dataset: { qstuck: "1" } } : null) } });
+    await settle();
+    assert.equal(run("st.views.flow"), "s=running&stuck=1");
+    assert.ok(asked.includes("/api/queue?s=running&stuck=1"), asked.join(" "));
+    h = parts["q-list"].innerHTML;
+    assert.match(h, /data-qstuck="1" aria-pressed="true"><span class="tl">STUCK<\/span><span class="tv">1<\/span>/);
+    assert.doesNotMatch(h, /data-slug="r1"/);
+    // NEGATIVE CONTROL: nothing stuck is said so, and zero tiles are muted.
+    load(answer([], "on a PR", { rest: { stuck_on: true } }));
+    h = draw();
+    assert.match(h, /<div class="card muted">Nothing stuck on a PR\.<\/div>/);
+    assert.match(h, /class="tile on zero" data-qstuck="1"/);
+  } finally { reply = {}; }
+});
+
+test("#flow/stuck opens running with the stuck filter on", async () => {
+  const r = run(`route("#flow/stuck")`);
+  assert.deepEqual({ tab: r.tab, section: r.section, query: r.query }, { tab: "flow", section: "state", query: "s=stuck" });
+  load(answer([]), {}, "s=stuck");
+  assert.equal(run("qPicked()"), "running", "an old s=stuck picks running");
+  asked = [];
+  reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, stuck_on: true } });
+  try {
+    run("refreshQueue()");
+    await settle(); await settle();
+    assert.ok(asked.includes("/api/queue?s=stuck"), asked.join(" "));
+    assert.equal(run("st.views.flow"), "s=stuck", "the read's state is the server's to work out: no second read");
+    const h = parts["q-list"].innerHTML;
+    assert.match(h, /<h3 class="sec">running/);
+    assert.match(h, /data-qstuck="1" aria-pressed="true"/);
+  } finally { reply = {}; }
+});
+
+test("a click picks an entry: a state the table lists sets its chip, another opens its panel alone, and the open one again shuts it", async () => {
+  load(data, {}, "");
+  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : url.includes("s=running") ? answer(running, "running") : data;
+  try {
+    assert.equal(run("qPicked()"), "dispatch", "the rail's open entry starts picked");
+    let h = draw();
+    assert.doesNotMatch(h, /<table|id="qt-q"/, "a link's panel has no table");
+    pick("dispatch");
+    assert.equal(run("qfl.node"), "", "the head's entry starts open, so its click shuts it");
+    assert.doesNotMatch(parts["q-list"].innerHTML, /sec-state/);
+    asked = [];
+    pick("running");
+    assert.equal(run("st.views.flow"), "s=running");
+    assert.equal(run("qPicked()"), "running");
+    await settle();
+    assert.ok(asked.includes("/api/queue?s=running"), asked.join(" "));
+    pick("running");
+    assert.equal(run("qfl.node"), "");
+    pick("done");
+    h = parts["q-list"].innerHTML;
+    assert.match(h, /<h3 class="sec">done today <span class="n">27<\/span><\/h3>.*<a class="glink" href="#log">open<\/a>/s, "done's panel links Log");
+    assert.doesNotMatch(h, /<table/);
+  } finally { reply = {}; }
+});
+
+test("the rail's own pick names a state the read did not serve: the URL takes its chip and reads it once", async () => {
+  load(data, {}, "");
+  asked = [];
+  reply = (url) => url.startsWith("/api/flow") ? null : answer(running, "running");
+  try {
+    run(`qfl.data = ${JSON.stringify({ line: rail({ open: "running" }) })}; qSync()`);
+    await settle();
+    assert.equal(run("st.views.flow"), "s=running");
+    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue")), ["/api/queue?s=running"]);
+    asked = [];
+    run("qSync()");
+    assert.deepEqual(asked, [], "the control: the served state is the pick, nothing more is read");
+  } finally { reply = {}; }
+});
+
+test("a cold load whose rail answered before the table still reads the rail's pick", async () => {
+  load(data, { table: null }, "");
+  asked = [];
+  reply = (url) => url.includes("s=running") ? answer(running, "running") : data;
+  try {
+    run(`qfl.data = ${JSON.stringify({ line: rail({ open: "running" }) })}; qSync()`);
+    assert.deepEqual(asked, [], "no table yet: nothing to set the chip on");
+    run("refreshQueue()");
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(run("st.views.flow"), "s=running");
+    assert.equal(run("qst.state"), "running");
+    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue")), ["/api/queue", "/api/queue?s=running"]);
+  } finally { reply = {}; }
+});
+
+test("a sorted header says its direction, and the number columns are n", () => {
+  const sorted = (c) => ({ ...c, sort: "desc", next_dir: "asc", next_sort: "run" });
+  load(answer(running, "running", { table: { sort: "run", dir: "desc", columns: QCOLS.map((k) => (k === "run" ? sorted(col(k)) : col(k))) } }));
+  const h = draw();
+  assert.match(h, /<th class="n" aria-sort="descending" data-role="" data-label="run"><button class="thsort" data-tsort="run" data-tdir="asc" title="sort by run">run v<\/button><\/th>/);
+});
+
+test("a header sorts the table and a page pick pages it; a search restarts the page and keeps the sort", async () => {
+  load(answer(running, "running"), {}, "s=running&q=dotfiles");
+  asked = [];
+  reply = answer(running, "running");
+  const inTbl = (own) => ({ dataset: own, closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "" } } : q === "[data-tsort]" && "tsort" in own ? { dataset: own } : q === "[data-tpg]" && "tpg" in own ? { dataset: own } : null) });
+  try {
+    fire("click", { type: "click", target: inTbl({ tsort: "run", tdir: "desc" }) });
+    await settle();
+    assert.equal(ctx.history.url, "#flow?s=running&q=dotfiles&sort=run");
+    assert.equal(asked.find((u) => u.startsWith("/api/queue?")), "/api/queue?q=dotfiles&s=running&sort=run");
+    fire("click", { type: "click", target: inTbl({ tpg: "2" }) });
+    await settle();
+    assert.equal(ctx.history.url, "#flow?s=running&q=dotfiles&sort=run&pg=2");
+    fire("input", { type: "input", target: { id: "qt-q", dataset: { tsearch: "" }, value: "x", closest: () => null } });
+    await settle();
+    assert.equal(ctx.history.url, "#flow?s=running&q=x&sort=run");
+  } finally { reply = {}; }
+});
+
+test("the table draws the page the server sends with its pager, and a table that fits draws none", () => {
+  load(answer(items, "ready", { table: { total: 3, shown: 3, pager: { page: 1, pages: 2, per: 2 } } }));
+  assert.match(draw(), /data-tpg="2"[^>]*>next<\/button><span class="muted" aria-live="polite">rows 1-2 of 3<\/span>/);
   load();
-  assert.match(draw(), /<div class="cline qdone">Done 9 shipped, 2 checks today <a class="glink" href="#log\/work">open in Log<\/a><\/div>/);
-  assert.doesNotMatch(draw(), /id="sec-(done|log)"/);
-  load(data, { done: null });
-  assert.doesNotMatch(draw(), /qdone|Done \d/, "unread says nothing, never 0");
+  assert.doesNotMatch(draw(), /tpager/, "the control: one page draws no pager");
+});
+
+test("a link to an item reads the page that holds it, and the URL keeps its state and page", async () => {
+  load(data, {}, "");
+  asked = [];
+  reply = answer(running, "running", { table: { pager: { page: 3, pages: 3, per: 1 } } });
+  try {
+    run("st.arg = 'r1'; refreshQueue()");
+    await settle();
+    assert.ok(asked.includes("/api/queue?sel=r1"), asked.join(" "));
+    assert.equal(run("qst.sel"), "r1");
+    assert.equal(run("st.views.flow"), "s=running&pg=3", "a re-read stays on the item's state and page");
+    assert.equal(run("qPicked()"), "running");
+    asked = [];
+    run("refreshQueue()");
+    await settle();
+    assert.ok(asked.includes("/api/queue?s=running&pg=3"), "with no link the view is read, no sel: " + asked.join(" "));
+  } finally { reply = {}; }
+});
+
+test("a section id scrolls to it and names no item; Candidates picks the agent backlog", async () => {
+  load(data, {}, "");
+  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : data;
+  try {
+    for (const id of ["state", "flow"]) {
+      asked = [];
+      run(`st.arg = '${id}'; st.section = null; refreshQueue()`);
+      await settle();
+      assert.equal(run("st.section"), id);
+      assert.equal(run("st.arg"), "");
+      assert.ok(!asked.some((u) => u.includes("sel=")), asked.join(" "));
+    }
+    run("st.arg = 'candidates'; st.section = null; refreshQueue()");
+    await settle();
+    assert.equal(run("st.section"), "state", "the backlog's panel");
+    assert.equal(run("qPicked()"), "backlog");
+    assert.equal(run("st.views.flow"), "", "and no chip was set");
+  } finally { reply = {}; run("qfl.node = null"); }
+});
+
+test("an item's slug opens that item; one outside the view is searched for once", async () => {
+  load();
+  asked = [];
+  reply = data;
+  try {
+    run("st.arg = 'q1'; refreshQueue()");
+    await settle(); await settle();
+    assert.equal(run("qst.sel"), "q1", "the item's record opens");
+    assert.equal(run("st.arg"), "");
+    // Not in this view: the tab searches for it, and the read that has it opens it.
+    reply = (url) => (url.includes("q=gone") ? answer([item("gone")]) : answer([]));
+    run("qst.sel = ''; st.arg = 'gone'; st.views.flow = ''");
+    run("refreshQueue()");
+    await settle(); await settle(); await settle();
+    assert.ok(asked.some((u) => u.startsWith("/api/queue?q=gone")), asked.join(" "));
+    assert.equal(run("qst.sel"), "gone");
+    // An unknown slug searches once and then gives up, with the table still drawn.
+    reply = answer([]);
+    run("qst.sel = ''; st.arg = 'nowhere'; st.views.flow = ''");
+    run("refreshQueue()");
+    await settle(); await settle(); await settle();
+    assert.equal(run("st.arg"), "");
+    assert.equal(run("qst.sel"), "");
+  } finally { reply = {}; }
+});
+
+test("a link to a finished item opens it alone over the table, and keeps the URL's view", async () => {
+  const d = item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", pr_merged: true, cost_label: "$6.10" });
+  load();
+  reply = answer(items, "ready", { rest: { sel: d } });
+  try {
+    run("st.arg = 'd1'; refreshQueue()");
+    await settle(); await settle(); await settle();
+    assert.equal(run("qst.sel"), "d1");
+    assert.equal(run("st.views.flow"), "s=ready");
+    const h = parts["q-list"].innerHTML;
+    assert.match(h, /<div class="panel"><div class="card qitem done">/);
+    assert.match(h, /PR <a[^>]*>r#7<\/a> merged/);
+    assert.ok(h.indexOf("qitem done") < h.indexOf('id="qt-q"'), "the opened item, then the table");
+    assert.doesNotMatch(h, /data-cancel|data-bump/, "a finished item has no actions");
+  } finally { reply = {}; }
 });
 
 // The shape agent-web's /api/queue/candidates sends: hub_core::table's Summary over every
@@ -343,38 +552,62 @@ const cands = (o = {}) => ({
     links: [{ project: "#projects/p" }, { project: "#projects/trader" }] },
   auto: 2, urgent_blocked: 1, uncovered: ["trader"], as_of: "10:20", ...o,
 });
-const drawCands = (d) => run(`qst.open["sec:candidates"] = true; qcd.data = ${JSON.stringify(d)}; qcd.err = null; qCandidates()`);
 
-test("Candidates is the shared table in its fold: the count heads it, urgent blocked a warn line, every header sorts", () => {
-  load();
+test("the agent backlog's panel is the Candidates table: urgent blocked a warn line, every header sorts, and no queue table", () => {
+  load(data, {}, "");
   try {
-    const h = drawCands(cands());
-    assert.match(h, /<details class="csec" data-k="sec:candidates" id="sec-candidates" open><summary id="qc-sum"><h2 class="sec warn">Candidates <span class="n">41<\/span><\/h2><\/summary>/);
-    assert.match(h, /<div class="cline warn">1 urgent blocked<\/div>/);
+    run(`qfl.node = "backlog"; qcd.data = ${JSON.stringify(cands())}`);
+    const h = draw();
+    assert.match(h, /<h3 class="sec">agent backlog <span class="n">312<\/span><\/h3>/);
+    assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the backlog");
+    assert.match(h, /<div id="qc-fold">.*<div class="cline warn">1 urgent blocked<\/div>/s);
     assert.match(h, /<div class="cline warn">Worked on today, and no worker covers a row: trader<\/div>/);
     assert.match(h, /<b>auto<\/b> 2, <b>as of<\/b> 10:20/);
     assert.match(h, /<div data-tbl="c">.*id="qc-q"/s, "its bar sits in its own block, so its keys are c-prefixed");
     assert.match(h, /<button class="tile t-warn" data-ts="blocked"><span class="tl">BLOCKED<\/span><span class="tv">11<\/span><\/button>/);
     for (const c of ["rank", "project", "key", "task", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
-    assert.match(h, /data-fkey="blocked"/, "each reason is a facet");
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
     assert.match(h, /data-promote="2"/, "Promote names the row by its rank");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
-    assert.doesNotMatch(h, /data-all/, "the rows are drawn as sent, with no more button");
-    const calm = drawCands(cands({ urgent_blocked: 0, table: { ...cands().table, total: 41, shown: 3 } }));
-    assert.match(calm, /<h2 class="sec">Candidates <span class="n">3 of 41<\/span><\/h2>/);
-    assert.doesNotMatch(calm, /urgent/, "the control: no blocked urgent row, no line");
-    assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandidates()"), /<h2 class="sec bad">Candidates<\/h2><\/summary><div id="qc-fold"><div class="panel down">No candidates: boom<\/div>/);
-  } finally { run("qcd.data = null; qcd.err = null"); }
+    assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent/, "the control: no blocked urgent row, no line");
+    assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="panel down">No candidates: boom<\/div>$/);
+    assert.match(run("qcd.err = null; qCandFold()"), /Reading candidates\.\.\./);
+  } finally { run("qcd.data = null; qcd.err = null; qfl.node = null"); }
+});
+
+test("the Candidates are read while the backlog is picked, on the snapshot's event too, and dropped on another pick", async () => {
+  load(data, {}, "");
+  asked = [];
+  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : data;
+  try {
+    pick("backlog");
+    await settle();
+    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
+    assert.match(parts["q-list"].innerHTML, /<div id="qc-fold">/);
+    asked = [];
+    run(`TABS.flow.onEvent({ kind: "candidates" })`);
+    await settle();
+    assert.deepEqual(asked, ["/api/queue/candidates"]);
+    asked = [];
+    run(`TABS.flow.onEvent({ kind: "queue" })`);
+    await settle();
+    assert.ok(!asked.some((u) => u.startsWith("/api/queue/candidates")), `a queue event is not the snapshot's: ${asked.join(" ")}`);
+    pick("done");
+    assert.equal(run("qcd.data"), null, "another pick holds no rows");
+    asked = [];
+    run(`TABS.flow.onEvent({ kind: "candidates" })`);
+    await settle();
+    assert.deepEqual(asked, [], "the control: nothing reads them while another entry is picked");
+  } finally { reply = {}; run("qfl.node = null"); }
 });
 
 test("a Candidates search asks the server with its own keys, and a page pick asks for that page", async () => {
-  load();
+  load(data, {}, "");
+  run("qfl.node = 'backlog'");
   asked = [];
   reply = (url) => (url.startsWith("/api/queue/candidates") ? cands() : data);
   try {
-    run("qcd.data = null");
     const search = { id: "qc-q", dataset: { tsearch: "" }, value: "trader", closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "c" } } : null) };
     fire("input", { type: "input", target: search });
     await settle();
@@ -387,12 +620,13 @@ test("a Candidates search asks the server with its own keys, and a page pick ask
     await settle();
     assert.equal(run("st.views.flow"), "cq=trader&cpg=2");
     assert.ok(asked.includes("/api/queue/candidates?cq=trader&cpg=2"), asked.join(" "));
-  } finally { reply = {}; run("st.views.flow = ''; qcd.data = null"); }
+  } finally { reply = {}; run("st.views.flow = ''; qcd.data = null; qfl.node = null"); }
 });
 
-test("Promote starts the row its rank names, when another row shares its key", async () => {
-  load();
-  posted = [];
+test("Promote starts the row its rank names, when another row shares its key, and re-reads the rows while picked", async () => {
+  load(data, {}, "");
+  run("qfl.node = 'backlog'");
+  posted = []; asked = [];
   reply = (url) => (url.startsWith("/api/board") ? { out: "promoted ar-2" } : url.startsWith("/api/queue/candidates") ? cands() : data);
   try {
     // Negative control: a key is a row's text when it has no id, so two rows can share one.
@@ -404,323 +638,35 @@ test("Promote starts the row its rank names, when another row shares its key", a
     const [p] = posted;
     assert.match(p, /^\/api\/board /);
     assert.deepEqual(JSON.parse(p.slice(p.indexOf(" ") + 1)), { verb: "start", profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" });
-    assert.equal(run("qcd.msg"), "promoted ar-2");
-  } finally { reply = {}; run("qcd.data = null; qcd.msg = ''"); }
+    assert.ok(asked.includes("/api/queue/candidates"), asked.join(" "));
+  } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
 });
 
-test("Candidates heads the counts read's total until its rows are read; a failed counts read is said once, open or shut", () => {
-  const counts = { total: 5, auto: 2, urgent_blocked: 1, as_of: "10:20" };
-  load(data, { candCounts: counts });
-  run("qcd.data = null; qcd.err = null");
-  assert.match(run("qCandidates()"), /<summary id="qc-sum"><h2 class="sec warn">Candidates <span class="n">5<\/span><\/h2><\/summary><div id="qc-fold"><\/div><\/details>/);
-  const calm = run(`qst.candCounts = ${JSON.stringify({ ...counts, urgent_blocked: 0 })}; qCandidates()`);
-  assert.match(calm, /<h2 class="sec">Candidates <span class="n">5<\/span><\/h2>/);
-  // A failed read is said in the heading, so a shut fold shows it too, and once.
-  for (const open of [true, false]) {
-    const bad = run(`qst.open['sec:candidates'] = ${open}; qst.candCounts = null; qcd.err = 'boom'; qst.candErr = 'boom'; qCandidates()`);
-    assert.match(bad, /<summary id="qc-sum"><h2 class="sec bad">Candidates<\/h2><div class="panel down">No candidates: boom<\/div><\/summary>/);
-    assert.equal(bad.match(/boom/g).length, 1, bad);
-  }
-  run("qcd.err = null; qst.candErr = null; qst.candCounts = null");
-});
-
-test("Flow is said once: the rail's head is a line over it in its tone, and a rail with nothing wrong has none", () => {
-  load();
-  try {
-    const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
-    assert.match(h, /^<div id="sec-flow"><div class="cline bad">Bottleneck: dispatch held: human: verify\.<\/div><div class="flow">/, "the head");
-    const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ head: { text: "Bottleneck: up next, 272 items.", tone: "warn", key: "queued" } }) })}; qFlow()`);
-    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
-    const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ head: null }) })}; qFlow()`);
-    assert.match(calm, /^<div id="sec-flow"><div class="flow">/, "the control: no head, no line");
-  } finally { run("qfl.data = null; qfl.node = null"); }
-});
-
-test("a sorted header says its direction, and the number columns are n", () => {
-  const sorted = (c) => ({ ...c, sort: "desc", next_dir: "asc", next_sort: "run" });
-  load({ items, over: { running: { sort: "run", dir: "desc", columns: QCOLS.map((k) => (k === "run" ? sorted(col(k)) : col(k))) } } });
-  const h = draw();
-  assert.match(h, /<th class="n" aria-sort="descending" data-role="" data-label="run"><button class="thsort" data-tsort="run" data-tdir="asc" title="sort by run">run v<\/button><\/th>/);
-  assert.match(h, /<th class="n"[^>]*><button[^>]*>waited<\/button><\/th>/);
-});
-
-test("in and run are the server's timing minutes, and no timing reads -", () => {
-  load();
-  let h = draw();
-  assert.match(h, /data-slug="w1">.*?<td class="n">2h10<\/td>/, "needs you: the time it has waited");
-  assert.match(h, /data-slug="r1">.*?<td class="n">42m<\/td>/, "running: its run");
-  // Negative control: a running item with only stamps, no timing, works out nothing.
-  load({ items: [item("n1", { state: "running", started: "2026-11-06T11:00:00Z", queued: "2026-11-06T10:00:00Z" })] });
-  h = draw();
-  assert.match(h, /data-slug="n1">.*?<td class="n">-<\/td>/);
-  assert.doesNotMatch(h, /<td class="n">\d/);
-});
-
-test("a stuck row is amber with the server's word, its why under the title and on hover; a fine one has no state cell", () => {
-  load({ items: [
-    item("s", { state: "running", state_word: "stalled", stuck: true, state_why: "STALLED 42m idle: PR #7 CI red" }),
-    item("n", { state: "running", state_word: "no session", stuck: true, state_why: "no session works it" }),
-    item("p", { state: "review", state_word: "PR red, escalated", stuck: true }),
-    item("w", { state: "running", state_word: "running", state_why: "WORKING 1m idle: idle 1m" }),
-    item("o", { state: "review", state_word: "on a PR" }),
-  ] });
-  const h = draw();
-  assert.match(h, /<td class="warn" title="STALLED 42m idle: PR #7 CI red">stalled<\/td>/);
-  assert.match(h, /<td class="warn" title="no session works it">no session<\/td>/);
-  assert.match(h, /<td class="warn">PR red, escalated<\/td>/);
-  assert.match(h, /<div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "the why is the title's second line");
-  // Negative controls: a working session and a plain PR leave the stuck section and draw no amber.
-  assert.equal((h.match(/<td class="warn"/g) || []).length, 3);
-  assert.doesNotMatch(h, /WORKING|>on a PR<\/td>/);
-});
-
-test("a finished item a link opened says how it ended, and who cancelled it and why", () => {
-  const why = "cancelled by 9fd0d2fd: dead chain";
-  opened(item("c", { state: "done", status: "cancelled", state_word: "cancelled", state_why: why, cancelled_by: "9fd0d2fd", cancel_why: "dead chain" }));
-  const h = draw();
-  assert.match(h, /<h2 class="sec">Opened<\/h2>/);
-  assert.match(h, /done, cancelled/);
-  assert.match(h, /cancelled by<\/[^>]+>[^]*9fd0d2fd/);
-  assert.match(h, /cancel reason<\/[^>]+>[^]*dead chain/);
-  // negative control: a finish that ran has no such line
-  opened(item("d", { state: "done", status: "ok" }));
-  assert.doesNotMatch(draw(), /cancelled by/);
-  // a finished item a section holds is not drawn twice, and none is opened with no link
-  load();
-  assert.doesNotMatch(draw(), />Opened</);
-});
-
-test("an up-next row has its start place, priority and wait; an old hold line changes nothing", () => {
-  load({ items: [item("r", { state: "queued", start: 1, priority: "urgent", timing: { in_state: 65 } }), item("h", { state: "queued", hold: "after r" })] });
-  const h = draw();
-  assert.match(h, /<tr class="qr" data-slug="r"><td class="n">1<\/td><td class="btitle"><div class="c12" title="title r"><span class="bt">title r<\/span><\/div><\/td><td>[^]*?<\/td><td class="warn">urgent<\/td><td class="n">1h05<\/td><\/tr>/);
-  assert.match(h, /<tr class="qr" data-slug="h"><td class="n"><\/td>/, "negative control: no start place, no number");
-  assert.doesNotMatch(h, /held|after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
-});
-
-test("a section draws the page the server sends with its own pager, and a table that fits draws none", () => {
-  load({ items: items.slice(2), over: { next: { total: 3, shown: 3, pager: { page: 1, pages: 2, per: 1 } } } });
-  const h = draw();
-  assert.match(h, /<div data-tbl="nx">.*data-tpg="2"[^>]*>next<\/button><span class="muted" aria-live="polite">rows 1-1 of 3<\/span>/);
-  assert.doesNotMatch(h, /data-all/);
-  // Negative control: one page draws no pager.
-  load();
-  assert.doesNotMatch(draw(), /tpager/);
-});
-
-test("a link to an item asks for the page that holds it, and the URL keeps that page of its section", async () => {
-  load();
-  asked = [];
-  reply = answer(items, { over: { next: { pager: { page: 3, pages: 3, per: 1 } } } });
-  try {
-    run("st.tab = 'flow'; st.arg = 'q1'; st.views.flow = ''; refreshQueue()");
-    await settle();
-    assert.ok(asked.includes("/api/queue?sel=q1"), asked.join(" "));
-    assert.equal(run("qst.sel"), "q1");
-    assert.equal(run("st.views.flow"), "nxpg=3", "a re-read stays on the item's page of its own section");
+test("show reads the table first, and the Candidates only when the backlog is picked", async () => {
+  for (const backlog of [false, true]) {
+    load(data, {}, "");
+    run(`qfl.node = ${backlog ? "'backlog'" : "null"}`);
     asked = [];
-    run("refreshQueue()");
-    await settle();
-    assert.ok(asked.includes("/api/queue?nxpg=3"), "with no link the view's page is read, no sel: " + asked.join(" "));
-  } finally { reply = {}; run("st.arg = ''; st.views.flow = ''"); }
-});
-
-test("a header sorts its own section and a page pick pages it, under its prefix; a search is the tab's and restarts every page", async () => {
-  load();
-  asked = [];
-  reply = data;
-  run("st.views.flow = 'q=dotfiles'");
-  const inTbl = (pre, own) => ({ dataset: own, closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: pre } } : q === "[data-tsort]" && "tsort" in own ? { dataset: own } : q === "[data-tpg]" && "tpg" in own ? { dataset: own } : null) });
-  fire("click", { type: "click", target: inTbl("rn", { tsort: "run", tdir: "desc" }) });
-  await settle();
-  assert.equal(ctx.history.url, "#flow?q=dotfiles&rnsort=run");
-  assert.equal(asked.find((u) => u.startsWith("/api/queue?")), "/api/queue?q=dotfiles&rnsort=run");
-  fire("click", { type: "click", target: inTbl("nx", { tpg: "2" }) });
-  await settle();
-  assert.equal(ctx.history.url, "#flow?q=dotfiles&rnsort=run&nxpg=2");
-  assert.equal(asked.filter((u) => u.startsWith("/api/queue?")).pop(), "/api/queue?q=dotfiles&rnsort=run&nxpg=2", "the read carries every section's keys");
-  // A new search starts every section at its first page and keeps the sorts.
-  fire("input", { type: "input", target: { id: "qt-q", dataset: { tsearch: "" }, value: "x", closest: () => null } });
-  await settle();
-  assert.equal(ctx.history.url, "#flow?q=x&rnsort=run");
-  // The plain sort is a bare key.
-  fire("click", { type: "click", target: inTbl("rn", { tsort: "", tdir: "desc" }) });
-  await settle();
-  assert.equal(ctx.history.url, "#flow?q=x");
-  reply = {}; run("st.views.flow = ''");
-});
-
-test("a state id scrolls to its section, once, and sets no filter", async () => {
-  load();
-  reply = data;
-  for (const id of ["stuck", "needs"]) {
-    run(`st.tab = 'flow'; st.arg = '${id}'; st.views.flow = ''; st.section = null`);
-    run("refreshQueue()");
-    await settle(); await settle();
-    assert.equal(run("st.section"), id, "the section to scroll to");
-    assert.equal(run("st.arg"), "");
-    assert.equal(run("st.views.flow"), "", "a section id is not a chip");
+    reply = (url) => url.startsWith("/api/queue/projects") ? [] : url.startsWith("/api/queue/candidates") ? cands() : data;
+    run("TABS.flow.show()");
+    await settle(); await settle(); await settle();
+    const c = asked.filter((u) => u.startsWith("/api/queue/candidates"));
+    assert.deepEqual(c, backlog ? ["/api/queue/candidates"] : [], `backlog ${backlog}: ${asked.join(" ")}`);
+    if (backlog) assert.ok(asked.indexOf("/api/queue") < asked.indexOf(c[0]), `the table's read goes first: ${asked.join(" ")}`);
+    assert.ok(!asked.some((u) => u.includes("counts=1") || u.includes("/api/queue/stats")), "no counts or stats read");
   }
-  // A chip in the URL still narrows what the sections hold.
-  asked = [];
-  run("st.arg = ''; st.views.flow = 's=ready'");
-  run("refreshQueue()");
-  await settle();
-  assert.ok(asked.includes("/api/queue?s=ready"), asked.join(" "));
-  reply = {}; run("st.views.flow = ''");
+  reply = {}; run("qfl.node = null; qcd.data = null");
 });
 
-test("an item's slug opens that item; one outside the view is searched for once", async () => {
-  load();
-  asked = [];
-  const slug = items[0].slug;
-  reply = data;
-  run(`st.tab = 'flow'; st.arg = '${slug}'; st.views.flow = ''`);
-  run("refreshQueue()");
-  await settle(); await settle();
-  assert.equal(run("qst.sel"), slug, "the item's record opens");
-  assert.equal(run("st.arg"), "");
-  // Not in this view: the tab searches for it, and the read that has it opens it.
-  reply = (url) => (url.includes("q=gone") ? answer([{ ...items[0], slug: "gone" }]) : answer([]));
-  run("qst.sel = ''; st.arg = 'gone'; st.views.flow = 's=done'");
-  run("refreshQueue()");
-  await settle(); await settle(); await settle();
-  assert.ok(asked.some((u) => u.startsWith("/api/queue?q=gone")), asked.join(" "));
-  assert.equal(run("qst.sel"), "gone");
-  // An unknown slug searches once and then gives up, with the sections still drawn.
-  reply = answer([]);
-  run("qst.sel = ''; st.arg = 'nowhere'; st.views.flow = ''");
-  run("refreshQueue()");
-  await settle(); await settle(); await settle();
-  assert.equal(run("st.arg"), "");
-  assert.equal(run("qst.sel"), "");
-});
-
-test("a link to a finished item opens it as its own card, since no section holds it", async () => {
-  const d = item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", pr_merged: true, cost_label: "$6.10" });
-  load();
-  reply = answer([], { rest: { sel: d } });
-  run("st.tab = 'flow'; st.arg = 'd1'; st.views.flow = ''; refreshQueue()");
-  await settle(); await settle(); await settle();
-  assert.equal(run("qst.sel"), "d1");
-  const h = parts["q-list"].innerHTML;
-  assert.match(h, /<h2 class="sec">Opened<\/h2>/);
-  assert.match(h, /PR <a[^>]*>r#7<\/a> merged/);
-  assert.doesNotMatch(h, /data-cancel|data-bump/, "a finished item has no actions");
-  reply = {}; run("st.arg = ''; st.views.flow = ''");
-});
-
-test("a new section id scrolls to its section, not into the filter", async () => {
-  load();
-  asked = [];
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [], more: 0 }) : data;
-  scrolled = 0;
-  run("st.tab = 'flow'; st.arg = 'candidates'; st.views.flow = ''; st.section = null");
-  run("refreshQueue()");
-  await settle(); await settle();
-  assert.equal(scrolled, 1, "the page scrolled to Candidates once it drew");
-  assert.equal(parts["sec-candidates"].open, true);
-  assert.ok(asked.includes("/api/queue/candidates"), "a link to Candidates opens the fold, so it reads them");
-  assert.equal(run("st.views.flow"), "", "and no chip was set");
-  reply = {};
-});
-
-test("shut, Candidates is a heading from its counts read, made after the table's: no rows drawn or read", async () => {
-  const counts = { total: 120, auto: 40, urgent_blocked: 3, as_of: "10:20" };
-  load(data, { candCounts: counts });
-  asked = [];
-  reply = (url) => url.startsWith("/api/queue/projects") ? [] : url.startsWith("/api/queue/candidates") ? counts : data;
-  const h = draw();
-  assert.match(h, /<details class="csec" data-k="sec:candidates" id="sec-candidates"><summary id="qc-sum"><h2 class="sec warn">Candidates <span class="n">120<\/span><\/h2><\/summary><div id="qc-fold"><\/div><\/details>/);
-  assert.doesNotMatch(h, /qc-q|qc-body/, "a shut fold builds no rows, chips or search box");
-  run("TABS.flow.show()");
-  await settle(); await settle(); await settle();
-  const cands = asked.filter((u) => u.startsWith("/api/queue/candidates"));
-  assert.deepEqual(cands, ["/api/queue/candidates?counts=1"], `show reads the counts and no rows while shut: ${asked.join(" ")}`);
-  assert.ok(asked.indexOf("/api/queue") < asked.indexOf(cands[0]), `the table's read goes first: ${asked.join(" ")}`);
-  assert.equal(data.candidates, undefined, "the queue read carries no candidates");
-  // The snapshot's event reads the counts again, and still no rows while shut.
-  asked = [];
-  run(`TABS.flow.onEvent({ kind: "candidates" })`);
-  await settle();
-  assert.deepEqual(asked, ["/api/queue/candidates?counts=1"]);
-  asked = [];
-  run(`TABS.flow.onEvent({ kind: "queue" })`);
-  await settle();
-  assert.ok(!asked.some((u) => u.startsWith("/api/queue/candidates")), `a queue event is not the snapshot's: ${asked.join(" ")}`);
-  // Negative control: no snapshot draws no count, never a zero.
-  load();
-  assert.match(draw(), /<h2 class="sec">Candidates<\/h2><\/summary><div id="qc-fold"><\/div><\/details>/);
-  reply = {};
-});
-
-// What the page's one document-level toggle listener (ui.js) does before the tab's own: the fold's own state goes into the map its root was painted with.
-const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); fire("toggle", { target: { open, dataset: { k } } }); };
-test("opening Candidates reads them once; a redraw's toggle reads nothing, and shutting drops the rows", async () => {
-  load();
-  asked = [];
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [cand(1, { title: "a row" })], more: 0 })
-    : url.startsWith("/api/queue/projects") ? [] : data;
-  const fold = (open) => toggle("sec:candidates", open);
-  fold(true);
-  await settle();
-  assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
-  // The read repaints the fold alone (qCandPaint), inside the list the toggle drew open.
-  assert.match(parts["q-list"].innerHTML, /data-k="sec:candidates" id="sec-candidates" open>/);
-  assert.match(parts["qc-fold"].innerHTML, /id="qc-q"/);
-  fold(true);
-  await settle();
-  assert.equal(asked.filter((u) => u.startsWith("/api/queue/candidates")).length, 1, "the re-inserted open fold does not read again");
-  run("TABS.flow.show()");
-  await settle(); await settle(); await settle();
-  assert.equal(asked.filter((u) => u === "/api/queue/candidates").length, 2, "an open fold reads its rows on show");
-  fold(false);
-  assert.doesNotMatch(parts["q-list"].innerHTML, /qc-q/);
-  assert.equal(run("qcd.data"), null, "a shut fold holds no rows");
-  // Reopened, it says it is reading, not the old rows, and reads them.
-  let land;
-  const later = new Promise((r) => { land = r; });
-  reply = (url) => url.startsWith("/api/queue/candidates") ? later : data;
-  fold(true);
-  assert.match(parts["q-list"].innerHTML, /Reading candidates\.\.\./);
-  assert.doesNotMatch(parts["q-list"].innerHTML, /a row/);
-  assert.equal(asked.filter((u) => u === "/api/queue/candidates").length, 3);
-  fold(true);
-  assert.equal(asked.filter((u) => u === "/api/queue/candidates").length, 3, "the redraw's toggle while it reads asks for none");
-  land(cands({ rows: [cand(1, { title: "a row" })], more: 0 }));
-  await settle(); await settle();
-  assert.match(parts["qc-fold"].innerHTML, /a row/);
-  fold(false);
-  reply = {};
-});
-
-test("a toggle stores the fold's own state, so a click a redraw got ahead of still reads", async () => {
-  // The map already says open (a redraw re-inserted the fold open before this toggle landed) and
-  // no rows are held: the old map compare read nothing and left "Reading candidates..." up.
-  load(data, { open: { "sec:candidates": true } });
-  asked = [];
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [], more: 0 }) : data;
-  toggle("sec:candidates", true);
-  await settle();
-  assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
-  // And a shut that lands after a redraw re-inserted it open still shuts it.
-  toggle("sec:candidates", false);
-  assert.equal(run("qCandOpen()"), false);
-  reply = {};
-});
-
-test("a promote re-reads the counts, and the rows only while the fold is open", async () => {
-  for (const open of [false, true]) {
-    load(data, { open: { "sec:candidates": open } });
-    run(`qcd.data = ${JSON.stringify(cands())}`);
-    asked = [];
-    reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [], more: 0 }) : url === "/api/board" ? { out: "ok" } : data;
-    await run("qPromote(1)");
+test("a link that names a state picks it over the last panel picked", async () => {
+  load(data, {}, "s=running");
+  run("qfl.node = 'done'");
+  reply = answer(running, "running");
+  try {
+    run("TABS.flow.show()");
     await settle();
-    const got = asked.filter((u) => u.startsWith("/api/queue/candidates"));
-    assert.deepEqual(got, open ? ["/api/queue/candidates?counts=1", "/api/queue/candidates"] : ["/api/queue/candidates?counts=1"], `open ${open}: ${asked.join(" ")}`);
-  }
-  reply = {}; run("qcd.data = null; qcd.msg = ''");
+    assert.equal(run("qPicked()"), "running");
+  } finally { reply = {}; }
 });
 
 test("the rail is the tab's header: a phone reads it as a desktop does, there is no fold to open", async () => {
@@ -741,43 +687,39 @@ test("the rail is the tab's header: a phone reads it as a desktop does, there is
 
 test("the badge counts everything waiting on the human, whatever the view keeps", async () => {
   load();
-  reply = answer([items[1]], { rest: { needs_you: 3 } });
+  reply = answer(items, "ready", { rest: { needs_you: 3 } });
   run("refreshQueue()");
   await settle();
   assert.equal(run("qst.needs"), 3);
+  reply = {};
 });
 
-test("the title cell is a record cell where a second fact helps: the title over what it needs or why it is stuck, each one line, the whole on hover", () => {
+test("the title cell is one line where nothing helps under it, the whole on hover", () => {
   const long = "x".repeat(400);
-  load({ items: [item("n1", { state: "waiting", title: { role: "title", text: long }, waits_for: "ask OBAJTo" }), item("n2", { state: "waiting" }), item("n3", { state: "waiting", title: undefined })] });
+  load(answer([item("u1", { title: { role: "title", text: long }, note: "held for the release" }), item("u2", { title: undefined })]));
   let h = draw();
-  assert.match(h, new RegExp(`<td class="btitle"><div class="c1" title="${long}"><span class="bt">${long}</span></div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo</div></td>`));
-  assert.match(h, /data-slug="n2">.*?<div class="c1 muted" title="">&nbsp;<\/div>/, "no fact: the row keeps its two lines");
-  assert.match(h, /data-slug="n3">.*?<div class="c1" title="n3"><span class="bt">n3<\/span><\/div>/, "the slug stands for a title that is not there");
-  assert.doesNotMatch(h, /class="(bsum|c2)/, "no clamped block in the queue's cells");
-  // Up next says nothing under the title: one line.
-  load({ items: [item("u1", { title: { role: "title", text: long }, note: "held for the release" })] });
-  h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c12" title="${long}"><span class="bt">${long}</span></div></td>`));
+  assert.match(h, /data-slug="u2">.*?<div class="c12" title="u2"><span class="bt">u2<\/span><\/div>/, "the slug stands for a title that is not there");
+  assert.doesNotMatch(h, /class="(bsum|c2)/, "no clamped block in the queue's cells");
   // The opened row says the note in full.
-  load({ items: [item("u1", { title: { role: "title", text: long }, note: "held for the release" })] }, { sel: "u1" });
+  run("qst.sel = 'u1'");
   assert.match(draw(), /<tr class="wdet">.*held for the release/s);
 });
 
-test("the removed one-table, card, day-heading and tile code is gone", () => {
-  for (const k of ["cands", "candReason", "candQ", "candMsg", "promoting", "items", "aliases"]) assert.ok(!(k in run("qst")), `qst.${k}`);
-  for (const n of ["qItem", "qDoneDays", "qTiles", "qSorted", "qChip", "qEta", "Q_SECTIONS", "Q_STATE", "qCandShown", "qCandAll", "refreshCands", "CAND_SHOWN", "qAliases"]) assert.equal(run(`typeof ${n}`), "undefined", n);
+test("the removed sections, stats line, done line and Candidates fold are gone", () => {
+  for (const k of ["sections", "done", "checks", "finishedAt", "stats", "candCounts", "candErr"]) assert.ok(!(k in run("qst")), `qst.${k}`);
+  for (const n of ["qStrip", "railDetail", "qDoneLine", "qDispatchBar", "qIsSection", "qPages", "Q_PRE", "refreshCandAll", "qCandSum", "qCandidates", "qCandOpen"]) assert.equal(run(`typeof ${n}`), "undefined", n);
 });
 
 test("a row opens its detail: every header, the stages with gaps, the task folded", () => {
   const w = item("w1", {
-    state: "waiting", type: "feat", size: "m", account: "k1", task: "do the thing", timing: { in_state: 130, wait: 5, run: 70 },
+    state: "running", type: "feat", size: "m", account: "k1", task: "do the thing", timing: { in_state: 130, wait: 5, run: 70 },
     timeline: [{ step: "queued", at: "2026-11-06T10:00:00Z", gap_min: null }, { step: "started", at: "2026-11-06T10:05:00Z", gap_min: 5 }, { step: "merged", at: null, gap_min: null, sha: "abcdef0123456" }],
   });
-  load({ items: [w] });
+  load(answer([w], "running"));
   fire("click", { type: "click", target: target({}, "w1") });
   const h = parts["q-list"].innerHTML;
-  assert.match(h, /<tr class="qr sel" data-slug="w1">.*?<\/tr><tr class="wdet"><td colspan="4"><div class="card qitem waiting">/, "the detail opens right under its row, across its section's table");
+  assert.match(h, /<tr class="qr sel" data-slug="w1">.*?<\/tr><tr class="wdet"><td colspan="5"><div class="card qitem running">/, "the detail opens right under its row, across the table");
   assert.match(h, /queued [^>]*? -> started [^>]*? \(\+5m\) -> merged abcdef01/);
   assert.match(h, /<details class="cfold" data-k="task:w1"><summary>Full task and details<\/summary><dl>/);
   for (const k of ["state", "in state", "wait", "run", "project", "kind", "size", "acct"]) assert.match(h, new RegExp(`<dt>${k}</dt>`), k);
@@ -787,8 +729,10 @@ test("a row opens its detail: every header, the stages with gaps, the task folde
   assert.doesNotMatch(parts["q-list"].innerHTML, /wdet/, "the same row again shuts it");
 });
 
+// What the page's one document-level toggle listener (ui.js) does before the tab's own: the fold's own state goes into the map its root was painted with.
+const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); fire("toggle", { target: { open, dataset: { k } } }); };
 test("an opened row's History fold starts shut, reads on opening, once, and drops what it read on shutting", async () => {
-  load({ items: [item("w1", { state: "review" })] }, { sel: "w1" });
+  load(answer([item("w1", { state: "review" })], "on a PR"), { sel: "w1" });
   asked = [];
   const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: "started on lab:ucp-agent-10, sol on codex" }, { at: "2026-11-12T07:16:54-08:00", text: "PR tries spent, escalated" }] };
   let land;
@@ -826,33 +770,25 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   reply = {};
 });
 
-test("an opened row on the page shows with its detail", () => {
-  load(data, { sel: "q1" });
-  const h = draw();
-  assert.match(h, /data-slug="q1">.*<tr class="wdet">/s);
-  assert.doesNotMatch(h, /data-all/);
-});
-
-test("a waiting row links the server's count of what waits on you; it draws no answer card of its own", () => {
+test("a waiting item a link opened links the server's count of what waits on you; it draws no answer card of its own", () => {
   run(`st.agents = [{ target: "lab:w-1", session: "sid-1", items: ["w1"], short: "agent-1", question: { kind: "tool", text: "Run it?" } }]; st.waiting = { count: 2, href: "#home" }`);
-  load({ items: [item("w1", { state: "waiting", session: "lab:w-1" }), item("r1", { state: "running" })] }, { sel: "w1" });
-  let h = draw();
-  assert.match(h, /<div class="qhold" title="tmux session lab:w-1">Waiting on you: <a href="#home">2 on Home<\/a><\/div>/);
-  assert.doesNotMatch(h, /class="card need|data-id="A1"|data-k="1"/, "the answers are Home's, not a second set here");
-  run(`qst.sel = "r1"`);
-  assert.doesNotMatch(draw(), /Waiting on you/, "an item that is not waiting says nothing of it");
-  run(`qst.sel = "w1"; st.waiting = null`);
-  assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
-  assert.doesNotMatch(draw(), /: 0\b|0 on Home/);
-  run(`st.waiting = { count: 0, href: "#home" }`);
-  assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: <a href="#home">0 on Home<\/a><\/div>/, "the server's 0 is shown as it is");
-  run("st.agents = []; st.waiting = undefined");
+  try {
+    opened(item("w1", { state: "waiting", session: "lab:w-1" }));
+    let h = draw();
+    assert.match(h, /<div class="qhold" title="tmux session lab:w-1">Waiting on you: <a href="#home">2 on Home<\/a><\/div>/);
+    assert.doesNotMatch(h, /class="card need|data-id="A1"|data-k="1"/, "the answers are Home's, not a second set here");
+    run(`st.waiting = null`);
+    assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
+    run(`st.waiting = { count: 0, href: "#home" }`);
+    assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: <a href="#home">0 on Home<\/a><\/div>/, "the server's 0 is shown as it is");
+    load(answer(running, "running"), { sel: "r1" });
+    assert.doesNotMatch(draw(), /Waiting on you/, "an item that is not waiting says nothing of it");
+  } finally { run("st.agents = []; st.waiting = undefined"); }
 });
 
 test("cancel and the priority select are for an active item only, cancel asks twice", async () => {
   const d1 = item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_merged: true, cost_label: "$6.10" });
-  load({ items: [item("a1", { state: "running" })] });
-  run("qst.sel = 'a1'");
+  load(answer([item("a1", { state: "running" })], "running"), { sel: "a1" });
   let h = draw();
   assert.match(h, /data-cancel="a1">Stop and cancel</);
   assert.match(h, /data-bump="a1"/);
@@ -880,16 +816,18 @@ test("negative control: an item with no PR and no report is flagged, and an unkn
   assert.doesNotMatch(h, /\$0/);
 });
 
-test("a PR with no recorded merge says so, and a bare older number keeps its words", () => {
+test("a finished item a link opened says how it ended, and who cancelled it and why; a PR with no recorded merge says so", () => {
+  opened(item("c", { state: "done", status: "cancelled", cancelled_by: "9fd0d2fd", cancel_why: "dead chain" }));
+  let h = draw();
+  assert.match(h, /done, cancelled/);
+  assert.match(h, /cancelled by<\/[^>]+>[^]*9fd0d2fd/);
+  assert.match(h, /cancel reason<\/[^>]+>[^]*dead chain/);
+  opened(item("d", { state: "done", status: "ok" }));
+  assert.doesNotMatch(draw(), /cancelled by/, "the control: a finish that ran has no such line");
   opened(item("m1", { state: "done", pr: "o/r#7", pr_label: "r#7", pr_url: "u", pr_merged: false }));
   assert.match(draw(), /PR <a href="u"[^>]*>r#7<\/a> merge not recorded/);
   opened(item("m2", { state: "done", pr: "1796", pr_label: "#1796", pr_url: null }));
   assert.match(draw(), /PR #1796 merge not recorded/);
-});
-
-test("a row with a PR links it in the PR cell", () => {
-  load();
-  assert.match(draw(), /<td><a href="https:\/\/github\.com\/o\/r\/pull\/7"[^>]*>r#7<\/a><\/td>/);
 });
 
 test("an opened item links its session, project, row, PR and the PR's CI runs; the project cell links too", () => {
@@ -900,36 +838,30 @@ test("an opened item links its session, project, row, PR and the PR's CI runs; t
     { what: "pr", text: "o/r#7", href: "https://github.com/o/r/pull/7" },
     { what: "ci", text: "CI runs of o/r#7", href: "#infra/runs?bq=pr:=o%2Fr%237" },
   ];
-  load({ items: [item("w1", { links })], over: { next: { links: [{ project: "#projects/dotfiles" }] } } });
+  load(answer([item("w1", { links })], "ready", { table: { links: [{ project: "#projects/dotfiles" }] } }));
   assert.match(draw(), /<td><a class="tl" href="#projects\/dotfiles">dotfiles<\/a><\/td>/, "the project cell is its page");
   fire("click", { type: "click", target: target({}, "w1") });
   const h = parts["q-list"].innerHTML;
   assert.match(h, /<div class="cline qlinks">session <a class="tl" href="#sessions\/sessions\/w1">agent-3<\/a>, project <a class="tl" href="#projects\/dotfiles">dotfiles<\/a>, row <a class="tl" href="#projects\/agent-runtime\?row=ar-1726">ar-1726<\/a>, pr <a class="tl" href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">o\/r#7<\/a>, <a class="tl" href="#infra\/runs\?bq=pr:=o%2Fr%237">CI runs of o\/r#7<\/a><\/div>/);
-  fire("click", { type: "click", target: target({}, "w1") });
-  load({ items: [item("w1")] });
+  load(answer([item("w1")]));
   fire("click", { type: "click", target: target({}, "w1") });
   assert.doesNotMatch(parts["q-list"].innerHTML, /qlinks/, "an item that names nothing draws no line");
   fire("click", { type: "click", target: target({}, "w1") });
 });
 
-test("a row carries its start place and priority, and a needs-you row its need", () => {
-  const rows = [
-    item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }),
-    item("q2", { priority: "low", state: "waiting", waits_for: "ask OBAJTo", source: "human" }),
-  ];
-  load({ items: rows });
+test("an up-next row carries its start place and priority, urgent amber; one with no start place has no number", () => {
+  load(answer([item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }), item("h", { hold: "after r" })]));
   const h = draw();
-  assert.match(h, /<tr class="qr" data-slug="q1"><td class="n">1<\/td><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td>/, "# then the title, one line");
-  assert.match(h, /data-slug="q1">.*?<td class="warn">urgent<\/td>/, "urgent reads amber");
-  // NEGATIVE CONTROL: a waiting item has no start place, and its title says what it needs.
-  assert.match(h, /data-slug="q2"><td class="btitle"><div class="c1" title="title q2"><span class="bt">title q2<\/span><\/div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo<\/div>/);
+  assert.match(h, /<tr class="qr" data-slug="q1"><td class="n">1<\/td><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td>[^]*?<\/td><td class="warn">urgent<\/td><td class="n">10m<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="h"><td class="n"><\/td>/, "negative control: no start place, no number");
+  assert.doesNotMatch(h.slice(h.indexOf('id="qt-q"')), /held|after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
   assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
 });
 
 test("each flow verdict line is drawn under the rail named by its state or link, linked, and a runner's line carries its Run now", () => {
-  const said = [{ line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/next", run: "" }];
+  const said = [{ line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/state?s=ready", run: "" }];
   const html = drawStrip(rail({ links: { dispatch: { said } } }));
-  assert.match(html, /<div class="cline qverdict warn"><b>dispatch<\/b> Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/next">open<\/a><\/div>/, "named by its node, its page linked");
+  assert.match(html, /<div class="cline qverdict warn"><b>dispatch<\/b> Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/state\?s=ready">open<\/a><\/div>/, "named by its node, its page linked");
   // NEGATIVE CONTROL: a node with no line, and a verdict with nothing wrong, draw none.
   assert.doesNotMatch(drawStrip(rail()), /qverdict/);
   const nowhere = drawStrip(rail({ unplaced: [{ line: "No flow verdict: prometheus is down.", tone: "warn", to: "", run: "" }] }));
@@ -941,18 +873,19 @@ test("each flow verdict line is drawn under the rail named by its state or link,
   } finally { run("AB.rows = null"); }
 });
 
-// ui.md rule 7: the page opens on one head, its title and count with Add to queue, which opens the
-// kit dialog; the old inline composer is gone, and a refused add answers inside the dialog.
+// ui.md rule 7: the page opens on one head, its title with Add to queue, which opens the kit
+// dialog; a refused add answers inside the dialog.
 test("the head is the page head with Add to queue; the add form is the dialog's, and a refusal stays in it", async () => {
-  load({ items: [item("q1", {})] }, { msg: "", bad: false });
+  load();
   const h = draw();
-  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-flow">Flow <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
+  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-flow">Flow<\/h2><div class="kb-pact"><span class="muted fnote">as of 10:20<\/span><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
   assert.doesNotMatch(h + parts["q-list"].innerHTML, /qadd|id="q-task"|q-add/, "no inline composer");
   const f = run("qst.draft = { project: '', mode: 'plan', priority: 'low', tags: 'ui', task: 'half typed' }; qFields()");
   assert.match(f, /<label>Task<textarea id="q-task"[^>]*autofocus>half typed<\/textarea><\/label>/, "the draft fills it again");
   assert.match(f, /<option value="plan" selected>Plan first<\/option>/);
   // NEGATIVE CONTROL: no project picked, nothing is posted and the reason is the dialog's.
   parts["q-new-msg"] = part();
+  posted = [];
   run("(() => { const was = qSaveDraft; qSaveDraft = () => {}; qAdd(); qSaveDraft = was; })()");
   await settle();
   assert.equal(parts["q-new-msg"].textContent, "Pick a project.");
@@ -985,8 +918,8 @@ const loadAt = async (hash) => {
 };
 
 test("a linked Flow view reads once with its view, and another tab reads once for the badge", async () => {
-  const linked = await loadAt("#flow?s=ready");
+  const linked = await loadAt("#flow/state?s=running");
   assert.equal(linked.length, 1, linked.join(" "));
-  assert.match(linked[0], /s=ready/);
+  assert.match(linked[0], /s=running/);
   assert.equal((await loadAt("#board")).length, 1);
 });
