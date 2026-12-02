@@ -202,17 +202,25 @@ paced_restore() {
   lost_pane kept "$SANDBOX/slot-8" conv-kept
   transcript conv-taken '{"type":"user","gitBranch":"agent-9-old"}'
   transcript conv-kept '{"type":"user","gitBranch":"agent-8-kept"}'
+  lost_pane trunk "$M" conv-trunk
+  transcript conv-trunk '{"type":"user","gitBranch":"master"}'
   # wt revive as it answers a tree still there: kept on its conversation's branch, refused on any other.
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; [ "$(git -C "$2" branch --show-current)" = "$4" ] && echo "kept ${2##*/}" && exit 0; echo "wt: ${2##*/} is taken: another tree is there now" >&2; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
+  assert_output --partial "would reopen conv-taken in $SANDBOX/slot-9 (a linked worktree: wt revive checks its branch first)"
+  assert_not_called "wt revive"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   assert_success
+  # The main checkout is no slot wt cuts: it resumes with no wt call.
+  assert_not_called "wt revive $M "
+  assert_called "--resume conv-trunk"
   assert_called "wt revive $SANDBOX/slot-9 --branch agent-9-old"
   assert_called "wt revive $SANDBOX/slot-8 --branch agent-8-kept"
   assert_not_called "--resume conv-taken"
   assert_called "--resume conv-kept"
   assert_output --partial "hub:dotfiles:taken: $SANDBOX/slot-9 is on another branch than its conversation now (wt: slot-9 is taken: another tree is there now), skipped (claude --resume conv-taken)"
   assert_output --partial 'hub:dotfiles:kept: kept slot-8'
-  assert_output --partial 'hub: reopened 1, failed 0'
+  assert_output --partial 'hub: reopened 2, failed 0'
 }
 
 @test "restore reopens a conversation that several queue items list, with the running one updated last (ar-2676)" {

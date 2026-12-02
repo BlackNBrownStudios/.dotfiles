@@ -231,6 +231,12 @@ restore_tree() {
   [ -d "$cwd" ] || { echo "$pane: wt put the tree back but $cwd is not in it, skipped (claude --resume $id)"; return 1; }
 }
 
+# tree_note <cwd> <gone 1|''> -- what a dry run says restore_tree would do first.
+tree_note() {
+  if [ -n "$2" ]; then echo ' (gone: wt revive is tried first)'
+  elif is_linked_checkout "$1"; then echo ' (a linked worktree: wt revive checks its branch first)'; fi
+}
+
 # restore_world <lost record> <dry run 0|1> -- reopen each conversation as a window of the session
 # it was in, through start, with the running or waiting queue item that lists its Claude session
 # (`agent-queue mine --sid --newest`: when several do, a running one, then the one updated last),
@@ -261,7 +267,7 @@ restore_world() {
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
-    if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd${gone:+ (gone: wt revive is tried first)} ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
+    if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd$(tree_note "$cwd" "$gone") ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
     # A prompted reopen is a wake: it reruns the session's gate, suite or Unity run. It waits on the
     # lost record for a batch (wake_take) and comes back with its prompt then, never at an empty one
     # nobody nudges.
