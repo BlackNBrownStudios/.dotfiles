@@ -25,11 +25,13 @@ if [ "$1" = devices ]; then
 fi
 serial=$2; cmd=$4
 case " ${ADB_DEAD:-} " in *" $serial "*) echo "error: device '$serial' not found" >&2; exit 1 ;; esac
-case " ${ADB_DENY:-} " in *" $serial "*) echo "Error while accessing provider:sms"; echo "java.lang.SecurityException: Permission Denial"; exit 0 ;; esac
 case "$cmd" in
   getprop*) echo "${SIM_STATE:-READY}"; exit 0 ;;
   "content query"*)
+    case " ${ADB_DENY:-} " in *" $serial "*) echo "Error while accessing provider:sms"; echo "java.lang.SecurityException: Permission Denial"; exit 0 ;; esac
     n=$(( $(cat "$STUB/reads.$serial" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/reads.$serial"
+    # The first FLAKY_READS reads of each phone fail, as a USB or adb blip does.
+    if [ "$n" -le "${FLAKY_READS:-0}" ]; then echo "error: device offline" >&2; exit 1; fi
     # LATE_SMS arrives on this phone after its first read: a text that comes while --timeout waits.
     if [ "$n" -eq 2 ] && [ -n "${LATE_SMS:-}" ]; then
       printf 'Row: 0 date=%s000, body=%s\n' "$(date +%s)" "$LATE_SMS" >> "$STUB/rows/$serial"
@@ -168,8 +170,43 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
 @test "--status names each phone, its SIM state, and exits 3 when one is missing" {
   SIM_STATE="ABSENT,NOT_READY" ADB_DEAD="ONEPLUS" run "$SUBJECT" --status
   assert_failure 3
-  assert_line "s21 S21SERIAL adb=ok sim=ABSENT,NOT_READY"
+  assert_line "s21 S21SERIAL adb=ok sim=ABSENT,NOT_READY sms=ok"
   assert_line "oneplus ONEPLUS adb=missing (error: device 'ONEPLUS' not found)"
+}
+
+@test "--status reports a phone whose SMS read is refused and exits 3" {
+  ADB_DENY="ONEPLUS" run "$SUBJECT" --status
+  assert_failure 3
+  assert_line "s21 S21SERIAL adb=ok sim=READY sms=ok"
+  assert_line "oneplus ONEPLUS adb=ok sim=READY sms=denied (java.lang.SecurityException: Permission Denial)"
+}
+
+@test "a code split in two groups of three is printed joined, not a later year or phone number" {
+  sms S21SERIAL 10 "Your Acme code is 123 456. Valid until 2026"
+  run "$SUBJECT" --match acme
+  assert_output "123456"
+  sms S21SERIAL 5 "Globex code is 654-321. Call 1-800-555-1212"
+  run "$SUBJECT" --match globex
+  assert_output "654321"
+}
+
+@test "a phone number in groups is not joined into a code" {
+  sms S21SERIAL 5 "Acme 4821. Call 1-800-555-1212"
+  run "$SUBJECT"
+  assert_output "4821"
+}
+
+@test "a keyword inside a longer word is not a keyword" {
+  sms S21SERIAL 5 "Shipping 2026 update. Verification code 4821"
+  run "$SUBJECT"
+  assert_output "4821"
+}
+
+@test "--timeout retries a poll no phone answered instead of giving up" {
+  sms S21SERIAL 5 "Acme code 482913"
+  FLAKY_READS=1 run "$SUBJECT" --since 1m --timeout 30
+  assert_success
+  assert_output "482913"
 }
 
 @test "a missing or empty allowlist refuses to read anything" {

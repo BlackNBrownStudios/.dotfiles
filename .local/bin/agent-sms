@@ -1,32 +1,20 @@
 #!/usr/bin/env bash
 # agent-sms: print the newest SMS verification code sent to an agent phone.
 #
-# The agent phones sit on the mac-mini's USB. The adb shell user holds READ_SMS, so the
-# phone's SMS provider is read with `content query` over adb: no app on the phone, and Doze
-# does not stop it. Only the phones in the allowlist are read (~/.config/agent-sms/phones,
-# one "<serial> <name>" a line), so a phone plugged in for any other reason is never read.
-# A listed phone this machine's adb does not see is read over ssh to $AGENT_SMS_HOST
-# (default mac-mini). The phone filters on --since, so only texts newer than that leave
-# it, and only the code is printed, never a text.
+# The agent phones sit on the mac-mini's USB. The adb shell user holds READ_SMS, so the phone's SMS provider is read with `content query` over adb: no app on the phone, and Doze does not stop it. Only the phones in the allowlist are read (~/.config/agent-sms/phones, one "<serial> <name>" a line), so a phone plugged in for any other reason is never read. A listed phone this machine's adb does not see is read over ssh to $AGENT_SMS_HOST (default mac-mini). The phone filters on --since, so only texts newer than that leave it, and only the code is printed, never a text.
 #
 # Usage:
 #   agent-sms [--since 10m|1h|30s|<epoch-ms>] [--match <regex>] [--timeout <secs>]
-#   agent-sms --status        each listed phone: reachable, and its SIM state
+#   agent-sms --status        each listed phone: reachable, its SIM state, and whether its SMS inbox reads
 #
-# It prints the code of the newest text in the window that matches --match and holds a code;
-# a newer text with no code is passed over. To be sure of a fresh code, note the time before
-# the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>;
-# agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the
-# window starts 60s before the call, so a code from an earlier request is not returned.
+# It prints the code of the newest text in the window that matches --match and holds a code; a newer text with no code is passed over. To be sure of a fresh code, note the time before the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>; agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the window starts 60s before the call, so a code from an earlier request is not returned. A code split in two groups of three ("123 456", "123-456") is printed joined.
 #
-# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout);
-#       2 usage or allowlist error; 3 no listed phone answered.
+# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 no listed phone answered (with --timeout, at no poll up to the deadline).
 set -euo pipefail
 
 PHONES_FILE="${AGENT_SMS_PHONES:-$HOME/.config/agent-sms/phones}"
 HOST="${AGENT_SMS_HOST:-mac-mini}"
-# Seconds between reads while --timeout waits. adb offers no push signal for a new SMS,
-# so a bounded poll is the only way to wait for one.
+# Seconds between reads while --timeout waits. adb offers no push signal for a new SMS, so a bounded poll is the only way to wait for one.
 POLL_SECS="${AGENT_SMS_POLL_SECS:-5}"   # mechanism: the read cadence of a wait, no operator choice; tests set 0
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
@@ -93,12 +81,26 @@ phone_shell() {
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
 
+# is_inbox <output>: true when a content query answered with rows or the empty answer. Anything else (a SecurityException printed with exit 0) is a failed read, not an empty one; its last line goes to $ERR.
+is_inbox() {
+  case "$1" in
+    "No result found."|Row:\ *) return 0 ;;
+    *) printf '%s\n' "$1" | tail -n 1 > "$ERR"; return 1 ;;
+  esac
+}
+
 if $status; then
   rc=0
   for p in "${PHONES[@]}"; do
     serial=${p%% *} name=${p#* }
     if sim=$(phone_shell "$serial" 'getprop gsm.sim.state' 2> "$ERR"); then
-      echo "$name $serial adb=ok sim=${sim//$'\r'/}"
+      sim=${sim//$'\r'/}
+      out=$(phone_shell "$serial" "content query --uri content://sms/inbox --projection _id --where '_id<0'" 2> "$ERR") || true
+      if is_inbox "${out//$'\r'/}"; then
+        echo "$name $serial adb=ok sim=$sim sms=ok"
+      else
+        echo "$name $serial adb=ok sim=$sim sms=denied ($(tail -n 1 "$ERR"))"; rc=3
+      fi
     else
       echo "$name $serial adb=missing ($(tail -n 1 "$ERR"))"; rc=3
     fi
@@ -106,31 +108,25 @@ if $status; then
   exit "$rc"
 fi
 
-# first_code <body>: the verification code in a text, or nothing. A number right after
-# "code", "PIN", "OTP" or "passcode" first, then a 6-digit run, then any 4-8 digit run;
-# none of them part of a longer number.
+# first_code <body>: the verification code in a text, or nothing. Two 3-digit groups split by one space or hyphen ("123 456") are joined first, unless a digit or hyphen sits on either side (a phone number such as 1-800-555-1212). Then: a number right after the word "code", "PIN", "OTP" or "passcode", then a 6-digit run, then any 4-8 digit run; none of them part of a longer number.
 first_code() {
-  local re hit
-  for re in '(code|pin|otp|passcode)[^0-9]{0,20}[0-9]{4,8}([^0-9]|$)' '(^|[^0-9])[0-9]{6}([^0-9]|$)' '(^|[^0-9])[0-9]{4,8}([^0-9]|$)'; do
-    hit=$(grep -oiE -- "$re" <<< "$1" | awk 'NR == 1') || true
+  local re hit body
+  body=$(sed -E 's/(^|[^0-9-])([0-9]{3})[ -]([0-9]{3})([^0-9-]|$)/\1\2\3\4/g' <<< "$1")
+  for re in '(^|[^a-z0-9])(code|pin|otp|passcode)s?([^a-z0-9][^0-9]{0,19})?[0-9]{4,8}([^0-9]|$)' '(^|[^0-9])[0-9]{6}([^0-9]|$)' '(^|[^0-9])[0-9]{4,8}([^0-9]|$)'; do
+    hit=$(grep -oiE -- "$re" <<< "$body" | awk 'NR == 1') || true
     [ -z "$hit" ] || { grep -oE '[0-9]{4,8}' <<< "$hit" | awk 'NR == 1'; return 0; }
   done
 }
 
-# newest_code: the code in the newest matching text on any listed phone, or nothing.
-# Returns 3 when no listed phone answered with an inbox read.
+# newest_code: the code in the newest matching text on any listed phone, or nothing. Returns 3 when no listed phone answered with an inbox read.
 newest_code() {
   local p rows="" out answered=false
   local query="content query --uri content://sms/inbox --projection date:body --where 'date>$SINCE_MS' --sort 'date DESC'"
   for p in "${PHONES[@]}"; do
     out=$(phone_shell "${p%% *}" "$query" 2> "$ERR") || continue
     out=${out//$'\r'/}
-    # Only rows or the empty answer are an inbox; anything else (a SecurityException
-    # printed with exit 0) is a failed read, not an empty one.
-    case "$out" in
-      "No result found."|Row:\ *) answered=true ;;
-      *) printf '%s\n' "$out" | tail -n 1 > "$ERR"; continue ;;
-    esac
+    is_inbox "$out" || continue
+    answered=true
     rows+=$(awk '
       /^Row: [0-9]+ date=[0-9]+, body=/ {
         if (d != "") print d "\t" b
@@ -152,11 +148,16 @@ newest_code() {
   return 1
 }
 
+# A poll no phone answered (a USB or adb blip) is retried like an empty one until the deadline; it is exit 3 only when no poll in the wait was answered.
 deadline=$(( $(date +%s) + ${timeout:-0} ))
+ever_answered=false
 while :; do
   rc=0; newest_code || rc=$?
   [ "$rc" -eq 0 ] && exit 0
-  [ "$rc" -eq 3 ] && die "no listed phone answered: $(tail -n 1 "$ERR") (agent-sms --status)" 3
-  [ "$(date +%s)" -lt "$deadline" ] || exit 1
+  [ "$rc" -eq 3 ] || ever_answered=true
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    $ever_answered || die "no listed phone answered: $(tail -n 1 "$ERR") (agent-sms --status)" 3
+    exit 1
+  fi
   sleep "$POLL_SECS"
 done
