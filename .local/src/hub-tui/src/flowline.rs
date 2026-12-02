@@ -22,7 +22,7 @@ const GAP: &str = "    ";
 const SHOWN_PROBLEMS: usize = 4;
 /// The narrow form's label column: `needs you`.
 const LABEL_COLS: usize = 9;
-/// The loops and exits lines: the head's column (`loops 24h`) and the gap between entries.
+// mechanism: a display width, the head's column (`loops 24h`) of the loops and exits lines.
 const MOVES_HEAD: usize = 11;
 const MOVES_GAP: &str = "  ";
 
