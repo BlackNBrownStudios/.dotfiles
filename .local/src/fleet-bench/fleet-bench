@@ -571,11 +571,11 @@ def itemkey: "\(.repo // "" | split("/") | .[-2:] | join("/") | ascii_downcase)#
 # number names no repo, so it credits nothing: PR numbers repeat across repos.
 def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
   | [scan("([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)") | "\(.[0])#\(.[1])"];
-# escape($o): what the outcome rows ($o, outcomes_latest) of an item's sessions read of the PRs it
+# escape($o): what the outcome rows ($o, outcomes_latest) of the sessions of an item read of the PRs it
 # names; seen only on a final row, whose observation came after the revert window
 def escape($o): prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(itemkey | IN($pk[]))] as $p
   | {seen: any($p[]; .state == "MERGED" and .final), reverted: any($p[]; .reverted), fixed: any($p[]; .fixed)};
-# escaped_cells: models' escaped fields from the escape of one pairing's judged (seen) items
+# escaped_cells: the escaped fields of models, from the escape of the judged (seen) items of one pairing
 def escaped_cells: (map(select(.reverted or .fixed)) | length) as $e | length as $n
   | {escaped: $e, escaped_n: $n, escaped_rate: (if $n > 0 then $e / $n | round2 else null end), escaped_ci: wilson($e; $n),
      reverts: (map(select(.reverted)) | length), fixed: (map(select(.fixed)) | length)};
