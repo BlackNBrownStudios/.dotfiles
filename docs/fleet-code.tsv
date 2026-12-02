@@ -963,6 +963,7 @@ fleet-dispatch	replay_mark	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_replays	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	store_fresh	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_reap	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	reap_settle_after	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_once	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	waiting_sessions	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_validate	.local/src/fleet-dispatch/lib/adopt.sh
