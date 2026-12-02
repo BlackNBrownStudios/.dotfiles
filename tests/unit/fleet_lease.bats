@@ -25,8 +25,17 @@ setup() {
   printf 'KIND=persistent\nSCOPE=every-node\n' > "$AGENTCTL_CONF_DIR/local-watch.conf"
   T0=1800000000
   export FLEET_LEASE_NOW=$T0
-  # fleet-node tools, as a stub: exit 0 on a machine with a tools-ok file in its store, else one lack.
-  printf '#!/bin/sh\n[ -e "$AGENT_STORE_DIR/tools-ok" ] || { echo "rbw is locked: rbw unlock"; exit 1; }\n' > "$SANDBOX/node-stub"
+  # fleet-node, as a stub: `lead <cores>` keeps its margin in lead-margin and prints the machine's lead
+  # file (none, no lead); `tools` exits 0 on a machine with a tools-ok file in its store, else one lack.
+  cat > "$SANDBOX/node-stub" <<'EOS'
+#!/bin/sh
+if [ "$1" = lead ]; then
+  echo "$2" > "$AGENT_STORE_DIR/lead-margin"
+  [ ! -f "$AGENT_STORE_DIR/lead" ] || cat "$AGENT_STORE_DIR/lead"
+  exit 0
+fi
+[ -e "$AGENT_STORE_DIR/tools-ok" ] || { echo "rbw is locked: rbw unlock"; exit 1; }
+EOS
   chmod +x "$SANDBOX/node-stub"
   export FLEET_LEASE_NODE="$SANDBOX/node-stub"
   peer a; peer b
@@ -181,7 +190,11 @@ systemctl_stub() {
 echo "\$FLEET_HOST \$*" >> "$SANDBOX/systemctl.log"
 case "\$2" in
   is-enabled) exit 0 ;;
-  is-active) [ -e "$SANDBOX/active.\$FLEET_HOST.\${@: -1}" ] ;;
+  # The file's line is the unit's state (empty: active); without -q it is printed, as systemctl does.
+  is-active) f="$SANDBOX/active.\$FLEET_HOST.\${@: -1}" s=inactive
+    [ ! -e "\$f" ] || s=\$(cat "\$f"); s=\${s:-active}
+    [ "\$3" = -q ] || echo "\$s"
+    [ "\$s" = active ] ;;
 esac
 EOS
   chmod +x "$SANDBOX/bin/systemctl"
@@ -433,4 +446,96 @@ EOS
   run on b renew
   assert_line "fleet-lease: removed store_sales.prom: b does not hold the tools lease"
   assert_line "fleet-lease: removed fleet_bench.prom: b does not hold the fleet lease"
+}
+
+# lead <machine> [<host> <its headroom> <machine's>]: what fleet-node lead prints there; no line, no lead.
+lead() { if [ $# -gt 1 ]; then echo "$2" > "$SANDBOX/$1/lead"; else rm -f "$SANDBOX/$1/lead"; fi; }
+
+# renew_until <machine> <from> <to>: that machine's renew every 4 minutes from <from> seconds past T0, and once
+# at <to>, as its timer would run it, leaving FLEET_LEASE_NOW at <to> and the last run's output in $output.
+renew_until() {
+  local t
+  for ((t = $2; t < $3; t += 240)); do
+    export FLEET_LEASE_NOW=$((T0 + t))
+    on "$1" renew >/dev/null
+  done
+  export FLEET_LEASE_NOW=$((T0 + $3))
+  run on "$1" renew
+}
+
+@test "the fleet holder hands the lease to a peer that led on headroom for the whole window, and the peer runs it" {
+  systemctl_stub
+  touch "$SANDBOX/a/tools-ok" "$SANDBOX/b/tools-ok" "$SANDBOX/active.a.agentctl@sentinel.service"
+  lead a "b 12.5 2.0"
+  on a renew >/dev/null
+  assert_equal "$(cat "$SANDBOX/a/lead-margin")" 8
+  run -1 on b fleet-dispatch
+  # 26 minutes into a 30-minute window a still holds it.
+  renew_until a 0 1560
+  refute_output --partial handed
+  assert_equal "$(holder "$ORIGIN")" a
+  run on a held
+  assert_success
+  renew_until a 1560 1800
+  assert_line "fleet-lease: handed the fleet lease to b: it published 12.5 cores of headroom to 2.0 here for 30 minutes"
+  assert_line "fleet-lease: stopped agentctl@sentinel.service: a does not hold the fleet lease"
+  assert_equal "$(holder "$ORIGIN")" b
+  assert_equal "$(holder "$BACKUP")" b
+  run -1 on a fleet-dispatch
+  assert_output --partial "b holds the fleet lease"
+  # b's next gate takes it as its own; b reads no lead over itself, so it stays.
+  run on b fleet-dispatch
+  assert_success
+  run on b renew
+  refute_output --partial handed
+  run on b held
+  assert_success
+  # The tools lease does not move with it.
+  run on a held --lease tools
+  assert_success
+}
+
+@test "no lead, or a running pass, keeps the fleet lease where it is" {
+  systemctl_stub
+  renew_until a 0 2000
+  refute_output --partial handed
+  # A dispatch pass running here, or one in its gate (activating), holds the handover until it ends.
+  lead a "b 30 2.0"
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  renew_until a 2000 3800
+  refute_output --partial handed
+  echo activating > "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  renew_until a 4040 4400
+  refute_output --partial handed
+  assert_equal "$(holder "$ORIGIN")" a
+  run on a held
+  assert_success
+  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 4500))
+  run on a renew
+  assert_line --partial "handed the fleet lease to b"
+  assert_equal "$(holder "$ORIGIN")" b
+}
+
+@test "a lead that lapses starts the window over" {
+  systemctl_stub
+  lead a "b 20 2.0"
+  renew_until a 0 1200
+  # The lead goes for one renew 21 minutes in: the next 30 minutes count from its return.
+  lead a
+  export FLEET_LEASE_NOW=$((T0 + 1260)); on a renew >/dev/null
+  lead a "b 20 2.0"
+  renew_until a 1320 3060
+  refute_output --partial handed
+  # Another peer that takes the lead starts the window over too.
+  lead a "c 25 2.0"
+  renew_until a 3120 4800
+  refute_output --partial handed
+  lead a "b 20 2.0"
+  renew_until a 4860 6600
+  refute_output --partial handed
+  assert_equal "$(holder "$ORIGIN")" a
+  export FLEET_LEASE_NOW=$((T0 + 6660))
+  run on a renew
+  assert_line --partial "handed the fleet lease to b"
 }

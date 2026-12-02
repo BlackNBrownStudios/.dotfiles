@@ -8,6 +8,14 @@ The fleet keeps running when the machine that holds the fleet lease is lost. The
 - `fleet-node peers` reads those records: one line per machine, then `N lease-ready of M peers`. Exit 1 under 2 (`FLEET_LEASE_MIN_READY`). A machine silent for 90 minutes is not counted. `fleet-node peers --names` prints only the lease-ready ones.
 - The Sentinel watch `fleet-lease-peers` runs `fleet-node peers` every 15 minutes and pages high when fewer than two machines are lease-ready, so the fleet never drifts back to one possible holder without anyone seeing it. Watches are runtime state in `~/.agent/watches/`, not in this repo: `watch-companion-loop list fleet-lease-peers` says whether it is armed.
 
+## Where the fleet lease sits
+
+`fleet` goes to the peer with the most room, judged by load. Each record `fleet-node publish` writes carries `headroom`: the machine's cores less its 15-minute load (`fleet-node headroom`, negative when overloaded). The record is rewritten at once when that moves by 2 cores (`FLEET_READY_HEADROOM_STEP`), otherwise on the 30-minute refresh.
+
+- Each minute the `fleet` holder's `fleet-lease renew` asks `fleet-node lead`, which compares this machine's headroom now with each fresh (40 minutes, `FLEET_READY_FRESH_S`), ready candidate peer's record. When one leads by 8 cores (`FLEET_LEASE_PREFER_MARGIN`) for 30 minutes straight (`FLEET_LEASE_PREFER_WINDOW_S`), and no oneshot `fleet` lane is running here, it writes the lease naming that peer, stops its own persistent singletons and removes its textfiles. The peer's next renew or gate renews the lease as its own and starts them, so the lanes pause for about a minute.
+- The margin and the window are the hysteresis. The margin is more than twice what the singletons themselves load (about 4 cores), so the move cannot turn the lead around, and the window outlasts a load spike. A lead that drops out for one renew starts the window over.
+- The renew journal says each handover: `journalctl --user -u fleet-lease | grep handed`. A machine with `.sync/no-lease` is never a candidate, so it is never handed the lease. `tools` never moves this way: it stays where the tools are.
+
 ## Two leases
 
 The singleton lanes run under one of two leases, named by `LEASE=` in the lane's conf (`fleet`, the default, or `tools`). `fleet` holds the portable lanes (dispatch, Sentinel, agent-web, fleet-state, ask delivery, shepherd, schedules-sync) and any lane that reads only the store and the scoped home-k3s account. `tools` holds the lanes that need what a worker does not carry: rbw unlocked, a codex login, the sops age key and the admin cluster contexts (one a line in `~/.config/fleet/tools-contexts`, default `home-k3s`). Each lease is its own branch `lease/<name>`, with its own holder, its own record (`~/.agent/.sync/lease-<name>`) and its own units and textfiles, so one machine can hold `fleet` while another holds `tools`.
@@ -26,7 +34,7 @@ No session is touched: a session needs no lease, and its Stop hook pushes to the
 2. Check: `fleet-lease status` on any peer names the holder; `fleet-dispatch hosts` prints it first and each worker's state; agent-web answers at its record.
 3. Nobody takes it within about 7 minutes: run `fleet-node peers`. A peer that is not ready names its first lack; fix that on the peer (`fleet-node ready` lists every need, `fleet-node signin` the sign-ins only the human can do). A peer with `no-lease` and `fleet_lease: true` in the home-config inventory means the fleet-worker play has not run there.
 4. Both remotes unreachable: no peer can tell, so none takes it (`fleet-lease` exits 2 and systemd skips the singletons). Restore the store remote first; it is forge-primary, with the GitHub backup.
-5. The machine comes back: it rejoins as a candidate and does not take the lease back while the holder renews. Leave it; no machine is the home.
+5. The machine comes back: it rejoins as a candidate and does not take the lease back while the holder renews. If it has the more room, the holder hands `fleet` over once the lead has held for the window ("Where the fleet lease sits"); no machine is the home.
 
 ## The drill
 
@@ -50,4 +58,5 @@ Negative control: `tests/unit/fleet_node.bats` ("peers trips when a peer's ready
 | `fleet-node peers` lists a machine as `no report for N minutes` | its `fleet-node-publish.timer` is not enabled (the unit is stowed but never started), the machine is off, or its store sync is stuck | `systemctl --user enable --now fleet-node-publish.timer` on it; then `store-sync-age --peers` |
 | `fleet-node peers` lists a machine as `never holds the lease` that should | `.sync/no-lease` exists: the home-config fleet-worker play writes it unless `fleet_lease` is true and `~/.notes` syncs | fix the cause the play reports; do not delete the marker by hand |
 | The drill refuses with `does not hold the lease` | it was run on a peer that is not the holder | run it on the holder `fleet-lease status` names |
+| The `fleet` lease stays on a busy machine while a peer has the room | the peer's record is stale or not ready (`fleet-node peers`), its published headroom leads by under 8 cores, the lead has not held 30 minutes, or a oneshot `fleet` lane runs on the holder all the time | `jq .headroom ~/.agent/lease-ready/*` against `fleet-node headroom` on the holder, or `fleet-node lead 8` there; `~/.agent/.sync/prefer-fleet` holds when the lead started |
 | The drill fails at `did not take the lease` | the taker's timer is not running, or it is not a candidate on the store | the taker's `fleet-lease status --json` (`candidate`), `systemctl --user status fleet-lease.timer` |

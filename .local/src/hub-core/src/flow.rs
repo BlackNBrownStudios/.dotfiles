@@ -1,15 +1,19 @@
 //! The flow strip: where work sits between a captured thought and a landed PR, as one row of
-//! chips (`inbox | agent backlog | promote | up next | dispatch | running | on a PR | needs you | done 24h | drain`). The Queue
-//! tab leads with it as a `Rail` and Home's Queue card takes its bottleneck (`cards::queue`), from
+//! chips (`inbox | intake | agent backlog | promote | up next | dispatch | running | on a PR | needs you | land | done 24h | drain`).
+//! The chips are the stage registry's (`stage_switch::Stages`): a chip per state in its order and
+//! words, and a chip per stage just before the state it moves work to, which reads stopped while its
+//! hold stands (plan lib-caller-sh-69-caller-hand-breezy-prism P4). Only the drain is the strip's own.
+//! The Queue tab leads with it as a `Rail` and Home's Queue card takes its bottleneck (`cards::queue`), from
 //! this one builder, so the hub TUI and agent-web cannot word or count it differently.
 //!
 //! Where each number comes from: the queue's own chips (up next, running, on a PR, needs you) are the live
 //! queue, the count of the state (the Home and waybar number), so the section under running or on a PR can hold fewer: its stuck rows sit under Stuck (done 24h is agent-queue's rolling count,
 //! and its chip opens Log, which owns finished work); inbox and agent backlog are fleet-bench's
 //! snapshot (`pipeline`), the only owner of those two; done 24h and the drain are
-//! agent-queue's `stats.recent`; promote (admission) and dispatch are the snapshot's too. A number
-//! its source did not give reads `-`, never 0. A step past its bound is amber (`hot`), and a step
-//! the snapshot calls stopped is red; the snapshot's headline names the worst one.
+//! agent-queue's `stats.recent`; a stage's count is the snapshot's stage of that id (promote, dispatch),
+//! the same registry ids as the chips. A number
+//! its source did not give reads `-`, never 0. A step past its bound is amber (`hot`); a held stage, and
+//! a step the snapshot calls stopped, is red; the snapshot's headline names the worst one.
 //!
 //! The Queue tab leads with the same chips as a `Rail`: one point per step with its score, why it
 //! is stuck, what clears it and what went wrong there, from this one builder for both surfaces.
@@ -18,6 +22,7 @@ use serde::Serialize;
 
 use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, Section, State};
+use crate::stage_switch::Stages;
 
 /// The tab a chip opens, as a tab or `tab/inner` (`projects/all`, the agent backlog chip's Board),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
@@ -31,14 +36,19 @@ pub struct Target {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
-    pub key: &'static str,
-    pub label: &'static str,
+    /// The registry's id of the state or stage (`drain` for the drain).
+    pub key: String,
+    pub label: String,
     /// The number as worded (`27`, `6h +41/-52 shrinking`); None reads `-`.
     pub value: Option<String>,
     /// The step is past its age bound.
     pub hot: bool,
     /// Where a click goes; None for a count with no view of its own.
     pub to: Option<Target>,
+    /// A stage (an arrow between two states), not a state.
+    pub stage: bool,
+    /// Why the stage cannot run now: its hold, or that its switch cannot be read.
+    pub stop: Option<String>,
 }
 
 impl Chip {
@@ -61,14 +71,17 @@ pub struct Strip {
 }
 
 const QUEUE: &str = "queue";
+const PROMOTE: &str = "promote";
 
-fn chip(key: &'static str, label: &'static str, value: Option<String>, to: Option<Target>) -> Chip {
+fn chip(key: &str, label: &str, value: Option<String>, to: Option<Target>) -> Chip {
     Chip {
-        key,
-        label,
+        key: key.into(),
+        label: label.into(),
         value,
         hot: false,
         to,
+        stage: false,
+        stop: None,
     }
 }
 
@@ -91,15 +104,21 @@ pub fn drain(r: &Recent) -> String {
     format!("6h +{}/-{} {verdict}", r.added_6h, r.done_6h)
 }
 
-/// The steps before the queue: the snapshot fills their counts in `set_pipeline`.
-fn board_chips() -> Vec<Chip> {
-    vec![
-        chip("inbox", "inbox", None, None),
+/// A state's live count and the view it opens, by its registry id. inbox and agent backlog wait for
+/// the snapshot (`set_pipeline`); a state this strip has no source for reads `-` and opens nothing.
+fn state_chip(id: &str, label: &str, queue: Option<&Queue>) -> Chip {
+    let n = |s: State| {
+        queue
+            .filter(|q| q.list_read())
+            .map(|q| q.count(s).to_string())
+    };
+    let recent = queue
+        .and_then(|q| q.stats.as_ref())
+        .and_then(|s| s.recent.as_ref());
+    let (value, to) = match id {
         // Agent rows no item has picked up yet: a slice of Board, not Board's count, on
         // its `agents` chip (Board opens on `mine`).
-        chip(
-            "backlog",
-            "agent backlog",
+        "backlog" => (
             None,
             Some(Target {
                 tab: "projects/all",
@@ -107,62 +126,47 @@ fn board_chips() -> Vec<Chip> {
                 section: "",
             }),
         ),
-        // The arrow from board to queue is promote; admission is the gate it passes, and
-        // the count is the rows it held in the last 24h.
-        chip("admission", "promote", None, None),
-    ]
+        // Every queued item can start: work with a gate is a board row.
+        "queued" => (n(State::Queued), queue_to("ready")),
+        "running" => (n(State::Running), queue_to("running")),
+        "review" => (n(State::Review), queue_to("on a PR")),
+        "waiting" => (n(State::Waiting), queue_to("needs you")),
+        // Finished work is Log's, not a section of the Queue tab.
+        "done" => (
+            recent.map(|r| r.done_24h.to_string()),
+            Some(Target {
+                tab: "log",
+                state: "",
+                section: "",
+            }),
+        ),
+        _ => (None, None),
+    };
+    chip(id, label, value, to)
 }
 
 impl Strip {
-    /// The strip from the queue; inbox and agent backlog wait for `set_pipeline`. With no queue read the
-    /// queue chips read `-`.
-    pub fn build(queue: Option<&Queue>) -> Strip {
-        let n = |s: State| queue.filter(|q| q.list_read()).map(|q| q.count(s));
+    /// The strip from the registry and the queue; inbox, agent backlog and the stages' counts wait for
+    /// `set_pipeline`. With no queue read the queue chips read `-`.
+    pub fn build(queue: Option<&Queue>, stages: &Stages) -> Strip {
         let recent = queue
             .and_then(|q| q.stats.as_ref())
             .and_then(|s| s.recent.as_ref());
-        let mut chips = board_chips();
-        chips.extend([
-            // Every queued item can start: work with a gate is a board row.
-            chip(
-                "queued",
-                "up next",
-                n(State::Queued).map(|c| c.to_string()),
-                queue_to("ready"),
-            ),
-            // Queue to session: the count is what dispatch could start now.
-            chip("dispatch", "dispatch", None, queue_to("")),
-            chip(
-                "running",
-                "running",
-                n(State::Running).map(|c| c.to_string()),
-                queue_to("running"),
-            ),
-            chip(
-                "review",
-                "on a PR",
-                n(State::Review).map(|c| c.to_string()),
-                queue_to("on a PR"),
-            ),
-            chip(
-                "needs",
-                "needs you",
-                n(State::Waiting).map(|c| c.to_string()),
-                queue_to("needs you"),
-            ),
-            chip(
-                "done",
-                "done 24h",
-                recent.map(|r| r.done_24h.to_string()),
-                // Finished work is Log's, not a section of the Queue tab.
-                Some(Target {
-                    tab: "log",
-                    state: "",
-                    section: "",
-                }),
-            ),
-            chip("drain", "drain", recent.map(drain), queue_to("")),
-        ]);
+        let mut chips = vec![];
+        for st in &stages.states {
+            for sw in stages.rows.iter().filter(|r| r.to == st.id) {
+                let mut c = chip(&sw.stage, &sw.stage, None, None);
+                // Queue to session: the count is what dispatch could start now.
+                if sw.stage == "dispatch" {
+                    c.to = queue_to("");
+                }
+                c.stage = true;
+                c.stop = stages.stop(&sw.stage);
+                chips.push(c);
+            }
+            chips.push(state_chip(&st.id, &st.label, queue));
+        }
+        chips.push(chip("drain", "drain", recent.map(drain), queue_to("")));
         Strip {
             chips,
             ..Strip::default()
@@ -185,14 +189,20 @@ impl Strip {
             }
         };
         for c in &mut self.chips {
-            let step = step_of(Some(p), c.key);
-            if matches!(c.key, "inbox" | "backlog" | "admission" | "dispatch") {
+            let step = step_of(Some(p), &c.key);
+            if c.stage || matches!(c.key.as_str(), "inbox" | "backlog") {
                 c.value = step.and_then(|s| s.wip).map(|n| n.to_string());
             }
             c.hot = step.is_some_and(|s| past_bound(s) || stopped(s));
         }
         // The step in the strip's own words: the record's `queued` is the up next chip.
-        self.headline = p.headline_line(step_label);
+        let chips = &self.chips;
+        self.headline = p.headline_line(|step| {
+            chips
+                .iter()
+                .find(|c| c.key == step)
+                .map_or(step.to_string(), |c| c.label.clone())
+        });
         self.as_of = p.as_of_label();
     }
 
@@ -206,22 +216,10 @@ impl Strip {
     }
 }
 
-/// The record names the board `backlog`, the human's turn `waiting` and a parked PR `review`.
-/// A pipeline step in the strip's own words: the record's `queued` is the up next chip.
+/// A pipeline step in the strip's own words, the registry's: the record's `queued` is "up next" and
+/// `waiting` "needs you". With no registry the step's own name.
 pub fn step_label(step: &str) -> String {
-    let key = chip_key(step);
-    Strip::build(None)
-        .chips
-        .iter()
-        .find(|c| c.key == key)
-        .map_or(step.to_string(), |c| c.label.to_string())
-}
-
-fn chip_key(step: &str) -> &str {
-    match step {
-        "waiting" => "needs",
-        s => s,
-    }
+    crate::stage_switch::registry().map_or(step.to_string(), |r| r.label(step).to_string())
 }
 
 /// The step's score is 1 or more: past its bound.
@@ -235,7 +233,7 @@ fn stopped(s: &Step) -> bool {
 }
 
 fn step_of<'a>(p: Option<&'a Pipeline>, key: &str) -> Option<&'a Step> {
-    p?.steps.iter().find(|s| chip_key(&s.step) == key)
+    p?.step(key)
 }
 
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
@@ -276,8 +274,8 @@ impl From<&Problem> for Trouble {
 /// One point on the line.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Node {
-    pub key: &'static str,
-    pub label: &'static str,
+    pub key: String,
+    pub label: String,
     /// The live count; None reads `-`.
     pub count: Option<String>,
     /// `p90 2.8d`, `ok` for an empty step, `24h` on done.
@@ -314,6 +312,8 @@ pub struct Rail {
     pub reading: bool,
     pub error: Option<String>,
     pub absent: bool,
+    /// Why the stage registry or the holds could not be read.
+    pub stages_error: Option<String>,
 }
 
 /// What each step's `why` counts, named once for the line that lists it.
@@ -321,7 +321,7 @@ fn why_head(key: &str) -> &'static str {
     match key {
         "inbox" => "Intake, 24h",
         "backlog" => "Not picked",
-        "admission" => "Held, 24h",
+        PROMOTE => "Held, 24h",
         "queued" => "Holds",
         "dispatch" => "Passes, last hour",
         "running" => "Ended, 24h",
@@ -343,12 +343,12 @@ fn why_line(key: &str, s: &Step) -> Option<String> {
     (!parts.is_empty()).then(|| format!("{}: {}", why_head(key), parts.join(", ")))
 }
 
-/// What a step with no age scored: admission's held rows, dispatch's hold, each against its bound.
+/// What a stage with no age scored: promote's held rows, dispatch's hold, each against its bound.
 fn measure_fact(key: &str, s: &Step) -> Option<String> {
     let (m, b) = (s.measure?, s.measure_bound?);
     let dur = |x: f64| agent_core::fmt::age_min(x);
     match key {
-        "admission" => Some(format!("{m} rows held in 24h, bound {b}")),
+        PROMOTE => Some(format!("{m} rows held in 24h, bound {b}")),
         "dispatch" if m <= 0.0 => Some(format!("not held, starved after {}", dur(b))),
         "dispatch" => Some(format!(
             "main lane held {}, starved after {}",
@@ -386,12 +386,12 @@ fn step_facts(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Vec<String> {
         facts.push(line.join(", "));
     }
     if let Some(s) = s {
-        facts.extend(measure_fact(c.key, s));
+        facts.extend(measure_fact(&c.key, s));
         // The gate that binds the main lane now; a stopped step says it as its stop line.
         if !stopped(s) {
             facts.extend(s.held.as_ref().map(|h| format!("Gate: {h}")));
         }
-        facts.extend(why_line(c.key, s));
+        facts.extend(why_line(&c.key, s));
         facts.extend(s.clears.clone());
     }
     if c.key == "queued" {
@@ -403,19 +403,20 @@ fn step_facts(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Vec<String> {
 fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     let count = c.value.clone();
     let score = s.and_then(|s| s.score);
-    let sub = match (c.key, score) {
+    let sub = match (c.key.as_str(), score) {
         ("done", _) => "24h".to_string(),
         (_, Some(x)) => format!("{}%", (x * 100.0).round()),
         _ => "-".to_string(),
     };
     let facts = step_facts(c, s, drain);
-    // A stopped step says why, in the whole text the gate gave.
-    let stop = s
-        .filter(|s| stopped(s))
-        .map(|s| s.held.clone().unwrap_or_else(|| "stopped".to_string()));
+    // A held stage says its hold; a step the snapshot calls stopped says why, in the whole text the gate gave.
+    let stop = c.stop.clone().or_else(|| {
+        s.filter(|s| stopped(s))
+            .map(|s| s.held.clone().unwrap_or_else(|| "stopped".to_string()))
+    });
     Node {
-        key: c.key,
-        label: c.label,
+        key: c.key.clone(),
+        label: c.label.clone(),
         count,
         sub,
         hot: s.is_some_and(past_bound),
@@ -447,11 +448,10 @@ fn why(queue: &Queue, state: State, head: &str) -> Option<String> {
 /// one with the most problems, the first. The snapshot names none only when it predates the
 /// headline, and the fallback keeps a red step from starting shut.
 fn worst_of(nodes: &[Node], p: Option<&Pipeline>) -> usize {
-    let named = p.and_then(|p| p.headline.as_ref()).and_then(|h| {
-        let key = chip_key(&h.step);
-        nodes.iter().position(|n| n.key == key)
-    });
-    let score = |n: &Node| step_of(p, n.key).and_then(|s| s.score).unwrap_or(0.0);
+    let named = p
+        .and_then(|p| p.headline.as_ref())
+        .and_then(|h| nodes.iter().position(|n| n.key == h.step));
+    let score = |n: &Node| step_of(p, &n.key).and_then(|s| s.score).unwrap_or(0.0);
     named
         .or_else(|| nodes.iter().position(|n| n.stopped))
         .or_else(|| {
@@ -471,9 +471,10 @@ impl Rail {
     pub fn build(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,
+        stages: &Stages,
         now: i64,
     ) -> Rail {
-        let mut strip = Strip::build(queue);
+        let mut strip = Strip::build(queue, stages);
         if let Some(r) = read {
             strip.set_pipeline(r);
         }
@@ -484,12 +485,12 @@ impl Rail {
             .chips
             .iter()
             .filter(|c| c.key != "drain")
-            .map(|c| node(c, step_of(p, c.key), drain))
+            .map(|c| node(c, step_of(p, &c.key), drain))
             .collect();
         if let Some(q) = queue.filter(|q| q.list_read()) {
             for n in nodes.iter_mut() {
-                match n.key {
-                    "needs" => n.facts.extend(why(q, State::Waiting, "Why waiting")),
+                match n.key.as_str() {
+                    "waiting" => n.facts.extend(why(q, State::Waiting, "Why waiting")),
                     "review" => n.facts.extend(why(q, State::Review, "Why on a PR")),
                     _ => {}
                 }
@@ -499,7 +500,7 @@ impl Rail {
             .iter()
             .filter(|n| n.problems_n > 0)
             .max_by_key(|n| n.problems_n)
-            .map(|n| (n.key, n.label, n.problems_n));
+            .map(|n| (n.key.clone(), n.label.clone(), n.problems_n));
         if let Some((key, label, n)) = most {
             for o in nodes.iter_mut().filter(|o| o.key != key) {
                 o.elsewhere = Some(format!("Problems at {label}, 24h: {n}"));
@@ -514,6 +515,7 @@ impl Rail {
             reading: read.is_none(),
             error: strip.error,
             absent: strip.absent,
+            stages_error: stages.error.clone(),
         }
     }
 }
@@ -524,12 +526,18 @@ pub(crate) mod tests {
     use crate::pipeline::tests::snapshot;
     use crate::pipeline::{Headline, Reason};
     use crate::queue::{Item, Stats, LIST_FAILED};
+    use crate::settings_live::Holds;
+
+    /// The fixture registry with nothing held.
+    pub(crate) fn stages() -> Stages {
+        Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
+    }
 
     pub(crate) fn pipe(ratio: f64) -> Pipeline {
         snapshot(&[
             ("inbox", 4, 1.0, 0.1),
             ("backlog", 312, 1.0, 0.1),
-            ("admission", 0, 1.0, 0.1),
+            ("promote", 0, 1.0, 0.1),
             ("queued", 3, 1.0, 0.1),
             ("dispatch", 21, 1.0, 0.1),
             ("waiting", 2, 540.0, ratio),
@@ -568,11 +576,11 @@ pub(crate) mod tests {
 
     #[test]
     fn the_strip_is_the_mockup_and_each_chip_opens_its_view() {
-        let mut st = Strip::build(Some(&queue()));
+        let mut st = Strip::build(Some(&queue()), &stages());
         st.set_pipeline(&Ok(Some(pipe(0.5))));
         assert_eq!(
             st.line(),
-            "inbox 4 | agent backlog 312 | promote 0 | up next 2 | dispatch 21 | running 1 | on a PR 1 | needs you 1 | done 24h 280 | drain 6h +41/-52 shrinking"
+            "inbox 4 | intake - | agent backlog 312 | promote 0 | up next 2 | dispatch 21 | running 1 | on a PR 1 | needs you 1 | land - | done 24h 280 | drain 6h +41/-52 shrinking"
         );
         let to: Vec<_> = st
             .chips
@@ -583,6 +591,7 @@ pub(crate) mod tests {
             to,
             vec![
                 None,
+                None,
                 Some(("projects/all", "agents")),
                 None,
                 Some(("queue", "ready")),
@@ -590,6 +599,7 @@ pub(crate) mod tests {
                 Some(("queue", "running")),
                 Some(("queue", "on a PR")),
                 Some(("queue", "needs you")),
+                None,
                 Some(("log", "")),
                 Some(("queue", "")),
             ]
@@ -605,12 +615,17 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_step_past_its_bound_is_hot_and_the_snapshot_names_it() {
-        let mut st = Strip::build(Some(&queue()));
+        let mut st = Strip::build(Some(&queue()), &stages());
         st.set_pipeline(&Ok(Some(pipe(2.25))));
-        let hot: Vec<_> = st.chips.iter().filter(|c| c.hot).map(|c| c.key).collect();
+        let hot: Vec<_> = st
+            .chips
+            .iter()
+            .filter(|c| c.hot)
+            .map(|c| c.key.as_str())
+            .collect();
         assert_eq!(
             hot,
-            ["needs"],
+            ["waiting"],
             "the record's `waiting` is the needs-you chip"
         );
         assert_eq!(
@@ -622,18 +637,18 @@ pub(crate) mod tests {
 
     #[test]
     fn negative_control_nothing_read_is_dash_never_zero() {
-        let mut st = Strip::build(None);
+        let mut st = Strip::build(None, &stages());
         assert_eq!(
             st.line(),
-            "inbox - | agent backlog - | promote - | up next - | dispatch - | running - | on a PR - | needs you - | done 24h - | drain -"
+            "inbox - | intake - | agent backlog - | promote - | up next - | dispatch - | running - | on a PR - | needs you - | land - | done 24h - | drain -"
         );
         // No snapshot: the queue's chips stand and inbox and agent backlog stay `-`.
-        let mut q = Strip::build(Some(&queue()));
+        let mut q = Strip::build(Some(&queue()), &stages());
         q.set_pipeline(&Ok(None));
         assert!(q.absent);
-        assert!(q
-            .line()
-            .starts_with("inbox - | agent backlog - | promote - | up next 2 | dispatch -"));
+        assert!(q.line().starts_with(
+            "inbox - | intake - | agent backlog - | promote - | up next 2 | dispatch -"
+        ));
         // A failed read is kept for the surface to show, and is not a zero.
         st.set_pipeline(&Err("no prom".into()));
         assert_eq!(st.error.as_deref(), Some("no prom"));
@@ -641,12 +656,82 @@ pub(crate) mod tests {
         // An agent-queue with no `recent` says so with `-`; up next counts the list itself.
         let mut old = queue();
         old.stats = Some(Stats::default());
-        let l = Strip::build(Some(&old)).line();
+        let l = Strip::build(Some(&old), &stages()).line();
         assert!(
             l.contains("up next 2 |") && l.ends_with("done 24h - | drain -"),
             "{l}"
         );
         assert!(!l.contains("queued"), "the strip never says queued: {l}");
+    }
+
+    /// The chip keys `pick` keeps, in strip order.
+    fn keys(st: &Strip, pick: impl Fn(&Chip) -> bool) -> Vec<String> {
+        st.chips
+            .iter()
+            .filter(|c| pick(c))
+            .map(|c| c.key.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_chip_per_registry_state_and_one_per_stage_before_the_state_it_feeds() {
+        let reg = agent_core::stages::fixture();
+        let st = Strip::build(Some(&queue()), &stages());
+        let states: Vec<_> = reg.states.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(
+            keys(&st, |c| !c.stage && c.key != "drain"),
+            states,
+            "in registry order"
+        );
+        let arrows: Vec<_> = reg.arrows.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(keys(&st, |c| c.stage), arrows);
+        for sw in &reg.arrows {
+            let at = st.chips.iter().position(|c| c.key == sw.id).unwrap();
+            assert_eq!(st.chips[at + 1].key, sw.to, "{}", sw.id);
+        }
+        assert!(st.chips.iter().all(|c| c.stop.is_none()), "nothing is held");
+    }
+
+    #[test]
+    fn a_held_stage_is_stopped_with_its_hold_and_no_other_is() {
+        let hold = crate::settings_live::HoldRow {
+            resource: "promote".into(),
+            by: "human".into(),
+            reason: crate::display::Shown::note("verify"),
+            ..Default::default()
+        };
+        let holds = Holds {
+            rows: vec![hold],
+            ..Holds::default()
+        };
+        let held = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        let r = Rail::build(Some(&queue()), None, &held, 0);
+        let promote = node_at(&r, "promote");
+        assert!(promote.stopped);
+        let stop = promote.stop.as_deref().unwrap();
+        assert!(stop.contains("agent-hold release promote"), "{stop}");
+        // Negative control: nothing else is held, so no other stage is stopped.
+        assert_eq!(r.nodes.iter().filter(|n| n.stopped).count(), 1);
+        assert_eq!(r.nodes[r.worst].key, "promote", "a held stage starts open");
+    }
+
+    #[test]
+    fn unread_holds_stop_every_stage_and_an_unread_registry_says_why() {
+        let holds = Holds {
+            error: Some("denied".into()),
+            ..Holds::default()
+        };
+        let unread = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        let st = Strip::build(None, &unread);
+        assert!(st
+            .chips
+            .iter()
+            .filter(|c| c.stage)
+            .all(|c| c.stop.is_some()));
+        let none = Stages::of(Err("gone".into()), &Holds::default());
+        assert_eq!(Strip::build(None, &none).line(), "drain -");
+        let r = Rail::build(None, None, &none, 0);
+        assert_eq!(r.stages_error.as_deref(), Some("gone"));
     }
 
     /// The mockup's snapshot: dispatch stopped by the slots gate, up next far past its bound, and
@@ -657,7 +742,7 @@ pub(crate) mod tests {
         (q.oldest_min, q.in_24h, q.out_24h) = (Some(5472.0), Some(110), Some(220));
         (q.age_p90_min, q.bound, q.ratio, q.score) =
             (Some(4080.0), Some(720.0), Some(5.67), Some(5.67));
-        let d = p.steps.iter_mut().find(|s| s.step == "dispatch").unwrap();
+        let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
         // Dispatch has no age, only a hold measured against its starved bound.
         (d.age_p90_min, d.bound, d.ratio) = (None, None, None);
         d.verdict = Some("stopped".into());
@@ -704,20 +789,13 @@ pub(crate) mod tests {
         let now = 1_794_010_893;
         let mut p = stuck();
         p.as_of = Some(now - 60);
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), now);
-        let keys: Vec<_> = r.nodes.iter().map(|n| n.key).collect();
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), now);
+        let keys: Vec<_> = r.nodes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(
             keys,
             [
-                "inbox",
-                "backlog",
-                "admission",
-                "queued",
-                "dispatch",
-                "running",
-                "review",
-                "needs",
-                "done"
+                "inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review",
+                "waiting", "land", "done"
             ]
         );
         let q = node_at(&r, "queued");
@@ -731,7 +809,7 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(q.label, "up next");
-        assert_eq!(node_at(&r, "admission").label, "promote");
+        assert_eq!(node_at(&r, "promote").label, "promote");
         assert_eq!(keys[r.worst], "dispatch", "the headline's step starts open");
         assert!(!r.stale);
         assert_eq!(node_at(&r, "done").sub, "24h");
@@ -740,7 +818,7 @@ pub(crate) mod tests {
 
     #[test]
     fn dispatch_says_what_binds_why_and_what_clears_it_and_the_headline_names_it() {
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), 0);
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), &stages(), 0);
         let d = node_at(&r, "dispatch");
         assert!(d.stopped && d.hot);
         assert_eq!(
@@ -767,9 +845,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn promote_counts_the_rows_admission_held_against_its_bound() {
+    fn the_promote_stage_counts_the_rows_the_queue_cap_held_against_its_bound() {
         let mut p = pipe(0.5);
-        let a = p.steps.iter_mut().find(|s| s.step == "admission").unwrap();
+        let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
         (a.age_p90_min, a.bound, a.ratio) = (None, None, None);
         a.wip = Some(7);
         (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
@@ -777,8 +855,8 @@ pub(crate) mod tests {
             reason: "cap".into(),
             n: 7,
         }];
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), 0);
-        let n = node_at(&r, "admission");
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), 0);
+        let n = node_at(&r, "promote");
         assert_eq!((n.count.as_deref(), n.sub.as_str()), (Some("7"), "14%"));
         assert_eq!(
             n.facts,
@@ -793,7 +871,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_problem_says_when_what_and_why_and_only_an_item_opens() {
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), 0);
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), &stages(), 0);
         let i = node_at(&r, "inbox");
         assert_eq!(i.problems_n, 3);
         assert_eq!(
@@ -812,22 +890,22 @@ pub(crate) mod tests {
 
     #[test]
     fn amber_is_past_the_bound_and_red_is_stopped_and_a_problem_alone_is_neither() {
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), 0);
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(stuck()))), &stages(), 0);
         let (q, d, n, i) = (
             node_at(&r, "queued"),
             node_at(&r, "dispatch"),
-            node_at(&r, "needs"),
+            node_at(&r, "waiting"),
             node_at(&r, "inbox"),
         );
         assert!(d.stopped && d.hot && q.hot && !q.stopped && n.hot && !n.stopped);
         assert!(!i.hot && !i.stopped && i.problems_n > 0);
-        let calm = Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), 0);
+        let calm = Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
         assert_eq!(calm.worst, 0, "nothing wrong opens the first step");
         assert_eq!(calm.headline, None);
         // A snapshot with a stopped step and no headline still opens the stopped step.
         let mut p = stuck();
         p.headline = None;
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), 0);
+        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), 0);
         assert_eq!(r.nodes[r.worst].key, "dispatch");
     }
 
@@ -836,15 +914,15 @@ pub(crate) mod tests {
         let now = 1_794_010_893;
         let mut p = pipe(0.5);
         p.as_of = Some(now - STALE_SECS - 1);
-        assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), now).stale);
+        assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), &stages(), now).stale);
         p.as_of = None;
-        assert!(Rail::build(None, Some(&Ok(Some(p))), now).stale);
-        let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), now);
+        assert!(Rail::build(None, Some(&Ok(Some(p))), &stages(), now).stale);
+        let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), &stages(), now);
         assert_eq!(bad.error.as_deref(), Some("broken"));
         assert_eq!(node_at(&bad, "inbox").count, None);
         assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("2"));
-        assert!(Rail::build(None, Some(&Ok(None)), now).absent);
-        assert!(Rail::build(None, None, now).reading);
+        assert!(Rail::build(None, Some(&Ok(None)), &stages(), now).absent);
+        assert!(Rail::build(None, None, &stages(), now).reading);
     }
 
     #[test]
@@ -874,8 +952,8 @@ pub(crate) mod tests {
             ],
             ..Queue::default()
         };
-        let r = Rail::build(Some(&q), None, 0);
-        let needs = node_at(&r, "needs");
+        let r = Rail::build(Some(&q), None, &stages(), 0);
+        let needs = node_at(&r, "waiting");
         assert_eq!(needs.count.as_deref(), Some("2"), "only the human's turn");
         assert_eq!(
             needs.facts.last().map(String::as_str),
@@ -895,17 +973,17 @@ pub(crate) mod tests {
             errors: vec![format!("{LIST_FAILED}: boom")],
             ..Queue::default()
         };
-        let r = Rail::build(Some(&q), None, 0);
-        for key in ["queued", "running", "review", "needs"] {
+        let r = Rail::build(Some(&q), None, &stages(), 0);
+        for key in ["queued", "running", "review", "waiting"] {
             assert_eq!(node_at(&r, key).count, None, "{key}");
         }
-        assert!(!node_at(&r, "needs")
+        assert!(!node_at(&r, "waiting")
             .facts
             .iter()
             .any(|f| f.starts_with("Why waiting")));
         // The control: the same empty queue, read, is a real zero.
-        let read = Rail::build(Some(&Queue::default()), None, 0);
-        assert_eq!(node_at(&read, "needs").count.as_deref(), Some("0"));
+        let read = Rail::build(Some(&Queue::default()), None, &stages(), 0);
+        assert_eq!(node_at(&read, "waiting").count.as_deref(), Some("0"));
     }
 
     #[test]

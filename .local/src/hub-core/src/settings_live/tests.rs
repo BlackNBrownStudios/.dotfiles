@@ -19,6 +19,7 @@ fn paths(root: &Path) -> Paths {
         pause: root.join("PAUSED"),
         watches: root.join("watches"),
         state: root.join("state"),
+        stages: root.join("flow.json"),
     }
 }
 
@@ -39,7 +40,7 @@ impl Runner for Fake {
 }
 
 const MODE_JSON: &str = r#"{"mode":"quiet","level":"low","by":"hand","part":"day","window":"08:00-22:00",
-  "clock_mode":"full","dispatch_held_by":"","modes":[{"name":"full","level":"high"},{"name":"quiet","level":"low"}]}"#;
+  "clock_mode":"full","modes":[{"name":"full","level":"high"},{"name":"quiet","level":"low"}]}"#;
 
 fn fake(json: &str) -> Fake {
     Fake {
@@ -78,14 +79,49 @@ fn holds_in_force_are_listed_and_a_hold_past_its_until_is_not() {
     let h = holds_of(&p, NOW);
     let names: Vec<&str> = h.rows.iter().map(|r| r.resource.as_str()).collect();
     assert_eq!(names, ["dispatch", "mac-desktop"]);
-    assert!(h.dispatch_held);
     let claim = &h.rows[1];
     assert!(!claim.can_release, "a claim is its holder's to release");
     assert!(h.rows[0].can_release);
     assert_eq!(h.hours, HOLD_HOURS);
-    // Negative control: with no hold on dispatch the switch reads Hold.
-    std::fs::remove_file(root.join("holds/dispatch")).unwrap();
-    assert!(!holds_of(&p, NOW).dispatch_held);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
+    let root = scratch("stages");
+    let p = paths(&root);
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/flow/flow.json"
+    );
+    std::fs::copy(fixture, &p.stages).unwrap();
+    hold_file(
+        &root,
+        "promote",
+        "kind: resource\nby: human\nsince: 2027-01-14T08:00:00+0000\nuntil: 2099-01-01T00:00:00+0000\nreason: verify\n",
+    );
+    let live = read_at(&fake(MODE_JSON), &p, NOW);
+    let reg = agent_core::stages::fixture();
+    let rows: Vec<_> = live.stages.rows.iter().map(|r| r.stage.as_str()).collect();
+    let want: Vec<_> = reg.arrows.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(
+        rows, want,
+        "one Switches row per registry stage, in its order"
+    );
+    assert_eq!(live.stages.error, None);
+    let held: Vec<_> = live
+        .stages
+        .rows
+        .iter()
+        .filter(|r| r.held.is_some())
+        .map(|r| r.stage.as_str())
+        .collect();
+    assert_eq!(held, ["promote"]);
+    // Negative control: with no registry there is no stage row and the section says why.
+    std::fs::remove_file(&p.stages).unwrap();
+    let live = read_at(&fake(MODE_JSON), &p, NOW);
+    assert!(live.stages.rows.is_empty());
+    assert!(live.stages.error.as_deref().unwrap().contains("flow.json"));
     let _ = std::fs::remove_dir_all(&root);
 }
 

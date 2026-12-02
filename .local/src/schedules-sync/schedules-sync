@@ -170,9 +170,9 @@ when the base has them), read through the contents API (a conditional listing, a
 unchanged; blobs re-read only when a sha moves) into a cache laid out as the repo is, and the newest finished `Tests (all)`
 run on the base that uploaded playmode-summary: its KNOWN count (summary.txt's "N known red",
 summed), the tests results.py says "known red now passes" (now_passing_tests) and the ones it
-marks KNOWN, failed (known_tests), in the test-runs-* artifacts, downloaded once per run attempt (a repo
-whose project-map tracker has an `artifactStore` reads them from the home artifact store through that
-lister in its `paths` clone, never from GitHub, which no longer holds them);
+marks KNOWN, failed (known_tests), in the test-runs-* artifacts, read once per run attempt from the home
+artifact store through the `artifactStore` lister the repo's project-map tracker declares in its `paths`
+clone (a repo with none has no nightly read: GitHub holds no test artifacts);
 a quarantined test in neither did not run. A repo without the files is listed under "absent" and asked
 again a day later. A lane whose read fails keeps its last numbers with `error` set; a quarantine
 failure never changes the exit status.

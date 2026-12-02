@@ -355,7 +355,7 @@ unpark_pr_waits() {
   local ledgers f key ev pr out tried
   ledgers=$(parked_by pr)
   [ -n "$ledgers" ] || return 0
-  agent-hold check dispatch >/dev/null 2>&1 || return 0
+  ! stage_held dispatch >/dev/null || return 0
   while IFS=$'\t' read -r _ f; do
     key=${f##*/}
     ev=$(pr_event "$f")

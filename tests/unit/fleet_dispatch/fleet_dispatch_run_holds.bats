@@ -15,7 +15,7 @@ load 'fleet_dispatch_run_holds'
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'cluster: fix-hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
+  assert_output --partial 'cluster for home-config: fix-hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
   assert_not_called 'wt new'
   agent-queue add --project game --slug fix-game --priority low "fix the game" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -337,7 +337,7 @@ chain_phase() {
   held_game_app_row
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'finding firing: fix-game (starved pool:unity), every queue item waits'
+  assert_output --partial 'finding firing for game: fix-game (starved pool:unity), no item waits on run units or machine pace'
   assert_output --partial 'queued app: '
   assert_output --partial 'started game-agent-1: app: '
   assert_equal "$(outcome)" WORKED
@@ -421,7 +421,7 @@ chain_phase() {
   : > "$NOTES_FIXTURE/rows.app.human"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'finding firing: fix-game (starved pool:unity), every queue item waits'
+  assert_output --partial 'finding firing for game: fix-game (starved pool:unity), no item waits on run units or machine pace'
   assert_not_called 'wt new'
   assert_equal "$(outcome)" BLOCKED
 }
@@ -459,7 +459,7 @@ chain_phase() {
   agent-queue add --project game --slug fix-game "fix the game" >/dev/null
   stub fleet-bench '[ "$1" = findings ] && echo "{\"rule\":\"starved\",\"scope\":\"host\"}"; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'every queue item waits'
+  assert_output --partial 'no item waits on run units or machine pace'
   assert_equal "$(outcome)" BLOCKED
 }
 

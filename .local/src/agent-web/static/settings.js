@@ -8,9 +8,10 @@
 // asked. Each write posts /api/settings/set or /end, which audit it as agent-web; the server's own
 // words come back on a refusal. A standing override older than the page's stale days is flagged, and
 // Promote (the action table's `promote`) opens the PR that makes it the default.
-// Intake holds every gate on new agent rows: the fleet switch (intake.open), the daily and queue caps,
-// and each project's own intake and inbox beside the rows its cap admitted and refused today
-// (`notes ingest cap`). Projects holds each project's dispatch, share and focus. A project switch
+// Intake holds the gates on new agent rows: the daily and queue caps, and each project's own intake
+// and inbox beside the rows its cap admitted and refused today (`notes ingest cap`). The fleet switch
+// is the intake stage's hold (`agent-hold set intake`), set on Switches.
+// Projects holds each project's dispatch, share and focus. A project switch
 // posts /api/settings/project, which `notes projects` writes. Apps is home-config's app flags.
 // Switches and Watches are settings-live.js.
 
@@ -174,21 +175,7 @@ function settingsProjects(g) {
 
 // ---- Intake: every gate on new agent rows ----
 
-const INTAKE_KEY = "intake.open";
 const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
-
-// The fleet switch: its state, today's counts, and the one button that closes every board or reopens them.
-function settingsIntakeSwitch(it, ik) {
-  if (!it) return errPanel(`${INTAKE_KEY} is not in the settings registry, so the fleet switch cannot be drawn: run settings get ${INTAKE_KEY}`, { card: true });
-  const closed = it.value_text === "paused", busy = sset.busy === it.key;
-  const state = it.source === "unreadable" ? `<span class="bad">unreadable</span>`
-    : closed ? `<span class="bad">Closed: every board refuses new agent rows</span> <span class="muted">(story rows and plan phases already started still pass)</span>` : `<span class="ok">Open</span> <span class="muted">each board follows its own switch and the daily cap</span>`;
-  const btn = `<button class="btn ${closed ? "primary" : "danger"}" data-intake="${closed ? "open" : "close"}"${busy ? " disabled" : ""}>${busy ? "Working..." : closed ? "Open intake" : "Close intake"}</button>`;
-  const today = ik.error ? `<span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span>` : `<span class="muted">today${ik.date ? ` (${esc(ik.date)})` : ""}: ${esc(intakeCounts(ik))}</span>`;
-  return `<div class="panel set-form"><div class="set-row"><b>Fleet intake</b> ${state}${it.source === "default" ? "" : ` <span class="muted">${esc(it.source_text)}, by ${esc(it.by)}</span>`}</div>` +
-    `<div class="set-row">${btn} ${today}</div>${errPanel(sset.msg[it.key], { id: "set-msg-intake" })}` +
-    `<div class="muted fold">${esc(it.description)} The same setting as <code>settings set ${INTAKE_KEY} paused</code>; Open ends the override. Only the person's own words (<code>--want</code>) and work already on the board pass while it is closed.</div></div>`;
-}
 
 // Each project's own intake and inbox picks beside the rows its cap admitted and refused today.
 function settingsIntakeProjects(d, ik) {
@@ -212,11 +199,11 @@ function settingsIntakeProjects(d, ik) {
 function settingsIntake(d) {
   const ik = d.intake || { error: null, rows: [], admitted: 0, refused: 0 };
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  const fleet = items.find((i) => i.key === INTAKE_KEY);
-  const caps = items.filter((i) => i !== fleet).map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
-  const sev = fleet?.value_text === "paused" ? "bad" : "";
-  return secHead("set-intake", "Intake", d.projects.error ? null : d.projects.rows.length, sev) + settingsIntakeSwitch(fleet, ik) +
-    (caps ? `<div class="panel">${caps}</div>` : "") + settingsIntakeProjects(d, ik);
+  const caps = items.map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
+  const today = ik.error ? `<div class="set-row"><span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span></div>` : "";
+  const fleet = `<div class="muted fold">Every board at once: the intake hold, <code>agent-hold set intake</code>, or Switches with resource <code>intake</code>. Only the person's own words (<code>--want</code>) and work already on the board pass while it is held.</div>`;
+  return secHead("set-intake", "Intake", d.projects.error ? null : d.projects.rows.length) +
+    `<div class="panel">${today}${caps}${fleet}</div>` + settingsIntakeProjects(d, ik);
 }
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
@@ -356,32 +343,6 @@ async function settingsProjectSet(key, field, value) {
   settingsRefresh();
 }
 
-// The fleet switch: Close sets intake.open to paused until it is ended; Open ends every override of it (a window, the standing row), which returns it to open.
-async function settingsIntakeFlip(to) {
-  const it = settingsItemOf(INTAKE_KEY);
-  if (!it) return;
-  const key = it.key;
-  sset.busy = key; sset.msg[key] = "";
-  settingsRender();
-  try {
-    if (to === "close") await post("/api/settings/set", { key, value: "paused", from: "", until: "" });
-    else {
-      const rows = it.schedule.filter((x) => x.can_end), failed = [];
-      for (const r of rows) {
-        try { await post("/api/settings/end", r.start != null ? { key, from: r.start } : { key }); }
-        catch (e) { failed.push(e.message); }
-      }
-      const hint = `end it by hand: settings end ${key}`;
-      if (!rows.length) sset.msg[key] = `No override of ${key} can be ended here; ${hint}`;
-      else if (failed.length) sset.msg[key] = `${failed.length} of ${rows.length} overrides were not ended (${failed.join("; ")}); the rest were; ${hint}`;
-    }
-    delete sset.hist[key];
-  } catch (e) { sset.msg[key] = e.message; }
-  sset.busy = "";
-  settingsRender();
-  settingsRefresh();
-}
-
 function settingsSend(key) {
   const it = settingsItemOf(key);
   if (!it) return;
@@ -416,7 +377,6 @@ $("settings").addEventListener("click", (e) => {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
   if (b.dataset.pp) settingsProjectSet(b.dataset.pp, b.dataset.pf, b.dataset.pv);
-  else if (b.dataset.intake) settingsIntakeFlip(b.dataset.intake);
   else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });

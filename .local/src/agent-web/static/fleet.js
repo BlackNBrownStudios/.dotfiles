@@ -112,7 +112,8 @@ function dispatchTiles(d) {
   const floor = d.partial ? "+" : "";
   const tiles = kinds.map((k) => tile(k.toUpperCase(), d.counts_24h[k] || 0, verdictColor(k), `${d.counts_7d[k] || 0}${floor} in 7d`)).join("") +
     tile("STARTED", d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
-    tile("REAPED", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h");
+    tile("REAPED", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
+    tile("FILLED", d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
   return `<div class="tiles">${tiles}</div>`;
 }
 
@@ -121,10 +122,10 @@ const firstRows = (list, cap) => (cap == null ? list : list.slice(0, cap));
 
 // The dispatch judge's verdicts the server sent, newest first.
 function dispatchList(d) {
-  const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${cut(v.key)}</td>` +
-    `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
+  const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.lane || "-")}</td><td>${cut(v.key)}</td>` +
+    `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td>${esc(v.exit || "-")}</td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason), v.reason)}</td></tr>`).join("");
-  return `<div class="panel scroll" data-list="dispatch">${rows ? `<table class="tbl"><tr><th class="n" data-role="glance">when</th><th>project</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>${rows}</table>` : `<div class="empty">No verdicts yet.</div>`}</div>`;
+  return `<div class="panel scroll" data-list="dispatch">${rows ? `<table class="tbl"><tr><th class="n" data-role="glance">when</th><th>project</th><th>lane</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th>exit</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>${rows}</table>` : `<div class="empty">No verdicts yet.</div>`}</div>`;
 }
 
 // The runner whose page draws a judge's tiles is the one whose conf names that extras block

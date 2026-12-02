@@ -164,10 +164,14 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
 #[test]
 fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
     let h = Home::new();
-    // `settings set intake.open paused`, as its store holds it: key|value|from|until|by, standing.
-    let store = h.0.join(".agent/settings");
-    fs::create_dir_all(&store).unwrap();
-    fs::write(store.join("overrides"), "intake.open|paused|0||test\n").unwrap();
+    // `agent-hold set intake`, as its store holds it: one flat `key: value` file the stage registry names.
+    let holds = h.0.join(".agent/holds");
+    fs::create_dir_all(&holds).unwrap();
+    fs::write(
+        holds.join("intake"),
+        "resource: intake\nkind: resource\nsince: 2026-12-01T09:00:00Z\nby: test\nreason: board audit\n",
+    )
+    .unwrap();
     // The project's own tag is open and the cap is untouched: the fleet switch alone holds the row.
     assert_eq!(h.intake(), "open");
     let o = h.add(&MACHINE, &[], ROW);
@@ -175,7 +179,8 @@ fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
     assert_eq!(o.status.code(), Some(6), "{err}");
     assert!(
         err.contains("intake is closed for every board")
-            && err.contains("settings end intake.open"),
+            && err.contains("agent-hold release intake")
+            && err.contains("board audit"),
         "{err}"
     );
     assert!(!h.board().contains("export stalls"), "{}", h.board());
@@ -185,8 +190,8 @@ fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
-    // NEGATIVE CONTROL: the override gone, the same row from the same writer goes in.
-    fs::remove_file(store.join("overrides")).unwrap();
+    // NEGATIVE CONTROL: the hold released, the same row from the same writer goes in.
+    fs::remove_file(holds.join("intake")).unwrap();
     ok(&h.add(&MACHINE, &[], ROW));
     assert!(h.board().contains("export stalls"), "{}", h.board());
 }

@@ -11,6 +11,7 @@ held_short() {
   # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
   sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
     s/,? (queue item [^ ]+|every queue item) waits$//
+    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
     s/, runs out [^,]* at this rate//
     s/ \([^)]*\)//g' <<<"$1"
 }
@@ -25,7 +26,7 @@ pass_gate() {
     *"human is not away"*) echo "the human is here"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(finding firing|cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -277,8 +278,8 @@ kick_start() {
   local live room gap
   KICK_AT_CAP=0
   fleet_hosts >/dev/null
-  # `agent-hold check` exits 0 when nothing holds dispatch, as cmd_run reads it.
-  agent-hold check dispatch >/dev/null 2>&1 || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
+  # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
+  ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
   # within a kick, not at the next timed pass.
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
@@ -356,7 +357,7 @@ cmd_run() {
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }; pass_mark exits
+  [ "$DRY" = 1 ] || stage_held promote >/dev/null || { skip_exits; ask_stale_skips; }; pass_mark exits
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
@@ -429,21 +430,21 @@ cmd_run() {
     fi
     PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
+  # The queue comes first; the board tops it up while fewer than low_water items are
   # runnable, so the next pass has work before this one runs dry. An item a firing finding holds is
   # not runnable, so the pass goes on to the board, where a row the same holds would hold stays put
   # (finding_held_rows) and the rest are promoted. On 2026-11-05 held
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps only=''; items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw only=''; lw=$(low_water); items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
     HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
-      if [ "$depth" -lt "$DISPATCH_LOW_WATER" ]; then
-        say "runnable $depth is under the low water $DISPATCH_LOW_WATER, topping the queue up from the board"
+      if [ "$depth" -lt "$lw" ]; then
+        say "runnable $depth is under the low water $lw, topping the queue up from the board"
       else
         rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)
         only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
@@ -458,7 +459,7 @@ cmd_run() {
   fi
   room=$(( room - STARTED ))
   # Promote to the low water, or to the units this pass can start if that is more.
-  want=$(( DISPATCH_LOW_WATER - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
+  want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
   if [ -n "$only" ]; then
     want=0
     [[ " $only " != *" requested "* ]] || want=$rgap

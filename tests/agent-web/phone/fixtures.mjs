@@ -115,7 +115,7 @@ const candidates = { ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ rank: i +
 const candCounts = { total: CAND_TABLE.total, auto: candidates.auto, urgent_blocked: candidates.urgent_blocked, as_of: candidates.as_of };
 const queueStats = { line: "Done 212 in 7d, 38 today; waits 7m, runs 38m, 52m to a PR" };
 // /api/flow: hub_core::flow::Rail as `line`, the step `worst` names open (a stopped dispatch here) and the headline naming it.
-const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["admission", "promote", null], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "queue", state: "", section: "" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
+const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["promote", "promote", null], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "queue", state: "", section: "" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
 const flow = {
   grafana: home.grafana,
   line: {
@@ -548,15 +548,24 @@ const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", ap
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
 const settingsLive = {
+  stages: {
+    error: null, states: [],
+    rows: [
+      { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "intake", held: null },
+      { stage: "promote", to: "queued", path: "agent backlog -> up next", hold: "promote", held: null },
+      { stage: "dispatch", to: "running", path: "up next -> running", hold: "dispatch", held: { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" } },
+      { stage: "land", to: "done", path: "on a PR -> done 24h", hold: "land", held: null },
+    ],
+  },
   holds: {
-    error: null, hours: [1, 4, 12, 24], dispatch_held: true,
+    error: null, hours: [1, 4, 12, 24],
     rows: [
       { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" },
       { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
     ],
   },
   pause: { error: null, paused: true, since: "Mon 30 Nov 07:00", reason: shown("note", "rebooting the workstation"), level: "warn" },
-  mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "human", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
+  mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
   watches: {
     error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24, 72, 168],
     rows: [

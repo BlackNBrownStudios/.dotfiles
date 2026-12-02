@@ -946,6 +946,7 @@ fleet-dispatch	restoring	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_row_tries	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	item_ask	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	close_row	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	settle_held	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	settle_row	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	row_newer_item	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	item_pr_state	.local/src/fleet-dispatch/lib/settle.sh
@@ -1093,6 +1094,8 @@ fleet-dispatch	low_water_floors	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_state	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	held_clears	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_stopped	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	stopped_line	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	stage_stopped	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	starved_side	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	dead_holds	.local/src/fleet-dispatch/lib/status.sh
@@ -1159,12 +1162,15 @@ fleet-dispatch	day_picks	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	row_task	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	finding_held_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	fill_day	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	held_fill	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	fill_promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	item_tag_depth	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	project_gaps	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	floor_shortfall	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	class_gap	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	take_epic	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	promote	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_promote	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_pull_after	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	pull_closed_after	.local/src/fleet-dispatch/lib/fill.sh

@@ -196,8 +196,48 @@ cmd_move() {
     return 0
   fi
   [ "$to" = done ] && [ "$status" = ok ] || return 0
-  close_row_on_item "$slug" "$dest"
+  close_done_rows "$slug" "$dest"
   pull_after "$slug" "$dest"
+}
+
+# close_done_rows <slug> <file> -- the rows an item closed ok closes: its own (close_row_on_item) and, on a plan with
+# nothing left to run, the plan's (close_plan_rows_on_item).
+close_done_rows() { close_row_on_item "$@"; close_plan_rows_on_item "$@"; }
+
+# close_plan_rows_on_item <slug> <file> -- an item closed ok on a plan with nothing left to run closes the plan's
+# `rows:` line (plan_rows_due), its PR or the item as proof. agent-land closes them after it ticks the last phase,
+# which is after its move, so this closes the rows of a last phase it never landed: other work landed it, and its
+# session or settle_landed closed the item (ar-6517: db-613 stayed started over a finished plan). A row another
+# active item works (its row or takes) closes with that item. Prints "<slug>: board row <id> closed" a row, as
+# close_row_on_item does, which reclose reads.
+close_plan_rows_on_item() {
+  local slug=$1 plan pr proof ids feed active id hit prof proj lane rc flag=()
+  IFS=$'\x1f' read -r plan pr < <(item_json "$2" | jq -r '[.plan // "", (.pr // "" | tostring | split(" ")[0])] | join("\u001f")')
+  [ -z "$plan" ] || plan=$(plan_canon "$plan")
+  [ -n "$plan" ] && ids=$(plan_rows_due "$plan") || return 0
+  proof="item:$slug"; [ -z "$pr" ] || proof="pr:$pr"
+  if ! feed=$(notes board --json 2>/dev/null) || ! active=$(collect_rows $ACTIVE); then
+    echo "agent-queue: $slug closed the last phase of $plan, but the board or the queue could not be read, so its rows are left open: $(paste -sd' ' <<<"$ids")" >&2
+    return 0
+  fi
+  while IFS= read -r id; do
+    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project, .lane] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null)
+    [ -n "$hit" ] || continue
+    IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+    # Left open when another active item works it, or the queue reads wrong (rc 1 is the only "nobody").
+    rc=0; jq -e --arg r "$proj:$id" --arg k "$id" 'any(.[]; ((.row // "") | ascii_downcase) == $r
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k))' <<<"$active" >/dev/null || rc=$?
+    [ "$rc" = 1 ] || continue
+    # A row reopened since the plan's last tick (the plan file's mtime) is new work, not this plan's (row_reopened).
+    rc=0; row_reopened "$proj:$id" "$(date -Iseconds -r "$plan")" "$prof" || rc=$?
+    [ "$rc" = 1 ] || continue
+    flag=(); [ "$lane" = agent ] && flag=(--agent)
+    if notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" done "$id" --proof "$proof" >/dev/null 2>&1; then
+      echo "$slug: board row $id closed"
+    else
+      echo "agent-queue: $slug closed the last phase of $plan, but its row $id on $proj did not close: notes ${prof:+--profile $prof }ptask $proj ${flag[*]} done $id --proof $proof" >&2
+    fi
+  done <<<"$ids"
 }
 
 # close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
@@ -232,8 +272,9 @@ close_row_on_item() {
   fi
   row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
+  # Every release: a row aimed past the open one is still open, and promote queues one (ar-7282).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
-  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
+  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list --all 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
     return 0
   fi
   echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2

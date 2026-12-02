@@ -123,11 +123,15 @@ share_state() {
       | {total: ($st | length), projects: ($caps | map(.key as $p | [$st[] | select((.project // "") == $p)] as $ps
           | .value = {cap: .value, n: ($ps | length), doors: ($ps | share_doors)}) | from_entries)}') &&
     [ -n "$s" ] || return 0
-  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ).
+  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ);
+  # the slotted projects are load_sprints' (share_slotted), never a board read of their own.
   s=$(jq -c --argjson src "$(jq -c '[.harnesses // {} | to_entries[] | select(.value.source) | .key]' "$HARNESSES" 2>/dev/null || echo '[]')" \
-    '.sourced = $src' <<<"$s") || return 0
+    --argjson sl "$(slotted_json)" '.sourced = $src | .slotted = $sl' <<<"$s") || return 0
   share_set "$s"
 }
+
+# slotted_json -> the projects whose open sprint has slots (SPRINT_SLOTS), as a JSON array: SHARE_STATE's .slotted.
+slotted_json() { printf '%s\n' "${!SPRINT_SLOTS[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 
 # share_set <state json> -- SHARE_STATE from its counts, each project's `full` and the whole's worked out again.
 share_set() {
@@ -163,7 +167,7 @@ share_floor() {
 }
 
 # share_why <item json> -> why the project share cap holds the item, or nothing: share_held (which passes an
-# item that already holds work: a PR, a handoff or a requeue, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, and outside the
+# item that already holds work: a PR, a handoff or a requeue, or a sprint item its sprint's slots hold instead, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, and outside the
 # trainee floor (TRAINEE_PASS), whose start runs on a free trainee key and spends no session the cap
 # guards. A Claude canary waits like any other item of its project. pick_item lets the first held item go when nothing
 # else can start, so the cap never leaves a slot idle.
@@ -342,6 +346,32 @@ human_plan_phases() {
 # the sprint floor's count.
 live_sprints() { live_where '((" " + (.tags // "") + " ") | contains(" sprint ")) and .priority == "urgent"'; }
 
+# sprint_slots_full -> "<project>\t<live>\t<slots>", one line per project whose open sprint runs as many of its
+# `sprint` items as its slots: the live sessions dispatch started of them, on any harness. pick_item reads it
+# once a pick, after sprint_rows_ready in its own shell, so a start earlier in the pass counts.
+sprint_slots_full() {
+  local p n
+  for p in "${!SPRINT_SLOTS[@]}"; do
+    n=$(live_where "(.project // \"\") == $(jq -cn --arg p "$p" '$p') and ((\" \" + (.tags // \"\") + \" \") | contains(\" sprint \"))" | grep -c . || true)
+    [ "$n" -lt "${SPRINT_SLOTS[$p]}" ] || printf '%s\t%s\t%s\n' "$p" "$n" "${SPRINT_SLOTS[$p]}"
+  done
+  return 0
+}
+
+# sprint_slots_why <item json> <sprint_slots_full> -> why a sprint's slots hold the item, or nothing: a `sprint`
+# item of a project whose open sprint runs its N slots (`--slots N`) waits for one to end. The slots are the
+# sprint's share of the pace target, never more: an item under them still needs room under the target and its
+# account's, and the project share cap does not hold it (share_slotted). A red or the human's own item (share_exempt
+# `red`, `human`) passes it, as it passes the share; no floor or let-go passes it otherwise.
+sprint_slots_why() {
+  local p
+  [ -n "$2" ] && [[ "$1" == *sprint* ]] || return 0
+  p=$(jq -r "$SHARE_JQ"'select((" " + (.tags // "") + " ") | contains(" sprint "))
+    | select(share_exempt | . != "red" and . != "human") | .project // empty' <<<"$1" 2>/dev/null)
+  [ -n "$p" ] || return 0
+  awk -F'\t' -v p="$p" '$1 == p { printf "sprint slots: the open sprint of %s runs %s of its %s (notes projects --commit --slots)\n", p, $2, $3 }' <<<"$2"
+}
+
 # sync_sprint_tags -- keep each queued board item's `sprint` tag in step with row_sprint so an item
 # promoted during an open sprint loses `sprint` when the sprint closes or its row leaves it, and one
 # queued before its row joined an open sprint gains it. Skips when the board read failed (SPRINT_LOADED
@@ -385,7 +415,7 @@ sync_sprint_tags() {
 # the sprint floor take them ahead of the queued items off the sprint. The low-water fill reads the board only
 # after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows that
 # turned dispatchable could wait behind queued off-sprint low items, and an urgent one the sprint floor never
-# saw (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
+# saw (ar-3816). <room> is the pass's room: it queues up to that or low_water, whichever is more,
 # as the low-water fill does, under the queue cap. Nothing to do with no unstarted open sprint row
 # (SPRINT_PROJECT), under a gate the sprint floor's start would stop at (gate under HUMAN_PASS), at the queue
 # cap, or in a dry run. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
@@ -398,7 +428,7 @@ sprint_top_up() {
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
   [ -z "$(HUMAN_PASS=1 gate)" ] || return 0
-  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
+  want=$(low_water); [ "${1:-0}" -le "$want" ] || want=$1
   qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
   load_findings || return 0
@@ -976,9 +1006,10 @@ load_gateway_down() {
 # every trainee run went to razer-laptop at load 4 (ar-3507).
 gate() {
   local load github rc out hold why=()
-  # A hold names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
-  hold=$(agent-hold check dispatch 2>/dev/null) ||
-    { hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return; }
+  # The dispatch stage's hold (stage_held) names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
+  if hold=$(stage_held dispatch); then
+    hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return
+  fi
   # A restore walk is reopening sessions: like a hold, nothing else matters until it ends. session-snapshot
   # up releases its dispatch hold once it hands the walk over (restore_defer), so this keeps its order.
   ! restore_walking || { echo "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)"; return; }
