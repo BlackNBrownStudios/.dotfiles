@@ -304,8 +304,7 @@ lane_runs() {
 
 models_json() {
   local since esince by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) esince=$(( $1 - BENCH_ESCAPE_DAYS * 86400 )); rt=$(run_type_jq) || return 1
-  jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" \
-     --argjson edays "$BENCH_ESCAPE_DAYS" --argjson esince "$esince" \
+  jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson esince "$esince" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since < esince ? since : esince ))" +%F)" 2>/dev/null) \
      --slurpfile outcomes <(outcomes_latest) \
      --slurpfile runs <(lane_runs) \
@@ -333,16 +332,9 @@ models_json() {
         | ([$rows[] | .cost_by_model // {} | to_entries[] | select(.value > 0 and (.key | startswith("<") | not))]
             | group_by(.key) | map({key: .[0].key, usd: (map(.value) | add)}) | max_by(.usd) | .key)
           // ([$rows[] | .models // [] | .[] | select(startswith("<") | not)] | group_by(.) | max_by(length) | .[0]);
-      # escape: what the outcome rows of the item sessions read of the PRs it names (prkeys); seen only
-      # on a final row, whose observation came after the revert window
-      def escape: prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(itemkey | IN($pk[]))] as $p
-        | {seen: any($p[]; .state == "MERGED" and .final), reverted: any($p[]; .reverted), fixed: any($p[]; .fixed)};
-      # finished_since($t): finished at or after $t; an item with no finished stamp is in every window
-      def finished_since($t): (.finished // null) == null or (.finished | epoch) >= $t;
       ($items | map(. + {m: ((((.model | strings | select(length > 0)) // spent_most) | if . then alias else . end) // "unrecorded"), h: run_type,
                c: (if $cl then cls else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $every
-    | ($every | map(select(finished_since($since)))) as $all
-    | ($every | map(select(finished_since($esince) and landed and (canary | not)))) as $elanded
+    | ($every | map(select(finished_since($since)))) as $all | ($every | map(select(finished_since($esince) and landed and (canary | not)))) as $elanded
     | ($all | map(select(.outcome != "cancelled"))) as $done
     | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret
     | ($runs | map(select(($vix[.id] | not) and (.ts | epoch) >= $since)
@@ -366,8 +358,7 @@ models_json() {
         | ($priced_items | map(.source // empty) | unique) as $src
         | ($priced_items | map(select(.landed and .source and (.canary | not))) | length) as $priced
         | ($it | map(select(landed))) as $li
-        | ($elanded | map(select(.m == $m and .h == $h and .c == $c and .l == $l) | escape | select(.seen))) as $seen
-        | ($seen | map(select(.reverted or .fixed)) | length) as $esc
+        | ($elanded | map(select(.m == $m and .h == $h and .c == $c and .l == $l) | escape($o) | select(.seen)) | escaped_cells) as $esc
         | [$li | map(prkeys[]) | unique[] | $cix[.] // empty] as $cr
         | ($li | map(own($h)[]) | unique | map($sp[.].points // empty)) as $pt
         | ($li | map(select(any(own($h)[]; $sp[.].points != null))) | length) as $pointed
@@ -380,8 +371,6 @@ models_json() {
            failed: $failed, unrated: ($it | map(select(.outcome == "unrated")) | length),
            fix_none: ($li | map(select(.review_fix == "none")) | length), fix_small: ($li | map(select(.review_fix == "small")) | length),
            runs: ($r | length), approved: ($r | map(select(.outcome == "ok")) | length), rated: $rated, redo: $redo, redo_rate: ratio($redo; $rated),
-           escaped: $esc, escaped_n: ($seen | length), escaped_rate: ratio($esc; $seen | length), escaped_ci: wilson($esc; $seen | length),
-           reverts: ($seen | map(select(.reverted)) | length), fixed: ($seen | map(select(.fixed)) | length),
            first_attempt_ok: $first_ok, first_attempt_n: ($first | length), first_attempt_rate: ratio($first_ok; $first | length), first_attempt_ci: wilson($first_ok; $first | length),
            cost_usd: (if $h != run_type_default and ($src | length) == 0 then null else ($cost * 100 | round / 100) end), priced: $priced,
            cost_per_pr: (if $priced > 0 then (cost_of($it; $h) / $priced * 100 | round / 100) else null end),
@@ -390,7 +379,7 @@ models_json() {
            first_pass_share: ratio($fp; $ran | length), first_pass_n: ($ran | length), first_pass_ci: wilson($fp; $ran | length),
            points: (if $pointed > 0 then ($pt | add | round2) else null end),
            points_per_pr: (if $pointed > 0 then ($pt | add / $pointed | round2) else null end)}
-          + (if $cl then {class: $c, runs: null, approved: null, rated: null, redo: null, redo_rate: null} else {} end)
+          + $esc + (if $cl then {class: $c, runs: null, approved: null, rated: null, redo: null, redo_rate: null} else {} end)
           + (if $ln then {lane: $l} else {} end)))}'
 }
 
