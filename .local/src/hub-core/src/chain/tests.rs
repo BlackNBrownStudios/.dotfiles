@@ -40,7 +40,17 @@ fn one_node_per_chip_state_in_registry_order_and_waiting_is_not_on_it() {
         ["inbox", "backlog", "queued", "running", "review", "done"]
     );
     let chips: Vec<_> = c.nodes.iter().map(|n| n.chip.as_str()).collect();
-    assert_eq!(chips, ["In", "Board", "Q", "\u{f06a9}", "CI", "Done"]);
+    assert_eq!(
+        chips,
+        [
+            "\u{f01ee}",
+            "Board",
+            "\u{f027b}",
+            "\u{f06a9}",
+            "\u{f048b}",
+            "\u{f05e0}"
+        ]
+    );
 }
 
 #[test]
@@ -290,18 +300,19 @@ fn the_strip_is_the_rails_six_counts_and_the_chain_the_bar_publishes_says_the_sa
 fn the_line_names_each_node_and_reads_dash_for_an_unread_count() {
     let c = chain_of(&shipped(queue(), NOW), &Ok(Some(pipe(0.5))), &stages());
     assert_eq!(c.line, c.joined(false));
-    assert!(c.line.starts_with("In 4 Board "), "{}", c.line);
+    assert!(c.line.starts_with("\u{f01ee} 4 Board "), "{}", c.line);
     assert!(c.line.contains("\u{f06a9} "), "{}", c.line);
-    assert!(c.line.ends_with("Done 1"), "{}", c.line);
+    assert!(c.line.ends_with("\u{f05e0} 1"), "{}", c.line);
     // No icon font: the running node is its label.
     let plain = c.joined(true);
     assert!(plain.is_ascii(), "{plain}");
+    assert!(plain.starts_with("Inbox 4 Board "), "{plain}");
     assert!(plain.contains("Running "), "{plain}");
 
     let mut q = queue();
     q.errors.push(format!("{LIST_FAILED}: exit 1"));
     let unread = chain_of(&q, &Ok(None), &stages());
-    assert!(unread.line.contains("In -"), "{}", unread.line);
+    assert!(unread.line.contains("\u{f01ee} -"), "{}", unread.line);
     assert!(!unread.line.contains(" 0"), "{}", unread.line);
 }
 
