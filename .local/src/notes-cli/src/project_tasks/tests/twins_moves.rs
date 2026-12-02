@@ -477,8 +477,8 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
              - [x] chore(b): under the lone one #size/s #of/dm-4 <!-- id:dm-5 dropped: on the sheet -->\n\
              - [ ] feat(a): the split row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
              - [x] chore(c): under an open row #size/s #of/dm-6 <!-- id:dm-7 dropped: x -->\n\
-             - [x] chore(d): under another project #size/s #of/ar-9 <!-- id:dm-8 dropped: x -->\n\
-             - [x] feat(e): closed, under another project #size/m #of/ar-9 <!-- id:dm-9 dropped: x -->\n\
+             - [x] chore(d): under another project #size/s #of/zz-9 <!-- id:dm-8 dropped: x -->\n\
+             - [x] feat(e): closed, under another project #size/m #of/zz-9 <!-- id:dm-9 dropped: x -->\n\
              - [x] chore(e): under it #size/s #of/dm-9 <!-- id:dm-10 dropped: x -->\n",
         )
         .unwrap();
@@ -513,7 +513,7 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
         "an open parent stays: {board}"
     );
     assert!(
-        row("dm-8").contains("#of/ar-9"),
+        row("dm-8").contains("#of/zz-9"),
         "another project's parent stays: {board}"
     );
     assert!(
@@ -531,16 +531,27 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
 }
 
 // A project whose plan row dm-2 closed into a version note (as ar-7103 sat in v0.1.0.md's place),
-// with open rows dm-6 under the epic and dm-7 unlinked, and a lone closed dm-4.
+// with open rows dm-6 under the epic and dm-7 unlinked, and a lone closed dm-4; and another
+// project whose ot-2 closed under its open ot-1, beside a lone dropped ot-3.
 fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
     let root = std::env::temp_dir().join(format!("ptask-closed-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut p = crate::config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     let dir = projects.join("demo");
+    let other = projects.join("other");
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    fs::create_dir_all(other.join("agent")).unwrap();
     let index = root.join("lab/projects/index.md");
     let files = [
+        (other.join("summary.md"), "# other\n"),
+        (
+            other.join("agent/README.md"),
+            "# other - agent board\n\n## Tasks\n\
+             - [ ] feat(x): an open row in another project #size/s <!-- id:ot-1 -->\n\
+             - [x] feat(y): closed under ot-1 #size/s #of/ot-1 <!-- id:ot-2 done:2026-11-30 pr:x#4 -->\n\
+             - [x] feat(z): closed and lone #size/s <!-- id:ot-3 dropped: x -->\n",
+        ),
         (index.clone(), "## Current\n- [[lab/projects/current/demo/summary|demo]]\n"),
         (dir.join("summary.md"), "# demo\n"),
         (dir.join("README.md"), "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n"),
@@ -550,7 +561,9 @@ fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
              - [ ] feat(a): an open row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
              - [ ] feat(b): another open row #size/s <!-- id:dm-7 -->\n\
              - [x] feat(c): lone and closed #size/m <!-- id:dm-4 done:2026-11-30 pr:x#1 -->\n\
-             - [x] feat(f): closed under dm-7 #size/s #of/dm-7 <!-- id:dm-8 done:2026-11-30 pr:x#3 -->\n",
+             - [x] feat(f): closed under dm-7 #size/s #of/dm-7 <!-- id:dm-8 done:2026-11-30 pr:x#3 -->\n\
+             - [ ] feat(g): left under the closed plan row #size/s #of/dm-2 <!-- id:dm-11 -->\n\
+             - [ ] feat(h): left under the lone closed one #size/s #of/dm-4 <!-- id:dm-12 -->\n",
         ),
         (
             dir.join("agent/versions/v0.1.0.md"),
@@ -567,19 +580,24 @@ fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
 
 // A row added or filed under a parent that already closed goes under the open row above it, or
 // off it when none is open: ar-7162 was added #of/ar-7103 three hours after ar-7103 closed
-// (ar-6522), the third verb to leave an open row under a closed one after reopen and move.
+// (ar-6522), the third verb to leave an open row under a closed one after reopen and move. The
+// same holds for a parent in another project, judged in that project's tree: hc-1484 was filed
+// #of/ar-6357, agent-runtime's, four days after it closed (ar-6522, the fourth trip).
 #[test]
 fn a_new_row_is_never_linked_under_a_closed_parent() {
-    let (root, _p, dir) = closed_parent_fixture("add");
+    let (root, p, dir) = closed_parent_fixture("add");
     let texts: Vec<String> = [
         "feat(a): P6 of the plan #of/dm-2",
         "feat(c): under the lone one #of/dm-4",
         "feat(d): under an open row #of/dm-6",
-        "feat(e): under another project #of/ar-9",
+        "feat(e): under a row no project holds #of/zz-9",
+        "feat(f): under another project's closed row #of/ot-2",
+        "feat(g): under another project's lone closed row #of/ot-3",
+        "feat(h): under another project's open row #of/ot-1",
     ]
     .map(String::from)
     .to_vec();
-    let added = new_rows("demo", &dir, &texts, None, None, &[], &[]).unwrap();
+    let added = new_rows(&p, "demo", &dir, &texts, None, None, &[], &[]).unwrap();
     assert!(
         added[0].contains("#of/dm-1") && !added[0].contains("#of/dm-2"),
         "{added:?}"
@@ -593,8 +611,20 @@ fn a_new_row_is_never_linked_under_a_closed_parent() {
         "an open parent stays: {added:?}"
     );
     assert!(
-        added[3].contains("#of/ar-9"),
-        "another project's stays: {added:?}"
+        added[3].contains("#of/zz-9"),
+        "a parent no tree holds stays as written: {added:?}"
+    );
+    assert!(
+        added[4].contains("#of/ot-1") && !added[4].contains("#of/ot-2"),
+        "another project's closed parent moves to the open row above it: {added:?}"
+    );
+    assert!(
+        !added[5].contains("#of/"),
+        "no open row above another project's ot-3: {added:?}"
+    );
+    assert!(
+        added[6].contains("#of/ot-1"),
+        "another project's open parent stays: {added:?}"
     );
     let _ = fs::remove_dir_all(&root);
 }
@@ -646,6 +676,38 @@ fn tag_never_links_a_row_under_a_closed_parent() {
     assert!(
         row("dm-6").contains("#of/dm-1") && !row("dm-6").contains("#of/dm-4"),
         "{board}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+// A row tagged with the closed parent it already names moves off it, onto the open row above or
+// unlinked when none is open, and keeps one link: it kept both (ar-6522).
+#[test]
+fn tag_moves_a_row_off_the_closed_parent_it_already_names() {
+    let (root, p, dir) = closed_parent_fixture("tag-own");
+    let log = Logger::new(root.join(".state/log"), false);
+    let tag_row = |id: &str, add: &[&str]| {
+        let pick = Pick::new(id, false).unwrap();
+        let add: Vec<String> = add.iter().map(|t| t.to_string()).collect();
+        let w = Writer::human();
+        tag(&p, &log, "demo", &pick, &add, &[], Lane::Agent, &w).unwrap()
+    };
+    assert_eq!(tag_row("dm-11", &["of/dm-2"]), 0);
+    assert_eq!(tag_row("dm-12", &["of/dm-4", "go"]), 0, "beside a tag");
+    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let row = |id: &str| {
+        board
+            .lines()
+            .find(|l| l.contains(&format!("id:{id} ")))
+            .unwrap_or_default()
+    };
+    assert!(
+        row("dm-11").contains("#of/dm-1") && !row("dm-11").contains("#of/dm-2"),
+        "{board}"
+    );
+    assert!(
+        !row("dm-12").contains("#of/") && row("dm-12").contains("#go"),
+        "no open row above dm-4: {board}"
     );
     let _ = fs::remove_dir_all(&root);
 }
