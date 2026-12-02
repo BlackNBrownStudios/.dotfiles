@@ -1062,7 +1062,7 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
     let s = screen(&mut a, 140, 30);
     assert!(
         s.contains(
-            "active 4  needs you 1  running 1  on a PR 0  ready 2  done 1  cancelled 0  all 5"
+            "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 1  cancelled 0  all 5"
         ),
         "{s}"
     );
