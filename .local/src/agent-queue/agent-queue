@@ -16,7 +16,7 @@
 #       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
 #       that names none takes its linked row's priority, and a session's new story is normal (ar-4374). A session's
 #       --plan queues at high at most: urgent stays for the human's own add, a red, and dispatch's promote.
-#       The human's own add that links a row (--row, the title's row) with an explicit --priority retags that row.
+#       The human's own add that links a row (--running --row, the title's row) with an explicit --priority retags that row.
 #       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (landing_after).
 #       A plan phase or validate item (stack_dependent) after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
@@ -29,10 +29,11 @@
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
 #       --takes names further open rows, on either lane, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
 #       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
-#       --row names the open agent board row this item works on: see link_row. With no --row,
+#       --row names the open agent board row this --running item works on: see link_row. Without --running it queues
+#       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
-#       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): join one with --row <id>, or
+#       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): start one with fleet-dispatch promote --row <id>, or
 #       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.

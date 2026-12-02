@@ -21,7 +21,8 @@ held_clears() {
     "no account has room"*) echo "Clears when an account is back under its pace" ;;
     "account usage unreadable"*) echo "Clears when claude-acct reads usage again" ;;
     "finding firing"*) echo "Clears when its finding stops firing" ;;
-    "fleet-assess says HOLD"* | "load "*) echo "Clears when the machine's load falls" ;;
+    "cluster"*) echo "Clears when fleet-shepherd infra reads the k3s cluster green" ;;
+    "fleet-assess says HOLD"* | "load "* | "machine pace"*) echo "Clears when the machine's load falls" ;;
     "github budget"*) echo "Clears when the GitHub API budget refills" ;;
     "budget: could not judge"*) echo "Clears when dispatch-judge's daily budget resets" ;;
     *) echo "fleet-dispatch run --dry-run names the gate" ;;

@@ -177,17 +177,29 @@ start_failed_end() {
   return 1
 }
 
-# pick_why_head <fhit> <chit> <shold> <mhit> <slhit> -> what PICK_WHY names first when every item is held:
-# run units when they alone held them all (PICK_FULL), else a firing finding, the cluster, the project share
-# cap or a sprint's slots, else machine pace. The share and the slots name the pass only when load held none
-# of the rest: a pass read "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450).
-pick_why_head() {
-  if [ "$PICK_FULL" = 1 ]; then echo "run units"
-  elif [ "$1" = 1 ]; then echo "finding firing"
-  elif [ "$2" = 1 ] && [ "$3$4" = 00 ]; then echo cluster
-  elif [ "$3" -gt 0 ] && [ "$4" = 0 ]; then echo "project share full"
-  elif [ "$5" = 1 ] && [ "$4" = 0 ]; then echo "sprint slots full"
-  else echo "machine pace"; fi
+# held_pass_why <units alone 0|1> <findings> <cluster> <load> <share> <slots> <causes> <list> -> pick_item's
+# PICK_WHY for a pass that held every item: the counts are the items each kind held, <causes> one line
+# per held item naming its cause. The lead names whichever of finding, cluster and load held the most
+# items (units, the share or a sprint's slots lead only alone), a tally of every cause follows when more
+# than one cause held any, and <list> (the first items with their whys) closes it. On 2026-12-01 two
+# NotReady k3s nodes held every home-config item (cluster work) from 15:00 to 16:46 while starved pools
+# held the Unity ones, and the line read "finding firing: hc-1453, db-423, db-463, 24 more", so the
+# Stopped line said a finding would clear what the cluster held (ar-7272). Units alone are a full fleet
+# (NOOP), and the share names the pass only when no finding, cluster or load held the rest: a pass read
+# "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450). A tie keeps
+# the order finding, cluster, load.
+held_pass_why() {
+  local lead='machine pace' top tally
+  tally=$(awk 'NF { if (!($0 in n)) o[++k] = $0; n[$0]++ } END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] }' <<<"$7" \
+    | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
+  if [ "$1" = 1 ]; then lead='run units'
+  elif [ $(( $2 + $3 + $4 )) = 0 ]; then [ "$6" = 0 ] || lead='sprint slots full'; [ "$5" = 0 ] || lead='project share full'
+  else
+    lead='finding firing' top=$2
+    [ "$3" -le "$top" ] || lead=cluster top=$3
+    [ "$4" -le "$top" ] || lead='machine pace'
+  fi
+  echo "$lead: ${tally:+$tally; }$8"
 }
 
 # pick_item <item json lines> -- PICKED is the first item that has a place and no firing finding
@@ -209,8 +221,8 @@ pick_why_head() {
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
   local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare='' sfull slhit=0
-  share_state   # in this shell, so every share_why reads one count
-  sprint_rows_ready; sfull=$(sprint_slots_full)   # the sprints once a process, their live slots once a pick
+  local cause causes=''
+  share_state; sprint_rows_ready; sfull=$(sprint_slots_full)   # in this shell: one share count and the sprints a process, their live slots a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
@@ -220,7 +232,7 @@ pick_item() {
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
-    host='' why='' uwait=0
+    host='' why='' uwait=0 cause='run units'
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
     # so a trainee start reads it here either way.
     if host=$(place_host "$it" first); then :
@@ -234,27 +246,24 @@ pick_item() {
     elif host=$(place_host "$it"); then :
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
       ! cluster_login_item "$it" || why+=", and it needs the cluster login (needs:cluster), so no fleet worker takes it"
-    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; PICK_FULL=0 mhit=1
-    else why="$mwhy, and no fleet worker takes it"; PICK_FULL=0 mhit=1
+    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; PICK_FULL=0 mhit=$(( mhit + 1 )) cause='machine pace'
+    else why="$mwhy, and no fleet worker takes it"; PICK_FULL=0 mhit=$(( mhit + 1 )) cause='machine pace'
     fi
     ppass=''
     # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable, read once a pick; nothing else does.
     if [ -z "$why" ] && cluster_item "$it"; then
       [ "$cread" = 1 ] || { cwords=$(fleet-shepherd infra 2>/dev/null); cread=1; }
-      [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; PICK_FULL=0 chit=1; }
+      [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; PICK_FULL=0 chit=$(( chit + 1 )) cause=$cwords; }
     fi
     if [ -z "$why" ]; then
       why=$(held_by "$it" "$FIRING")
       if pool_pass "$it" "$why"; then ppass=$why why=''; fi
-      [ -z "$why" ] || { PICK_FULL=0; fhit=1; }
+      [ -z "$why" ] || { PICK_FULL=0 fhit=$(( fhit + 1 )) cause=$why; }
     fi
-    if [ -z "$why" ]; then
-      why=$(sprint_slots_why "$it" "$sfull")
-      [ -z "$why" ] || { PICK_FULL=0 slhit=1; }
-    fi
+    if [ -z "$why" ]; then why=$(sprint_slots_why "$it" "$sfull"); [ -z "$why" ] || PICK_FULL=0 slhit=$(( slhit + 1 )) cause='sprint slots'; fi
     if [ -z "$why" ]; then
       why=$(share_why "$it")
-      [ -z "$why" ] || { PICK_FULL=0; shold=$(( shold + 1 )); [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
+      [ -z "$why" ] || { PICK_FULL=0; shold=$(( shold + 1 )) cause='project share'; [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
     fi
     # The first urgent item or fresh ask (runs_now) that waits only on units, and could fit them all,
     # keeps the free ones: a later item that would use them waits too, or a stream of light items starves a heavy one.
@@ -282,6 +291,7 @@ pick_item() {
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
     held+=("$(jq -r .slug <<<"$it") ($why)")
+    causes+="$cause"$'\n'
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
   # it had, unless the free units wait for a reserved item or one the share does not hold (uheld); a
@@ -292,14 +302,15 @@ pick_item() {
       PICKED=$sfirst PLACE_HOST=$shost PICK_NOTE="; the project share cap let it go, as nothing else could start ($swhy)"
       return 0
     fi
-    # A wait for units is a full fleet (NOOP), as when units alone hold every item; with a finding or
-    # load holding another item the ladder below names that instead (ar-4450).
-    if [ -n "$uheld" ] && [ "$fhit$mhit" = 00 ]; then
+    # A wait for units is a full fleet (NOOP), as when units alone hold every item; with a finding, cluster or
+    # load holding another item held_pass_why names that instead (ar-4450, ar-7272).
+    if [ -n "$uheld" ] && [ $(( fhit + chit + mhit )) = 0 ]; then
       PICK_FULL=1 PICK_WHY="run units: $uheld needs $uneed, $free free, so the project share cap does not let $(jq -r .slug <<<"$sfirst") go to them; $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
       return 1
     fi
   fi
-  PICK_WHY="$(pick_why_head "$fhit" "$chit" "$shold" "$mhit" "$slhit"): $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
+  PICK_WHY=$(held_pass_why "$PICK_FULL" "$fhit" "$chit" "$mhit" "$shold" "$slhit" "$causes" \
+    "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits")
   return 1
 }
 

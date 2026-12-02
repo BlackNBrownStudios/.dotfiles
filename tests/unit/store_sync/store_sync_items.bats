@@ -547,6 +547,129 @@ EOF
   done
 }
 
+@test "two hosts ticking plan phases with their own proof and appending Results keep each phase once at its furthest tick and both lines, from either side (ar-7188)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "p$1$2"; peer "q$1$2"
+    f="plans/_live/$1$2.md"
+    mkdir -p "$SANDBOX/p$1$2/plans/_live"
+    printf '# plan\n\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [-] P3 three: started\n\n## Results\n- P0: seed\n' > "$SANDBOX/p$1$2/$f"
+    on "p$1$2" >/dev/null; on "q$1$2" >/dev/null
+    p="$SANDBOX/p$1$2/$f" q="$SANDBOX/q$1$2/$f"
+    # p ticks P1 with its proof and P3 done; q starts P1, ticks P2 and P3 with other proof; each appends a Results line.
+    sed -i -e 's/^- \[ \] P1 one$/- [x] P1 one (#11)/' -e 's/^- \[-\] P3 three: started$/- [x] P3 three (#13)/' "$p"
+    sed -i -e 's/^- \[ \] P1 one$/- [-] P1 one: running/' -e 's/^- \[ \] P2 two$/- [x] P2 two (#12)/' \
+      -e 's/^- \[-\] P3 three: started$/- [x] P3 three (#13, live)/' "$q"
+    echo '- P1: from p' >> "$p"; echo '- P2: from q' >> "$q"
+    if [ "$1" = a ]; then on "p$1$2" >/dev/null; run on "q$1$2"; else on "q$1$2" >/dev/null; run on "p$1$2"; fi
+    assert_success
+    run show "$ORIGIN" "$f"
+    refute_output --partial '<<<<<<<'
+    assert_line '- [x] P1 one (#11)'
+    assert_line '- [x] P2 two (#12)'
+    assert_line '- [x] P3 three (#13, live)'
+    assert_equal "$(grep -c 'P1 one' <<<"$output")" 1
+    assert_equal "$(grep -c 'P3 three' <<<"$output")" 1
+    assert_line '- P0: seed'
+    assert_line '- P1: from p'
+    assert_line '- P2: from q'
+  done
+  run cat "$SANDBOX/qab/.git/info/attributes"
+  assert_line 'plans/**/*.md merge=plan'
+}
+
+@test "an item one host ran to done while another moved it to running settles to the done copy whole, though git paired only the running move (ar-7188)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    ITEM="x$1$2"
+    peer "r$1$2"; queue_item "r$1$2"; peer "d$1$2"
+    move_item "r$1$2" running 'host: r'
+    # The close rewrites most of the item, so git reads it as a delete beside an add: a rename/delete.
+    mkdir -p "$SANDBOX/d$1$2/queue/done/2026-11-30"
+    printf -- '---\nslug: %s\nstatus: ok\nfinished: 2026-11-30T21:15:00Z\n---\ntask\n' "$ITEM" > "$SANDBOX/d$1$2/queue/done/2026-11-30/$ITEM.md"
+    rm "$SANDBOX/d$1$2/queue/queued/$ITEM.md"
+    if [ "$1" = a ]; then on "r$1$2" --now >/dev/null; run on "d$1$2" --now; else on "d$1$2" --now >/dev/null; run on "r$1$2" --now; fi
+    assert_success
+    run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued queue/running queue/done
+    assert_line "queue/done/2026-11-30/$ITEM.md"
+    refute_line "queue/running/$ITEM.md"
+    refute_line "queue/queued/$ITEM.md"
+    run show "$ORIGIN" "queue/done/2026-11-30/$ITEM.md"
+    assert_line 'status: ok'
+    refute_line 'host: r'
+  done
+  # Negative control: a real delete beside a running move has no copy to settle to, and still conflicts.
+  ITEM=z
+  peer g; queue_item g; peer h
+  move_item g running 'host: g'
+  rm "$SANDBOX/h/queue/queued/z.md"
+  on g --now >/dev/null
+  run on h --now
+  assert_failure
+  assert_output --partial 'queue/running/z.md'
+  # Negative control: a requeue (running back to queued) beside a close is a decision, not a settle.
+  ITEM=y
+  peer k; queue_item k; move_item k running 'host: k'; on k --now >/dev/null; peer m
+  mkdir -p "$SANDBOX/k/queue/queued" "$SANDBOX/m/queue/done/2026-11-30"
+  mv "$SANDBOX/k/queue/running/y.md" "$SANDBOX/k/queue/queued/y.md"
+  printf -- '---\nslug: y\nstatus: ok\n---\ntask\n' > "$SANDBOX/m/queue/done/2026-11-30/y.md"
+  rm "$SANDBOX/m/queue/running/y.md"
+  on k --now >/dev/null
+  run on m --now
+  assert_failure
+  assert_output --partial 'y.md'
+}
+
+@test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
+  cd "$SANDBOX"
+  plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
+  # Ours replaced P2 with P4 while theirs ticked P1: P2 stays gone, P4 stays.
+  plan '- [ ] P1 one\n- [ ] P2 two words\n' '- [ ] P1 one\n- [ ] P4 x\n' '- [x] P1 one (#1)\n- [ ] P2 two words\n'
+  assert_output "$(printf -- '- [x] P1 one (#1)\n- [ ] P4 x')"
+  # Uneven phase counts, a rewritten tail on both sides: one P3 line, the dropped P4 goes.
+  plan '- [-] P3 three: started\n- [ ] P4 x\n' '- [x] P3 three (#13)\n- [ ] P4 x\n' '- [x] P3 three (#13, live)\n'
+  assert_output '- [x] P3 three (#13, live)'
+  # P1 never pairs with P10.
+  plan '- [ ] P1 a\n- [ ] P10 b\n' '- [x] P1 a (#1)\n- [ ] P10 b\n- [ ] P11 c\n' '- [ ] P1 a\n- [x] P10 b (#10)\n'
+  assert_output "$(printf -- '- [x] P1 a (#1)\n- [x] P10 b (#10)\n- [ ] P11 c')"
+  # A phase with no P<n> pairs by prefix: the tick wins over the start.
+  plan '- [ ] fix(x): do it\n' '- [x] fix(x): do it (#5)\n' '- [-] fix(x): do it: running\n'
+  assert_output '- [x] fix(x): do it (#5)'
+  plan '## Results\n- P0\n' '## Results\n- P0\n- P1: mine\n' '## Results\n- P0\n- P5: a\n\n  detail\n'
+  assert_output "$(printf -- '## Results\n- P0\n- P1: mine\n- P5: a\n\n  detail')"
+  # Negative control: a binary side settles nothing.
+  printf 'a\0b' > b; printf 'a\0c' > o; printf 'a\0d' > t
+  run "$BIN" merge-plan b o t plans/x.md
+  assert_failure
+}
+
+@test "a phase one host reworded shorter keeps the rewording when the other ticked it or the phase beside it, from either side, and a CRLF plan settles (ar-7188 validate)" {
+  cd "$SANDBOX"
+  plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
+  base='- [ ] P1 the long original description\n- [ ] P2 two\n'
+  # The validator's repro: a tick tie on P1 once took the longer line, the base text.
+  plan "$base" '- [ ] P1 short\n- [ ] P2 two\n' '- [ ] P1 the long original description\n- [x] P2 two (#2)\n'
+  assert_output "$(printf -- '- [ ] P1 short\n- [x] P2 two (#2)')"
+  plan "$base" '- [ ] P1 the long original description\n- [x] P2 two (#2)\n' '- [ ] P1 short\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [ ] P1 short\n- [x] P2 two (#2)')"
+  # One side ticked P1 with its text unchanged: the tick and the rewording both stay.
+  plan "$base" '- [ ] P1 short\n- [ ] P2 two\n' '- [x] P1 the long original description\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [x] P1 short\n- [ ] P2 two')"
+  plan "$base" '- [x] P1 the long original description\n- [ ] P2 two\n' '- [ ] P1 short\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [x] P1 short\n- [ ] P2 two')"
+  # Both changed the text: the furthest tick's line, its proof, wins as before.
+  plan "$base" '- [ ] P1 short\n- [ ] P2 two\n' '- [x] P1 the long original description (#1)\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [x] P1 the long original description (#1)\n- [ ] P2 two')"
+  # A CRLF plan: the separator line ends in CR and still closes the hunk.
+  plan '- [ ] P1 a\r\n- [ ] P2 b\r\n' '- [x] P1 a (#1)\r\n- [ ] P2 b\r\n' '- [ ] P1 a\r\n- [x] P2 b (#2)\r\n'
+  assert_output "$(printf -- '- [x] P1 a (#1)\r\n- [x] P2 b (#2)\r')"
+  # A CRLF phase with no P<n> still pairs by prefix, and a CRLF rewording keeps its CR.
+  plan '- [ ] fix x\r\n' '- [x] fix x (#5)\r\n' '- [-] fix x: running\r\n'
+  assert_output "$(printf -- '- [x] fix x (#5)\r')"
+  plan '- [ ] P1 long words\r\n' '- [ ] P1 short\r\n' '- [x] P1 long words\r\n'
+  assert_output "$(printf -- '- [x] P1 short\r')"
+}
+
 @test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
   peer a; peer b
   ovr a 'pace.A|1|100||hand' 'pace.W|9|200|900|hand'
