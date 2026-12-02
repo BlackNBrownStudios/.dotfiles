@@ -626,7 +626,7 @@ plan_stage() {
     echo
     return 0
   fi
-  echo "This is a plan item: plan first, and change nothing in any repo until the human approves the plan. Write it to ~/.claude/plans/$1.md, then post it: agent-ask post --kind approval --options 'approve=build the plan as written|revise=change the plan first' --recommend approve --why \"<one sentence>\" --context \"The plan is ~/.claude/plans/$1.md\" \"Approve the plan for $1?\". Then run agent-queue requeue $1 --ask <id> and stop: the answer resumes this run, and you build only once it approves."
+  echo "This is a plan item: plan first, and change nothing in any repo until the human approves the plan. Write it to ~/.claude/plans/$1.md, then post it: agent-ask post --kind approval --options 'approve=build the plan as written|revise=change the plan first' --recommend approve --why \"<one sentence>\" --context \"The plan is ~/.claude/plans/$1.md\" \"Approve the plan for $1?\". Post it with --task $1 and stop: reap puts the item back on its board row behind the ask, and the answer starts it again, with the decision in its brief; you build only once it approves."
   echo "Once the plan is approved, build it as below."
   echo
 }
@@ -759,13 +759,14 @@ land_brief() {
   if headless "$2"; then no_human "$slug"; else echo "If the verdict is the human's call (a product decision, or a repo that needs their approval to merge), file it with agent-ask post (options land and close, your recommendation in --recommend) and end: the item waits on the answer."; fi
 }
 
-# ask_rule [<row>] -- a question blocks only the step that needs it. Reap (settle_item) returns a
+# ask_rule [<row>] -- a question blocks only the step that needs it. Reap (settle_item, ask_home) returns a
 # session's item to its board row behind the ask once the session is gone, so the session never moves it
-# itself; an item with no row fails there, so with no <row> the window stays open. With a row the session
-# ends with /wind-down auto, whose teardown reopens it on the answer (agent-ask reopen-on-answer).
-# no_human <slug> -- the same for a headless harness, whose run ends when it stops: the item goes back
-# in the queue behind the ask, and the answer starts it again with the decision in its brief.
-no_human() { echo "If a step needs a decision from the human, file it with agent-ask post (your recommendation in --recommend), run agent-queue requeue $1 --ask <id>, and stop: the answer starts this item again. Nobody watches this run, and one that stops with its item still running counts as failed."; }
+# itself; an item with no row or an open PR parks in waiting/ instead, so with no <row> the window stays
+# open. With a row the session ends with /wind-down auto, whose teardown reopens it on the answer
+# (agent-ask reopen-on-answer).
+# no_human <slug> -- the same for a headless harness, whose run ends when it stops: reap puts the item
+# where ask_home says, and the answer starts it again with the decision in its brief (ar-7309).
+no_human() { echo "If a step needs a decision from the human, file it with agent-ask post --task $1 (your recommendation in --recommend) and stop: reap puts the item back on its board row behind the ask, and the answer starts it again. Nobody watches this run, and one that stops with its item still running and no ask counts as failed."; }
 
 ask_rule() {
   local rule="If a step needs a decision from the human, only that step is blocked, not the task: ask it here and file it with agent-ask post (your recommendation in --recommend), build the rest with that step switched off, and "

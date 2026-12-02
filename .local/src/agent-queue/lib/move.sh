@@ -280,39 +280,29 @@ close_row_on_item() {
   echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2
 }
 
-# requeue <slug> --hold <resource> | --ask <id>[=<option>] -- put an active item back in the queue, held on an
-# agent-hold resource or on an agent-ask the human has not answered: the item gains `hold:<resource>` or
-# `ask:<id>` and waits in queued/ (hold_for), with or without a board row, and dispatch starts it once that clears.
-# --hold is for a session that finds a resource it needs held by another (`agent-hold claim` said busy); --ask for a
-# headless run (Codex) that needs the human, whose run ends when it stops: the answer starts it again and its brief
-# carries the decision (fleet-dispatch ask_decisions), where a run left waiting would have no session to hear it.
+# requeue <slug> --hold <resource> -- put an active item back in the queue, held on an agent-hold resource: the
+# item gains `hold:<resource>` and waits in queued/ (hold_for), and dispatch starts it once the resource frees. For a
+# session that finds a resource it needs held by another (`agent-hold claim` said busy). A wait on the human is no
+# queue hold (ar-7309): a run posts its ask (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts
+# the item on its board row behind the ask, or in waiting/ (ask_home).
 # Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to model-lane, as a cancel is.
 cmd_requeue() {
-  local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>] | --ask <id>[=<option>[+<option>]]"
-  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags mark='' run
+  local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>]"
+  local slug="${1:?$usage}" res="" cls="" tag f tags mark='' run
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --hold) res="${2:?--hold needs a resource}"; shift 2 ;;
-      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
       --class) cls="${2:?--class needs a class (agent-hold classes)}"; shift 2 ;;
       *) die "$usage" ;;
     esac
   done
-  [ -n "$res$ask" ] && { [ -z "$res" ] || [ -z "$ask" ]; } || die "$usage"
-  [ -z "$cls" ] || [ -n "$res" ] || die "$usage"
+  [ -n "$res" ] || die "$usage"
   [ -z "$cls" ] || check_tags "desk:$cls"
-  if [ -n "$res" ]; then
-    hold_resource "$res" || die "not an agent-hold resource: $res (letters, digits, . _ -)"
-    # A free resource would restart the item at once: the caller claims it instead.
-    [ -n "$(hold_pending "$res")" ] || die "$res is not held: claim it (agent-hold claim $res) instead of requeueing"
-    tag="hold:$res"
-  else
-    tag="ask:$ask"
-    # An answered or missing ask would release it at once, or never: check_tags says which.
-    check_tags "$tag"
-    [ -n "$(ask_pending "$ask")" ] || die "ask ${ask%%=*} is already answered: read the answer and go on instead of requeueing"
-  fi
+  hold_resource "$res" || die "not an agent-hold resource: $res (letters, digits, . _ -)"
+  # A free resource would restart the item at once: the caller claims it instead.
+  [ -n "$(hold_pending "$res")" ] || die "$res is not held: claim it (agent-hold claim $res) instead of requeueing"
+  tag="hold:$res"
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
   tags="$(fm_get "$f" tags)"

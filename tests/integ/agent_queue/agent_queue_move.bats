@@ -269,29 +269,13 @@ load 'common'
   [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
 }
 
-@test "requeue --ask puts a headless run that needs the human back in queued/ behind the ask" {
-  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
-  ask() { printf 'id: %s\nstatus: %s\nanswer: %s\nanswered_by: %s\n' "$1" "$2" "${3:-}" "${4:-}" > "$AGENT_ASK_ROOT/game/$1.md"; }
+# ar-7309: a wait on the human is no queue hold; reap returns the item to its row behind the ask (ask_home).
+@test "requeue --ask is gone: it prints usage and leaves the item running" {
   "$AQ" add --project game --running --slug codexrun "pick a palette" >/dev/null
-  "$AQ" set codexrun "lane_run=r-codex" row=game:gm-9 >/dev/null
+  "$AQ" set codexrun row=game:gm-9 >/dev/null
   run "$AQ" requeue codexrun --ask q9
-  assert_failure; assert_output --partial "no agent-ask has that id"
-  run "$AQ" requeue codexrun --ask q9 --hold mac-desktop
-  assert_failure; assert_output --partial "usage"
-  ask q9 answered 'a' human
-  run "$AQ" requeue codexrun --ask q9
-  assert_failure; assert_output --partial "already answered"
-  [ -n "$(item running codexrun)" ]
-  ask q9 pending
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" requeue codexrun --ask q9
-  assert_success
-  # The item waits in queued/ on its ask: tag (hold_for), keeping its row; the row takes no gate.
-  assert_not_called "tag --add ask/"
-  f="$(item queued codexrun)"
-  [ -n "$f" ] || fail "codexrun is not queued"
-  [ "$(field "$f" tags)" = ask:q9 ]
-  [ "$(field "$f" row)" = game:gm-9 ]
+  assert_failure; assert_output --partial "usage: agent-queue requeue <slug> --hold <resource>"
+  [ -n "$(item running codexrun)" ] || fail "a refused requeue moved the item"
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.

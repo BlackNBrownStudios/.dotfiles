@@ -120,44 +120,74 @@ load 'common'
   assert_equal "$(qfield "$f" status) $(qfield "$f" merged)" "ok $OID"
 }
 
-# 2026-11-10 audit: 4 of 24 Codex runs that asked stopped without `requeue --ask`; their items failed
-# or sat in review, and the answer became a board row instead of restarting the work.
-@test "reap: a gone session's item with a pending ask for it waits in the queue behind that ask, with its open PR, and the next brief continues the PR" {
+# 2026-11-10 audit: 4 of 24 Codex runs that asked stopped with their item running; their items failed or
+# sat in review, and the answer became a board row instead of restarting the work. A wait on the human
+# lives on the item's board row, or in waiting/ when the row cannot carry it, never in queued/ (ar-7309).
+@test "reap: a gone session's item with an open PR and a pending ask for it waits in waiting/, keeping its PR, and its brief continues the PR" {
   pr_item OPEN
-  agent-queue move fix-crash waiting >/dev/null
   agent-queue set fix-crash "note=pushed the fix, need a call on the API" >/dev/null
   id=$(agent-ask post --project game --task fix-crash --options 'a=keep it|b=drop it' 'keep the old API?')
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_output --partial "requeued queue item fix-crash behind ask $id (game-agent-1 ended)"
-  # The item waits on its own ask: tag (hold_for): no board row is tagged, and dispatch starts it on the answer.
+  assert_output --partial "queue item fix-crash waiting on ask $id (game-agent-1 ended)"
+  # A returned item would strand its open PR, so its row takes no gate.
   assert_not_called "tag --add ask/"
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .tags, .pr] | join(" ")' <<<"$it")" "queued ask:$id=a+b o/game#12"
-  [ -n "$(jq -r '.hold // empty' <<<"$it")" ] || fail "the item is not held on its ask: $it"
-  assert_equal "$(jq -r .note <<<"$it")" "session game-agent-1 ended on ask $id; it waits in the queue until the human answers it; was: pushed the fix, need a call on the API"
-  run item_brief "$it"
+  assert_equal "$(jq -r '[.state, .pr] | join(" ")' <<<"$it")" "waiting o/game#12"
+  assert_equal "$(jq -r .note <<<"$it")" "session game-agent-1 ended on ask $id; it waits in waiting/ until the human answers it; was: pushed the fix, need a call on the API"
+  # The next pass leaves it parked on its ask, not in review/ on its open PR.
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  # The answer queues it (agent-ask requeue_waiting, agent_ask_answer.bats), and the brief continues its PR.
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial 'already opened o/game#12: check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
-@test "reap: a gone session's item held only by the ask its ask: field names, with no PR, waits in the queue behind it, row or no row" {
+@test "reap: a gone session's item held by the ask its ask: field names, with no PR, goes back to its board row gated on it; with no row it waits in waiting/" {
   project game beta "$SANDBOX/repos/game"
   started_item p lab:game-agent-1 '' '' human waiting
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   agent-queue set p ask="$id" row=game:gm-4 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show p --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
-  # no PR, so the brief names none: it once said "already opened null" (ar-1583)
-  run item_brief "$(agent-queue show p --json)"
-  refute_output --partial 'already opened'
-  # An item with no row waits the same way: the queue needs no row to hold it (ar-3628 P3).
+  assert_output --partial "queue item p returned to its board row behind ask $id (game-agent-1 ended)"
+  assert_called "tag --add ask/$id/yes/no gm-4"
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" end_reason)" returned
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-p.md 2>/dev/null)" ] || fail "a wait on the human was left in queued/"
+  # An item with no row has nothing to carry the gate: it waits in waiting/ on the ask.
   started_item q lab:game-agent-2
   agent-queue set q ask="$id" >/dev/null
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show q --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
+  assert_output --partial "queue item q waiting on ask $id (game-agent-2 ended)"
+  assert_equal "$(agent-queue show q --json | jq -r .state)" waiting
+}
+
+# ar-7309: the items `requeue --ask` held in queued/ go where a wait on the human lives, once, in reap.
+@test "reap: a queued item held on a pending ask goes back to its row gated on it, one with a PR waits in waiting/, an answered one stays queued" {
+  project game beta "$SANDBOX/repos/game"
+  id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
+  done_id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship that?')
+  agent-ask answer "$done_id" yes >/dev/null 2>&1
+  for s in rowed prd answered; do agent-queue add --project game --slug "$s" "work $s" >/dev/null; done
+  agent-queue set rowed row=game:gm-5 >/dev/null
+  agent-queue set prd row=game:gm-6 pr=o/game#14 >/dev/null
+  agent-queue set answered row=game:gm-7 >/dev/null
+  sed -i "1a tags: ask:$id=yes+no" "$(qitem queued rowed)" "$(qitem queued prd)"
+  sed -i "1a tags: ask:$done_id=yes+no" "$(qitem queued answered)"
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_called "tag --add ask/$id/yes/no gm-5"
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-rowed.md)" end_reason)" returned
+  assert_equal "$(agent-queue show prd --json | jq -r '[.state, .pr] | join(" ")')" "waiting o/game#14"
+  # Negative control: an answered ask holds nothing, so dispatch starts that item as it is.
+  [ -n "$(qitem queued answered)" ] || fail "an item its answered ask released left the queue"
+  assert_not_called "gm-7"
+  grep -q "reap: queue item rowed returned to its board row behind ask $id" "$FLEET_DISPATCH_DIR"/log.md || fail "the sweep was not logged"
 }
 
 @test "reap: an answered ask holds nothing, so the unclosed run still fails (negative control)" {

@@ -26,7 +26,7 @@ stop() { run bash "$SUBJECT" <<<"{\"hook_event_name\": \"Stop\", \"session_id\":
   assert_equal "$(jq -r .decision <<<"$output")" block
   run jq -r .reason <<<"$output"
   assert_output --partial 'agent-land <N> --item cx'
-  assert_output --partial 'agent-queue requeue cx --ask <id>'
+  assert_output --partial 'agent-ask post --task cx'
   assert_output --partial 'agent-queue move cx done --status failed'
   stop th-1 true
   assert_success; assert_output ''

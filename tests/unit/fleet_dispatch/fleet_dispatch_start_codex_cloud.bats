@@ -36,8 +36,8 @@ load 'common'
   assert_called 'pr=<owner/repo#N>'
   assert_called 'Run agent-land in the foreground'
   assert_not_called '/one-shot Fix'
-  # blocked on the human: file the ask and requeue behind it, never "ask it here" in a pane nobody watches
-  assert_called 'run agent-queue requeue fix-menu --ask <id>, and stop'
+  # blocked on the human: file the ask on the item and stop, never "ask it here" in a pane nobody watches
+  assert_called 'agent-ask post --task fix-menu (your recommendation in --recommend) and stop'
   assert_not_called 'ask it here'
 }
 
@@ -214,7 +214,7 @@ load 'common'
 
 # P6: a headless harness that resumes runs a plan item's plan stage: the plan goes to the human as an
 # approval ask, and the answer resumes the thread. One that does not resume is still refused.
-@test "codex runs a plan item's plan stage, posted as an approval ask and requeued behind it; without resume it is refused" {
+@test "codex runs a plan item's plan stage, posted as an approval ask on the item; without resume it is refused" {
   harness_ready
   agent-queue add --project game --slug planned --mode plan --priority high "Think it through" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item planned --harness codex --model sol
@@ -222,7 +222,7 @@ load 'common'
   assert_called 'agent-codex run -m gpt-6.1-sol'
   assert_called 'This is a plan item: plan first, and change nothing in any repo until the human approves the plan. Write it to ~/.claude/plans/planned.md'
   assert_called 'agent-ask post --kind approval'
-  assert_called 'agent-queue requeue planned --ask <id> and stop: the answer resumes this run'
+  assert_called 'Post it with --task planned and stop: reap puts the item back on its board row behind the ask'
   assert_called 'Read ~/.claude/skills/one-shot/SKILL.md and follow it'
   [ -n "$(qitem running planned)" ] || fail "the plan item did not start"
   # A decided plan item that cannot resume (no rollout) builds on the decision, never plans again.
@@ -256,7 +256,7 @@ load 'common'
   assert_not_called '--color never'
   assert_called "usage limit, and the plan has room again"
   assert_called 'holds the work your last run left, checked out at 0123456789abcdef0123456789abcdef01234567 (on salvage/fix-menu on origin)'
-  assert_called 'agent-queue requeue fix-menu --ask <id>'
+  assert_called 'agent-ask post --task fix-menu'
   assert_not_called 'Read ~/.claude/skills/one-shot/SKILL.md'
   f=$(qitem running fix-menu)
   [ -z "$(qfield "$f" end_reason)" ] || fail "a new run kept the last run's end_reason"
