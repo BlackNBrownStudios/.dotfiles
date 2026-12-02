@@ -268,7 +268,13 @@ case "${args[0]}" in
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"   # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the daily cap)
     [ -f "$f" ] || exit 0
     case "${args[2]}" in
-      list) awk -F'\t' -v f="$f" '$2 ~ /^- \[[ \/]\]/ { print f "\t" NR "\t" $1 "\t" $2 }' "$f" ;;
+      # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
+      # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
+      list) all=0; [[ " ${args[*]} " != *" --all "* ]] || all=1
+        awk -F'\t' -v f="$f" -v all="$all" -v later="$(cat "$F/later.version" 2>/dev/null)" '$2 ~ /^- \[[ \/]\]/ {
+          v = (later != "" && index($2, "#" later)) ? later : "v1.0.0"
+          if (v != "v1.0.0" && !all) next
+          print f "\t" NR "\t" $1 "\t" $2 (all ? "\t" v : "") }' "$f" ;;
       start|unstart)
         n=$(cat "$F"/rows.*.* | grep -c 'id:gm-'); [ ! -f "$F/nocode.$p" ] || n=''
         Q="${args[3]}" awk -F'\t' -v OFS='\t' -v exact="$exact" -v n="$n" -v out="$f.out" -v verb="${args[2]}" '

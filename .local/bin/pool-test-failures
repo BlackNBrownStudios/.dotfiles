@@ -13,10 +13,11 @@
 #
 # fleet-state.service runs it before each tick: GitHub has no event a user unit can await. Each run
 # is read once (its id and attempt go to pool-runs.seen), so a minute with no new red costs one call.
-# Summaries come from the home artifact store when the project's project-map.json tracker declares an
-# artifactStore (its lister in the clone, run as hub-core run_page does), else from GitHub's artifacts API.
-# Exit: 0 read (or another sync holds the lock), 1 gh could not list the runs, 2 usage, no checkout, or a
-# declared artifactStore lister missing from it.
+# Summaries come from the home artifact store, through the lister the project's project-map.json tracker
+# declares (artifactStore, in the clone, run as hub-core run_page does); GitHub holds none since
+# unity-core-playground #3063.
+# Exit: 0 read (or another sync holds the lock), 1 gh could not list the runs, 2 usage, no checkout, or no
+# artifactStore lister declared or in it.
 set -uo pipefail
 
 : "${POOL_FAILURES_PROJECT:=unity-core-playground}" # project-map.json name; its checkout's origin is the repo read
@@ -66,29 +67,17 @@ store_t() {
 }
 
 # fetch_summaries <id> <dir>: the run's summary artifacts, each into <dir>/<name>, from the repo's home
-# artifact store when project-map.json declares one (artifactStore), else from GitHub's artifacts API.
-# Returns 1 when they could not be read; 0 with <dir> empty when the run has no summary.
+# artifact store. Returns 1 when they could not be read; 0 with <dir> empty when the run has no summary.
 fetch_summaries() {
-  local id="$1" dir="$2" names n args=()
-  if [ -n "$STORE_CMD" ]; then
-    # only the two name prefixes read, so the listing skips the logs, plans and test-runs objects
-    names="$(store_t ls playmode- --run "$id" && store_t ls editmode- --run "$id")" || return 1
-    names="$(awk '{ print $1 }' <<<"$names")"
-  else
-    names="$(gh_t api "repos/{owner}/{repo}/actions/runs/$id/artifacts?per_page=100" \
-      --jq '.artifacts[] | select(.expired | not) | .name')" || return 1
-  fi
-  names="$(grep -E "$ARTIFACTS" <<<"$names" | sort -u)"
+  local id="$1" dir="$2" names n
+  # only the two name prefixes read, so the listing skips the logs, plans and test-runs objects
+  names="$(store_t ls playmode- --run "$id" && store_t ls editmode- --run "$id")" || return 1
+  names="$(awk '{ print $1 }' <<<"$names" | grep -E "$ARTIFACTS" | sort -u)"
   # A red with no summary (the plan failed, a runner died before reporting) names no test.
   [ -n "$names" ] || return 0
-  if [ -n "$STORE_CMD" ]; then
-    while IFS= read -r n; do
-      mkdir -p "$dir/$n" && store_t get "$n" --run "$id" --dir "$dir/$n" >/dev/null || return 1 # its stderr (no credentials, store down) goes to the journal
-    done <<<"$names"
-  else
-    while IFS= read -r n; do args+=(-n "$n"); done <<<"$names"
-    gh_t run download "$id" -D "$dir" "${args[@]}" >/dev/null 2>&1 || return 1
-  fi
+  while IFS= read -r n; do
+    mkdir -p "$dir/$n" && store_t get "$n" --run "$id" --dir "$dir/$n" >/dev/null || return 1 # its stderr (no credentials, store down) goes to the journal
+  done <<<"$names"
 }
 
 # read_run <id> <ended epoch> <branch> <worktrees file>: append the run's failed cases.
@@ -111,15 +100,13 @@ sync() {
   . "$here/../../.config/shared-hooks/project-name.sh" || die "cannot load project-name.sh"
   checkout="$(project_repo_path "$POOL_FAILURES_PROJECT")"
   [ -d "$checkout" ] || die "no checkout of $POOL_FAILURES_PROJECT in project-map.json"
-  # artifactStore: the lister's path in the clone. A repo that declares one no longer uploads these
-  # artifacts to GitHub (unity-core-playground #3063), so GitHub is not read for it.
+  # artifactStore: the lister's path in the clone, the one place the summaries live.
   STORE_CMD="$(project_field "$POOL_FAILURES_PROJECT" artifactStore)"
-  if [ -n "$STORE_CMD" ]; then
-    STORE_REPO="$(project_field "$POOL_FAILURES_PROJECT" github)"
-    [ -n "$STORE_REPO" ] || die "$POOL_FAILURES_PROJECT has an artifactStore but no github slug in project-map.json"
-    STORE_CMD="$checkout/$STORE_CMD"
-    [ -f "$STORE_CMD" ] || die "artifact lister $STORE_CMD is missing"
-  fi
+  [ -n "$STORE_CMD" ] || die "$POOL_FAILURES_PROJECT declares no artifactStore in project-map.json"
+  STORE_REPO="$(project_field "$POOL_FAILURES_PROJECT" github)"
+  [ -n "$STORE_REPO" ] || die "$POOL_FAILURES_PROJECT has an artifactStore but no github slug in project-map.json"
+  STORE_CMD="$checkout/$STORE_CMD"
+  [ -f "$STORE_CMD" ] || die "artifact lister $STORE_CMD is missing"
   mkdir -p "$(dirname "$LEDGER")"
   exec 9>"$SEEN.lock"
   flock -n 9 || return 0 # another sync is reading the same runs
