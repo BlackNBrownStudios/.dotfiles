@@ -373,22 +373,29 @@ bare_yes() {
 }
 
 # agrees <message>: true when a reply agrees with a recommendation: the whole message is a bare yes
-# (bare_yes), or one clause of two or more words is (a yes phrase: "do it", "go ahead") and no word
-# is a veto (AGENT_ASK_YES_VETO). A clause ends at . , ; : ! or a line, and a ? stays with its own
-# clause, which bare_yes then refuses. One word alone is not a phrase, so "ok, added the login"
-# and "yes, i have two ryzen 9s" still agree with nothing. 2026-11-30: "why ask me, do it" missed
-# the bare yes, its ask closed unanswered, and the session asked the same drop again (ar-7267).
+# (bare_yes), or it ends in a yes phrase: from some clause on to the end, two or more words that
+# are a bare yes ("why ask me, do it", "already landed. go ahead, thanks"). A clause starts after
+# . , ; : ! or a line break. A reply holding a "?" or a veto word (AGENT_ASK_YES_VETO) never
+# agrees: a question may be a real one ("what does the drain delete? go ahead"), and "do it, but
+# only after the PR merges" is not a yes. One word alone is not a phrase, so "ok, added the
+# login" and "yes, i have two ryzen 9s" agree with nothing. The veto reads the whole reply, so
+# "no problem, go ahead" cancels as it did before: it errs toward recording nothing. 2026-11-30:
+# "why ask me, do it" missed the bare yes, its ask closed unanswered, and the session asked the
+# same drop again (ar-7267).
 agrees() {
   bare_yes "$1" && return 0
-  local m="${1,,}" c w words=()
+  [[ "$1" != *"?"* ]] || return 1
+  local m="${1,,}" w rest words=() clause=$'[.,;:!\n](.*)$'
   m="${m//\'/}"
   for w in $AGENT_ASK_YES_VETO; do
     [[ " ${m//[^[:alnum:]]/ } " == *" $w "* ]] && return 1
   done
-  while IFS= read -r c; do
-    read -ra words <<<"${c//[^[:alnum:]]/ }"
-    [ "${#words[@]}" -ge 2 ] && bare_yes "$c" && return 0
-  done < <(sed 's/?/?\n/g; s/[.,;:!]/\n/g' <<<"$m")
+  rest="$m"
+  while [[ "$rest" =~ $clause ]]; do
+    rest="${BASH_REMATCH[1]}"
+    read -ra words <<<"${rest//[^[:alnum:]]/ }"
+    [ "${#words[@]}" -ge 2 ] && bare_yes "$rest" && return 0
+  done
   return 1
 }
 
@@ -461,7 +468,7 @@ cmd_settle_session() {
       close_ask cancelled "$(field "$f" id)" "replied in session: ${text:-(no text)}" 2>/dev/null
       local why="is not an answer to it"
       [ -z "$opts" ] || why="names none of its options"
-      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") was cancelled: the message just sent $why, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again."
+      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") was cancelled: the message just sent $why, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (88-ask-filed), not this one."
     fi
   done < <(ask_files --all)
   return 0

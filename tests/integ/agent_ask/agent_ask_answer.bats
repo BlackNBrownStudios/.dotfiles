@@ -564,7 +564,7 @@ relay_fixture() { # <kind> <text> <shown>
 # unanswered and the session posted it again; seven of eleven approvals were such repeats.
 @test "settle-session: a longer reply holding a yes phrase answers the recommend; a veto, a lone yes word or a question does not" {
   local opts='close=close it as done|leave=leave it queued' id msg
-  for msg in "why ask me, do it" "already landed. go ahead" $'saw it in #4436\ndo it please' "why are you asking me? do it"; do
+  for msg in "why ask me, do it" "already landed. go ahead" $'saw it in #4436\ndo it please' "why ask me, do it, thanks"; do
     id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend close 'drop the duplicate?')"
     "$AGENT_ASK" settle-session sid-1 answered "$msg" >/dev/null
     run "$AGENT_ASK" show "$id"
@@ -573,9 +573,13 @@ relay_fixture() { # <kind> <text> <shown>
     assert_line 'answered_by: human'
     assert_line --partial '(a yes: the recommendation)'
   done
-  # Negative controls: a question with a yes word, a veto word anywhere, a yes word alone in its
-  # clause before words of its own, and a reply naming both options, all cancel with no answer.
-  for msg in "ok how many phases left?" "don't do it" "do it, keep it" "go ahead, but wait for #4436" \
+  # Negative controls: a question anywhere (even before a yes phrase), a veto word anywhere (a no,
+  # a hold, a condition or a later; "don't" with a curly apostrophe too), a yes phrase that does
+  # not end the reply, a yes word alone in its clause, and a reply naming both options, all cancel
+  # with no answer.
+  for msg in "ok how many phases left?" "what does the drain delete? go ahead" "don't do it" $'don\u2019t do it' \
+             "do it, keep it" "go ahead, but wait for #4436" "do it, but only after the PR merges" \
+             "fix the tests, then do it" "go ahead, unless CI is red" "do it. the PR covers the rest" \
              "ok, added the login, please try" "yes, i have two ryzen 9s" "do it? not sure" "do it, close or leave"; do
     id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend close 'drop the duplicate?')"
     "$AGENT_ASK" settle-session sid-1 answered "$msg" >/dev/null
