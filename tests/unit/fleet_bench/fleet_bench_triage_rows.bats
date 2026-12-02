@@ -209,6 +209,25 @@ load 'common'
   assert_line 'fix(runner): alpha is STALLED: no detail #low'
 }
 
+@test "triage: a singleton is scoped to its own lease: off the tools holder a tools runner files no row while this machine holds fleet (ar-6922)" {
+  triage_setup
+  printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
+  printf "NAME=comms\nSCHEDULE='*-*-* *:00,30:00'\nSCOPE=singleton\nLEASE=tools\n" > "$LEDGER_CONF_DIR/comms.conf"
+  for n in alpha comms; do mkdir -p "$AGENTCTL_STATE_DIR/$n"; printf STALLED > "$AGENTCTL_STATE_DIR/$n/last-outcome"; done
+  # this machine holds fleet, another machine holds tools
+  printf '#!/usr/bin/env bash\n[ "$*" = "held --lease tools" ] && exit 1\n[ "$*" = "held --lease fleet" ] && exit 0\nexit 3\n' > "$SANDBOX/bin/fleet-lease"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_line --partial 'fix(runner): comms'
+  assert_line 'fix(runner): alpha is STALLED: no detail #low'
+  # negative control: holding tools and not fleet flips both
+  printf '#!/usr/bin/env bash\n[ "$*" = "held --lease tools" ] && exit 0\n[ "$*" = "held --lease fleet" ] && exit 1\nexit 3\n' > "$SANDBOX/bin/fleet-lease"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): comms is STALLED: no detail #low'
+  refute_line --partial 'fix(runner): alpha'
+}
+
 @test "triage: a gone unit whose reset-failed fails is still filed" {
   triage_setup
   echo 'stuck.service exit-code not-found' > "$SANDBOX/failed"

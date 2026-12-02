@@ -5,23 +5,32 @@
 
 # triage_runner_rows -> key, text and priority (tab-separated) for each scheduled runner whose
 # last-outcome is FAILED (#high) or STALLED (#low), with the reason from its newest matching
-# activity.log line. A singleton runner runs only on the fleet lease's holder, so off the holder its
-# last-outcome is whatever it said before the lease moved: a hand triage on razer filed comms
-# STALLED from an 11-19 verdict while the holder ran it WORKED every 30 minutes (ar-6922). Off the
-# holder (fleet-lease held exit 1) only an every-node runner counts, as in agentctl liveness. An
-# unknown holder (exit 2) or no fleet-lease (127) counts every runner: a fault detector errs loud.
+# activity.log line. A singleton runner runs only on the holder of the lease its conf names (LEASE=,
+# fleet when unset), so off that holder its last-outcome is whatever it said before the lease moved:
+# a hand triage on razer filed comms STALLED from an 11-19 verdict while the holder ran it WORKED every
+# 30 minutes (ar-6922), and again once razer took `fleet` while cachyos kept comms' `tools` lease.
+# Off its lease's holder (fleet-lease held --lease L exit 1) a singleton is skipped, as in agentctl
+# liveness. An unknown holder (exit 2) or no fleet-lease (127) counts it: a fault detector errs loud.
 # One bad pass is a row, with no bad_streak debounce: a failed pass is work to fix, while the streak
 # gates only the fleet-liveness page (ar-7123), and the row's key dedups the next pass's filing.
 triage_runner_rows() {
-  local c name sd v detail held=1
+  local c name sd v detail lease
+  local -A held=()
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] || return 0
-  fleet-lease held >/dev/null 2>&1 || [ $? != 1 ] || held=0
   for c in "$LEDGER_CONF_DIR"/*.conf; do
     [ -e "$c" ] || continue
     grep -qE '^KIND=["'"'"']?call' "$c" && continue
     runner_off "$c" && continue
-    [ "$held" = 1 ] || grep -qE '^SCOPE=["'"'"']?every-node' "$c" || continue
+    if ! grep -qE '^SCOPE=["'"'"']?every-node' "$c"; then
+      lease=$(sed -nE 's/^LEASE=["'"'"']?([a-z-]+).*/\1/p' "$c" | tail -1)
+      lease=${lease:-fleet}
+      if [ -z "${held[$lease]:-}" ]; then
+        held[$lease]=1
+        fleet-lease held --lease "$lease" >/dev/null 2>&1 || [ $? != 1 ] || held[$lease]=0
+      fi
+      [ "${held[$lease]}" = 1 ] || continue
+    fi
     name=$(scheduled_runner "$c") || continue
     v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)
     case "$v" in FAILED|STALLED) ;; *) continue ;; esac
