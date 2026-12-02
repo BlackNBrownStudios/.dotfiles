@@ -203,20 +203,47 @@ wt_nothing_only_here() {
   return 0
 }
 
+# wt_fetch <main> <secs> <fetch-arg>... -- one fetch in <main> over the host's own credentials, killed
+# after <secs> (0: no bound, as `timeout` reads it). A fetch that lost a ref-lock race ("cannot lock ref
+# ... is at X but expected Y": another fetch in the same repo, a session's own or a second wt, moved
+# the ref while this one ran) runs once more, which reads the new value and fetches the rest
+# (ar-3220). On a failure it prints git's cause, its first fatal: or error: line (else its last line:
+# a refused key, a 401, no route, a timeout), and returns 1, so the caller's warning tells an auth
+# fault from a network one. A fetch that succeeds passes any warning git printed on to stderr.
+wt_fetch() {
+  local main="$1" secs="$2" err rc
+  shift 2
+  for _ in 1 2; do
+    rc=0
+    err=$(wt_host_creds timeout "$secs" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      [ -z "$err" ] || printf '%s\n' "$err" >&2
+      return 0
+    fi
+    case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
+  done
+  if [ "$rc" -eq 124 ]; then
+    echo "timed out after ${secs}s"
+  else
+    printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
+  fi
+  return 1
+}
+
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
 # each repo tried goes on WT_FETCHED_REPOS, each that fetched cleanly on WT_PRUNED_REPOS (both
 # exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
 # stays off the second list, so its trees are judged without the remote-branch rule: offline only
 # ever keeps a tree, and the fetch is not retried for every tree of that repo.
 wt_fetch_pruned() {
-  local main
+  local main cause
   for main in "$@"; do
     printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch --all --prune --quiet >/dev/null 2>&1; then
+    if cause=$(wt_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
-      panel_warn "fetch --prune failed in $main; its pushed-branch trees stay held this run"
+      panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"
     fi
   done
   export WT_FETCHED_REPOS WT_PRUNED_REPOS
@@ -292,6 +319,18 @@ wt_heal_submodule_urls() {
 
 # wt_gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
 wt_gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
+
+# wt_host_creds <command> [args...] -- run one git command over the credentials this host holds,
+# in a subshell so nothing after it inherits them. wt runs headless: dispatch starts it over ssh on a
+# worker (and on the workstation from the lease holder), where no ssh-agent key is loaded, so a fetch
+# or submodule clone over git@github.com failed with "Permission denied (publickey)" and the session
+# was cut off a stale local trunk (ar-3218). GitHub goes over HTTPS with gh's token
+# (github_over_https) where gh holds one (hp-victus has none, and its ssh stays as it was); a listed
+# Forgejo host gets the worker's bot token (so_forgejo_git_env). Every network git call in wt goes
+# through this, and so does every checkout (switch, worktree add, restore): in a partial clone
+# (unity-core-playground on the workstation is blob:none) a checkout fetches the blobs it lacks from
+# the promisor remote, and over ssh with no agent the recycle failed (ar-3218, 2026-12-02).
+wt_host_creds() { (! wt_gh_has_token || github_over_https; so_forgejo_git_env; "$@"); }
 
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
 # have no checkout in <path>. A module with no index was cloned but never checked out: the

@@ -168,14 +168,14 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[0].tab, g[0].big.as_str()), ("done", "0"));
-    assert_eq!(g[0].level, Level::Warn);
+    assert_eq!((g[5].tab, g[5].big.as_str()), ("done", "0"));
+    assert_eq!(g[5].level, Level::Warn);
     assert_eq!(
-        g[0].parts.last().map(|p| p.value.as_str()),
+        g[5].parts.last().map(|p| p.value.as_str()),
         Some(crate::reading::NOT_READ)
     );
-    assert_eq!((g[1].big.as_str(), g[1].unit.as_str()), ("-", "reading"));
-    assert_eq!(g[1].level, Level::Nodata);
+    assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
+    assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
         (g[7].tab, g[7].big.as_str(), g[7].error.as_deref()),
         ("costs", "NO DATA", Some("prometheus: timeout"))
@@ -185,7 +185,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[0].link.href(), g[1].link.href()),
+        (g[5].link.href(), g[0].link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
 }
@@ -380,17 +380,10 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         .parts
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
-        .take(4)
+        .take(2)
         .collect();
-    assert_eq!(
-        parts,
-        [
-            ("Running", "1"),
-            ("On a PR", "1"),
-            ("On deck", "1"),
-            ("Held", "1")
-        ]
-    );
+    // Running and On a PR are the Home head's counts, so the card does not say them twice.
+    assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
     // A waiting item is Needs you's fact (Blocked), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
@@ -1290,4 +1283,27 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .parts
         .iter()
         .all(|p| p.label != "Deploys"));
+}
+
+#[test]
+fn every_card_sits_in_exactly_one_overview_section() {
+    // One row per ORDER card, in ORDER, so a section filters the one order.
+    let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
+    assert_eq!(ids, ORDER);
+    for (card, site) in SECTION {
+        let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
+        assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
+        // A card named for a tab sits in the tab's site.
+        if let Some(t) = crate::layout::resolve(card) {
+            assert_eq!(t.site, *site, "{card} follows its tab");
+        }
+    }
+    assert_eq!(section("infra"), Some("ops"), "an old id finds its card");
+    assert_eq!(section("nope"), None);
+    let all: usize = ["work", "agents", "ops"]
+        .iter()
+        .map(|s| in_section(s).count())
+        .sum();
+    assert_eq!(all, ORDER.len());
+    assert_eq!(in_section("ops").next(), Some("red"));
 }

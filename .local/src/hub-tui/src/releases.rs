@@ -851,9 +851,27 @@ fn flow_mark(key: &str, p: Palette) -> (char, Style) {
 /// The lane labels' width: a third of the line, at least 16 and at most 40 columns.
 const FLOW_LABEL: (usize, usize) = (16, 40);
 
-/// The key hint of Flow (`flow`) or the Apps page; `tabs` the digits.
+/// Releases > Flags: a pointer, because the flags are Forgejo's and the cluster's reads, which only
+/// agent-web makes (`hub_core::app_flags`); it was Settings' Apps until 2026-12-02.
+pub fn flags_lines(p: Palette, w: usize) -> Vec<Line<'static>> {
+    vec![clip_line(
+        Line::styled(
+            "Flags (each app's Forgejo repo and cluster deploy) are drawn in agent-web's Releases only.",
+            p.dim(),
+        ),
+        w,
+    )]
+}
+
+/// The Flags page as the TUI draws it: the strip, then the pointer.
+pub fn flags_page(strip: Line<'static>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    std::iter::once(strip).chain(flags_lines(p, w)).collect()
+}
+
+/// The key hint of Flow (`flow`), Flags or the Apps page; `tabs` the digits.
 pub fn hint(on: &str, tabs: &str) -> String {
     match on {
+        "flags" => format!("<-/-> view  r refresh  {tabs} tabs  q quit"),
         "flow" => format!(
             "<-/-> view  [ ] project  w window  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
         ),

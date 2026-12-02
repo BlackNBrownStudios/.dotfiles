@@ -22,7 +22,7 @@ pub async fn page(State(s): State<Shared>, headers: HeaderMap) -> Response {
     show(signed_in, s.oauth.base(), &auth::widget_token_path())
 }
 
-/// A cross-origin POST never reaches here: `same_origin` in main refuses it for every route.
+/// A cross-origin POST never reaches here: `same_origin` in hosts.rs refuses it for every route.
 pub async fn new_key(State(s): State<Shared>, headers: HeaderMap) -> Response {
     let signed_in = crate::signed_in(&s, &headers).is_some();
     rotate(signed_in, &auth::widget_token_path())

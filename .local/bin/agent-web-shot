@@ -6,7 +6,7 @@ usage: agent-web-shot [--base URL] [--cookie NAME=VALUE] [--width PX] [--height 
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
 as DIR/<hash>-<width>[-<scheme>].png, the whole page, in the system color scheme or the --scheme
-given. The cookie signs the browser in: `agent_web=dev` for the dev instance in
+given. The cookie signs the browser in: `__Host-agent_web=dev` for the dev instance in
 .local/src/agent-web/README.md ("look at a change"). A page is shot once it says its tab has drawn:
 #main carries data-drawn="<tab>" when every read the tab started has answered and painted
 (static/ui.js drawnCheck), watched by a MutationObserver. A hash the page opens on another tab
@@ -66,7 +66,7 @@ DRAW_TIMEOUT_MS = 20000
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default="http://127.0.0.1:8799")
-    ap.add_argument("--cookie", default="agent_web=dev")
+    ap.add_argument("--cookie", default="__Host-agent_web=dev")
     ap.add_argument("--width", type=int, default=1400)
     ap.add_argument("--height", type=int, default=900)
     ap.add_argument("--scheme", choices=["light", "dark"])
@@ -91,7 +91,7 @@ def main():
     with scratch_firefox("agent-web-shot", a.width, a.height, prefs, DRAW_TIMEOUT_MS) as m:
         name, value = a.cookie.split("=", 1)
         m.cmd("WebDriver:Navigate", url=a.base + "/healthz")
-        m.cmd("WebDriver:AddCookie", cookie={"name": name, "value": value, "path": "/"})
+        m.cmd("WebDriver:AddCookie", cookie={"name": name, "value": value, "path": "/", "secure": name.startswith("__Host-")})
         hashes = list(a.hashes) + (every_tab(a.base) if a.every_tab else [])
         for h in hashes:
             # A new hash on the same page would not reload it: load the page fresh each time.

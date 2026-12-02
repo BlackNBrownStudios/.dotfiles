@@ -173,6 +173,9 @@ pub struct Writer {
     pub(super) name: Option<String>,
     /// An `--origin` this process could not vouch for, named when its row goes to the outbox.
     pub(super) refused: Option<String>,
+    /// The queue item the row comes from, an outbox line's `#from/` when `notes outbox file` files
+    /// it: the gate admits a plan phase's pass or a verify pass's gap by it (`gate::pass_admits`).
+    pub(super) from: Option<String>,
     /// A person at a terminal: no session, queue item, runner or `--origin` names the writer; a
     /// test writer (`Writer::human`) is not one. It gates who
     /// may move or relock an open sprint's rows (`is_person`); a frozen window routes a new row by
@@ -284,6 +287,7 @@ impl Writer {
             person: !automated && origin.is_none(),
             session: session.is_some(),
             triage: Triage::On,
+            from: item.clone(),
             name,
             refused,
         }
@@ -313,6 +317,7 @@ impl Writer {
             triage: Triage::On,
             name: None,
             refused: None,
+            from: None,
         }
     }
 
@@ -507,6 +512,7 @@ pub(super) fn intake_refusal(
     }
     let gate = if writer.gated() {
         crate::gate::refusal(canon, row, want)?
+            .filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row))
     } else {
         None
     };
@@ -547,12 +553,10 @@ pub(super) fn followup_refusal(
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
-        // A plan phase's pass is admitted by the gate as the phase is (gate::split_admits), and so
-        // is a verify pass's gap under its epic (gate::verify_gap); the cap holds both.
+        // A plan phase's pass and a verify pass's gap under its epic pass the gate
+        // (gate::pass_admits); the cap holds both.
         if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
-            if !crate::gate::split_admits(p, &line.text, row)
-                && !crate::gate::verify_gap(p, &line.text, row)
-            {
+            if !crate::gate::pass_admits(p, origin_item(&line.text).as_deref(), row) {
                 return Ok(Some(why));
             }
         }
@@ -709,9 +713,11 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 /// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
 /// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
 /// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
-/// call never share one. A row naming a closed parent goes under the open row above it, or off
-/// it ([`crate::epics::Index::relink`]), saying so on stderr.
+/// call never share one. A row naming a closed parent, in this project or another, goes under
+/// the open row above it, or off it ([`crate::epics::Parents`]), saying so on stderr.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn new_rows(
+    p: &Profile,
     name: &str,
     proj_dir: &Path,
     texts: &[String],
@@ -739,8 +745,7 @@ pub(super) fn new_rows(
         .iter()
         .filter_map(|t| crate::epics::parent_of(t))
         .collect();
-    let ix = (!parents.is_empty())
-        .then(|| crate::epics::Index::naming(proj_dir, projects::open_version(proj_dir), &parents));
+    let ix = (!parents.is_empty()).then(|| crate::epics::Parents::of(p, proj_dir, &parents));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
@@ -762,8 +767,8 @@ pub(super) fn new_rows(
     Ok(block)
 }
 
-/// `row` off a closed `#of/` parent by [`crate::epics::Index::relink`], saying so on stderr.
-fn relinked_row(ix: &Option<crate::epics::Index>, row: String) -> String {
+/// `row` off a closed `#of/` parent by [`crate::epics::Parents::relink`], saying so on stderr.
+fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
     let moved = ix
         .as_ref()
         .zip(crate::epics::parent_of(&row))
@@ -1126,7 +1131,7 @@ fn build_rows(
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
-    let block = rows_block(dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));
@@ -1148,6 +1153,7 @@ fn build_rows(
 /// The stamped rows of `texts` for `dest` (open version `cur`), each with `details` under it,
 /// tagged for a human's `want`; refused, before any write, when the grammar flags one.
 fn rows_block(
+    p: &Profile,
     dest: &Dest,
     texts: &[String],
     to: Option<V>,
@@ -1161,6 +1167,7 @@ fn rows_block(
     )?;
     let today = chrono::Local::now().date_naive();
     let block = new_rows(
+        p,
         &dest.name,
         &dest.proj,
         texts,
@@ -1369,15 +1376,8 @@ pub(super) fn link_standing(
             Some(id) => id,
             None => {
                 let cur = version_in(proj_dir, &content);
-                let block = new_rows(
-                    name,
-                    proj_dir,
-                    &[crate::standing::title(system)],
-                    None,
-                    cur,
-                    &[],
-                    &[],
-                )?;
+                let title = [crate::standing::title(system)];
+                let block = new_rows(p, name, proj_dir, &title, None, cur, &[], &[])?;
                 let id = md::row_id(&block[0]).context("a new standing epic got no id")?;
                 write_sheet(
                     &sheet,

@@ -27,6 +27,7 @@ mod laddertab;
 mod logtab;
 mod machinetab;
 mod outboxtab;
+mod overviewtab;
 mod pipetab;
 mod pooltab;
 mod printonce;
@@ -121,7 +122,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           Nightly, Delivery, Costs, and the detail) from the same read. Exits 1 when a source
           could not be read (the output says which)
   projects every project's card as {cards, unlinked, errors}, each card with its summary line
-          and in_flight: what the waybar projects chip reads
+          and in_flight
   projects --page NAME
           one project's page, what its card shows when opened: the flow line, what needs you,
           the epics by system with each system's criteria, the next stage and shipped versions
@@ -648,6 +649,11 @@ fn phone(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     let projects = hub_core::projects::gather();
+    let now = chrono::Utc::now().timestamp();
+    let backlog = hub_core::queue::candidates(&hub_core::boards::candidates_file())
+        .ok()
+        .and_then(|c| c.backlog_at(now));
+    let chain = hub_core::chain::Chain::live(&queue, backlog, now);
     let phone = hub_core::phone::build(
         &home,
         &hub_core::phone::Inputs {
@@ -656,7 +662,8 @@ fn phone(args: Vec<String>) -> i32 {
             infra: Some(&infra),
             projects: Some(&projects),
             merged: hub_core::phone::merged_today(),
-            now: chrono::Utc::now().timestamp(),
+            chain: Some(&chain),
+            now,
         },
     );
     println!("{}", serde_json::to_string(&phone).unwrap_or_default());
@@ -844,6 +851,10 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     // Each inner tab's exit code is its own reads' errors: Flow reads both, the Apps page
     // Apps the snapshot.
     let errors = match on {
+        "flags" => {
+            lines.extend(releases::flags_lines(a.p, w));
+            vec![]
+        }
         "flow" => {
             let flow = a.rv.flow(&b, &s, now);
             lines.extend(releases::flow_lines(&flow, a.p, now, w));

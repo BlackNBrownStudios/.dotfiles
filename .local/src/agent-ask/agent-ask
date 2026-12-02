@@ -271,6 +271,8 @@ ASKS_ROOT="$(ask_root)"
 . "$ASK_BIN/../src/tmux/panel-palette.sh"
 # shellcheck source=../lib/origin-repo.sh
 . "$ASK_BIN/../lib/origin-repo.sh"   # is_linked_checkout
+# shellcheck source=../lib/claude-transcript.sh
+. "$ASK_BIN/../lib/claude-transcript.sh"   # session_transcript
 # shellcheck source=../lib/typed-prefixes.sh
 . "$ASK_BIN/../lib/typed-prefixes.sh"
 # shellcheck source=../lib/mem0.sh

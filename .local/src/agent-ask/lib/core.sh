@@ -133,10 +133,6 @@ ask_files() {
 # drop_arm <file>: the ask is not armed any more, and keeps no answer to assume.
 drop_arm() { drop_field "$1" assume_at assume_answer "${@:2}"; }
 
-# session_transcript <claude session>: its transcript file. Accounts share the transcripts, so
-# any copy will do.
-session_transcript() { ls "$HOME"/.claude*/projects/*/"$1".jsonl 2>/dev/null | awk 'NR==1'; }
-
 # session_resumable <session id>: claude --resume can open it, because it has a Claude
 # transcript. A headless run that owns an ask under another harness's id (a Codex thread) has
 # none, so nothing offers to reopen it and its answer is given on the card.

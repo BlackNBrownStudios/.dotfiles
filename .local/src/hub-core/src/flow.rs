@@ -62,7 +62,7 @@ fn queue_to(state: &'static str) -> Option<Target> {
 }
 
 /// Added against finished over the last 6 hours, and whether the queue shrinks or grows. This is
-/// the one drain rule: the waybar queue chip hover shows it from `hub bar --json` (`bar.rs`).
+/// the one drain rule, published in `hub bar --json` (`bar.rs`).
 pub fn drain(r: &Recent) -> String {
     let verdict = match r.added_6h.cmp(&r.done_6h) {
         std::cmp::Ordering::Less => "shrinking",

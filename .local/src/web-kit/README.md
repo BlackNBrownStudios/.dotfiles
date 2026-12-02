@@ -65,6 +65,7 @@ A site that links to its sibling apps renders them as a `.kb-apps` block. It is 
 - With JS the element inserts an `Apps` button before `.kb-apps`, with `aria-expanded` and `aria-controls`. The links hide until the button opens them as a dropdown under the bar, at any width. A pick, a tap outside, tabbing out of the bar, or Escape closes it, and a pick or Escape returns focus to the button. Opening it closes the phone menu, and the other way round.
 - The element marks the open state with `apps-open` on `<kb-shell>`, the way `open` marks the phone menu.
 - A link with `aria-current` shows as the current app.
+- One app on several hosts (agent-web: the front host, `work.`, `agents.`, `ops.`) renders the block per host from one site list, with the open site's link marked `aria-current` and the brand an `<a>` to the front site. Keep a session cookie host-only (`__Host-` name, no `Domain`): every host of one parent domain is the same site, so `SameSite` does not keep them apart, and a parent-domain cookie reaches every service under it. Check a write's `Origin` against its own host exactly.
 
 ## Renderers
 

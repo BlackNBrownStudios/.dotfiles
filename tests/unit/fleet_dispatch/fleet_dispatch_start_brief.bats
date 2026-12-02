@@ -894,6 +894,19 @@ load 'common'
   assert_called "AGENT_QUEUE_ITEM=plan-work ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-plan"
 }
 
+# ar-7352: last_mode globbed only ~/.claude/projects, so a conversation run on an account with its own
+# projects dir (not a link to ~/.claude's) reopened in bypassPermissions, not its last mode.
+@test "start --resume reopens a conversation in its last mode when its transcript is under another account's dir" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  mkdir -p "$HOME/.claude-acct2/projects/p"
+  printf '%s\n' '{"permissionMode":"bypassPermissions"}' '{"type":"permission-mode","permissionMode":"plan"}' > "$HOME/.claude-acct2/projects/p/conv-acct2.jsonl"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session s1 \
+    --cwd "$SANDBOX/repos/game" --resume conv-acct2
+  assert_success
+  assert_called "claude --permission-mode plan --allow-dangerously-skip-permissions --resume conv-acct2"
+}
+
 @test "start --resume refuses a conversation still running, and takes the newest of two items that list one (ar-2676)" {
   project game beta "$SANDBOX/repos/game"
   : > "$NOTES_FIXTURE/tmux.sessions.default"
