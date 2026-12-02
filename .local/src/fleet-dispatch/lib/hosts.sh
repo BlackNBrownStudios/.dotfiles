@@ -141,7 +141,7 @@ probe_hosts() {
     HOST_MAX[$name]=$max
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
-    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
+    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
       HOST_PROBE[$name]=$(sed '/^kit$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_KIT[$name]=$(sed '1,/^kit$/d; /^missing$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_MISSING[$name]=$(sed '1,/^missing$/d; /^harnesses$/,$d' <<<"$out")
@@ -185,7 +185,7 @@ host_why() {
   [ "${HOST_FREE[$1]}" -ge "$need" ] || { echo "$1 has ${HOST_FREE[$1]} of its fleet_max_live run units free, and a heavy item needs $need"; return; }
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
   split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
-  read -r load cores ready mem conflict notes tctl <<<"$p"
+  read -r load cores ready mem conflict notes tctl _ <<<"$p"
   [ "$ready" = 1 ] || { echo "$1 has no wt, or a store that is not a peer clone (store-sync join)"; return; }
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (~/.agent/.sync/conflict), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
@@ -359,15 +359,40 @@ stuck_on() {
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
 # ssh per worker, and no reader of the snapshot wants it. A row that does not build stops it, status 1.
 host_rows() {
-  local h name
+  local h name fails=${HOST_FAILS:-}
+  [ -n "$fails" ] || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
+      --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
       '{name, dest, place, max_live, free: ($f | tonumber? // null), stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
-        harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != "")))}' <<<"$h" || return 1
+        harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
+        boot: (($p | split(" ")[7]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
   done < <(fleet_peer_rows)
+}
+
+# host_alerts <name> -> the alerts firing with <name> as their label, one a line: the alertmanager-fleet watch's
+# evidence (ALERTS_WATCH under TRIAGE_WATCH_STATE) lists one `<alert> <label>` line for each, while the watch
+# reads TRIP. Nothing while it reads OK, whose file may still hold the last trip's lines, or when it is unread:
+# a bar line that names no alert is one that could not be read, and the bar says nothing more.
+host_alerts() {
+  local d="${TRIAGE_WATCH_STATE:-$HOME/.local/state/watch-companion}"
+  [ "$(cat "$d/$ALERTS_WATCH.state" 2>/dev/null)" = TRIP ] || return 0
+  awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
+}
+
+# host_fails -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that ended on each worker in the
+# last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how many of those outcomes
+# were `failed`. This machine's own sessions carry no host:, so only a worker has a rate. {} when agent-queue
+# does not answer, never a failure: the snapshot is then written without it.
+host_fails() {
+  local since
+  since=$(date -u -d "$HOST_FAIL_DAYS days ago" +%FT%TZ)
+  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" '
+    map(select((.host // "") != "" and (.outcome // "") != "cancelled" and (.finished // "") >= $since))
+    | group_by(.host) | map({key: .[0].host, value: {failed: (map(select(.outcome == "failed")) | length), total: length}}) | from_entries' 2>/dev/null || echo '{}'
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, one JSON array in HOSTS_SNAP, beside the candidates
@@ -378,6 +403,7 @@ hosts_write() {
   local rows
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
+  HOST_FAILS=$(host_fails)
   if rows=$(host_rows) && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }

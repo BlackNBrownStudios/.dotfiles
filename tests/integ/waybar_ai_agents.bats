@@ -171,6 +171,22 @@ plain() { jq -r .tooltip <<< "$output" | (. "$REPO_ROOT/.config/waybar/pango.sh"
 Ready to close 1 (1 done); also 1 chat"
 }
 
+# hub-core sends a worker's note: why it takes no session, last boot, firing alerts, 7-day failure rate.
+# It prints as one line under the machine, and counts against the cap like the machine's own line.
+@test "a worker's note is the line under its machine, and a machine with no note has none" {
+  feed hub/a:1=WORKING:30:3
+  barfeed 'host={"name":"cachyos-x8664-main","live":1,"models":[{"name":"opus","n":1}]}' \
+    'host={"name":"razer-laptop","live":0,"models":[],"max_live":15,"free":15,"note":"booted 3h ago, HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%)"}' \
+    'WORKING|dotfiles|a task|busy|3|hub/a:1|cachyos-x8664-main|opus'
+  run "$MODULE"
+  run plain
+  assert_line --regexp '^  cachyos-x8664-main +1  '
+  assert_line --regexp '^  razer-laptop +0  15 of 15 slots free'
+  # The note is the line right under its machine; the machine with none has no second line.
+  assert_equal "$(printf '%s\n' "$output" | grep -A1 '^  razer-laptop' | tail -n 1)" "    booted 3h ago, HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%)"
+  assert_equal "$(printf '%s\n' "$output" | grep -c '^    booted')" 1
+}
+
 # Negative control for the slots: hub-core leaves a worker's max_live and free null when the dispatch
 # snapshot is stale and names it in errors; the line then shows the worker's spaces, never old slots.
 @test "a stale hosts snapshot drops the worker's slots for its spaces, and the hover names the snapshot" {

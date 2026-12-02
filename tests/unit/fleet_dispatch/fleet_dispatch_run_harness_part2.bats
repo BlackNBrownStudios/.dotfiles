@@ -417,6 +417,43 @@ load 'fleet_dispatch_run_harness'
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }
 
+# ar-7337: the bar's line under each worker (why, last boot, firing alerts, 7-day failure rate) reads this snapshot, never ssh.
+# done_on <slug> <host> <outcome> [finished] -- a finished item that ran on <host>, in the queue's done/ for today.
+done_on() {
+  local d="$AGENT_QUEUE_DIR/done/$(date -u +%F)"
+  mkdir -p "$d"
+  printf 'slug: %s\nproject: game\ntitle: t\nhost: %s\nstatus: ok\noutcome: %s\nfinished: %s\n' \
+    "$1" "$2" "$3" "${4:-$(date -u +%FT%TZ)}" > "$d/20261202-000000-$1.md"
+}
+
+@test "the hosts snapshot carries each worker's boot, firing alerts and 7-day failure rate; an OK watch or an older probe says none" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50 0 1 - 1764640000'
+  # Two failed and one landed on the worker, a cancelled one and a workstation one (no host) are left out of the rate.
+  done_on f1 razer-laptop failed; done_on f2 razer-laptop failed; done_on l1 razer-laptop landed
+  done_on c1 razer-laptop cancelled; done_on w1 '' failed
+  # An item that finished before the window is no part of it.
+  done_on old razer-laptop failed "$(date -u -d '9 days ago' +%FT%TZ)"
+  local w="$HOME/.local/state/watch-companion"
+  mkdir -p "$w"
+  printf 'TRIP\n' > "$w/alertmanager-fleet.state"
+  printf 'HostDownUnexplained razer-laptop\nNodeQuarantined asus-laptop\n' > "$w/alertmanager-fleet.out"
+  export TRIAGE_WATCH_STATE="$w"
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  assert_equal "$(jq -c '.[0] | [.boot, .alerts, .fails]' "$snap")" '[1764640000,["HostDownUnexplained"],{"failed":2,"total":3}]'
+  # Negative control: an alertmanager-fleet watch that reads OK has no firing alert, whatever its last evidence holds.
+  printf 'OK\n' > "$w/alertmanager-fleet.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c '.[0].alerts' "$snap")" '[]'
+  # A probe from a worker's older fleet-dispatch (no boot field) reads null, not a wrong number.
+  worker '2.0 16 1 50 0 1 -'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c '.[0].boot' "$snap")" null
+}
+
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
 # whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
 @test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {
