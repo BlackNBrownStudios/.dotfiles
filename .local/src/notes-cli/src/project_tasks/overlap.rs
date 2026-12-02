@@ -11,14 +11,15 @@ pub(crate) const QUEUE_BIN: &str = "agent-queue";
 /// filed 2026-12-01 and 12-02: the rewrite ar-7418 shares 30% with the phase row ar-7411 it
 /// duplicated, and no unrelated row came within 10% of it. Under [`MIN_SIMILAR`]'s floor of 20, a
 /// templated row (a watch, a stranded PR) matched its siblings by their shared template.
+// mechanism: pinned by the controls in this file's tests, so a change is a PR that re-runs them
 pub(super) const OVERLAP_MIN: usize = 25;
 
 /// The least number of title words two rows share to overlap: a short title meets [`OVERLAP_MIN`]
 /// on one or two common words.
-pub(super) const OVERLAP_WORDS: usize = 3;
+pub(super) const OVERLAP_WORDS: usize = 3; // mechanism: part of what alike means, with OVERLAP_MIN
 
 /// The most candidate rows the queue is asked about, best first.
-pub(super) const OVERLAP_TOP: usize = 10;
+pub(super) const OVERLAP_TOP: usize = 10; // mechanism: bounds one argv to agent-queue
 
 /// A row's [`names`], less phase markers (`p1`, `p12`): one plan's phases are told apart by them,
 /// and a rewrite of a phase names none.
