@@ -14,7 +14,8 @@ const COUNTED: &str = "yesterday's store sales and the trader's paper P&L, USD, 
 /// and the budget is finance in the Directory.
 pub fn money(m: &Read) -> Card {
     let sources: Vec<&Source> = m.sales.iter().flatten().chain(&m.trader).collect();
-    let why = m.unread();
+    let mut why = m.unread();
+    why.extend(foreign(&sources));
     let read: Vec<f64> = sources.iter().filter_map(|s| usd_of(s)).collect();
     if read.is_empty() && sources.iter().all(|s| s.error.is_some()) {
         let why = if why.is_empty() {
@@ -43,6 +44,20 @@ pub fn money(m: &Read) -> Card {
     .flatten()
     .collect();
     c.rows("Yesterday", sources.iter().map(|s| source_row(s)).collect())
+}
+
+/// A note when a read source made money in a currency the headline does not sum.
+fn foreign(sources: &[&Source]) -> Option<String> {
+    let mut cur: Vec<&str> = sources
+        .iter()
+        .filter(|s| s.error.is_none())
+        .flat_map(|s| s.made.iter().flatten())
+        .map(|a| a.currency.as_str())
+        .filter(|c| *c != "USD")
+        .collect();
+    cur.sort_unstable();
+    cur.dedup();
+    (!cur.is_empty()).then(|| format!("{} is not in the USD sum", cur.join(", ")))
 }
 
 /// The USD a source made, or none when it was not read.

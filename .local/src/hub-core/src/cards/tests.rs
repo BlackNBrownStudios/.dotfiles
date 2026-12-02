@@ -1434,3 +1434,15 @@ fn a_down_store_reader_leaves_stores_no_data_beside_a_read_trader() {
     );
     assert_eq!(part(&c, "Trader").value, "$0.00");
 }
+
+#[test]
+fn a_store_paid_in_euros_is_amber_and_says_the_sum_leaves_it_out() {
+    let mut s = made("App Store", "proceeds", 0.0);
+    s.made = Some(vec![crate::money::Amount {
+        currency: "EUR".into(),
+        amount: 120.0,
+    }]);
+    let c = money(&day(Ok(vec![s]), vec![]));
+    assert_eq!(c.level, Level::Warn, "a green zero would hide the euros");
+    assert_eq!(c.error.as_deref(), Some("EUR is not in the USD sum"));
+}

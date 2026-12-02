@@ -46,9 +46,7 @@ pub fn money_section(
     let Some(m) = money else {
         return vec![Line::styled("MONEY     reading...", p.dim())];
     };
-    let mut out = vec![Line::styled("MONEY", p.head())];
-    out.extend(crate::hometab::cards(&[hub_core::cards::money(m)], p, w));
-    out
+    crate::hometab::cards(&[hub_core::cards::money(m)], p, w)
 }
 
 /// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row
@@ -202,10 +200,7 @@ mod tests {
             trader: vec![made("Alpaca (paper)", hub_core::money::PNL, 1.2)],
         };
         let ok = text(&m);
-        assert!(
-            ok.starts_with("MONEY\nMONEY  +$1.20 made yesterday"),
-            "{ok}"
-        );
+        assert!(ok.starts_with("MONEY  +$1.20 made yesterday"), "{ok}");
         m.sales = Err("store-sales: not found".into());
         let down = text(&m);
         assert!(down.contains("Stores no data"), "{down}");
