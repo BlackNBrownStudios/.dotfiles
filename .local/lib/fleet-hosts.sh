@@ -342,11 +342,11 @@ _fh_ssh() {
 }
 
 # _fh_here <command> [args...] -- fleet_host_run's call on this machine, run as _fh_ssh runs it on a
-# worker: ~/.local/bin first on PATH, a UTF-8 LANG when none is set, no stdin unless FLEET_SSH_STDIN=1
-# or FLEET_SSH_TTY=1, and the caller's queue identity only for an agent-queue command (_fh_identity).
+# worker: ~/.local/bin first on PATH, a UTF-8 LANG when none is set, no stdin unless _fh_stdin, outside
+# the caller's tmux client, and the caller's queue identity only for an agent-queue command (_fh_identity).
 _fh_here() {
-  local drop=()
-  [ "${1##*/}" = agent-queue ] || drop=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
+  local drop=(-u TMUX -u TMUX_PANE)   # a login over ssh is in no tmux client
+  [ "${1##*/}" = agent-queue ] || drop+=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
   if _fh_stdin; then
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@"
   else

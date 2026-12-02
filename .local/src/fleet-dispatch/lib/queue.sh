@@ -295,12 +295,12 @@ pick_item() {
 # Claude on this machine, neither urgent nor a fresh ask): those whose weight alone covers <units> run units first, then
 # the rest (a heavy urgent item among light sessions takes one a pass, the reserve keeping what each
 # frees); within each, lowest priority first, then the newest start. A hand or restored session is
-# never one, nor a fleet worker's (park is local), nor another harness's (park exits a Claude), nor
+# never one, nor another fleet worker's (park is local; one here under its own name is local), nor another harness's (park exits a Claude), nor
 # one preempted in the last DISPATCH_PREEMPT_REST minutes (preempted_lately, in preempt_for).
 preempt_victims() {
-  agent-queue list --json --state active 2>/dev/null | jq -sr --argjson u "$1" \
+  agent-queue list --json --state active 2>/dev/null | jq -sr --argjson u "$1" --arg me "${FLEET_HOST:-}" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    map(select(.state != "queued" and .by == "dispatch" and (.host // "") == ""
+    map(select(.state != "queued" and .by == "dispatch" and ((.host // "") | . == "" or . == $me)
         and (.agent // "claude") == "claude" and (runs_now($now; $h) | not)
         and ((.session // "") | index(":")) != null))
     | sort_by([(if (.weight // "light") == "heavy" then 2 else 1 end) >= $u,

@@ -390,6 +390,7 @@ all:
         razer-laptop:
           fleet_max_live: 5
 EOF
+  fleet-lease() { return 1; }   # this machine's real lease record must not decide a test
 }
 
 @test "run units: a worker's units are its session count and its size its fleet_max_live" {
@@ -421,15 +422,16 @@ EOF
   assert_line 'fleet_run_units_max 23'
 }
 
-@test "run units: a dispatching machine in the roster (every lease peer is) publishes its pass, not its row; a stale pass reads its row" {
+@test "run units: the lease holder in the roster (every lease peer is) publishes its pass; a worker with the holder's synced pass reads its row" {
   run_units_fixture
   FLEET_HOST=razer-laptop
   echo '{"live_runs": 7, "max_live": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  fleet-lease() { [ "$1" = held ]; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 7'
   assert_line 'fleet_run_units_max 23'
-  touch -d '2 hours ago' "$FLEET_DISPATCH_DIR/headroom.json"
+  fleet-lease() { return 1; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 14'

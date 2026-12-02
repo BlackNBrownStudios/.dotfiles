@@ -295,6 +295,15 @@ load 'main'
   assert_equal "$(live_units)" 4
 }
 
+@test "live units: a run recorded under this machine's own name (placed here while a peer held the lease) is this machine's" {
+  five_of_six_units
+  FLEET_HOST=ws
+  sed -i '/^mode:/a host: ws' "$AGENT_QUEUE_DIR"/running/*-h1.md
+  assert_equal "$(live_units)" 5
+  sed -i 's/^host: ws$/host: other-peer/' "$AGENT_QUEUE_DIR"/running/*-h1.md
+  assert_equal "$(live_units)" 3
+}
+
 @test "plans_orphaned fails when the queue cannot be read: agent-queue exits 1, or prints what is not JSON" {
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session
