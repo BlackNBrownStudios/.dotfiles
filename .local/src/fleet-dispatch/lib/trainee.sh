@@ -478,7 +478,8 @@ trainee_ok() {
 }
 
 # trainee_queued_pick <harness> <item json lines> -> the first queued item, in queue order, the
-# harness's trainees may run: unpinned, with points or a size band (row, #pts/N or #size/), and trainee_ok.
+# harness's trainees may run: unpinned, with points or a size (row, #pts/N or any #size/ tag; trainee_why
+# judges the band), and trainee_ok.
 trainee_queued_pick() {
   local it
   while IFS= read -r it; do

@@ -168,7 +168,7 @@ trainee_start_ready() {
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   # The canary oracle runs before and the score after, outside the sandbox; the run's line starts from env -i.
   # A start that fails skips the run and the score (the tree is not at base); the settings go either way.
-  [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'exit 129' HUP TERM; { canary_err=\$(fleet-bench canary start c-7 2>&1) || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
+  [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'exit 129' HUP TERM; { canary_err=\$(fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
   # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
   # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
   # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
@@ -219,7 +219,7 @@ trainee_start_ready() {
   assert_success
   runs="$HOME/.agent/agy/runs" qr=$(printf %q "$HOME/.agent/agy/runs")
   line=$(grep -m1 'agy --output-format' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *"fleet-bench canary start c-7 2>&1) || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
+  [[ "$line" == *"fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
     fail "agy is not inside srt, flags ahead of -p: $line"
   [[ "$line" != *LITELLM_MASTER_KEY* ]] || fail "the master key reached the line"
