@@ -77,6 +77,17 @@ return Math.ceil(most);
 # The tallest window a shot grows to, so a runaway list cannot ask Firefox for a huge canvas.
 MAX_SHOT_HEIGHT = 16000
 
+def whole_page(m, width, height):
+    """The page as a base64 PNG, the window grown by what its scroller hides, then put back for the next hash."""
+    hidden = m.cmd("WebDriver:ExecuteScript", script=HIDDEN)["value"]
+    if hidden > 0:
+        m.cmd("WebDriver:SetWindowRect", width=width, height=min(height + hidden, MAX_SHOT_HEIGHT))
+    png = m.cmd("WebDriver:TakeScreenshot", full=True)["value"]
+    if hidden > 0:
+        m.cmd("WebDriver:SetWindowRect", width=width, height=height)
+    return png
+
+
 # How long a page may take to draw before the shot is taken anyway, with a warning.
 DRAW_TIMEOUT_MS = 20000
 
@@ -133,13 +144,7 @@ def main():
                 if a.budget is not None and (ms is None or wrong or ms > a.budget):
                     over.append(h)
                 continue
-            # Grow the window by what the page's scroller hides, shoot, then put it back for the next hash.
-            hidden = m.cmd("WebDriver:ExecuteScript", script=HIDDEN)["value"]
-            if hidden > 0:
-                m.cmd("WebDriver:SetWindowRect", width=a.width, height=min(a.height + hidden, MAX_SHOT_HEIGHT))
-            png = m.cmd("WebDriver:TakeScreenshot", full=True)["value"]
-            if hidden > 0:
-                m.cmd("WebDriver:SetWindowRect", width=a.width, height=a.height)
+            png = whole_page(m, a.width, a.height)
             path = os.path.join(a.out, f"{h.replace('/', '_').replace('?', '_')}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")
             with open(path, "wb") as f:
                 f.write(base64.b64decode(png))
