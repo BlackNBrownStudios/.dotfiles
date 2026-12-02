@@ -196,7 +196,7 @@ lease_stub() {
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 $2" = "held --lane" ] || exit 3
-c="$LEDGER_CONF_DIR/$3.conf"
+c="$AGENTCTL_CONF_DIR/$3.conf"
 grep -q '^SCOPE=every-node' "$c" && exit 0
 l=$(sed -n 's/^LEASE=//p' "$c"); v="LEASE_RC_${l:-fleet}"
 exit "${!v:-0}"
