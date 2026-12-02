@@ -265,6 +265,9 @@ EOF2
   assert_line 'landed #42'
   run board_calls
   assert_output --partial 'notes --profile personal ptask dotfiles --agent done ar-1 --proof pr:o/r#42 commit:fedcba987654'
+  # The link marks the row run first (agent-queue link), so a landing that stops short leaves it taken, not open
+  # for a promote to queue a second item on (ar-6521).
+  assert_output --partial 'notes --profile personal ptask dotfiles --agent run ar-1'
   run jq -r .row <<<"$(agent-queue show tidy-loader --json)"
   assert_output 'dotfiles:ar-1'
 }

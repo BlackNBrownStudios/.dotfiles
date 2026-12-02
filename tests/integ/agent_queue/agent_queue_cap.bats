@@ -328,18 +328,20 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   # Negative controls: the brief naming a plan file that is gone, a row that only mentions a plan,
   # and the same brief from no board pull are each held at the cap.
   mv "$SANDBOX/pp.md" "$SANDBOX/pp.gone"
-  run "$AQ" add --project level --priority low --from board:level:lv-9 --slug lv-9 "feat(level): pp P2: two" $'\n'"$brief"
+  run "$AQ" add --project level --priority low --from board:level:lv-12 --slug lv-12 "feat(level): pp P2: two" $'\n'"$brief"
   assert_failure 5
   mv "$SANDBOX/pp.gone" "$SANDBOX/pp.md"
   run "$AQ" add --project level --priority low --from board:level:lv-7 --slug lv-7 "feat(level): the plan of the planet, phase 2"
   assert_failure 5
   run env -u AGENT_CALLER_FAKE "$AQ" add --project level --priority low --slug p-human "$brief"
   assert_failure 5
-  # Dispatch's pull of that row, as fleet-dispatch pull-after promotes it, goes in past the cap.
-  run "$AQ" add --project level --priority low --from board:level:lv-9 --slug lv-9 "feat(level): pp P2: two" $'\n'"$brief"
+  # Dispatch's pull of that row, as fleet-dispatch pull-after promotes it, goes in past the cap. The stub
+  # files every story row as lv-9, which pp-p1 now works (a promote of it is refused, ar-6521), so the
+  # older chain's row is lv-12.
+  run "$AQ" add --project level --priority low --from board:level:lv-12 --slug lv-12 "feat(level): pp P2: two" $'\n'"$brief"
   assert_success
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
-  assert_output "lv-9,pp-p1,pp-p2"
+  assert_output "lv-12,pp-p1,pp-p2"
 }
 
 @test "only the board fills the queue: an agent's or a filer's add is filed as a board row, the human's and dispatch's go in" {
