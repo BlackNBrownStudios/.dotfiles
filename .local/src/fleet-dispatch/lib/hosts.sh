@@ -76,6 +76,7 @@ host_has() { [[ " $1 " == *" $2 "* ]]; }
 # sandbox and the sandboxed harnesses are built on it).
 host_start_why() {
   local kit l rc=0
+  l=$(store_split_why); [ -z "$l" ] || { echo "$1: $l; $2 stays queued"; return 1; }
   # ssh's 255 is a worker that did not answer; any other failure (an older fleet-dispatch, no kit verb) is an empty kit.
   if [ -n "${HOST_KIT[$1]+set}" ]; then kit=${HOST_KIT[$1]}; else kit=$(fleet_host_run "$1" fleet-dispatch kit 2>/dev/null) || { rc=$?; kit=''; }; fi
   [ "$rc" != 255 ] || { echo "$1 did not answer (fleet-dispatch kit there); $2 stays queued"; return 1; }
@@ -121,14 +122,13 @@ harness_prep() {
   printf '%s\t%s\t%s\n' "$cfg" "$run" "$cdir"
 }
 
-# store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age's red line:
-# a merge conflict with origin, a lost side, or no sync that reached origin in 30 minutes), or nothing while it is
-# current. A worker starts from its own clone, so a start there would not find its item, and reap cannot settle one
-# (store_fresh): 2026-12-01 09:58-17:33 this store sat in conflict while passes kept placing on razer-laptop, 24 of
-# its items read running with no session and 6 slugs got a second active file (ar-7271).
+# store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age --origin's
+# red line: a merge conflict with origin, no sync that reached it in 30 minutes, or a log it cannot read), or
+# nothing while it is current. A worker starts from its own clone, so a start there would not find its item, and
+# reap cannot settle one (store_fresh) (ar-7271).
 store_split_why() {
   local out
-  out=$(store-sync-age </dev/null 2>&1) && return 0
+  out=$(store-sync-age --origin </dev/null 2>&1) && return 0
   echo "this machine's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
 }
 

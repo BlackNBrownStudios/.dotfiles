@@ -241,8 +241,8 @@ host_lost() {
   if [ -z "${REAP_HOST[$h]+set}" ]; then
     REAP_HOST[$h]=0
     if fleet_host_run "$h" true >/dev/null 2>&1 || [ $? -ne 255 ]; then rm -f "$f"
-    elif ! store-sync-age >/dev/null 2>&1; then
-      # No witness of our own link: the store has not reached origin in 30 minutes (store-sync-age), so a
+    elif [ -n "$(store_split_why)" ]; then
+      # No witness of our own link: the store has not reached origin in 30 minutes (store_split_why), so a
       # worker that does not answer may be this machine cut off (2026-09-08: 21h of link loss): no miss is
       # counted, and one past DISPATCH_HOST_DEAD after the last starts the run again.
       logline "reap: fleet worker $h did not answer, and this machine has not synced the store in 30 minutes either: no miss counted"
