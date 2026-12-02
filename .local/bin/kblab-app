@@ -9,7 +9,10 @@
 #   kblab-app toggle              show or hide the panel; an empty panel opens the front door
 #   kblab-app view side|wide|full|cycle   set the panel's geometry (views.conf)
 #   kblab-app home                open the front door
+#   kblab-app route <url>         the link handler (kblab-open.desktop): a kblab link opens in the
+#                                 panel, any other in views.conf's browser
 #
+# kblab-open.desktop routes links only once it is the default browser (docs/kblab-panel.md).
 # Bound in hypr/conf/keybindings.lua (Super+O, Super+Alt+O) and leader.lua (Super+A l).
 # views.conf (this repo) holds each view's geometry and the Chromium flags; sites.conf (the
 # private overlay, since the hosts are private) holds the front door and the sections. Each
@@ -183,6 +186,26 @@ open_section() {
     open_url "$url"
 }
 
+# route <url>: a link to the front door's host, or a host under it, opens in the panel; any
+# other goes to the browser line of views.conf. A backslash counts as "/", as browsers read it, so
+# a host cannot be faked after one. With no sites.conf the note says so and the link still
+# opens in the browser.
+route() {
+    local url=$1 u home host browser
+    u=${url%%[?#]*}
+    host=$(url_host "${u//\\//}")
+    if [[ $url == http*://* ]] && home=$(front) && home=$(url_host "$home") \
+        && { [ "$host" = "$home" ] || [[ $host == *."$home" ]]; }; then
+        open_url "$url"
+        return
+    fi
+    need_conf views.conf
+    browser=$(conf views.conf browser)
+    [ -n "$browser" ] || die "no browser line in $CONF/views.conf"
+    # shellcheck disable=SC2086 # browser is a command and its words
+    setsid -f $browser "$url" >/dev/null 2>&1
+}
+
 panel_toggle() {
     need_conf views.conf
     if shown; then
@@ -212,7 +235,8 @@ main() {
         toggle) panel_toggle ;;
         view) [ -n "${2:-}" ] || die "usage: kblab-app view <name>|cycle"; view "$2" ;;
         home) open_home ;;
-        *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home" >&2; exit 2 ;;
+        route) [ -n "${2:-}" ] || die "usage: kblab-app route <url>"; route "$2" ;;
+        *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home | route <url>" >&2; exit 2 ;;
     esac
 }
 

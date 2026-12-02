@@ -25,6 +25,7 @@ setup() {
     *) printf "%s\n" "$*" >>"$CALLS" ;;
   esac'
   stub chromium 'echo "chromium $*" >>"$CALLS"'
+  stub firefox 'echo "firefox $*" >>"$CALLS"'
   stub setsid 'shift; "$@"'
   stub notify-send 'echo "$2" >>"$NOTES"'
 }
@@ -116,4 +117,40 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1";
   run cat "$NOTES"
   assert_line "views.conf missing: $KBLAB_APP_CONF/views.conf"
   assert [ ! -e "$CALLS" ]
+}
+
+@test "route: the front door's host and hosts under it open in the panel, any other in the browser" {
+  for url in https://lab.example/x https://Agents.lab.example/a?b=1; do
+    run "$SUBJECT" route "$url"
+    assert_success
+  done
+  for url in https://example.org/ 'https://evil.example/?u=lab.example' 'https://evillab.example/' \
+    'https://evil.example\@lab.example/' file:///tmp/a.html; do
+    run "$SUBJECT" route "$url"
+    assert_success
+  done
+  run grep -c -- "--app=" "$CALLS"
+  assert_output 2
+  run grep '^firefox' "$CALLS"
+  assert_output "firefox https://example.org/
+firefox https://evil.example/?u=lab.example
+firefox https://evillab.example/
+firefox https://evil.example\\@lab.example/
+firefox file:///tmp/a.html"
+}
+
+@test "route with sites.conf missing: a note names the file and the link still opens in the browser" {
+  rm "$KBLAB_APP_CONF/sites.conf"
+  run "$SUBJECT" route https://lab.example/x
+  assert_success
+  assert_equal "$(cat "$NOTES")" "sites.conf missing: $KBLAB_APP_CONF/sites.conf"
+  assert_equal "$(cat "$CALLS")" "firefox https://lab.example/x"
+}
+
+@test "kblab-open.desktop hands http and https links to kblab-app route" {
+  local entry="$REPO_ROOT/.local/share/applications/kblab-open.desktop"
+  run grep -x 'Exec=kblab-app route %u' "$entry"
+  assert_success
+  run grep -x 'MimeType=x-scheme-handler/http;x-scheme-handler/https;' "$entry"
+  assert_success
 }
