@@ -484,11 +484,36 @@ load 'main'
   assert_success
   [ ! -e "$NOTES_FIXTURE/started" ]
   [ -z "$(agent-queue list --state queued --json)" ]
-  run grep -c 'pull-after ga-1: row ga-2 was not queued: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$LOG"
+  run grep -c 'pull-after ga-1: row ga-2 was not queued: skip game: ga-2: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$LOG"
   assert_output 1
   # Negative control: back on, the same close queues and starts it.
   DISPATCH_OFF_PROJECTS='' run cmd_pull_after ga-1
   assert_equal "$(cat "$NOTES_FIXTURE/started")" "start --item ga-2"
+}
+
+@test "a hand promote leaves an off project's row on its board, and only start --now takes it (ar-7273)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  DISPATCH_OFF_PROJECTS=game run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  assert_failure
+  assert_output --partial 'skip game: ga-1: no worker covers game: it is on DISPATCH_OFF_PROJECTS'
+  run grep -c 'ptask game --agent --exact start' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  [ -z "$(agent-queue list --state queued --json)" ]
+  # start --now is the human's word past the switch, and the log says so.
+  DISPATCH_OFF_PROJECTS=game START_NOW=1 run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  assert_success
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+  run grep -c 'human start past #dispatch/off: game ga-1' "$LOG"
+  assert_output 1
+}
+
+@test "a hand promote queues the row once its project is back on (negative control for ar-7273)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  DISPATCH_OFF_PROJECTS='' run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  assert_success
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
 }
 
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {

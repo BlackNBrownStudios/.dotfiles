@@ -664,7 +664,7 @@ remote_panel_lines() {
       continue
     fi
     [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
-  done < <(fleet_hosts | jq -r .name)
+  done < <(fleet_peers)
   printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
     echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
   return 0
