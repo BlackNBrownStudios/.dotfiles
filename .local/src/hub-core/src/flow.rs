@@ -202,6 +202,10 @@ pub struct Link {
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
+    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`).
+    pub hold: String,
+    /// What a click on its switch does.
+    pub switch: Toggle,
     /// Why it does not run: the hold, or the gate.
     pub stop: Option<String>,
     /// The hold in force, for the switch (`can_release`) and the held detail.
@@ -233,6 +237,19 @@ impl LinkState {
             LinkState::Paused => "paused",
         }
     }
+}
+
+/// A link's switch: `hold` while it runs, `release` while a hold the human may lift stops it,
+/// `locked` while a session's claim stops it (its holder releases it), and `none` while a gate
+/// paused it or its holds cannot be read, since a hold would change nothing it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Toggle {
+    #[default]
+    Hold,
+    Release,
+    Locked,
+    None,
 }
 
 /// One line of the flow verdict as a surface draws it: a sentence with its Do, its tone, the page
@@ -889,6 +906,12 @@ impl Ctx<'_> {
             true => self.at(&r.from).unwrap_or_else(|| r.from.clone()),
             false => r.from.clone(),
         };
+        let switch = match (&self.stages.error, &r.held, state) {
+            (Some(_), _, _) | (None, None, LinkState::Paused) => Toggle::None,
+            (None, Some(h), _) if h.can_release => Toggle::Release,
+            (None, Some(_), _) => Toggle::Locked,
+            _ => Toggle::Hold,
+        };
         let (problems_n, problems) = problems(s);
         Link {
             key: r.stage.clone(),
@@ -899,6 +922,8 @@ impl Ctx<'_> {
             owner: r.owner.clone(),
             count: s.and_then(|s| s.moves_24h),
             state,
+            hold: r.hold.clone(),
+            switch,
             stop: hold.or(paused),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),

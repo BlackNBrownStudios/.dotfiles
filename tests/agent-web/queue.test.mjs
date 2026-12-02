@@ -21,6 +21,8 @@ let scrolled = 0;
 const parts = { "sec-candidates": { id: "sec-candidates", tagName: "DETAILS", open: false, scrollIntoView() { scrolled++; } }, "qt-head": part(), "qt-facets": part(), "qt-tiles": part(), "qt-body": part(), "q-list": part(), ...Object.fromEntries(["head", "facets", "tiles", "body", "tail", "fold", "sum"].map((k) => [`qc-${k}`, part()])) };
 const doc = { getElementById: (id) => (id === "flow" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [], posted = [];
+// The browser's confirm: each prompt it showed, and the answer it gives.
+let prompts = [], yes = true;
 let reply = {};
 const ctx = vm.createContext({
   console,
@@ -30,6 +32,8 @@ const ctx = vm.createContext({
   setInterval: () => 0,
   clearInterval() {},
   setTimeout: () => 0,
+  clearTimeout() {},
+  confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : typeof reply === "function" ? reply(url) : reply) }; },
@@ -41,7 +45,8 @@ const settle = () => new Promise((r) => setImmediate(r));
 // The shape hub_core::flow::Rail serializes to: six states, four links, each link drawn before
 // the state it feeds.
 const node = (key, label, o = {}) => ({ key, label, count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
-const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
+const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
+const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch)";
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "daily", state: "", section: "" } }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
@@ -54,7 +59,7 @@ const nodes = (over = {}) => [
 const links = (over = {}) => [
   link("intake", "want", "backlog", { count: 520 }),
   link("promote", "backlog", "queued", { count: 98 }),
-  link("dispatch", "queued", "running", { count: 660, state: "held", stop: "human: verify", owner: "fleet-dispatch", facts: ["Passes, last hour: 14 held by slots"] }),
+  link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: HELD, held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: ["Passes, last hour: 14 held by slots"] }),
   link("land", "review", "done", { count: 303 }),
 ].map((l) => ({ ...l, ...(over[l.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch held: human: verify.";
@@ -73,15 +78,15 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   const flipped = drawStrip(rail({ order: [...ORDER].reverse() }));
   assert.deepEqual([...flipped.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), [...ORDER].reverse(), "the order is hub-core's, not worked out here");
   assert.match(html, /class="rnode arrow stopped" data-rail="dispatch"/, "a held link is red");
-  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><span class="rsub">held<\/span>/);
-  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button>/, "a link that runs says no state");
+  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" aria-label="dispatch is held: release it">held<\/button>/);
+  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
   assert.equal((html.match(/rdetail/g) || []).length, 0, "a shut rail is one row");
   assert.match(html, /as of 10:20/);
   assert.match(html, /href="https:\/\/g\.example\/d\/kb-agents-overview"/);
   const open = drawStrip(rail(), null, null);
   assert.match(open, /class="rnode arrow stopped sel" data-rail="dispatch"/, "the head's link starts open");
-  assert.match(open, /<div class="rstop">Held: human: verify<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
+  assert.match(open, /<div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch\)<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
   assert.equal((open.match(/rdetail/g) || []).length, 1);
   assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#flow\/next">open<\/a>/, "a state with no problems links its table");
   assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#flow\/candidates">open<\/a>/, "agent backlog opens the Candidates");
@@ -89,14 +94,78 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
-  const html = drawStrip(rail({ links: { dispatch: { state: "paused", stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "none", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
   assert.match(html, /<span class="rsub">paused<\/span>/);
+  assert.doesNotMatch(html, /data-switch="dispatch"/, "a gate pause has no switch");
   assert.match(html, /<div class="rstop">Paused: load 26\.5 is over its cap of 19\.8<\/div>/);
   // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
-  const on = drawStrip(rail({ links: { dispatch: { state: "on", stop: null } } }));
+  const on = drawStrip(rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } }));
   assert.match(on, /class="rnode arrow" data-rail="dispatch"/);
   assert.doesNotMatch(on, /rsub">(held|paused)</);
+});
+
+// A click on a link's switch, or on the toast's Undo.
+const flip = (key) => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-switch]" ? { dataset: { switch: key } } : null) } });
+const undo = () => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail-undo]" ? {} : null) } });
+
+test("a link's switch holds its stage for Flow's own span and reason, asks first, and its toast undoes it", async () => {
+  const on = rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } });
+  drawStrip(on);
+  posted = []; prompts = []; yes = false;
+  flip("dispatch");
+  await settle();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /^Hold dispatch for 4 hours\? Nothing moves queued -> running/);
+  assert.deepEqual(posted, [], "NEGATIVE CONTROL: a prompt said no to posts nothing");
+  yes = true;
+  flip("dispatch");
+  await settle(); await settle();
+  assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ target: "dispatch", hours: "4", reason: "held from Flow", confirm: true })}`]);
+  const shown = drawStrip(on);
+  assert.match(shown, /<div class="toast" role="status"><span>dispatch held for 4 hours \(was on\)\.<\/span> <button class="btn sm primary" data-rail-undo>Undo<\/button>/);
+  // The Undo posts the opposite at once: the hold was already asked for.
+  posted = []; prompts = [];
+  undo();
+  await settle(); await settle();
+  assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ target: "dispatch", confirm: true })}`]);
+  assert.deepEqual(prompts, []);
+  assert.doesNotMatch(drawStrip(on), /class="toast"/);
+  posted = [];
+  drawStrip(rail());
+  flip("dispatch");
+  await settle(); await settle();
+  assert.match(prompts[0], /^Release dispatch\? Work moves queued -> running again\.$/);
+  assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ target: "dispatch", confirm: true })}`]);
+  // Its Undo says it is a new hold: the released one's end and reason are not restored.
+  assert.match(drawStrip(rail()), /dispatch released \(was held by human\)\.<\/span> <button class="btn sm primary" data-rail-undo>Hold again for 4 hours<\/button>/);
+  run("rsw.toast = null");
+});
+
+test("a refused switch write stays above the rail until dismissed", async () => {
+  const on = rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } });
+  drawStrip(on);
+  const real = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/action/") ? { ok: false, status: 409, statusText: "Conflict", text: async () => "dispatch is already held" } : real(url, o));
+  try {
+    flip("dispatch");
+    await settle(); await settle();
+  } finally { ctx.fetch = real; }
+  assert.match(drawStrip(on), /dispatch: .*already held.*<button class="btn sm" data-rail-x>Dismiss<\/button>/s);
+  fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail-x]" ? {} : null) } });
+  assert.doesNotMatch(drawStrip(on), /already held/);
+});
+
+test("a stage a session claimed reads held with no switch, and its panel names who lifts it", () => {
+  const claim = rail({ links: { dispatch: { switch: "locked", held: { resource: "dispatch", by: "agent-3", can_release: false } } } });
+  const html = drawStrip(claim, null, "dispatch");
+  assert.match(html, /<span class="rsw held" title="its holder releases it">held<\/span>/);
+  assert.doesNotMatch(html, /data-switch="dispatch"/);
+  assert.match(html, /<div class="muted">A session's claim: its holder releases it\.<\/div>/);
+  // A click that lands on no switch is the rail's pick.
+  posted = []; prompts = [];
+  flip("gone");
+  assert.deepEqual([posted, prompts], [[], []]);
 });
 
 test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
