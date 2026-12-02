@@ -454,6 +454,9 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         let today = chrono::Local::now().date_naive();
         out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
         out.extend(unreasoned_finding(&content).map(|f| format!("{label} {f}")));
+        if label == "agent board" {
+            out.extend(unbriefed_finding(&content).map(|f| format!("{label} {f}")));
+        }
         let unlinked = if label == "agent board" {
             tree.stories_without_feature(&content)
         } else {
@@ -858,6 +861,51 @@ pub(crate) fn unreasoned_finding(content: &str) -> Option<String> {
         "{} open row(s) with a priority and no #why/<reason> (first: line {first}; `notes ptask <p> tag --why <slug> <row>` gives one, the slugs are in priority-reasons.tsv)",
         rows.len()
     ))
+}
+
+/// The agent board's open rows a session may take that carry no brief (README "The task row",
+/// "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
+/// triage filed (`check(watch)`, `check(alert)`, or `<name> flipped red <day>`), an ask row
+/// (`ask:<id>` marker) and a plan-phase story (an `item:` detail, whose brief is the plan
+/// file). A finding, never a write refusal, so `ptask add` still takes a one-line row.
+pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let rows: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| {
+            l.starts_with("- [")
+                && md::is_open_task(l)
+                && !is_brief_exempt(l)
+                && !has_brief(&md::row_details(&lines, *i))
+        })
+        .map(|(i, _)| i + 1)
+        .collect();
+    let first = rows.first()?;
+    Some(format!(
+        "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; README \"The task row\", the brief)",
+        rows.len()
+    ))
+}
+
+fn is_brief_exempt(line: &str) -> bool {
+    let marker = line.find("<!--").map_or("", |i| &line[i..]);
+    crate::epics::is_epic(line)
+        || marker.split_whitespace().any(|t| t.starts_with("ask:"))
+        || line.contains("flipped red")
+        || is_check_red(line)
+}
+
+/// `check(watch): ` and `check(alert): `, the two types a red row is filed under.
+fn is_check_red(line: &str) -> bool {
+    row_type_area(line).is_some_and(|(t, a)| t == "check" && (a == "watch" || a == "alert"))
+}
+
+/// A row's details hold the brief when they carry a `goal:` line and a `check:` line, or an
+/// `item:` line, which names the plan whose phase this row is.
+fn has_brief(details: &[String]) -> bool {
+    let key = |k: &str| details.iter().any(|d| d.starts_with(k));
+    key("item: ") || (key("goal: ") && key("check: "))
 }
 
 /// A `<!-- ... -->` marker other than the bookkeeping ones (`carried:N`, `ask:<id>`): what
