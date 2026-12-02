@@ -469,6 +469,19 @@ fn an_old_section_id_opens_the_table_on_its_chip_and_other_words_search() {
     assert!(v.table.is_default());
 }
 
+/// Gaps are minutes from the step before: ready +10m, started +15m, waiting +35m, finished +30m.
+fn assert_timeline_gaps(tl: &str) {
+    for (stage, gap) in [
+        ("ready", "+10m"),
+        ("started", "+15m"),
+        ("waiting", "+35m"),
+        ("finished", "+30m"),
+    ] {
+        let row = tl.lines().find(|l| l.starts_with(&format!("{stage} ")));
+        assert!(row.is_some_and(|l| l.contains(gap)), "{stage}\n{tl}");
+    }
+}
+
 #[test]
 fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     let mut q = fixture();
@@ -499,9 +512,9 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     ] {
         assert!(s.contains(want), "{want} missing from\n{s}");
     }
-    // The rail above the table has a step called waiting too: read the timeline from the detail.
-    let s = &s[s.find("\nqueued ").expect("a timeline")..];
-    let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h}\n{s}"));
+    // The rail above the table has a step called waiting too: the timeline starts at queued.
+    let tl = &s[s.find("\nqueued ").expect("a timeline")..];
+    let at = |h: &str| tl.find(h).unwrap_or_else(|| panic!("{h}\n{s}"));
     let order = [
         "queued ",
         "ready ",
@@ -511,18 +524,9 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
         "merged ",
     ];
     let pos: Vec<usize> = order.iter().map(|h| at(&format!("\n{h}")) + 1).collect();
-    assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
-    // Gaps are minutes from the step before: ready +10m, started +15m, waiting +35m, finished +30m.
-    for (stage, gap) in [
-        ("ready", "+10m"),
-        ("started", "+15m"),
-        ("waiting", "+35m"),
-        ("finished", "+30m"),
-    ] {
-        let row = s.lines().find(|l| l.starts_with(&format!("{stage} ")));
-        assert!(row.is_some_and(|l| l.contains(gap)), "{stage}\n{s}");
-    }
-    assert!(line(s, "merged ").contains("abcdef1234"), "{s}");
+    assert!(pos.windows(2).all(|w| w[0] < w[1]), "{tl}");
+    assert_timeline_gaps(tl);
+    assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
     assert!(!s.contains("STATE "), "the detail replaces the table\n{s}");
     assert!(
         !s.contains("HISTORY"),
