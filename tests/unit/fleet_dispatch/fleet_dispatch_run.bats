@@ -376,7 +376,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'could not start queue item bad-launch (exit 1): command too long'
-  assert_output --partial 'finding firing: fix-game (starved pool:unity), every queue item waits'
+  assert_output --partial 'finding firing for game: fix-game (starved pool:unity), no other project has a queued item'
   assert_output --partial 'queued app: '
   assert_output --partial 'started app-agent-1: app: '
   assert_equal "$(outcome)" WORKED

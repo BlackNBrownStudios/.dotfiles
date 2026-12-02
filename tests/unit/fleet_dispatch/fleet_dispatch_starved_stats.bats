@@ -265,6 +265,16 @@ load 'main'
   assert_success
 }
 
+# ar-7280: a project-scoped hold names its projects in the lead and no longer ends "every queue item waits".
+@test "held_short and pass_gate: a lead naming projects keeps them in the Stopped line, the gate tally drops them" {
+  local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no other project has a queued item'
+  assert_equal "$(held_short "$why")" 'cluster for home-config: hc-1'
+  assert_equal "$(held_short 'finding firing for game: fix-game (starved pool:unity), 3 other items wait on run units or machine pace')" 'finding firing for game: fix-game'
+  assert_equal "$(held_short 'finding firing for game: fix-game (x), 1 other item waits on run units or machine pace')" 'finding firing for game: fix-game'
+  assert_equal "$(pass_gate "$why")" 'cluster'
+  assert_equal "$(pass_gate 'finding firing for game, app: fix-game (x), every queue item waits')" 'finding firing'
+}
+
 @test "stopped: a finding names its items without their pools, a long reason is cut at a clause, --json carries the line and the whole reason" {
   hold_for 90 'finding firing: dbs-7-boss (starved pool:other), house-sleep-dinner (starved pool:other), 5 more, every queue item waits'
   run cmd_stopped

@@ -408,11 +408,13 @@ load 'fleet_dispatch_run_holds'
   unset UNITS_FREE SHARE_LET_GO
   # Load holds the app item and the share the game item: the load names the pass.
   pick_item "$fleet"$'\n'"$other" && fail "an item was picked"
-  [[ "$PICK_WHY" == "machine pace: 1 on project share, 1 on machine pace; fix-game (project share: "* ]] || fail "a pass load held read: $PICK_WHY"
+  [[ "$PICK_WHY" == "machine pace: 1 on project share in game, 1 on machine pace; fix-game (project share: "* ]] || fail "a pass load held read: $PICK_WHY"
+  # The share holds one project; the tail says what else waits, never "every queue item".
+  [[ "$PICK_WHY" == *", 1 other item waits on run units or machine pace" ]] || fail "the tail read: $PICK_WHY"
   assert_equal "$(grep -c 'over the 0.99 pace, and no fleet worker takes it' <<<"$PICK_WHY")" 1
   # The negative control: with the share's item alone held, the share names the pass.
   pick_item "$fleet" && fail "the capped item was picked"
-  [[ "$PICK_WHY" == "project share full: fix-game (project share: "* ]] || fail "a pass the share alone held read: $PICK_WHY"
+  [[ "$PICK_WHY" == "project share full for game: fix-game (project share: "* ]] || fail "a pass the share alone held read: $PICK_WHY"
 }
 
 # 2026-12-01 (ar-7272): two NotReady k3s nodes held every home-config item from 15:00 to 16:46 while starved
@@ -431,14 +433,14 @@ load 'fleet_dispatch_run_holds'
   unset SHARE_LET_GO
   # The finding holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
-  assert_equal "$PICK_WHY" "cluster: 2 on infra: k3s nodes red, 1 on starved pool:unity; db-1 (starved pool:unity), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), every queue item waits"
+  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on starved pool:unity in game; db-1 (starved pool:unity), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no other project has a queued item"
   assert_equal "$(held_clears "$(held_short "$PICK_WHY")")" "Clears when fleet-shepherd infra reads the k3s cluster green"
   # Negative control: one cause alone gets no tally, as before.
   pick_item "$hc1"$'\n'"$hc2" && fail "an item was picked"
-  assert_equal "$PICK_WHY" "cluster: hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), every queue item waits"
+  assert_equal "$PICK_WHY" "cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no other project has a queued item"
   # A tie keeps the old order: the finding leads.
   pick_item "$db"$'\n'"$hc1" && fail "an item was picked"
-  [[ "$PICK_WHY" == "finding firing: 1 on starved pool:unity, 1 on infra: k3s nodes red; db-1 "* ]] || fail "a tie read: $PICK_WHY"
+  [[ "$PICK_WHY" == "finding firing for game: 1 on starved pool:unity in game, 1 on infra: k3s nodes red in home-config; db-1 "* ]] || fail "a tie read: $PICK_WHY"
 }
 
 # 2026-11-23 (ar-4499): 86 of 124 fleet Claude starts in 24h went out on the let-go, a light fleet item
