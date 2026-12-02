@@ -353,13 +353,18 @@ inbox_lines() {
   done | jq -sc --rawfile out <(printf '%s' "$out") '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
 }
 
-# ingest_flow <now> -> {doors, out} over the 24h of the notes ingest record before <now>; fails when
-# the record cannot be read. doors: one {door, rows, lines} per writer (door: human, a runner by its
+# ingest_flow <now> [<flow>] -> {doors, out, arrows, loops, exits} over the 24h of the notes ingest record before <now>;
+# fails when the record cannot be read. <flow> is pipeline_registry's `flow`: the registry's arrows, loops and exits
+# with their ledger specs. loops and exits are {<id>: n}, the events each one's ledger names (flow.json: stage and
+# action, and `where`, `has` and `unless` on other fields), in the registry's order. arrows is {<id>: n}, the events
+# of the arrow's ledger stage and actions that no loop or exit names and that no loop lists among its `causes` (a
+# cause "<stage> <action>" is the dispatch or land record of a move the loop already counts), so a forward count
+# is forward moves only (plan expressive-conjuring-twilight P3). doors: one {door, rows, lines} per writer (door: human, a runner by its
 # conf NAME in LEDGER_CONF_DIR, else session), most first. rows are the rows it put on a board (an
 # added row, or an inbox line it filed); lines are what it put in an inbox, which triage later files
 # under its own door. out: {merged, done, dup, moved, dropped}, each event counted by out_kind.
 ingest_flow() {
-  local runners c n
+  local runners c n flow=${2:-'{}'}
   [ -r "$BENCH_INGEST" ] || return 1
   # every conf, a hand-fired or switched-off one too: it may have written in the window; named as scheduled_runner names it
   runners=$(for c in "$LEDGER_CONF_DIR"/*.conf; do
@@ -368,22 +373,40 @@ ingest_flow() {
     done \
     | jq -Rnc '[inputs | {key: ., value: true}] | from_entries')
   # the date prefix is a cheap first cut, two days back so no time zone loses an event; the epoch decides
-  jq -Rnc --argjson t "$1" --arg day "$(date -d "@$(($1 - 172800))" +%F)" --argjson runners "$runners" "$JQ_LIB"'
+  jq -Rnc --argjson t "$1" --arg day "$(date -d "@$(($1 - 172800))" +%F)" --argjson runners "$runners" --argjson flow "$flow" "$JQ_LIB"'
+    # does this event carry the ledger spec: its stage and action, then `where` (each field starts with one of its
+    # prefixes), `has` (each field is set) and `unless` (no field starts with one of its prefixes)
+    def starts($f; $ps): (.[$f] | if type == "string" then . as $v | any($ps[]; . as $p | $v | startswith($p)) else false end);
+    def hit($l): . as $e | .stage == $l.stage and .action == $l.action
+      and all(($l.where // {}) | to_entries[]; . as $w | $e | starts($w.key; $w.value))
+      and all(($l.has // [])[]; . as $k | $e[$k] | . != null and . != "")
+      and all(($l.unless // {}) | to_entries[]; . as $w | $e | starts($w.key; $w.value) | not);
+    def counts($specs; $ev): [$specs[]? | . as $s | {key: $s.id, value: ([$ev[] | select(hit($s.ledger))] | length)}] | from_entries;
     [inputs | fromjson? | objects | select((.ts | type) == "string" and .ts[0:10] >= $day)
      | select(((.ts | epoch) // 0) as $e | $e > $t - 86400 and $e <= $t)] as $ev
     | {doors: ([$ev[] | select(.action | IN("added", "filed")) | {door: door($runners), line: (.action == "added" and .stage == "intake")}]
                | group_by(.door) | map({door: .[0].door, rows: map(select(.line | not)) | length, lines: map(select(.line)) | length})
                | sort_by([-(.rows + .lines), .door])),
-       out: (reduce ($ev[] | out_kind) as $k ({merged: 0, done: 0, dup: 0, moved: 0, dropped: 0}; .[$k] += 1))}' "$BENCH_INGEST"
+       out: (reduce ($ev[] | out_kind) as $k ({merged: 0, done: 0, dup: 0, moved: 0, dropped: 0}; .[$k] += 1)),
+       loops: counts($flow.loops; $ev), exits: counts($flow.exits; $ev),
+       arrows: (($flow.loops // [] | map(.causes[]?)) as $causes | ([$flow.loops[]?, $flow.exits[]?] | map(.ledger)) as $moves
+         | [$flow.arrows[]? | . as $a | {key: $a.id, value: ([$ev[] | select(.stage == $a.stage and (.action | IN($a.actions[]?))
+              and ("\(.stage) \(.action)" | IN($causes[]) | not)
+              and (. as $e | any($moves[]; . as $m | $e | hit($m)) | not))] | length)}] | from_entries)}' "$BENCH_INGEST"
 }
 
-# pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the flow registry, in its order; says so
-# and fails when it cannot be read, names no state, or has a state or arrow with no id. The registry's `arrows`
+# pipeline_registry -> {states: [<id>], stages: [{id, from, to}], flow: {arrows, loops, exits}} from the flow registry,
+# in its order; says so and fails when it cannot be read, names no state, has a state or arrow with no id, or a
+# loop or exit whose ledger is not a stage and an action (ingest_flow counts them by it; an arrow with no ledger
+# stage and actions has no count). The registry's `arrows`
 # go out under `stages` on purpose: pipeline.json and its readers keep that key until the Flow tab phases
-# (plan expressive-conjuring-twilight P4, P5) rename it with them.
+# (plan expressive-conjuring-twilight P4, P5) rename it with them. `flow` is what ingest_flow counts.
 pipeline_registry() {
-  jq -ce '{states: [.states[].id], stages: [.arrows[] | {id, from, to}]}
-    | select(.states != [] and all(.states[], .stages[].id; type == "string"))' "$(stage_file)" 2>/dev/null ||
+  jq -ce '{states: [.states[].id], stages: [.arrows[] | {id, from, to}],
+      flow: {arrows: [.arrows[] | select((.ledger.stage | type) == "string" and (.ledger.actions | type) == "array") | {id, stage: .ledger.stage, actions: .ledger.actions}],
+             loops: [(.loops // [])[] | {id, causes, ledger}], exits: [(.exits // [])[] | {id, ledger}]}}
+    | select(.states != [] and all(.states[], .stages[].id; type == "string")
+        and all(.flow.loops[], .flow.exits[]; (.id | type == "string") and (.ledger.stage | type == "string") and (.ledger.action | type == "string")))' "$(stage_file)" 2>/dev/null ||
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }
 
@@ -420,7 +443,9 @@ pipeline_registry() {
 # `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first,
 # then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
 # whose age p90 is furthest past its bound, null while every step is inside it. A source that cannot
-# be read leaves its numbers null. doors_24h and out_24h are ingest_flow's doors and out. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
+# be read leaves its numbers null. doors_24h, out_24h, loops and exits are ingest_flow's doors, out, loops and exits (loops and
+# exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
+# also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
   local t=$1 items fin board rec inbox stop hr ing adm acts verdicts lim='{}' ev=null prof='' reg
   reg=$(pipeline_registry) || return 1
@@ -442,7 +467,7 @@ pipeline_json() {
     | jq -Rnc '[inputs | fromjson? | objects | select((.ts | type) == "string")]')
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   bench_profile && prof=$BENCH_PROFILE
-  ev=$(ingest_flow "$t") || ev=null
+  ev=$(ingest_flow "$t" "$(jq -c .flow <<<"$reg")") || ev=null
   jq -cn --argjson t "$t" --argjson reg "$reg" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
      --arg prof "$prof" --argjson ev "$ev" \
      --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") \
@@ -505,7 +530,7 @@ pipeline_json() {
           problems_n: $f.problems_n, problems: ($f.problems // []),
           blocked: (if $s == "queued" and $stop != null then $stop.line else null end)}
        + (if $s == "dispatch" then {held: ($stop.why // $hr.held), held_kind: $hr.held_kind} else {} end);
-    [$reg.states[] | row(.; "step")] as $rows | [$reg.stages[] | row(.id; "stage") + {from, to}] as $stages
+    [$reg.states[] | row(.; "step")] as $rows | [$reg.stages[] | row(.id; "stage") + {from, to, moves_24h: $ev.arrows[.id]}] as $stages
     | (if $a == null or $r == null then null
        else ($r.steps | map(.step as $s | (.items // [])[] | {key: ., value: $s}) | from_entries) as $rec
          | ($a | map({key: .slug, value: .state}) | from_entries) as $st
@@ -515,7 +540,7 @@ pipeline_json() {
     | (if $inbox_open == null or $i == null then null else $inbox_open - ($i | length) | fabs end) as $inbox_drift
     | ($rows + $stages | map(. + {id: (.step // .stage)}) | [.[] | select(.verdict == "stopped")] + ([.[] | select(.verdict == "over")] | sort_by(-.score)) | first) as $worst
     | {as_of: $t, since: $r.since, items_since: $r.items_since, drift: $drift, inbox_drift: $inbox_drift,
-       doors_24h: $ev.doors, out_24h: $ev.out,
+       doors_24h: $ev.doors, out_24h: $ev.out, loops: $ev.loops, exits: $ev.exits,
        bottleneck: ($rows | map(select((.ratio // 0) > 1)) | max_by(.ratio) | if . then {step, age_p90_min, bound, ratio} else null end),
        headline: ($worst | if . == null then null else
          .id as $id | (if .score == null then "" else " (\(.score * 100 | round)% of \(.measure_bound | if $id == "promote" then . else mdur end))" end) as $of
@@ -599,6 +624,8 @@ cmd_pipeline() {
       else "doors 24h (rows filed, + inbox lines): \(map("\(.door) \(.rows)\(if .lines > 0 then " +\(.lines)" else "" end)") | join(", "))" end),
     (.out_24h | if . == null then empty
       else "out 24h: merged \(.merged), done \(.done), dup \(.dup), moved \(.moved), dropped \(.dropped)" end),
+    (.loops | if . == null then empty else "loops 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
+    (.exits | if . == null then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
     (.admission | if . == null then "cap: unreadable" elif .on | not then "cap: off, \(.runnable) runnable"
       else "cap: \(.runnable) runnable against a cap of \(.limit)\(if .runnable > .limit then ", over by \(.runnable - .limit)" else "" end)" end),
     (.mix | if . == null then "mix: unreadable"

@@ -228,6 +228,58 @@ bats_require_minimum_version 1.5.0
   refute_line --regexp '^out 24h'
 }
 
+@test "pipeline: loops, exits and each arrow's forward moves are counted per registry id over the last 24h of the record (P3)" {
+  pipeline_fixture
+  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts} + $2"; }
+  mv() { ev "$1" "{stage: \"queue\", action: \"item-moved\", item: \"i1\", why: \"$2\"}"; }
+  {
+    mv 600 'running -> queued'; mv 700 'running -> queued: reaped'; mv 800 'queued -> running'
+    mv 900 'review -> queued'
+    mv 1000 'running -> waiting'; mv 1100 'review -> waiting'
+    mv 1200 'waiting -> running'
+    mv 1300 'done (a failed close reopened) -> running'
+    ev 1400 '{stage: "intake", action: "added", from: "outbox", item: "i1", text: "a follow-up"}'
+    ev 1450 '{stage: "intake", action: "added", from: "outbox", text: "a line with no item is no follow-up"}'
+    ev 1500 '{stage: "queue", action: "item-cancelled", item: "i2", why: "returned: made room"}'
+    ev 1600 '{stage: "queue", action: "item-cancelled", item: "i3", why: "cancelled by the human"}'
+    ev 1700 '{stage: "queue", action: "item-cancelled", item: "i4", why: "cancelled by the human"}'
+    for a in dropped dup refused capped; do ev 1800 "{stage: \"intake\", action: \"$a\"}"; done
+    ev 1900 '{stage: "intake", action: "filed", lane: "human"}'
+    ev 1950 '{stage: "intake", action: "filed", lane: "agent"}'
+    ev 2000 '{stage: "dispatch", action: "started"}'; ev 2100 '{stage: "dispatch", action: "started"}'
+    ev 2200 '{stage: "dispatch", action: "reaped"}'; ev 2300 '{stage: "land", action: "land-failed", why: "conflict"}'
+    ev 2400 '{stage: "land", action: "merged"}'; ev 2500 '{stage: "promote", action: "promoted"}'
+    # outside the window, and no stage: none of them counts
+    mv 90000 'running -> queued'; ev 90000 '{stage: "dispatch", action: "started"}'
+    ev 3000 '{action: "item-moved", why: "running -> queued"}'
+    echo 'not json'
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  json=$output
+  # every registry id, in its order, and nothing else
+  assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '[[.loops[].id], [.exits[].id]]' "$AGENT_FLOW_FILE")"
+  assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"resume":1,"reopen":1,"follow-up":1,"return":1}'
+  assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"capped":1,"to-sheet":1,"cancelled":2}'
+  # an arrow counts its own forward moves: not what a loop or an exit names, not a loop's cause record
+  assert_equal "$(jq -c '[.stages[] | [.stage, .moves_24h]]' <<<"$json")" '[["intake",2],["promote",1],["dispatch",2],["land",1]]'
+  run "$SUBJECT" pipeline
+  assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, resume 1, reopen 1, follow-up 1, return 1'
+  assert_line 'exits 24h: dropped 1, dup 1, refused 1, capped 1, to-sheet 1, cancelled 2'
+  # NEGATIVE CONTROL: a loop planted in the registry is counted by its own ledger, so the list is the registry's
+  jq '.loops += [{"id": "planted", "from": ["queued"], "to": ["queued"], "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["queued -> running"]}}}]' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
+  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+  assert_equal "$(jq -c '.loops.planted' <<<"$output")" 1
+  # an unreadable record leaves them null, never 0
+  rm "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --json
+  assert_equal "$(jq -c '[.loops, .exits, .stages[0].moves_24h]' <<<"$output")" '[null,null,null]'
+  # a loop with no ledger action fails the rollup, as an unreadable registry does
+  jq '.loops[0].ledger |= del(.action)' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
+  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+  assert_failure 1
+}
+
 # pipeline_flow_fixture: pipeline_fixture plus the admission cap and the class mix, canned in $ADM
 # and $MIX (agent-queue admission --json, agent-queue mix --json), both inside their bounds.
 pipeline_flow_fixture() {
