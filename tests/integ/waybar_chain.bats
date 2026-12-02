@@ -100,16 +100,16 @@ send() {
 
 @test "no document, a stale one, or no node for the state reads the chip word and ? in amber" {
   run "$MODULE" inbox
-  assert_equal "$(text)" "<span color='$D'>In</span> <span color='$Y'>?</span>"
+  assert_equal "$(text)" "<span color='$Y'>In ?</span>"
   assert_equal "$(class)" warn
   assert_output --partial "no summary/bar on broker.test"
   rm -f "$CHAIN_CACHE"
   send main 99000 false '[]' "$(mknode inbox In '"5"' "" ok "" 0)"
   run "$MODULE" inbox
-  assert_equal "$(text)" "<span color='$D'>In</span> <span color='$Y'>?</span>"
+  assert_equal "$(text)" "<span color='$Y'>In ?</span>"
   assert_output --partial "summary/bar is 16m old"
   run "$MODULE" queued
-  assert_equal "$(text)" "<span color='$D'>queued</span> <span color='$Y'>?</span>"
+  assert_equal "$(text)" "<span color='$Y'>queued ?</span>"
 }
 
 @test "the newest document wins over a former lease holder's retained copy" {

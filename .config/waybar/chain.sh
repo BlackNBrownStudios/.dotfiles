@@ -86,12 +86,8 @@ word() {
     "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}" 2>/dev/null)"
   printf '%s' "${w:-$key}"
 }
-# unread <why>: the chip as `<word> ?` in amber, the hover why; exit 0 so the bar shows it.
-unread() {
-  emit "$(paint "$(label_colour)" "$(pango_esc "$(word)")") $(paint "$C_YEL" '?')" \
-    "<b>$(pango_esc "$(word)")</b>  not read: $(pango_esc "$1")" warn
-  exit 0
-}
+# unread <why>: the chip as `<word> ?` in amber, the hover why (pango.sh waybar_unknown exits 0).
+unread() { waybar_unknown "$(pango_esc "$(word)")" "<b>$(pango_esc "$(word)")</b>  not read:" "$1"; }
 [ "$status" = ok ] || unread "$at_or_why"
 at="$at_or_why"
 ((now - at > LATE_SECS)) && unread "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
