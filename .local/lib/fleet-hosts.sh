@@ -343,7 +343,7 @@ _fh_ssh() {
 _fh_here() {
   local drop=()
   [ "${1##*/}" = agent-queue ] || drop=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
-  if [ "${FLEET_SSH_STDIN:-0}" = 1 ] || [ "${FLEET_SSH_TTY:-0}" = 1 ]; then
+  if [ "${FLEET_SSH_STDIN:-0}" = 1 ] || [ "${FLEET_SSH_TTY:-0}" = 1 ]; then # mechanism: a caller's per-call flag, read as _fh_ssh reads it
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@"
   else
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@" </dev/null
