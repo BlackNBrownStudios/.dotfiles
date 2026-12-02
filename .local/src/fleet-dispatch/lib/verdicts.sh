@@ -584,7 +584,9 @@ ask_stale_skips() {
 # verdict still holds for its text and details, is a skip, and carries the exit `hold` (so `exits` has run:
 # a skip with no exit yet, a plan tag or an exit to the sheet is not the drain's), in a project the judge
 # covers (exits_eligible: a game is off, a draft is not judged), and the row is open, not an epic or a
-# parent, not gated (#after/, #pr/, #ask/), not a keyed triage row. Each is dropped with `--why "moved: inbox"`,
+# parent, carrying no gate tag of any form (GATE_ST: #after/, #pr/, #ask/, #hold/ ...; a failed gate read drains nothing), not a keyed triage row.
+# A human-lane row drains only when its rule names no person (DISPATCH_HUMAN_RULES, kind, human-merge): a human-lane skip
+# takes `hold` whatever its rule (skip_exit_pick), and a row a person must do belongs on their sheet. Each is dropped with `--why "moved: inbox"`,
 # then its text goes to the outbox as `#p:<project> <text> (was <id>)` with no `#agent`, so inbox-triage
 # files it again on whichever lane fits and the judge reads it new. The drop goes first: a row both open and
 # in the outbox would read as a twin, and a failed outbox line reopens the row. Every row moved is a line of
@@ -594,7 +596,7 @@ ask_stale_skips() {
 # triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
 # judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
 cmd_drain() {
-  local tab=$'\t' key m dry='' board elig rows prof p lane id raw line dsig dj body det moved=0 failed=0
+  local tab=$'\t' key m g dry='' board elig rows prof p lane id raw line dsig dj body det tags moved=0 failed=0
   local -a flag
   local -A seen=()
   case "${1:-}" in
@@ -602,19 +604,25 @@ cmd_drain() {
     --dry-run) dry=1 ;;
     *) say "usage: fleet-dispatch drain [--dry-run]"; return 2 ;;
   esac
+  load_gates
+  [ -z "$GATES_FAILED" ] || { say "drain: $GATES_FAILED, so no row is drained"; return 1; }
   board=$(notes board --json 2>/dev/null) || { say "drain: notes board --json failed"; return 1; }
   elig=$(exits_eligible)
-  rows=$(jq -r --argjson elig "$elig" --argjson n "$DISPATCH_DETAIL_CHARS" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map(select(.verdict == "skip" and .exit == "hold" and usable($prules))) | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
+  rows=$(jq -r --argjson elig "$elig" --argjson n "$DISPATCH_DETAIL_CHARS" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
+      --arg hrules " $DISPATCH_HUMAN_RULES kind human-merge " "$ROW_JQ"'
+    ($v | map(select(.verdict == "skip" and .exit == "hold" and usable($prules)
+        and (.lane == "agent" or (.rule as $r | $hrules | contains(" \($r) ") | not))))
+      | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
     | .rows[]? | select(.state == "open" and .id != null and (.lane == "agent" or .lane == "human") and (.type // "") != "epic"
         and ($parents[.id] | not) and (plan_tagged | not) and (bench_keyed | not) and (.requested != true)
-        and (.project as $pj | $elig | index($pj)) != null
-        and (any((.tags_cased // .tags // [])[]?; startswith("after/") or startswith("pr/") or startswith("ask/")) | not))
+        and (.project as $pj | $elig | index($pj)) != null)
     | $by["\(.project)\t\(.lane)\t\(.id)"] as $d | select($d != null)
-    | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\(.raw)"' <<<"$board") || return 1
-  while IFS=$'\t' read -r prof p lane id line dsig dj det raw; do
+    | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\((.tags_cased // .tags // []) | if length > 0 then join(" ") else "-" end)\t\(.raw)"' <<<"$board") || return 1
+  while IFS=$'\t' read -r prof p lane id line dsig dj det tags raw; do
     [ -n "$id" ] || continue
+    # a gate of any form is something the row waits on, as ask_stale_skips reads it
+    for g in $tags; do [ -z "${GATE_ST[$g]+x}" ] || continue 2; done
     [ "$line" = - ] || [ "$(row_sig "$raw")" = "$line" ] || continue
     [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}

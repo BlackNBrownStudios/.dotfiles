@@ -1284,3 +1284,29 @@ exits: sheet 1'
   run cmd_drain --dry-run
   assert_output --partial 'drain: 1'
 }
+
+@test "drain: a human-lane row whose rule names a person stays on the sheet, and a row on a #hold/ gate keeps it (ar-7226)" {
+  exits_fixture
+  row game human gh-1 "- [ ] feat(game): playtest the door <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] feat(game): merge the release PR <!-- id:gh-2 -->"
+  row game human gh-3 "- [ ] feat(game): an unclear human row <!-- id:gh-3 -->"
+  row game agent ga-1 "- [ ] feat(game): held by a stale ask #hold/row-ga-1 <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] feat(game): an unclear agent row <!-- id:ga-2 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game human gh-1 '[]' '[]'; board_row game human gh-2 '[]' '[]'; board_row game human gh-3 '[]' '[]'
+  board_row game agent ga-1 '["hold/row-ga-1"]' '[]'; board_row game agent ga-2 '[]' '[]'
+  local k lane rule
+  for k in gh-1:human:needs-person gh-2:human:human-merge gh-3:human:unclear ga-1:agent:unclear ga-2:agent:unclear; do
+    rule=${k##*:}; k=${k%:*}; lane=${k#*:}; k=${k%:*}
+    verdict game "$lane" "$k" skip
+    jq -c --arg k "$k" --arg r "$rule" 'if .key == $k then .rule = $r | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  done
+  printf '%s\n' '- (human-merge) a merge' >> "$DISPATCH_POLICY"
+  run cmd_drain --dry-run
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd,)" 'drain	game	agent	ga-2,drain	game	human	gh-3,drain: 2'
+  # NEGATIVE CONTROL: with no gate read for #hold/row-ga-1, it drains as before the fix
+  GATES_LOADED=1 GATES_FAILED=''; declare -gA GATE_ST=()
+  run cmd_drain --dry-run
+  assert_output --partial "drain	game	agent	ga-1"
+}
