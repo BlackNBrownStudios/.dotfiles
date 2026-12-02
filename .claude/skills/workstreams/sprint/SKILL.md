@@ -26,13 +26,13 @@ Not for fixing or re-sending a release the system cut (builds, Steam upload, the
 ## Where a sprint lives
 
 - The snapshot is the `## Committed` section of the window's own file, `<project>/sprints/<vX.Y.Z>.md`; `notes projects --sprints <project> [--json]` lists the scored past windows, and `--version vX.Y.Z --json` adds one sprint's rows with their outcomes. The head line carries `opened=`, `due=`, and for a locked sprint `locked=` and `cut=`.
-- Only a `#prio/focus` project runs sprints (`stages.md`, "Release windows"), and a focus ends on its `Focus until:`. Locking a sprint (`--commit --hours`) on a focus project moves that end out to the sprint's cut, so the freeze lasts the sprint; it never puts a project on focus. `notes board --json` lists its open window, and the next one queued behind it, under `.sprints`: `project`, `profile`, `version`, `committed`, `done`, `carried`, `opened`, `locked`, `cut`, `due`, `remaining_weight`, `rate_per_hour`, `tasks`, `uncommitted`, `queued`, `start`. Projects > Board shows the same rows in its Sprints table.
-- A project with no entry there has no sprint: either it is not focus (its window, if any, still scores its cut and sets its state word) or it has no window (state `flow`, `stages.md`, "Project state"). To give a project a sprint, the human makes it focus first: `notes projects --prio <project> --set focus`.
+- A `#prio/focus` project runs sprints, and so does any project while a sprint lock on its open version runs, up to the lock's cut (`stages.md`, "Release windows"). A focus ends on its `Focus until:`; locking a sprint (`--commit --hours`) on a focus project moves that end out to the sprint's cut, so the freeze lasts the sprint; it never puts a project on focus. `notes board --json` lists its open window, and the next one queued behind it, under `.sprints`: `project`, `profile`, `version`, `committed`, `done`, `carried`, `opened`, `locked`, `cut`, `due`, `remaining_weight`, `rate_per_hour`, `tasks`, `uncommitted`, `queued`, `start`, `slots`. Projects > Board shows the same rows in its Sprints table.
+- A project with no entry there has no sprint: either it is not focus and holds no running lock (its window, if any, still scores its cut and sets its state word) or it has no window (state `flow`, `stages.md`, "Project state"). A lock (step 3) gives any project a sprint until its cut; `notes projects --prio <project> --set focus` keeps one on past it.
 - A project name resolves across profiles, so `--profile` is not needed.
 
 ## Steps
 
-1. **Read the state first.** Check the project is focus; if `notes projects --prio <project>` does not print `focus`, it has no sprint to read or lock, so ask the human whether to make it focus before any step below.
+1. **Read the state first.** A project with no `.sprints` entry has no sprint to read; it gets one by a lock (step 3), focus or not.
 
    ```bash
    notes projects --prio <project>
@@ -56,6 +56,8 @@ Not for fixing or re-sending a release the system cut (builds, Steam upload, the
    - The human lane commits nothing, because it has no measured pace.
    - A session runs it only on a version with no snapshot yet. Replacing a snapshot is a relock, which only the human can run from their own terminal; nothing waits on one (step 4). Every roll writes the next version's snapshot, so a rolled open version is usually already locked; a session sets up the next sprint by queueing it (step 7).
    - A lock that would commit no rows is refused, and the earlier snapshot stays.
+
+   `--slots N` (with `--hours`) caps how many of the sprint's rows run at once: it writes `slots=N` on the head, and dispatch starts the sprint's rows first up to N live, then holds the next (`sprint slots: ...` in its log) while still inside the pace target and each account's room. A lock whose slots, added to every other open sprint's, would pass the live target (`fleet-dispatch headroom --json` `.target`) is refused before anything is written, and so is one when that target cannot be read. Without `--slots` dispatch starts the sprint's rows as before.
 
    `--commit <project>` without `--hours` only records a window that opened with no snapshot, due on the cadence day. It never replaces one.
 
