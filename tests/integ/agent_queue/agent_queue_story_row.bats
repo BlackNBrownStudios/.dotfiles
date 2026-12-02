@@ -770,7 +770,7 @@ notes ptask game --agent unstart gm-5'
   assert_output 0
   run "$AQ" add --running --project level --row lv-2 --slug linked "feat(menu): the row's work"
   assert_success
-  assert_called "ingest record --stage promote --action promoted --from level --item linked --id lv-2 --to running --why door=self -- feat(menu): the row's work"
+  assert_called "ingest record --stage promote --action promoted --from level --id lv-2 --item linked --to running --why door=self -- feat(menu): the row's work"
   run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # A title that names an open row links it, but is no --row: no promote step.
