@@ -10,7 +10,7 @@
 # kind out). Any other name is read from `hub cards --json --figures`: sessions_headline (live
 # sessions, every host, less the fleet's own), sessions_working, sessions_need_you, sessions_stalled,
 # sessions_ready_to_close; done_shipped and done_checks (queue items closed today with and without a
-# merge; done_headline is the day-log record's PRs merged); costs_headline (the fleet cost over 24h,
+# merge; done_headline equals done_shipped, and done_prs_merged is the day-log record's PRs merged); costs_headline (the fleet cost over 24h,
 # agent-usage fleet-cost, whole dollars), costs_api_cash and costs_sub_burn, its two parts by who bills them. A card
 # figure absent from the answer is a card whose reader failed.
 # Prints "?" and exits 1 when the count cannot be read, and for a Needs you 0 counted while a read
