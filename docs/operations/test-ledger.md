@@ -35,7 +35,7 @@ One row per execution of a test case, read once from every finished run of a rep
 | `unproven` | fails left out of `f`: a lone red on a branch (it may be the change's own red) and a break |
 | `verdict` | `broken` (failed 2 commits in a row, latest state), else `flaky` (`f > 0`), else `stable` (bound at or under the lift bound), else `thin` |
 | `cause` | the cause table's first signature that matches the failures; with none, the cause naming the one arm the fails came from (`batch` for a batch-only fail); else `unclassified` |
-| `false_red` | gate runs (lane `gate`) red where a later green run of the same tested commit ran every class that went red, over gate runs with rows; a green run of other classes clears nothing |
+| `false_red` | gate runs (lane `gate`) red where a later green run of the same tested commit ran every class that went red, over gate runs with rows; a green run of other classes clears nothing, nor does one started before the red run's failed cases began (its `dir` stamp), such as a sibling in a fan-out of repeats |
 
 The rules and their numbers are the module doc of `flake.rs`; the counts are provisional (revisit when a lone red is read as a break). The false-red rate counts only runs the ledger holds: a run with an infra mark is in neither count, so it is lower than the run-level rate until a back-fill covers the window.
 

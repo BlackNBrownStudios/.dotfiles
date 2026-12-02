@@ -33,7 +33,10 @@
 //! in it (`cases::class_share`), and it is a false red when each class (or bats file) that went red
 //! in it passed in a later gate run of the same tested commit. A run that never re-ran a red class
 //! clears nothing: two branches' class runs share a commit, and a main run of three other classes
-//! once read as clearing reds it never re-ran (ar-6983).
+//! once read as clearing reds it never re-ran (ar-6983). Nor does a run started before the red
+//! run's failed cases began (the run folder's stamp in `dir`): it was started beside the red, not
+//! after it, as a fan-out of repeats is, and nine runs one session started in 13 seconds once read
+//! as a red re-run green (ar-6983, 2026-12-01).
 //! A run with no rows (an infra mark) is in neither count. The rate is counted
 //! twice: over the whole ledger (`false_red`) and over the policy window ending at the score's
 //! `generated_at` (`false_red_window`, 7 days by `policy.gateFalseRedBudget.windowDays`) against
@@ -429,14 +432,25 @@ pub struct Score {
 }
 
 /// A gate run as the false-red count reads it: its tested commit, its start and id (the order),
-/// and the classes it ran and those that went red, each interned as `tier/class` (a bats report's
-/// as `tier/report/<file>`).
+/// when its failed cases began running (`seen`; no later run started before then re-ran them), and
+/// the classes it ran and those that went red, each interned as `tier/class` (a bats report's as
+/// `tier/report/<file>`).
 struct GateRun {
     sha: u32,
     at: i64,
+    seen: i64,
     run: (u64, u32),
     ran: Vec<u32>,
     red: Vec<u32>,
+}
+
+/// When a run folder (`Logs/test-runs/<UTC stamp>-<tier>`, a row's `dir`) began, unix seconds;
+/// None for a row with no stamp.
+fn folder_began(dir: &str) -> Option<i64> {
+    let stamp = dir.get(..16)?;
+    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ")
+        .ok()
+        .map(|t| t.and_utc().timestamp())
 }
 
 /// Reads a ledger run by run, then scores it.
@@ -510,9 +524,17 @@ impl Scorer {
                     red.push(i);
                 }
             }
+            // the earliest run folder a case failed in; a report or bundle row has no stamp
+            let seen = gate
+                .iter()
+                .filter(|r| r.result != "passed")
+                .filter_map(|r| folder_began(&r.dir))
+                .min()
+                .map_or(first.started, |t| t.max(first.started));
             let run = GateRun {
                 sha: self.intern(&first.sha),
                 at: first.started,
+                seen,
                 run: (first.run, first.attempt),
                 ran,
                 red,
@@ -556,7 +578,8 @@ impl Scorer {
     }
 
     /// The false-red count over the gate runs started at or after `since`: a red run is false when
-    /// each class that went red in it passed in a later run of the same commit.
+    /// each class that went red in it passed in a later run of the same commit, one started once
+    /// the red run's failed cases had begun.
     fn false_red(&self, since: i64) -> FalseRed {
         let mut by_sha: HashMap<u32, Vec<&GateRun>> = HashMap::new();
         for g in self.gate.iter().filter(|g| g.at >= since) {
@@ -571,9 +594,11 @@ impl Scorer {
                 .filter(|(i, g)| {
                     !g.red.is_empty()
                         && g.red.iter().all(|c| {
-                            runs[i + 1..]
-                                .iter()
-                                .any(|later| later.ran.contains(c) && !later.red.contains(c))
+                            runs[i + 1..].iter().any(|later| {
+                                later.at >= g.seen
+                                    && later.ran.contains(c)
+                                    && !later.red.contains(c)
+                            })
                         })
                 })
                 .count() as u64;
@@ -1209,6 +1234,30 @@ mod tests {
         sc.add_run(vec![in_class("D", 30, true)]);
         // run 1 is false (C passed in run 2, D in run 3); run 2's E never re-ran, so it is real
         assert_eq!(sc.finish("o/r", None, 0).false_red.false_red, 1);
+    }
+
+    #[test]
+    fn a_green_started_beside_the_red_before_its_cases_began_clears_nothing() {
+        // ar-6983: a fan-out of repeats, all started before any of them ran a case
+        let ran_at = |at: i64, dir: &str, pass: bool| Row {
+            dir: dir.into(),
+            ..row("T.A", "X", at, pass)
+        };
+        // the red's case began at 00:02:00 (120 s); its sibling was started at 105
+        let red = || ran_at(100, "19700101T000200Z-PlayMode", false);
+        let s = score(vec![red(), ran_at(105, "19700101T000210Z-PlayMode", true)]);
+        assert_eq!((s.false_red.runs, s.false_red.false_red), (2, 0));
+        // negative control: a green started once the red's case had begun is a re-run
+        let s = score(vec![red(), ran_at(120, "19700101T000500Z-PlayMode", true)]);
+        assert_eq!(s.false_red.false_red, 1);
+        // a red with no run folder stamp falls back to its start, as before
+        let s = score(vec![ran_at(100, "", false), ran_at(105, "", true)]);
+        assert_eq!(s.false_red.false_red, 1);
+        assert_eq!(
+            folder_began("20261202T010041Z-PlayMode"),
+            Some(1_796_173_241)
+        );
+        assert_eq!(folder_began("files"), None);
     }
 
     #[test]
