@@ -177,13 +177,13 @@ PACE_DO='See the fleet-pace skill'
 <b>Up next</b>  39 ready (32 urgent, 7 high)
 <tt>  fix(waybar): both hovers rewritten  urgent - dotfiles - 20m
   feat(ui): chip art pass  high - playground - 2h15m</tt>
-+37 more ready: click for the Queue tab
++37 more ready: click for the Flow tab
 Then from the board: ar-4400 retire the CI governor
 <b>In flight</b>  14 running, 6 on a PR
 
 <b>Today</b>  12 shipped (merged a PR), 9 checks closed with no merge, $(y 2) failed in 24h; queue $(g '6h +18/-30 shrinking')
 <b>Room</b>  $(g 21) of 24 sessions, load $(g 27) of 36
-As of 03:45, as the hub Queue tab read it then."
+As of 03:45, as the hub Flow tab read it then."
 }
 
 @test "each Flow row is a line in its level colour with its Do, in the card's order" {
@@ -311,14 +311,14 @@ As of 03:45, as the hub Queue tab read it then."
   assert_line --partial ", $(g 0) failed in 24h"
 }
 
-@test "more ready than the rows shown is a +N line pointing at the Queue tab" {
+@test "more ready than the rows shown is a +N line pointing at the Flow tab" {
   local rows=() i
   for i in $(seq 1 3); do rows+=("up=low|dotfiles|chore: item $i|${i}m"); done
   cardfeed ready=39 "${rows[@]}"
   run "$MODULE"
   run tip
   assert_output --partial "chore: item 3"
-  assert_line "+36 more ready: click for the Queue tab"
+  assert_line "+36 more ready: click for the Flow tab"
 }
 
 @test "Up next rows shrink to the bar channel's line cap, never past it" {
@@ -330,7 +330,7 @@ As of 03:45, as the hub Queue tab read it then."
   run tip
   assert_output --partial "item 1"
   refute_output --partial "item 5"
-  assert_line "+5 more ready: click for the Queue tab"
+  assert_line "+5 more ready: click for the Flow tab"
   assert [ "$(printf '%s\n' "$output" | wc -l)" -le 14 ]
 }
 
@@ -357,12 +357,12 @@ $(y 'No item detail: no summary/bar on mqtt.test')
 <b>Up next</b>  39 ready (32 urgent, 7 high)
 <tt>  fix(waybar): both hovers rewritten  urgent - dotfiles - 20m
   feat(ui): chip art pass  high - playground - 2h15m</tt>
-+37 more ready: click for the Queue tab
++37 more ready: click for the Flow tab
 <b>In flight</b>  14 running, 6 on a PR
 
 <b>Today</b>  12 shipped (merged a PR), 9 checks closed with no merge, $(y 2) failed in 24h
 <b>Room</b>  $(g 21) of 24 sessions, load $(g 27) of 36
-As of 03:45, as the hub Queue tab read it then."
+As of 03:45, as the hub Flow tab read it then."
 }
 
 @test "an old summary/bar says how old in amber and names no item from it" {

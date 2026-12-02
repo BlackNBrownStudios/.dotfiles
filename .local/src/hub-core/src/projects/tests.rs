@@ -215,15 +215,15 @@ fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
         ..Default::default()
     };
     let l = flight_line(&c);
-    assert_eq!(l.says, "In flight: 2 running -> Queue (project:focus)");
+    assert_eq!(l.says, "In flight: 2 running -> Flow (project:focus)");
     assert_eq!(l.n, Some(2));
-    assert_eq!(l.href, "#queue?q=project:focus");
+    assert_eq!(l.href, "#flow?q=project:focus");
     let wire = to_json(&Projects {
         cards: vec![c.clone()],
         ..Default::default()
     });
     assert_eq!(wire["cards"][0]["flight"]["n"], 2);
-    assert_eq!(wire["cards"][0]["flight"]["href"], "#queue?q=project:focus");
+    assert_eq!(wire["cards"][0]["flight"]["href"], "#flow?q=project:focus");
     assert!(wire["cards"][0].get("running_table").is_none());
     assert_eq!(wire["cards"][0]["running"][0]["slug"], "b");
     c.running.clear();

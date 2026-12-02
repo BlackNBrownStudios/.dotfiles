@@ -782,7 +782,7 @@ mod tests {
                 .map(Link::href)
         };
         assert_eq!(href("row").as_deref(), Some("#projects/all?q=id:=de-1"));
-        assert_eq!(href("item").as_deref(), Some("#queue/de-1"));
+        assert_eq!(href("item").as_deref(), Some("#flow/de-1"));
         assert_eq!(href("pr"), Some(Link::to(Kind::PrRuns, "o/r#9").href()));
     }
 

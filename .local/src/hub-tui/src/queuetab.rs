@@ -1,6 +1,6 @@
-//! The Queue tab: agent-queue's items as one table on the shared data-table component, the
+//! The Flow tab: agent-queue's items as one table on the shared data-table component, the
 //! Infra Jobs style, read through `hub_core::queue`, the same reader and the same `QueueRow` as
-//! agent-web's Queue tab. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
+//! agent-web's Flow tab. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
 //! `/ f s S x` are the shared table's keys; j/k pick a row (a done one too), Enter opens its
 //! detail, where `l` marks each record it names in turn (`Item::links`: session, project, row,
 //! each PR and its CI runs) and Enter on a marked one opens it; `c` arms a cancel that waits on y and `+`/`-` move its priority one step, both for an
@@ -27,7 +27,7 @@ use agent_core::fmt::{counted, dur_min, usd};
 mod cells;
 use cells::{row, HEADER};
 
-/// What a key on the Queue tab asks the app to do.
+/// What a key on the Flow tab asks the app to do.
 #[derive(Debug, PartialEq)]
 pub enum Ask {
     /// Not one of the tab's own keys.

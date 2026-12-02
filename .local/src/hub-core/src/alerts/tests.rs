@@ -376,7 +376,7 @@ fn the_owner_is_the_open_fix_filed_under_the_red() {
         ]
     );
     assert_eq!(a.firing[0].slug, "ar-1");
-    assert_eq!(a.firing[0].owner_href, "#queue/ar-1");
+    assert_eq!(a.firing[0].owner_href, "#flow/ar-1");
     assert_eq!((a.counts.fixes_open, a.counts.fixes_settled), (3, 1));
     assert_eq!(a.counts.no_owner, 3);
 }

@@ -3,6 +3,7 @@
 //! from. `flow` words it as the strip on Home and the line on the Queue tab. A step or number
 //! the snapshot lacks is None and never a zero.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -73,6 +74,9 @@ pub struct Step {
     pub problems_n: Option<usize>,
     #[serde(default)]
     pub problems: Vec<Problem>,
+    /// A stage row's forward moves over 24h (fleet-bench `ingest_flow`); None when it could not count.
+    #[serde(default)]
+    pub moves_24h: Option<u64>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
@@ -85,6 +89,11 @@ pub struct Pipeline {
     /// When fleet-bench wrote the snapshot (unix seconds). It lags the live queue by up to one
     /// tick, so the surfaces say when it was written.
     pub as_of: Option<i64>,
+    /// Each registry loop's moves over 24h by its id; None when the record could not be read, which
+    /// the views word as a failed read and never as 0.
+    pub loops: Option<BTreeMap<String, u64>>,
+    /// Each registry exit's moves over 24h by its id; None as `loops`.
+    pub exits: Option<BTreeMap<String, u64>>,
 }
 
 /// The summary from the snapshot's text. None when it has no steps: fleet-bench could not build
@@ -98,6 +107,8 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         #[serde(default)]
         stages: Vec<Step>,
         headline: Option<Headline>,
+        loops: Option<BTreeMap<String, u64>>,
+        exits: Option<BTreeMap<String, u64>>,
     }
     let raw: Raw =
         serde_json::from_str(text).map_err(|e| format!("snapshot cannot be read: {e}"))?;
@@ -109,6 +120,8 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         stages: raw.stages,
         headline: raw.headline,
         as_of: raw.as_of,
+        loops: raw.loops,
+        exits: raw.exits,
     }))
 }
 

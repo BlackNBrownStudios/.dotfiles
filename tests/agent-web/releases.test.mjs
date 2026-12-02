@@ -630,7 +630,7 @@ test("a version's page draws its status, the rows bar and table, then each app's
     project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: "v0.5.3-dodginballs5 11-19", opened_text: "2026-11-18", due_text: "2026-11-19",
     bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: "", errors: ["notes: slow"], project_href: "#projects/ucp",
     rows: [
-      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#queue/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
+      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
       { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
     ],
     apps: [
@@ -649,7 +649,7 @@ test("a version's page draws its status, the rows bar and table, then each app's
   assert.match(b, /Releases \/ <a href="#projects\/ucp">ucp<\/a> \/ <b>0.5.3<\/b> <span class="bad">cut<\/span>/);
   assert.match(b, /<b>Cut<\/b> v0.5.3-dodginballs5 11-19 <b>Opened<\/b> 2026-11-18 <b>Due<\/b> 2026-11-19/);
   assert.match(b, /<div class="kbar"><i class="ok" style="flex:1" title="1 done"><\/i><i class="doing" style="flex:1" title="1 doing"><\/i><\/div>/, "an empty state draws no segment");
-  assert.match(b, /<td><a href="#queue\/ar-10">agent-28<\/a> <span class="muted">running<\/span><\/td>/, "the assignee opens its queue item");
+  assert.match(b, /<td><a href="#flow\/ar-10">agent-28<\/a> <span class="muted">running<\/span><\/td>/, "the assignee opens its queue item");
   assert.match(b, /<a href="https:\/\/github.com\/o\/ucp\/pull\/12" target="_blank" rel="noopener">#12<\/a> <span class="muted">merged<\/span>/);
   assert.match(b, /<td><a href="#releases\/apps\/dodginballs%2F0.5.3">dodginballs<\/a><\/td><td>v0.5.3-dodginballs5<\/td><td class="bad">red<\/td><td class="wrap muted">-<\/td><td>agent-31<\/td>/, "a red cut names who fixes it");
   assert.match(b, /<h2 class="sec bad">dodginballs v0.5.3-dodginballs5<\/h2><h3 class="sec">Pipeline<\/h3>/, "each cut app gets its pipeline");

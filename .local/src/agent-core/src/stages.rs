@@ -4,7 +4,8 @@
 //! its typed read for the views: hub-core's Settings > Switches and flow strip draw one row and one arrow
 //! per arrow from it. The file is `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
 //! overlay), the path notes-cli's ledger and `.local/lib/stage-hold.sh` read too. A field a view does not
-//! draw (a state's store and bound, the loops and exits) is not read.
+//! draw (a state's store and bound, a loop's or exit's ledger spec) is not read. The loops and exits are
+//! read for the Flow tab's lines under the rail (plan expressive-conjuring-twilight P4).
 
 use std::path::{Path, PathBuf};
 
@@ -28,12 +29,42 @@ pub struct ArrowDef {
     /// The per-project tag that is the arrow's switch for one board, when it has one.
     #[serde(default)]
     pub tag: Option<String>,
+    /// Who moves work along it, in the registry's words.
+    #[serde(default)]
+    pub owner: String,
+}
+
+/// A loop (a move back up the line) or an exit (a way out of it): the Flow tab draws one counted
+/// entry for each, in the registry's order. `from` and `to` are state ids or points (`want`); an exit
+/// has no `to`, and only a loop lists its `causes`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct MoveDef {
+    pub id: String,
+    #[serde(default)]
+    pub from: Vec<String>,
+    #[serde(default)]
+    pub to: Option<Vec<String>>,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub causes: Option<Vec<String>>,
+}
+
+impl MoveDef {
+    /// The words a line shows for it: its id with the hyphens spaced (`back to queue`).
+    pub fn label(&self) -> String {
+        self.id.replace('-', " ")
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Registry {
     pub states: Vec<StateDef>,
     pub arrows: Vec<ArrowDef>,
+    #[serde(default)]
+    pub loops: Vec<MoveDef>,
+    #[serde(default)]
+    pub exits: Vec<MoveDef>,
 }
 
 impl Registry {
@@ -83,6 +114,13 @@ pub fn parse(text: &str) -> Result<Registry, String> {
             s.id, s.to
         ));
     }
+    if let Some(m) = r.loops.iter().chain(&r.exits).find(|m| m.id.is_empty()) {
+        return Err(format!("a loop or exit has no id (from {:?})", m.from));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(m) = r.loops.iter().chain(&r.exits).find(|m| !seen.insert(&m.id)) {
+        return Err(format!("loop or exit id {:?} appears twice", m.id));
+    }
     Ok(r)
 }
 
@@ -118,6 +156,31 @@ mod tests {
         assert!(r.arrows.iter().all(|s| !s.hold.is_empty()));
         assert_eq!(r.label("waiting"), "needs you");
         assert_eq!(r.label("want"), "want");
+    }
+
+    #[test]
+    fn the_fixture_carries_its_loops_and_exits_in_order_with_their_words() {
+        let r = fixture();
+        let loops: Vec<_> = r.loops.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(loops.first(), Some(&"requeue"));
+        assert!(loops.contains(&"back-to-queue"));
+        assert_eq!(
+            r.loops
+                .iter()
+                .find(|m| m.id == "back-to-queue")
+                .unwrap()
+                .label(),
+            "back to queue"
+        );
+        let exits: Vec<_> = r.exits.iter().map(|m| m.id.as_str()).collect();
+        assert!(exits.contains(&"dropped") && exits.contains(&"cancelled"));
+        assert!(r.exits.iter().all(|m| m.to.is_none() && !m.from.is_empty()));
+        assert!(r.arrows.iter().all(|a| !a.owner.is_empty()));
+        let no_id =
+            r#"{"states": [{"id": "done", "label": "done"}], "arrows": [], "loops": [{"id": ""}]}"#;
+        assert!(parse(no_id).is_err());
+        let twice = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [], "loops": [{"id": "a"}], "exits": [{"id": "a"}]}"#;
+        assert!(parse(twice).unwrap_err().contains("appears twice"));
     }
 
     #[test]

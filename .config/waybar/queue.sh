@@ -4,7 +4,7 @@
 # It lays out hub-core's Queue and Done cards (agent-web's `/widget.json?figures=true`, sent retained as
 # summary/cards by the fleet lease holder) and judges nothing itself: Q takes the Queue card's level
 # colour, and the hover opens with the card's Flow rows, each a sentence in its level colour with its Do
-# after the point (hub-core queue_verdict.rs, the lines the hub Queue tab draws). Then Up next (the rows
+# after the point (hub-core queue_verdict.rs, the lines the hub Flow tab draws). Then Up next (the rows
 # of the card's own Up next list, then the board rows dispatch takes after them), In flight, Today and
 # Room, and the time the card was built. The board rows and the drain are `hub bar --json` from
 # summary/bar (summary_bar.sh). No summary/cards reads Q? in amber with why; a missing part reads -,
@@ -99,7 +99,7 @@ for u in "${view[@]}"; do
 done
 [ -z "$block" ] || tip+=$'\n'"<tt>$block</tt>"
 if [ -n "$uptotal" ] && ((uptotal > shown)); then
-  tip+=$'\n'"+$((uptotal - shown)) more ready: click for the Queue tab"
+  tip+=$'\n'"+$((uptotal - shown)) more ready: click for the Flow tab"
 fi
 if [ -n "$BAR" ]; then
   tip+="$(jq -r --argjson width "$BAR_WIDTH" "$BAR_JQ"'
@@ -133,7 +133,7 @@ if [ -n "${PV[queue.Sessions]:-}" ]; then
 else
   tip+=$'\n'"<b>Room</b>  - (the Queue card has no room from a dispatch pass)"
 fi
-tip+=$'\n'"As of $(date -d "@$CARDS_AT" +%H:%M), as the hub Queue tab read it then."
+tip+=$'\n'"As of $(date -d "@$CARDS_AT" +%H:%M), as the hub Flow tab read it then."
 
 # The bar: two totals behind their labels, and only Q takes the Queue card's level colour.
 level="${LVL[$qlevel]:-0}"

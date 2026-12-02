@@ -82,7 +82,7 @@ export const pageRows = (section) => {
   return Number(m[1]);
 };
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
-// The Queue tab: one search bar (facets only) over a section per state (hub_core::queue::Section),
+// The Flow tab: one search bar (facets only) over a section per state (hub_core::queue::Section),
 // each its own table with every column, its own sort and page size. Finished work is Log's.
 const QUEUE_COLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
 const QUEUE_BAR = table(637, [], [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], from: ["human", "board"], kind: ["fix", "feat"], acct: ["main", "bnb"] });
@@ -102,7 +102,7 @@ const queue = {
   sections: QUEUE_SECTIONS.map(([id, title, pre, n, state, extra]) => {
     const all = rows(n, (i) => qItem(i, state, extra(i)));
     const t = { ...table(n, QUEUE_COLS), states: [] };
-    const p = paged({ rows: all, table: t }, `queue/${id}`);
+    const p = paged({ rows: all, table: t }, `flow/${id}`);
     return { id, title, pre, items: p.rows, table: p.table };
   }),
 };
@@ -115,7 +115,7 @@ const candidates = { ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ rank: i +
 const candCounts = { total: CAND_TABLE.total, auto: candidates.auto, urgent_blocked: candidates.urgent_blocked, as_of: candidates.as_of };
 const queueStats = { line: "Done 212 in 7d, 38 today; waits 7m, runs 38m, 52m to a PR" };
 // /api/flow: hub_core::flow::Rail as `line`, the step `worst` names open (a stopped dispatch here) and the headline naming it.
-const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["promote", "promote", null], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "queue", state: "", section: "" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
+const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["promote", "promote", null], ["queued", "up next", { tab: "flow", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "flow", state: "", section: "" }], ["running", "running", { tab: "flow", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "flow", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
 const flow = {
   grafana: home.grafana,
   line: {

@@ -480,7 +480,7 @@ mod tests {
                 (
                     "item",
                     "red-fleet-liveness-1124".into(),
-                    "#queue/red-fleet-liveness-1124".into()
+                    "#flow/red-fleet-liveness-1124".into()
                 ),
                 (
                     "session",

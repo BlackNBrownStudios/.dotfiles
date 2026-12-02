@@ -185,12 +185,12 @@ impl Card {
 }
 
 /// The tab a card id opens: Needs you and Main red are Home's own lists, Done today is the
-/// queue's done items and Health the Infra tab; CI is `ci`, the retired tab name that lands on
+/// queue's done items (the Flow tab) and Health the Infra tab; CI is `ci`, the retired tab name that lands on
 /// Infra's Runners tab (`layout::RETIRED`, `layout::section`); every other card is its tab's.
 fn opens(id: &str) -> &str {
     match id {
         "needs" | "red" => "home",
-        "done" => "queue",
+        "done" | "queue" => "flow",
         "health" => "infra",
         tab => tab,
     }

@@ -19,7 +19,7 @@ const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= [
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 let scrolled = 0;
 const parts = { "sec-candidates": { id: "sec-candidates", tagName: "DETAILS", open: false, scrollIntoView() { scrolled++; } }, "qt-head": part(), "qt-facets": part(), "qt-tiles": part(), "qt-body": part(), "q-list": part(), ...Object.fromEntries(["head", "facets", "tiles", "body", "tail", "fold", "sum"].map((k) => [`qc-${k}`, part()])) };
-const doc = { getElementById: (id) => (id === "queue" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+const doc = { getElementById: (id) => (id === "flow" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [], posted = [];
 let reply = {};
 const ctx = vm.createContext({
@@ -44,9 +44,9 @@ const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", sub: "ok" }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
   node("promote", "promote", { count: "0", sub: "0%" }),
-  node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
-  node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "queue", state: "", section: "" } }),
-  node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "queue", state: "running", section: "running" } }),
+  node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "flow", state: "ready", section: "next" } }),
+  node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "flow", state: "", section: "" } }),
+  node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "flow", state: "running", section: "running" } }),
   node("waiting", "needs you", { count: "2", hot: true }),
   node("done", "done 24h", { count: "9" }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
@@ -67,7 +67,7 @@ test("the line draws a point per step and opens no detail until one is picked", 
   assert.match(open, /<div class="rstop">Stopped: slots, 41 live sessions over the target of 40<\/div>/);
   assert.match(open, /<div>main lane held 1h04m, starved after 1h00m<\/div>/);
   assert.match(open, /<div>Clears when a session ends<\/div>/, "what ends the stop is said");
-  assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#queue\/next">open<\/a>/, "a step with no problems links its section");
+  assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#flow\/next">open<\/a>/, "a step with no problems links its section");
   assert.equal((open.match(/rdetail/g) || []).length, 1);
   // NEGATIVE CONTROL: the tab slot encoded the slash, `#projects%2Fall`, which no route names.
   assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#projects\/all\?s=agents">open<\/a>/, "agent backlog opens Board's agents chip");
@@ -83,8 +83,8 @@ test("amber is a step past its bound, red one nothing can leave, and a problem a
 test("a picked step opens its problems, five at most behind a count, and one that names an item links it", () => {
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
-  assert.match(html, /Problems, 24h: 11 <a class="glink" href="#queue\/running">open<\/a>/);
-  assert.match(html, /<a class="rprob" href="#queue\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
+  assert.match(html, /Problems, 24h: 11 <a class="glink" href="#flow\/running">open<\/a>/);
+  assert.match(html, /<a class="rprob" href="#flow\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
   assert.match(html, /<span class="rprob">00:01  a line  refused  no<\/span>/);
   const long = Array.from({ length: 8 }, (_, i) => ({ text: `p${i}`, item: null }));
   const many = drawStrip(rail({ nodes: { running: { problems_n: 8, problems: long } } }), null, "running");
@@ -144,7 +144,7 @@ const data = { at: 1793942700, sections: sections(items), table, needs_you: 1, d
 const answer = (list, { over, rest } = {}) => ({ ...data, sections: sections(list, over), ...rest });
 // `load({ items })` seats the sections these rows fall in; a finished row a link opened is `opened`.
 const load = (d = data, over = {}) => {
-  run("st.tab = 'queue'; st.arg = ''; st.views.queue = ''; Object.assign(qcd, { data: null, err: null, msg: '', promoting: null })");
+  run("st.tab = 'flow'; st.arg = ''; st.views.flow = ''; Object.assign(qcd, { data: null, err: null, msg: '', promoting: null })");
   Object.assign(run("qst"), { sections: d.items ? sections(d.items, d.over) : d.sections, table: d.table || table, needs: d.needs_you ?? 1, done: d.done_today ?? 9, cancelled: d.cancelled_today ?? 2, finishedAt: "#log/work", sel: "", selRow: null, err: null, stats: {}, flow: [], open: {}, hist: {}, candCounts: null, candErr: null, ...over });
 };
 const opened = (i) => load({ items: [] }, { sel: i.slug, selRow: i });
@@ -168,7 +168,7 @@ test("Queue search keeps focus, text and selection across queue, candidates and 
   try {
     fire("input", { type: "input", target: search });
     await settle();
-    assert.equal(run("st.views.queue"), "q=title");
+    assert.equal(run("st.views.flow"), "q=title");
     assert.equal(doc.activeElement, search, "the query response keeps focus");
     assert.match(parts["qt-body"].innerHTML, /title fresh/, "the query response repaints the rows");
     for (const refresh of ["refreshQueue", "qcd.refresh", "refreshFlow"]) {
@@ -274,16 +274,16 @@ test("a Candidates search asks the server with its own keys, and a page pick ask
     const search = { id: "qc-q", dataset: { tsearch: "" }, value: "trader", closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "c" } } : null) };
     fire("input", { type: "input", target: search });
     await settle();
-    assert.equal(run("st.views.queue"), "cq=trader", "the queue's own keys stay bare");
+    assert.equal(run("st.views.flow"), "cq=trader", "the queue's own keys stay bare");
     assert.ok(asked.includes("/api/queue/candidates?cq=trader"), asked.join(" "));
     assert.ok(!asked.some((u) => u.startsWith("/api/queue?")), "the queue is not re-read");
     asked = [];
     const pg = { dataset: { tpg: "2" } };
     fire("click", { type: "click", target: { dataset: { tpg: "2" }, closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "c" } } : q === "[data-tpg]" ? pg : null) } });
     await settle();
-    assert.equal(run("st.views.queue"), "cq=trader&cpg=2");
+    assert.equal(run("st.views.flow"), "cq=trader&cpg=2");
     assert.ok(asked.includes("/api/queue/candidates?cq=trader&cpg=2"), asked.join(" "));
-  } finally { reply = {}; run("st.views.queue = ''; qcd.data = null"); }
+  } finally { reply = {}; run("st.views.flow = ''; qcd.data = null"); }
 });
 
 test("Promote starts the row its rank names, when another row shares its key", async () => {
@@ -320,16 +320,17 @@ test("Candidates heads the counts read's total until its rows are read; a failed
   run("qcd.err = null; qst.candErr = null; qst.candCounts = null");
 });
 
-test("Pipeline is said once: the worst step hues the head and is a warn line under it", () => {
+test("the rail says its worst step once, as a line over the rail, and a calm rail has no line", () => {
   load();
   try {
     const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
-    assert.equal(h.match(/Pipeline/g).length, 1, h);
-    assert.match(h, /<summary><h2 class="sec warn" id="sec-flow">Pipeline<\/h2><\/summary><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div>/, "the snapshot's headline, red while its step is stopped");
+    assert.equal(h.match(/Bottleneck/g).length, 1, h);
+    assert.doesNotMatch(h, /id="sec-flow"/, "the page head owns that id");
+    assert.match(h, /^<div class="flowrail"><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div>/, "the snapshot's headline, red while its step is stopped");
     const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, worst: 3, nodes: { dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
     assert.match(hot, /<div class="cline warn">queued past its bound<\/div>/, "no headline: the node's own state words it");
     const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, nodes: { queued: { hot: false }, dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
-    assert.match(calm, /<summary><h2 class="sec" id="sec-flow">Pipeline<\/h2><\/summary><div class="flow">/, "the control: nothing past its bound, no line");
+    assert.match(calm, /^<div class="flowrail"><div class="flow/, "the control: nothing past its bound, no line");
   } finally { run("qfl.data = null"); }
 });
 
@@ -410,61 +411,61 @@ test("a link to an item asks for the page that holds it, and the URL keeps that 
   asked = [];
   reply = answer(items, { over: { next: { pager: { page: 3, pages: 3, per: 1 } } } });
   try {
-    run("st.tab = 'queue'; st.arg = 'q1'; st.views.queue = ''; refreshQueue()");
+    run("st.tab = 'flow'; st.arg = 'q1'; st.views.flow = ''; refreshQueue()");
     await settle();
     assert.ok(asked.includes("/api/queue?sel=q1"), asked.join(" "));
     assert.equal(run("qst.sel"), "q1");
-    assert.equal(run("st.views.queue"), "nxpg=3", "a re-read stays on the item's page of its own section");
+    assert.equal(run("st.views.flow"), "nxpg=3", "a re-read stays on the item's page of its own section");
     asked = [];
     run("refreshQueue()");
     await settle();
     assert.ok(asked.includes("/api/queue?nxpg=3"), "with no link the view's page is read, no sel: " + asked.join(" "));
-  } finally { reply = {}; run("st.arg = ''; st.views.queue = ''"); }
+  } finally { reply = {}; run("st.arg = ''; st.views.flow = ''"); }
 });
 
 test("a header sorts its own section and a page pick pages it, under its prefix; a search is the tab's and restarts every page", async () => {
   load();
   asked = [];
   reply = data;
-  run("st.views.queue = 'q=dotfiles'");
+  run("st.views.flow = 'q=dotfiles'");
   const inTbl = (pre, own) => ({ dataset: own, closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: pre } } : q === "[data-tsort]" && "tsort" in own ? { dataset: own } : q === "[data-tpg]" && "tpg" in own ? { dataset: own } : null) });
   fire("click", { type: "click", target: inTbl("rn", { tsort: "run", tdir: "desc" }) });
   await settle();
-  assert.equal(ctx.history.url, "#queue?q=dotfiles&rnsort=run");
+  assert.equal(ctx.history.url, "#flow?q=dotfiles&rnsort=run");
   assert.equal(asked.find((u) => u.startsWith("/api/queue?")), "/api/queue?q=dotfiles&rnsort=run");
   fire("click", { type: "click", target: inTbl("nx", { tpg: "2" }) });
   await settle();
-  assert.equal(ctx.history.url, "#queue?q=dotfiles&rnsort=run&nxpg=2");
+  assert.equal(ctx.history.url, "#flow?q=dotfiles&rnsort=run&nxpg=2");
   assert.equal(asked.filter((u) => u.startsWith("/api/queue?")).pop(), "/api/queue?q=dotfiles&rnsort=run&nxpg=2", "the read carries every section's keys");
   // A new search starts every section at its first page and keeps the sorts.
   fire("input", { type: "input", target: { id: "qt-q", dataset: { tsearch: "" }, value: "x", closest: () => null } });
   await settle();
-  assert.equal(ctx.history.url, "#queue?q=x&rnsort=run");
+  assert.equal(ctx.history.url, "#flow?q=x&rnsort=run");
   // The plain sort is a bare key.
   fire("click", { type: "click", target: inTbl("rn", { tsort: "", tdir: "desc" }) });
   await settle();
-  assert.equal(ctx.history.url, "#queue?q=x");
-  reply = {}; run("st.views.queue = ''");
+  assert.equal(ctx.history.url, "#flow?q=x");
+  reply = {}; run("st.views.flow = ''");
 });
 
 test("a state id scrolls to its section, once, and sets no filter", async () => {
   load();
   reply = data;
   for (const id of ["stuck", "needs"]) {
-    run(`st.tab = 'queue'; st.arg = '${id}'; st.views.queue = ''; st.section = null`);
+    run(`st.tab = 'flow'; st.arg = '${id}'; st.views.flow = ''; st.section = null`);
     run("refreshQueue()");
     await settle(); await settle();
     assert.equal(run("st.section"), id, "the section to scroll to");
     assert.equal(run("st.arg"), "");
-    assert.equal(run("st.views.queue"), "", "a section id is not a chip");
+    assert.equal(run("st.views.flow"), "", "a section id is not a chip");
   }
   // A chip in the URL still narrows what the sections hold.
   asked = [];
-  run("st.arg = ''; st.views.queue = 's=ready'");
+  run("st.arg = ''; st.views.flow = 's=ready'");
   run("refreshQueue()");
   await settle();
   assert.ok(asked.includes("/api/queue?s=ready"), asked.join(" "));
-  reply = {}; run("st.views.queue = ''");
+  reply = {}; run("st.views.flow = ''");
 });
 
 test("an item's slug opens that item; one outside the view is searched for once", async () => {
@@ -472,21 +473,21 @@ test("an item's slug opens that item; one outside the view is searched for once"
   asked = [];
   const slug = items[0].slug;
   reply = data;
-  run(`st.tab = 'queue'; st.arg = '${slug}'; st.views.queue = ''`);
+  run(`st.tab = 'flow'; st.arg = '${slug}'; st.views.flow = ''`);
   run("refreshQueue()");
   await settle(); await settle();
   assert.equal(run("qst.sel"), slug, "the item's record opens");
   assert.equal(run("st.arg"), "");
   // Not in this view: the tab searches for it, and the read that has it opens it.
   reply = (url) => (url.includes("q=gone") ? answer([{ ...items[0], slug: "gone" }]) : answer([]));
-  run("qst.sel = ''; st.arg = 'gone'; st.views.queue = 's=done'");
+  run("qst.sel = ''; st.arg = 'gone'; st.views.flow = 's=done'");
   run("refreshQueue()");
   await settle(); await settle(); await settle();
   assert.ok(asked.some((u) => u.startsWith("/api/queue?q=gone")), asked.join(" "));
   assert.equal(run("qst.sel"), "gone");
   // An unknown slug searches once and then gives up, with the sections still drawn.
   reply = answer([]);
-  run("qst.sel = ''; st.arg = 'nowhere'; st.views.queue = ''");
+  run("qst.sel = ''; st.arg = 'nowhere'; st.views.flow = ''");
   run("refreshQueue()");
   await settle(); await settle(); await settle();
   assert.equal(run("st.arg"), "");
@@ -497,14 +498,14 @@ test("a link to a finished item opens it as its own card, since no section holds
   const d = item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", pr_merged: true, cost_label: "$6.10" });
   load();
   reply = answer([], { rest: { sel: d } });
-  run("st.tab = 'queue'; st.arg = 'd1'; st.views.queue = ''; refreshQueue()");
+  run("st.tab = 'flow'; st.arg = 'd1'; st.views.flow = ''; refreshQueue()");
   await settle(); await settle(); await settle();
   assert.equal(run("qst.sel"), "d1");
   const h = parts["q-list"].innerHTML;
   assert.match(h, /<h2 class="sec">Opened<\/h2>/);
   assert.match(h, /PR <a[^>]*>r#7<\/a> merged/);
   assert.doesNotMatch(h, /data-cancel|data-bump/, "a finished item has no actions");
-  reply = {}; run("st.arg = ''; st.views.queue = ''");
+  reply = {}; run("st.arg = ''; st.views.flow = ''");
 });
 
 test("a new section id scrolls to its section, not into the filter", async () => {
@@ -512,13 +513,13 @@ test("a new section id scrolls to its section, not into the filter", async () =>
   asked = [];
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [], more: 0 }) : data;
   scrolled = 0;
-  run("st.tab = 'queue'; st.arg = 'candidates'; st.views.queue = ''; st.section = null");
+  run("st.tab = 'flow'; st.arg = 'candidates'; st.views.flow = ''; st.section = null");
   run("refreshQueue()");
   await settle(); await settle();
   assert.equal(scrolled, 1, "the page scrolled to Candidates once it drew");
   assert.equal(parts["sec-candidates"].open, true);
   assert.ok(asked.includes("/api/queue/candidates"), "a link to Candidates opens the fold, so it reads them");
-  assert.equal(run("st.views.queue"), "", "and no chip was set");
+  assert.equal(run("st.views.flow"), "", "and no chip was set");
   reply = {};
 });
 
@@ -530,7 +531,7 @@ test("shut, Candidates is a heading from its counts read, made after the table's
   const h = draw();
   assert.match(h, /<details class="csec" data-k="sec:candidates" id="sec-candidates"><summary id="qc-sum"><h2 class="sec warn">Candidates <span class="n">120<\/span><\/h2><\/summary><div id="qc-fold"><\/div><\/details>/);
   assert.doesNotMatch(h, /qc-q|qc-body/, "a shut fold builds no rows, chips or search box");
-  run("TABS.queue.show()");
+  run("TABS.flow.show()");
   await settle(); await settle(); await settle();
   const cands = asked.filter((u) => u.startsWith("/api/queue/candidates"));
   assert.deepEqual(cands, ["/api/queue/candidates?counts=1"], `show reads the counts and no rows while shut: ${asked.join(" ")}`);
@@ -538,11 +539,11 @@ test("shut, Candidates is a heading from its counts read, made after the table's
   assert.equal(data.candidates, undefined, "the queue read carries no candidates");
   // The snapshot's event reads the counts again, and still no rows while shut.
   asked = [];
-  run(`TABS.queue.onEvent({ kind: "candidates" })`);
+  run(`TABS.flow.onEvent({ kind: "candidates" })`);
   await settle();
   assert.deepEqual(asked, ["/api/queue/candidates?counts=1"]);
   asked = [];
-  run(`TABS.queue.onEvent({ kind: "queue" })`);
+  run(`TABS.flow.onEvent({ kind: "queue" })`);
   await settle();
   assert.ok(!asked.some((u) => u.startsWith("/api/queue/candidates")), `a queue event is not the snapshot's: ${asked.join(" ")}`);
   // Negative control: no snapshot draws no count, never a zero.
@@ -568,7 +569,7 @@ test("opening Candidates reads them once; a redraw's toggle reads nothing, and s
   fold(true);
   await settle();
   assert.equal(asked.filter((u) => u.startsWith("/api/queue/candidates")).length, 1, "the re-inserted open fold does not read again");
-  run("TABS.queue.show()");
+  run("TABS.flow.show()");
   await settle(); await settle(); await settle();
   assert.equal(asked.filter((u) => u === "/api/queue/candidates").length, 2, "an open fold reads its rows on show");
   fold(false);
@@ -620,29 +621,46 @@ test("a promote re-reads the counts, and the rows only while the fold is open", 
   reply = {}; run("qcd.data = null; qcd.msg = ''");
 });
 
-test("on a phone the pipeline is read only while its fold is open", async () => {
+test("the rail is the tab's header: a phone reads it as a desktop does, there is no fold to open", async () => {
   load();
   asked = [];
   reply = data;
   ctx.matchMedia = () => ({ matches: true });
   try {
-    run("delete PFOLD['q-flow']; qfl.open = false; refreshFlow()");
+    run("refreshFlow()");
     await settle();
-    assert.ok(!asked.some((u) => u.startsWith("/api/flow")), "a shut fold reads no flow");
-    run("PFOLD['q-flow'] = true");
-    fire("toggle", { target: { open: true, dataset: { pf: "q-flow" } } });
-    await settle();
-    assert.equal(asked.filter((u) => u.startsWith("/api/flow")).length, 1, "opening it reads the flow");
-    // Negative control: on a desktop the fold is always open, so the read happens.
-    ctx.matchMedia = () => ({ matches: false });
-    run("delete PFOLD['q-flow']; refreshFlow()");
-    await settle();
-    assert.equal(asked.filter((u) => u.startsWith("/api/flow")).length, 2);
+    assert.equal(asked.filter((u) => u.startsWith("/api/flow")).length, 1, "a phone reads the flow with no fold open");
+    assert.doesNotMatch(drawStrip(rail()), /<details|data-pf=/, "the rail is not a fold");
   } finally {
     delete ctx.matchMedia;
-    run("qfl.open = false");
     reply = {};
   }
+});
+
+// A registry loop or exit as Rail serializes it: the same Node as a step, keyed `loop:<id>` or `exit:<id>`.
+const move = (kind, id, label, count, o = {}) => node(`${kind}:${id}`, label, { count, sub: "", ...o });
+const moves = (over = {}) => rail({ loops: [move("loop", "rework", "rework", "7"), move("loop", "retry", "retry", "-", { facts: ["read failed"] })],
+  exits: [move("exit", "abandoned", "abandoned", "2")], ...over });
+
+test("the rail's Loops and Exits are always-open lines, one button per registry entry in order, an unread count a dash", () => {
+  const html = drawStrip(moves());
+  assert.match(html, /<span class="rmhead">Loops, 24h<\/span><button class="rmove" data-rail="loop:rework" aria-pressed="false">rework <b>7<\/b><\/button><button class="rmove" data-rail="loop:retry" aria-pressed="false">retry <b>-<\/b><\/button>/);
+  assert.match(html, /<span class="rmhead">Exits, 24h<\/span><button class="rmove" data-rail="exit:abandoned"/);
+  assert.ok(html.indexOf("Loops, 24h") < html.indexOf("Exits, 24h"), "loops, then exits");
+  assert.doesNotMatch(html, /rdetail/, "no entry opens until one is picked");
+  // A registry with no loops or exits draws no empty head.
+  assert.doesNotMatch(drawStrip(rail()), /rmhead/);
+});
+
+test("a picked loop opens its detail under its line and the same click again shuts it", () => {
+  const open = drawStrip(moves({ loops: [move("loop", "rework", "rework", "7", { facts: ["7 reruns of a failed gate"] }), move("loop", "retry", "retry", "3")] }), null, "loop:rework");
+  assert.match(open, /<button class="rmove sel" data-rail="loop:rework" aria-pressed="true">/);
+  assert.match(open, /<div>7 reruns of a failed gate<\/div>/);
+  assert.equal((open.match(/rdetail/g) || []).length, 1);
+  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "exit:abandoned" } } : null) } });
+  assert.equal(run("qfl.node"), "exit:abandoned");
+  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "exit:abandoned" } } : null) } });
+  assert.equal(run("qfl.node"), "");
 });
 
 test("the badge counts everything waiting on the human, whatever the view keeps", async () => {
@@ -824,7 +842,7 @@ test("a row carries its start place and priority, a needs-you row its need, and 
     item("q2", { priority: "low", state: "waiting", waits_for: "ask OBAJTo", source: "human" }),
   ];
   const lines = [
-    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#queue/next" },
+    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/next" },
     { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad" },
   ];
   load({ items: rows }, { flow: lines });
@@ -833,7 +851,7 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   assert.match(h, /data-slug="q1">.*?<td class="warn">urgent<\/td>/, "urgent reads amber");
   // NEGATIVE CONTROL: a waiting item has no start place, and its title says what it needs.
   assert.match(h, /data-slug="q2"><td class="btitle"><div class="c1" title="title q2"><span class="bt">title q2<\/span><\/div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo<\/div>/);
-  assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#queue\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
+  assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
   load({ items: rows }, { flow: [{ line: "Flowing.", tone: "ok" }] });
   assert.match(draw(), /<div class="cline qverdict ok">Flowing\.<\/div>/, "a flowing line carries the ok tone, which no rule paints: no warn or bad hue");
   // A line whose Do is a runner's pass carries that runner's Run now.
@@ -849,7 +867,7 @@ test("a row carries its start place and priority, a needs-you row its need, and 
 test("the head is the page head with Add to queue; the add form is the dialog's, and a refusal stays in it", async () => {
   load({ items: [item("q1", {})] }, { msg: "", bad: false });
   const h = draw();
-  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-queue">Queue <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
+  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-flow">Flow <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
   assert.doesNotMatch(h + parts["q-list"].innerHTML, /qadd|id="q-task"|q-add/, "no inline composer");
   const f = run("qst.draft = { project: '', mode: 'plan', priority: 'low', tags: 'ui', task: 'half typed' }; qFields()");
   assert.match(f, /<label>Task<textarea id="q-task"[^>]*autofocus>half typed<\/textarea><\/label>/, "the draft fills it again");
@@ -862,7 +880,7 @@ test("the head is the page head with Add to queue; the add form is the dialog's,
   assert.equal(posted.filter((p) => p.startsWith("/api/queue ")).length, 0);
 });
 
-// A page opened on a linked Queue view reads /api/queue once, with that view; any other tab still
+// A page opened on a linked Flow view reads /api/queue once, with that view; any other tab still
 // reads it once for the nav badge. Each case loads the scripts into a fresh context and fires the
 // page's DOMContentLoaded listeners in the order the scripts added them.
 const loadAt = async (hash) => {
@@ -887,8 +905,8 @@ const loadAt = async (hash) => {
   return urls.filter((u) => /^\/api\/queue(\?|$)/.test(u));
 };
 
-test("a linked Queue view reads once with its view, and another tab reads once for the badge", async () => {
-  const linked = await loadAt("#queue?s=ready");
+test("a linked Flow view reads once with its view, and another tab reads once for the badge", async () => {
+  const linked = await loadAt("#flow?s=ready");
   assert.equal(linked.length, 1, linked.join(" "));
   assert.match(linked[0], /s=ready/);
   assert.equal((await loadAt("#board")).length, 1);

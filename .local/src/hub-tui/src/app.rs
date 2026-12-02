@@ -90,7 +90,7 @@ pub enum Tab {
     Home,
     Daily,
     Reports,
-    Queue,
+    Flow,
     Projects,
     Sessions,
     Alerts,
@@ -111,7 +111,7 @@ impl Tab {
         Tab::Daily,
         Tab::Reports,
         Tab::Log,
-        Tab::Queue,
+        Tab::Flow,
         Tab::Sessions,
         Tab::Projects,
         Tab::Releases,
@@ -129,7 +129,7 @@ impl Tab {
         Tab::Home,
         Tab::Reports,
         Tab::Log,
-        Tab::Queue,
+        Tab::Flow,
         Tab::Sessions,
         Tab::Projects,
         Tab::Releases,
@@ -145,7 +145,7 @@ impl Tab {
             Tab::Home => "Home",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
-            Tab::Queue => "Queue",
+            Tab::Flow => "Flow",
             Tab::Projects => "Projects",
             Tab::Sessions => "Sessions",
             Tab::Alerts => "Alerts",
@@ -190,7 +190,7 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Queue | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
             | Tab::Reports
             | Tab::Projects
@@ -275,7 +275,7 @@ pub struct BoardFiles {
     pub releases: PathBuf,
     /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs count.
     pub builds: builds::Paths,
-    /// The Queue tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
+    /// The Flow tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
     pub candidates: PathBuf,
     /// Sentinel's state directory: a watch tripping or clearing rewrites its `.state` file.
     pub watches: PathBuf,
@@ -629,7 +629,7 @@ pub struct App {
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
-    /// The Queue tab's pipeline line's sources.
+    /// The Flow tab's pipeline line's sources.
     pub line: LineRead,
     /// Sessions' Runners table: `/` query, `f` state, `s`/`S` sort, `x` clear (datatable), and
     /// the row j/k pick and Enter opens, an index into `fleettab::shown`.
@@ -666,12 +666,12 @@ pub struct App {
     pub on: InnerOn,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
-    /// agent-queue's items and week, for the Queue tab and Home's running list and numbers.
+    /// agent-queue's items and week, for the Flow tab and Home's running list and numbers.
     pub queue: Option<Queue>,
     pub qv: QueueView,
-    /// The ranked board rows for the Queue tab's Candidates fold.
+    /// The ranked board rows for the Flow tab's Candidates fold.
     pub candidates: Option<Result<Candidates, String>>,
-    /// agent-queue's store, watched so the Queue tab follows it; it is never read here.
+    /// agent-queue's store, watched so the Flow tab follows it; it is never read here.
     pub queue_dir: PathBuf,
     /// Every project's open rows, for the Projects tab; None until the first read.
     pub tasks: Option<Result<Feed, String>>,
@@ -821,7 +821,7 @@ impl Default for InnerOn {
 }
 
 impl App {
-    /// The Queue tab's pipeline line over the queue `q` at `now`.
+    /// The Flow tab's pipeline line over the queue `q` at `now`.
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
         hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)

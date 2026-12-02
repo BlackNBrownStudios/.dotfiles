@@ -181,7 +181,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
         (g[0].link.href(), g[1].link.href()),
-        ("#queue".to_string(), "#infra".to_string())
+        ("#flow".to_string(), "#infra".to_string())
     );
 }
 
@@ -1075,7 +1075,7 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
     );
     assert_eq!(
         to(&Some(need(Kind::Queue, "q1", None).link())).as_deref(),
-        Some("#queue/q1")
+        Some("#flow/q1")
     );
     // Negative control: a card with no view of its own keeps the plain part, which opens its tab.
     assert_eq!(
