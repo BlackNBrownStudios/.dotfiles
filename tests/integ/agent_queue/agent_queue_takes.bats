@@ -116,3 +116,27 @@ taken_board() {
   assert_success
   assert_output ''
 }
+
+@test "a promote's add (--from board:) of a row another live item works or takes is refused, exit 8, writing nothing (ar-6521)" {
+  # 2026-12-01: an adopt landing linked ucp-3386 from its PR's Task: line, a promote queued a second item on the row,
+  # agent-land left the row to that item, and its return un-started the row with the work merged.
+  taken_board
+  "$AQ" add --running --project arena --session hub:arena-agent-1 --slug lander "Land the stranded PR"
+  : > "$NOTES_FIXTURE/calls.log"
+  "$AQ" link lander arena:ar-5325 profile=bnb >/dev/null
+  # link marks the row taken by the item's state, so the board no longer reads it free.
+  grep -qxF 'notes --profile bnb ptask arena --agent run ar-5325' "$NOTES_FIXTURE/calls.log" || fail "linked row not marked: $(cat "$NOTES_FIXTURE/calls.log")"
+  run "$AQ" add --project arena --from board:arena:ar-5325 --slug ar-5325 "fix(x): the row's own work"
+  assert_failure 8
+  assert_output --partial "row ar-5325: lander already works that row; its landing closes it"
+  [ -z "$(item queued ar-5325)" ]
+  "$AQ" add --running --project arena --session hub:arena-agent-2 --slug taker --takes ar-5324 "Take the human row"
+  run "$AQ" add --project arena --from board:arena:ar-5324 --slug ar-5324 "fix(x): the taken row"
+  assert_failure 8
+  assert_output --partial "taker already works that row"
+  # NEGATIVE CONTROL: once the lander is done, its row is no live item's, and the promote goes in.
+  "$AQ" move lander done --status failed >/dev/null
+  run "$AQ" add --project arena --from board:arena:ar-5325 --slug ar-5325 "fix(x): the row's own work"
+  assert_success
+  [ -n "$(item queued ar-5325)" ]
+}

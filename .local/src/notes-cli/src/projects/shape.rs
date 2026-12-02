@@ -453,7 +453,7 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         }
         let today = chrono::Local::now().date_naive();
         out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
-        out.extend(unreasoned_finding(&content).map(|f| format!("{label} {f}")));
+        out.extend(row_count_findings(label, &content));
         let unlinked = if label == "agent board" {
             tree.stories_without_feature(&content)
         } else {
@@ -858,6 +858,84 @@ pub(crate) fn unreasoned_finding(content: &str) -> Option<String> {
         "{} open row(s) with a priority and no #why/<reason> (first: line {first}; `notes ptask <p> tag --why <slug> <row>` gives one, the slugs are in priority-reasons.tsv)",
         rows.len()
     ))
+}
+
+/// The per-sheet row counts doctor prints: priorities with no reason on either sheet, and on the
+/// agent board the rows with no brief.
+fn row_count_findings(label: &str, content: &str) -> Vec<String> {
+    let brief = (label == "agent board").then(|| unbriefed_finding(content));
+    [unreasoned_finding(content), brief.flatten()]
+        .into_iter()
+        .flatten()
+        .map(|f| format!("{label} {f}"))
+        .collect()
+}
+
+/// The agent board's open rows a session may take that carry no brief (README
+/// "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
+/// triage filed (see [`is_triage_red`]), an ask row
+/// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
+/// file). A finding, never a write refusal, so `ptask add` still takes a one-line row.
+pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let rows: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| {
+            l.starts_with("- [")
+                && md::is_open_task(l)
+                && needs_brief(l, &md::brief_details(&lines, *i))
+        })
+        .map(|(i, _)| i + 1)
+        .collect();
+    let first = rows.first()?;
+    Some(format!(
+        "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; README \"The brief\")",
+        rows.len()
+    ))
+}
+
+/// An agent-board row `line` with its own detail lines `details` needs a brief and carries
+/// none: not exempt (an epic, an ask row, a triage red) and no `goal:` plus `check:` or `item:`
+/// line. The one test behind doctor's `no brief` count and the board feed's `unbriefed`, which
+/// `agentctl-inbox-plan --backfill` selects on. The caller checks that the row is open.
+pub(crate) fn needs_brief(line: &str, details: &[String]) -> bool {
+    !is_brief_exempt(line) && !has_brief(details)
+}
+
+fn is_brief_exempt(line: &str) -> bool {
+    let marker = line.find("<!--").map_or("", |i| &line[i..]);
+    crate::epics::is_epic(line)
+        || marker.split_whitespace().any(|t| t.starts_with("ask:"))
+        || is_triage_red(line)
+}
+
+/// The rows fleet-triage files for a red: `check(watch)`, `check(alert)`, `fix(hold)`,
+/// `fix(logs)` and `fix(unit)` (its `triage_retire` list), or a watch `row:` titled
+/// `<name> flipped red <day>, expected: ...`.
+fn is_triage_red(line: &str) -> bool {
+    const RED_TYPES: &[(&str, &str)] = &[
+        ("check", "watch"),
+        ("check", "alert"),
+        ("fix", "hold"),
+        ("fix", "logs"),
+        ("fix", "unit"),
+    ];
+    if row_type_area(line).is_some_and(|(t, a)| RED_TYPES.contains(&(t.as_str(), a.as_str()))) {
+        return true;
+    }
+    // The `, expected:` tail tells a manifest trip from a title that only says the words.
+    md::task_text(line)
+        .split_once(" flipped red ")
+        .is_some_and(|(_, tail)| tail.contains(", expected:"))
+}
+
+/// A row's details hold the brief when they carry a `goal:` line and a `check:` line, or an
+/// `item:` line, which an item's own story row ends with (agent-queue `add`) and whose brief
+/// is the plan file. Only the row's own lines count: a nested child's are indented.
+fn has_brief(details: &[String]) -> bool {
+    let key = |k: &str| details.iter().any(|d| d.starts_with(k));
+    key("item: ") || (key("goal: ") && key("check: "))
 }
 
 /// A `<!-- ... -->` marker other than the bookkeeping ones (`carried:N`, `ask:<id>`): what

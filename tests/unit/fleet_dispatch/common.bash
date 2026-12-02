@@ -217,6 +217,9 @@ case "${args[0]}" in
   log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
   improve)   # exit 3 is the real notes' refusal of health work, when $F/improve.health exists
     [ ! -f "$F/improve.health" ] || { echo "health work, not an improvement" >&2; exit 3; } ;;
+  outbox)   # outbox add <line>: logged; $F/outbox.fail refuses it
+    [ ! -f "$F/outbox.fail" ] || exit 1
+    echo "${args[2]}" >> "$F/outbox.log" ;;
   projects)
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
@@ -300,6 +303,11 @@ case "${args[0]}" in
       drop)   # drop <id> --why <why>: ticked, the why in its marker, as the real CLI keeps it
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
+          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+      reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
+        [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
+        Q="${args[5]}" awk -F'\t' -v OFS='\t' '
+          !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
@@ -469,7 +477,7 @@ red_held_machine() {
   export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
-# finding <rule> <scope> [repos json] -- one finding row fleet-bench reports as firing now
+# finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now
 finding() { jq -cn --arg r "$1" --arg s "$2" --argjson repos "${3:-null}" --arg b "${4:-}" --argjson e "$(date +%s)" '{rule: $r, scope: $s, repos: $repos, epoch: $e} + (if $b == "" then {} else {bind: $b} end)'; }
 # findings <row>... -- fleet-bench reports exactly those rows
 findings() { printf '%s\n' "$@" > "$SANDBOX/findings.out"; stub fleet-bench "cat '$SANDBOX/findings.out'"; }
@@ -482,14 +490,26 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
-# held_game_app_row: a game queue item a starved unity pool holds, and an app board row it does not
+# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
+# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
+landing_rows() {
+  local p="$1"; shift
+  fleet_state 0
+  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
+    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+}
+
+# held_game_app_row: a game queue item the game repo's deep landing queue holds (the one hold scoped to a
+# repo), and an app board row it does not
 held_game_app_row() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   verdict app human 'fix app crash' dispatch
-  findings "$(finding starved pool:unity '["game"]')"
+  export DISPATCH_LANDING_QUEUE_MAX=15
+  landing_rows game 16
 }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,

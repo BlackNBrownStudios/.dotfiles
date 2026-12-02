@@ -102,6 +102,17 @@ load 'main'
   [ "$(state_of 'fix it')" = '- [ ]' ] || fail "row left started"
 }
 
+@test "a promote agent-queue refuses because another live item works the row (exit 8) leaves the row started (ar-6521)" {
+  pr_lane_ready
+  row agent-runtime agent 'fix it' '- [ ] fix it #tier/3'
+  pr_lane_verdict 'fix it'
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  stub agent-queue '[ "$1" = add ] && { echo "agent-queue: row gm-1: lander already works that row; its landing closes it" >&2; exit 8; }; exec "$(dirname "$0")/agent-queue.real" "$@"'
+  fill
+  assert_output --partial 'skip agent-runtime: row left started: row gm-1: lander already works that row'
+  [ "$(state_of 'fix it')" = '- [/]' ] || fail "row un-started under the item that works it"
+}
+
 @test "tier3 gate: a cancelled tier3 item (default profile, no profile: line) hands its row back" {
   pr_lane_ready
   row agent-runtime agent 'fix it' '- [ ] fix it #tier/3'

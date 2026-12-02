@@ -355,7 +355,7 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem queued fix-game)" ] || fail "the item over its own project's cap started"
 }
 
-@test "project share: with only capped work to start the cap lets go, and the board fills from other projects first" {
+@test "project share: with only capped work to start the cap lets go, and the fill promotes the capped project's rows too" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-game --priority high "fix the game" >/dev/null
   share_history 1 0
@@ -363,7 +363,7 @@ load 'fleet_dispatch_run_holds'
   assert_success
   assert_output --partial 'started game-agent-1: game: fix-game'
   assert_output --partial 'the project share cap let it go, as nothing else could start (project share: '
-  # An empty queue and a board with both: the fill passes the capped row over for the app one.
+  # 2026-12-01: the fill passed a full-share project's rows over (the human: block none): the cap holds starts, never the queue.
   agent-queue move fix-game done --status cancelled >/dev/null
   project app beta "$SANDBOX/repos/app"
   row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
@@ -373,9 +373,10 @@ load 'fleet_dispatch_run_holds'
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'the project share is full for game (2 of 2 starts in 24h, cap 30%), so the board fills from other projects'
+  refute_output --partial 'so the board fills from other projects'
+  assert_output --partial 'queued game: '
   assert_output --partial 'started game-agent-1: app: '
-  [ -z "$(agent-queue list --json --state active 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the fill promoted the capped row past the cap"
+  [ -n "$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the capped row was not promoted, or started past the cap"
 }
 
 @test "project share: a pass not under the low water that reads the board for committed rows alone never lets the cap go" {
@@ -428,19 +429,19 @@ load 'fleet_dispatch_run_holds'
   share_why() { :; }
   place_host() { return 1; }
   fleet-shepherd() { echo "infra: k3s nodes red"; }
-  held_by() { [ "$(jq -r .project <<<"$1")" != game ] || echo "starved pool:unity"; }
+  held_by() { [ "$(jq -r .project <<<"$1")" != game ] || echo "starved host"; }
   TARGET=4 DRY=0 UNITS_FREE=4
   unset SHARE_LET_GO
   # The finding holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
-  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on starved pool:unity in game; db-1 (starved pool:unity), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
+  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on starved host in game; db-1 (starved host), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
   assert_equal "$(held_clears "$(held_short "$PICK_WHY")")" "Clears when fleet-shepherd infra reads the k3s cluster green"
   # Negative control: one cause alone gets no tally, as before.
   pick_item "$hc1"$'\n'"$hc2" && fail "an item was picked"
   assert_equal "$PICK_WHY" "cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
   # A tie keeps the old order: the finding leads.
   pick_item "$db"$'\n'"$hc1" && fail "an item was picked"
-  [[ "$PICK_WHY" == "finding firing for game: 1 on starved pool:unity in game, 1 on infra: k3s nodes red in home-config; db-1 "* ]] || fail "a tie read: $PICK_WHY"
+  [[ "$PICK_WHY" == "finding firing for game: 1 on starved host in game, 1 on infra: k3s nodes red in home-config; db-1 "* ]] || fail "a tie read: $PICK_WHY"
 }
 
 # 2026-11-23 (ar-4499): 86 of 124 fleet Claude starts in 24h went out on the let-go, a light fleet item
@@ -488,29 +489,23 @@ load 'fleet_dispatch_run_holds'
   TARGET=1 pick_item "$heavy"$'\n'"$fleet" || fail "an item over the target kept the units: $PICK_WHY"
 }
 
-@test "project share: a full share passes a #requested capped row through the fill, not an #urgent one" {
+# 2026-12-01: the fill left a full-share project's rows on the board but #red and the human's #requested (the human: block none).
+@test "project share: a full share's fill promotes every capped row, a plain #urgent one as a #requested one" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   row game human 'fix crash on load' "- [ ] fix crash on load #high #requested $T"
   verdict game human 'fix crash on load' dispatch
+  row game human 'fix crash on save' "- [ ] fix crash on save #urgent $T"
+  verdict game human 'fix crash on save' dispatch
   row app human 'fix app crash' "- [ ] fix app crash #low $T"
   verdict app human 'fix app crash' dispatch
   share_history 1 0
-  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill   # up to the low water, both rows
+  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill   # up to the low water, every row
   assert_success
   refute_output --partial "so the board fills from other projects"
-  [ -n "$(agent-queue list --json --state active 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the #requested capped row was left out of the fill"
-  # An #urgent capped row is no longer one: its board item would wait at the cap, so the fill leaves it out.
-  agent-queue list --json --state active 2>/dev/null | jq -r .slug | while read -r s; do agent-queue move "$s" done --status cancelled >/dev/null; done
-  : > "$NOTES_FIXTURE/rows.game.human"; : > "$NOTES_FIXTURE/rows.app.human"
-  row game human 'fix crash on save' "- [ ] fix crash on save #urgent $T"
-  verdict game human 'fix crash on save' dispatch
-  row app human 'fix app hang' "- [ ] fix app hang #low $T"
-  verdict app human 'fix app hang' dispatch
-  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
-  assert_success
-  assert_output --partial "so the board fills from other projects"
-  [ -z "$(agent-queue list --json --state active 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the #urgent capped row was promoted past the cap"
+  [ -n "$(grep -rl 'fix crash on load' "$AGENT_QUEUE_DIR" 2>/dev/null)" ] || fail "the #requested capped row was left out of the fill"
+  [ -n "$(grep -rl 'fix crash on save' "$AGENT_QUEUE_DIR" 2>/dev/null)" ] || fail "the #urgent capped row was left out of the fill"
+  [ -n "$(grep -rl 'fix app crash' "$AGENT_QUEUE_DIR" 2>/dev/null)" ] || fail "the app row was left out of the fill"
 }
 
 # ar-4912: every `--want` stamps #requested, a session's wind-down leftovers included, so an item an
@@ -537,7 +532,8 @@ load 'fleet_dispatch_run_holds'
   refute_output --partial 'held by project share'
 }
 
-@test "project share: a full share's fill passes over a #requested capped row an agent filed, by notes' ingest record" {
+# 2026-12-01: the fill no longer passes a full share's rows over (the human: block none); promote still stamps each row's asker.
+@test "project share: a full share's fill promotes the agent's #requested capped row too, and promote stamps the asker by notes' ingest record" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl" DISPATCH_LOW_WATER=4
@@ -558,65 +554,39 @@ load 'fleet_dispatch_run_holds'
   share_history 1 0
   DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
-  assert_output --partial "so the board fills from other projects"
-  [ -z "$(grep -rl 'tidy the hook' "$AGENT_QUEUE_DIR" 2>/dev/null)" ] || fail "the agent's #requested capped row was promoted past the cap"
-  [ -z "$(grep -rl 'retry the probe' "$AGENT_QUEUE_DIR" 2>/dev/null)" ] || fail "a script's sessionless #requested row was read as the human's"
-  local f; f=$(grep -rl 'fix crash on load' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
+  refute_output --partial "so the board fills from other projects"
+  local f
+  f=$(grep -rl 'tidy the hook' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
+  [ -n "$f" ] || fail "the agent's #requested capped row was left out of the fill: $output"
+  grep -q '^asker: agent$' "$f" || fail "promote did not stamp the agent's row as the agent's: $(cat "$f")"
+  f=$(grep -rl 'retry the probe' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
+  [ -n "$f" ] || fail "the script's #requested capped row was left out of the fill: $output"
+  ! grep -q '^asker: human$' "$f" || fail "a script's sessionless #requested row was read as the human's: $(cat "$f")"
+  f=$(grep -rl 'fix crash on load' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
   [ -n "$f" ] || fail "the human's #requested capped row was left out of the fill: $output"
   grep -q '^asker: human$' "$f" || fail "promote did not stamp the row's asker: $(cat "$f")"
 }
 
-# 2026-11-21 (ar-4554): five fleet rows a let-go fill promoted waited 9h in queued/ behind every other
-# project's fresh row, and the queued age p90 read 494m against its 420m bound (watch queue-age).
-@test "project share: a board item the cap has held DISPATCH_STARVED_MIN goes back to its row; a fresh one stays" {
+# 2026-12-01: held_return sent share-held board items back to their rows (the human: block none): the cap holds starts, never the queue.
+@test "project share: held_return returns no board item the cap has held DISPATCH_STARVED_MIN" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
   verdict game human 'fix crash on load' dispatch
   row game human 'fix crash on save' "- [ ] fix crash on save #high $T"
   verdict game human 'fix crash on save' dispatch
-  row game human 'fix crash on quit' "- [ ] fix crash on quit #high $T"
-  verdict game human 'fix crash on quit' dispatch
   DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
-  local old fresh sprint
+  local old fresh
   old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
   fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
-  sprint=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("quit")) | .slug')
-  [ -n "$old" ] && [ -n "$fresh" ] && [ -n "$sprint" ] || fail "the fill queued no item for each row"
-  local srow; srow=$(qfield "$(qitem queued "$sprint")" from); srow=${srow#board:game:}
-  jq -nc --arg id "$srow" '[{project: "game", queued: false, tasks: [{id: $id, state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  agent-queue set "$sprint" tags=sprint >/dev/null
-  # A land requeue of its own open PR (hc-857 went back with home-config#1406 green) keeps its place.
-  local land=land-it
-  agent-queue add --project game --slug "$land" --from board:game:gm-99 "land the crash fix" >/dev/null
-  agent-queue set "$land" pr=o/game#7 pr_owner=land "land_tries=1 abc123" >/dev/null
-  # A handed-off item and one moved from running back to queued hold work too (ar-5880): a continuation, not new intake.
-  local hand=hand-it back=back-it
-  agent-queue add --project game --slug "$hand" --from board:game:gm-98 "finish the handed-off fix" >/dev/null
-  sed -i '0,/^queued: .*/s//&\nhandoff: 1 of 2, batch branch unpushed/' "$(qitem queued "$hand")"
-  agent-queue add --project game --slug "$back" --from board:game:gm-97 "finish the requeued fix" >/dev/null
-  agent-queue move "$back" running >/dev/null; agent-queue move "$back" queued >/dev/null
-  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")" "$(qitem queued "$sprint")" "$(qitem queued "$land")" "$(qitem queued "$hand")" "$(qitem queued "$back")"
+  [ -n "$old" ] && [ -n "$fresh" ] || fail "the fill queued no item for each row"
+  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")"
   export DISPATCH_STARVED_MIN=60 DISPATCH_TARGET_AWAY=0
-  # The negative control: with the share under its cap nothing goes back.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  refute_output --partial 'to its board row'
-  [ -n "$(qitem queued "$old")" ] || fail "an item went back with the share off"
   share_history 1 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial "returned queue item $old to its board row: the project share: "
-  [ -z "$(agent-queue list --json --state active 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | .slug')" ] || fail "the held item stayed in the queue"
-  [ -n "$(qitem queued "$fresh")" ] || fail "the item held under DISPATCH_STARVED_MIN left the queue"
-  # A sprint row is its floor's to start.
-  [ -n "$(qitem queued "$sprint")" ] || fail "the sprint item went back to its row"
-  # The land requeue stayed, while old, the same age with no PR to land, went back.
-  refute_output --partial "returned queue item $land"
-  [ -n "$(qitem queued "$land")" ] || fail "the item landing its PR left queued/"
-  # A handoff and a running-to-queued move stayed too: the cap holds new rows, not work already started.
-  refute_output --partial "returned queue item $hand"
-  refute_output --partial "returned queue item $back"
-  [ -n "$(qitem queued "$hand")" ] || fail "the handed-off item went back to its row at the project share"
-  [ -n "$(qitem queued "$back")" ] || fail "the requeued item went back to its row at the project share"
+  refute_output --partial 'to its board row'
+  [ -n "$(agent-queue list --json --state active 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | .slug')" ] || fail "the share-held item left the queue"
+  [ -n "$(agent-queue list --json --state active 2>/dev/null | jq -r --arg s "$fresh" 'select(.slug == $s) | .slug')" ] || fail "the fresh item left the queue"
 }
 
 @test "project share: the canary top-up names the full projects, so a Claude lane skips those alone" {

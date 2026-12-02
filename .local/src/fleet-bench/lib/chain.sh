@@ -424,7 +424,7 @@ pipeline_registry() {
 # on the active profile's agent boards (on_board, the rows board_open counts) no active item has
 # started (aged from the day they were filed), the queue items by
 # state (aged from ready, started, waiting; a held queued item has no ready, so it counts in WIP but
-# not in the age: agent-queue's one rule), and the items finished in the last 24h. In, out and dwell
+# not in the age: agent-queue's one rule, and one another red holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
 # come from the record (`notes log --steps`), which cannot see work older than its start (since).
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
@@ -505,7 +505,7 @@ pipeline_json() {
                        why: (if $v == null then null else map($vk["\(.project):\(.id)"] | if . then "\(.verdict): \(.rule)" else "no verdict yet" end) | tally end)} end),
        promote: (if $q == null then null else {n: $q.held, ages: [], why: ($q.why | to_entries | map({reason: .key, n: .value}) | top)} end),
        queued: (held("queued"; "ready") | if . == null then . else . + {why: ($a | map(select(.state == "queued")
-                  | .hold // "" | if . == "" then "runnable" else capture("^(hold:)?(?<k>[^ :(]+)").k // "held" end) | tally)} end),
+                  | .hold // .outside_hold // "" | if . == "" then "runnable" else capture("^(hold:)?(?<k>[^ :(]+)").k // "held" end) | tally)} end),
        dispatch: (if $hr == null then null
                   else {n: $hr.runnable, ages: [],
                         why: (if $p == null then null else ($p | map(select(.e > $t - 3600) | pass_why))

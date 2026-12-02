@@ -8,7 +8,7 @@ The tmux cockpit: a set of tmux servers, key-bound popup panels and small CLIs t
 
 ### Features
 
-- Worlds: each world is a tmux server on its own socket (`hub`, `lab`, plus private ones), so one `kill-server` takes out one world. `tmx` hops, toggles and repairs them (`Prefix+P`, `Prefix+C-h`, `Prefix+N`).
+- Worlds: each world is a tmux server on its own socket (`hub`, `lab`, plus private ones), so one `kill-server` takes out one world. `tmx` hops, toggles and repairs them (`Prefix+P`, `Prefix+C-h`, `Prefix+N`, `Prefix+C-n`).
 - Routing: a directory belongs to a world by the manifests in `.config/tmux-servers/`, asked through `tmux-world route <dir>`.
 - Finders: `sessionizer.sh` (`Prefix+f`) opens a repo or worktree as a session, `tmx pick` (`Prefix+P`) is the one picker across every world, `projects.sh` (`Prefix+p`) lists projects with stage and open counts.
 - Worktrees: `wt new` and `wt done` (`Prefix+F`, `Prefix+X`) cut a worktree under `~/.worktrees/` with its own session and reap it again.

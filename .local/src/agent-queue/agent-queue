@@ -94,7 +94,7 @@
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
 #       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox or an inbox) gets a story row with its brief: the row is the one record of a brief
-#   link <slug> <board>:<id> [profile=<p>]    give an item that ran with no row its filed story row and mark the row by the item's state (triage's link_item); refused when it has a row
+#   link <slug> <board>:<id> [profile=<p>] [lane=<l>]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
@@ -319,6 +319,11 @@ AQ_EX_SIMILAR=7
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
+# A promote's add (--from board:<project>:<id>) whose row another live item already works or takes (live_owner row):
+# nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
+# the other item's landing, and when that item is returned instead, the row goes back open with its work merged
+# (2026-12-01: ucp-3386 after #3553, ar-6521).
+AQ_EX_OWNED=8
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
 # Provisional, confidence low (rules.jsonl): 120 takes a low item to high at 240m, inside the 420m
 # step_age_p90_queued_max with the 7m dwell p50 of the high tier to spare. Revisit when queued age p90
@@ -398,6 +403,12 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # blocked note, landing.md) holds on it, so dispatch never starts it and the age check does not age
 # it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 # queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
+# A queued item whose `outside_hold` names another open red that holds it (fleet-dispatch outside_mark: a
+# red cluster, a firing finding) has no ready either, but no hold: dispatch still weighs it each pass and
+# starts it once that red clears. Its `outside_cleared` (when dispatch last saw that red clear) counts as
+# a return to the queue, as `requeued` does; one that started before a pass cleared its mark is ready at its
+# start, since the red let it go at most one pass before. Why: the queued age p90 counted each outage's held items
+# twice, once on the outage's own watch and again as a stuck queue (ar-4554, ask eUUTE6).
 # An item with no weight line gets weight_of's answer, so every reader sees a weight, and one with
 # no priority line reads high, add's default: a missing key there broke every read of the queue (ar-1399).
 # `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the item's
@@ -430,9 +441,10 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
   | (if (.origin // "") == "" then . else .by = ('"$ORIGIN_BY"'[.origin] // .origin) end)
   | (if (.hold // "") != "" then null
      else ([.queued, ($x.afin // "" | select(. != ""))] + at_ready(.tags // ""; .queued)) | max end) as $first_due
-  | (if $first_due == null then null else [$first_due, (.requeued // empty)] | max end) as $due
+  | (if $first_due == null then null else [$first_due, (.requeued // empty), (.outside_cleared // empty)] | max end) as $due
   | (if $due != null and (.started // "") != "" and $due > .started then .started else $due end) as $ready
-  | (if $ready then .ready = $ready else . end)
+  | (if $ready == null then . elif (.outside_hold // "") == "" then .ready = $ready
+     elif .state == "queued" then . else .ready = (.started // $ready) end)
   | (if $first_due != null and (.first_started // "") != "" then .first_ready = ([$first_due, .first_started] | min) else . end)
   | if (.row // "") != "" then . elif (.from // "" | startswith("board:")) then .row = (.from | ltrimstr("board:"))
     else del(.row) end)'
@@ -561,7 +573,7 @@ SIZING_DONE_DAYS=60
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door outside_hold outside_cleared "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'

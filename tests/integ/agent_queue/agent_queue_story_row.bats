@@ -427,8 +427,15 @@ notes ptask game --agent done gm-20 --proof item:p2'
 @test "a row two active items name closes with the last of them, not under the other (ar-6417)" {
   story_notes
   "$AQ" add --project game --from board:game:gm-8 --running --slug first-apply "chore(x): apply one" >/dev/null
-  "$AQ" add --project game --from board:game:gm-8 --running --slug second-apply "chore(x): apply two" >/dev/null
-  "$AQ" add --project game --from board:game:gm-8 --running --slug third-apply "chore(x): apply three" >/dev/null
+  # A second add from that row is refused (ar-6521), so the other two take it the way items written before
+  # that refusal (ar-6417's after-merge applies) carry it: as their from: and row: fields.
+  local s f
+  for s in second third; do
+    "$AQ" add --project game --running --slug "$s-apply" "chore(x): apply $s" >/dev/null
+    f=$(item running "$s-apply")
+    sed -i "0,/^from: .*/s//from: board:game:gm-8/" "$f"
+    grep -q '^row: ' "$f" && sed -i 's/^row: .*/row: game:gm-8/' "$f" || sed -i '0,/^from: /s/^\(from: .*\)$/\1\nrow: game:gm-8/' "$f"
+  done
   "$AQ" move third-apply waiting >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" move first-apply done --status ok

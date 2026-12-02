@@ -359,6 +359,16 @@ task_plan_phase() {
   else return 1; fi
 }
 
+# board_row_owner <from> -- a promote's add (`--from board:<project>:<id>`) is refused, exit AQ_EX_OWNED, when another
+# live item already works or takes that row, as --row (link_row) and --takes are: one row, one live item.
+board_row_owner() {
+  local own
+  case "$1" in board:?*:?*) ;; *) return 0 ;; esac
+  own="$(live_owner row "${1#board:}")" || die "could not check the queue for an item on row ${1##*:}"
+  own="${own%%$'\t'*}"
+  [ -z "$own" ] || { echo "agent-queue: row ${1##*:}: $own already works that row; its landing closes it" >&2; exit "$AQ_EX_OWNED"; }
+}
+
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
 # single item's work or a human's channel, which a plan's agent-made phases carry on their own.
 plan_flags_ok() {
@@ -369,12 +379,13 @@ plan_flags_ok() {
   [ "$5" = oneshot ] && [ -z "$6" ] || die "--plan items are queued oneshot items: no --mode plan or --running"
 }
 
-# add_owners <slug> <tags> <pr> <text>: the owner checks of an add, under the lock: a red's cause, the PR it
-# names (--pr), and the plan phase its first line names. A --plan phase (AQ_ITEM_PLAN) was checked as a whole
-# by add_plan; a validate item owns no PR.
+# add_owners <slug> <tags> <pr> <text> <from>: the owner checks of an add, under the lock: a red's cause, the PR it
+# names (--pr), the plan phase its first line names, and the board row a promote names (board_row_owner). A --plan
+# phase (AQ_ITEM_PLAN) was checked as a whole by add_plan; a validate item owns no PR.
 add_owners() {
   local plan ph
   cause_owner "$2"
+  board_row_owner "${5-}"
   [[ " $2 " == *" validate "* ]] || [ -z "$3" ] || pr_twin "$1" "$3"
   [ -n "${AQ_ITEM_PLAN:-}" ] || ! IFS=$'\t' read -r plan ph < <(task_plan_phase "$(head -1 <<<"$4")") || plan_phase_owner "$1" "$plan" "$ph"
 }
@@ -692,7 +703,7 @@ add_admit() {
 add_hold() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug"
-  add_owners "$slug" "$tags" "$pr" "$text"
+  add_owners "$slug" "$tags" "$pr" "$text" "$from"
   # Checked before slug is reused below: an explicit --slug is the same work by name.
   [ -n "$repeat" ] || why="$(finished_ok "$slug" "${slug_from_text:+$text}" "$from")"
   [ -z "${why:-}" ] || { echo "agent-queue: $why" >&2; exit "$AQ_EX_FINISHED"; }
@@ -806,7 +817,7 @@ self_door() {
 add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
-  add_owners "$slug" "$tags" "$pr" "$text"
+  add_owners "$slug" "$tags" "$pr" "$text" "$from"
   if [ -n "$capped" ] && ! admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held"; then
     unlock
     [ -z "$story" ] || echo "agent-queue: row $srow on $sboard is left un-started: dispatch promotes it as the queue drains" >&2
