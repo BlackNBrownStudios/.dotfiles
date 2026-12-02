@@ -368,7 +368,7 @@ ingest_flow() {
 # and fails when it cannot be read, names no state, or has a state or stage with no id.
 pipeline_registry() {
   jq -ce '{states: [.states[].id], stages: [.stages[] | {id, from, to}]}
-    | select((.states | length) > 0 and all(.states[], .stages[].id; type == "string"))' "$(stage_file)" 2>/dev/null ||
+    | select(.states != [] and all(.states[], .stages[].id; type == "string"))' "$(stage_file)" 2>/dev/null ||
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }
 
