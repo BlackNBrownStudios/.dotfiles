@@ -909,11 +909,11 @@ settle_sessionless() {
 # Why: "done by other work" was no way to close, so a session cancelled the item and the cancel guard asked the
 # human "drop the duplicate?", 7 of 11 asks on 2026-12-01 (ar-7266).
 settle_landed() {
-  local items line slug st plan phases project own refs ref repo info state oid oids why f
+  local items line slug st plan phases project own refs ref repo info state oid oids why soft f cur
   local -a prs
   local -A lists=() waits=()
   items=$(agent-queue list --json --state active 2>/dev/null | jq -c 'select((.plan // "") != "" and (.phases // "" | tostring) != "" and (.mode // "") != "job")
-    | [.slug, .state, .plan, (.phases | tostring), (.project // ""), ((.pr // "") + (.open_pr // ""))]') || return 0
+    | [.slug, .state, .plan, (.phases | tostring), (.project // ""), ([.pr, .open_pr] | map(select((. // "") != "")) | unique | join(" "))]') || return 0
   # On fd 9: agent-queue and close_row below may read stdin.
   while IFS= read -r -u 9 line; do
     [ -n "$line" ] || continue
@@ -923,8 +923,9 @@ settle_landed() {
       | if length == 1 and .[0].state == "done" then ((.[0].name | capture("\\((?<r>([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)\\)\\s*$") | .r) // "?") else "?" end]
       | select(length > 0 and all(. != "?")) | unique | join(" ")' <<<"${lists[$plan]:-[]}" 2>/dev/null)
     [ -n "$refs" ] || continue
-    prs=() oids='' why=''
+    prs=() oids='' soft='' why=${own:+it records a PR of its own, $own, which settles it}
     for ref in $refs; do
+      [ -z "$why" ] || break   # its own PR settles it, so its ticks cost no forge read
       if [[ "$ref" == '#'* ]]; then
         repo=$(origin_repo "$(repo_dir "$project")") || { why="no origin repo for project $project to read $ref in"; break; }
         ref=$repo$ref
@@ -933,19 +934,24 @@ settle_landed() {
       prs+=("$ref")
       info=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || info=''
       read -r state oid _ <<<"$info"
+      [ -n "$state" ] || soft=1
       if [ "$state" != MERGED ] || [ "${oid:--}" = - ]; then why="PR $ref ${state:-could not be read}${state:+, not merged}"; break; fi
       oids+="${oids:+ }$oid"
     done
-    [ -n "$why" ] || [ -z "$own" ] || why="it records a PR of its own, $own, which settles it"
     if [ -n "$why" ]; then
       waits[$slug]=1 f="$DIR/landed-wait/$slug" why="queue item $slug: its phases are ticked as landed by other work, but $why, so it stays $st"
-      [ "$(cat "$f" 2>/dev/null)" = "$why" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$why" > "$f"; logline "$why"; }
+      # A read that failed logs only as the first verdict, so a flaky forge does not flip the stamp every pass.
+      if [ "$(cat "$f" 2>/dev/null)" != "$why" ] && { [ -z "$soft" ] || [ ! -e "$f" ]; }; then
+        mkdir -p "${f%/*}" && printf '%s\n' "$why" > "$f"; logline "$why"
+      fi
       continue
     fi
     agent-queue set "$slug" "pr=${prs[*]}" "merged=$oids" >/dev/null || { logline "queue item $slug: landed by ${prs[*]}, but recording them failed"; continue; }
     if ! agent-queue move "$slug" done --status ok --end landed_by_other --if "$st" >/dev/null 2>&1; then
-      # Moved on meanwhile: an active item gets its stamps back (it recorded no PR of its own), a closed one is its closer's.
-      case "$(item_state "$slug")" in done | '') ;; *) agent-queue set "$slug" pr= merged= >/dev/null ;; esac
+      # Moved on meanwhile: an active item still holding this pass's stamps gets them back; a closed one, or a PR another
+      # writer recorded since, is its writer's.
+      cur=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '[.state, (.pr // "")] | join("\u001f")')
+      [ "${cur%%$'\x1f'*}" = 'done' ] || [ "${cur#*$'\x1f'}" != "${prs[*]}" ] || agent-queue set "$slug" pr= merged= >/dev/null
       continue
     fi
     rm -f "$DIR/landed-wait/$slug"

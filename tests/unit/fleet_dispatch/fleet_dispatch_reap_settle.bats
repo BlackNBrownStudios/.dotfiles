@@ -382,7 +382,7 @@ load 'common'
   assert_success
   assert_output --partial 'closed queue item lp-p13 (landed by o/game#12)'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-p13.md)
-  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|o/game#12|$OID"
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" outcome)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|unrated|o/game#12|$OID"
   [ ! -e "$FLEET_DISPATCH_DIR/landed-wait/lp-p13" ] || fail "the closed item's wait stamp was kept"
   for s in lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
   assert_equal "$(agent-queue show lp-own --json | jq -r '.pr // ""')" ""
