@@ -17,12 +17,12 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
 
 @test "post --blocker: a joined post adds its context to the ask once, so one card lists every held case" {
   local first
-  first="$(blocked sid-1 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' 2>/dev/null)"
-  blocked sid-2 demo kblack0610/fleet:gate-change --context 'platform#2: label it' >/dev/null 2>&1
-  blocked sid-3 demo kblack0610/fleet:gate-change --context 'dotfiles#1: label it' >/dev/null 2>&1
+  first="$(blocked sid-1 demo kblack0610/fleet:gate-label --context 'dotfiles#1: label it' 2>/dev/null)"
+  blocked sid-2 demo kblack0610/fleet:gate-label --context 'platform#2: label it' >/dev/null 2>&1
+  blocked sid-3 demo kblack0610/fleet:gate-label --context 'dotfiles#1: label it' >/dev/null 2>&1
   # A ref that only ends like a listed one is its own entry; one with a listed key replaces it.
-  blocked sid-4 demo kblack0610/fleet:gate-change --context 'x/dotfiles#1: label it' >/dev/null 2>&1
-  blocked sid-5 demo kblack0610/fleet:gate-change --context 'platform#2: re-add it' >/dev/null 2>&1
+  blocked sid-4 demo kblack0610/fleet:gate-label --context 'x/dotfiles#1: label it' >/dev/null 2>&1
+  blocked sid-5 demo kblack0610/fleet:gate-label --context 'platform#2: re-add it' >/dev/null 2>&1
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
   run "$AGENT_ASK" show "$first"
   assert_line 'context: dotfiles#1: label it; x/dotfiles#1: label it; platform#2: re-add it'
@@ -63,6 +63,17 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_output --partial "already has pending ask $id"
 }
 
+@test "human-actions.conf: every blocker cause opens with a key of the capabilities.md human-only table" {
+  local keys row cause k ok
+  keys="$(sed -n '/^## The human/,$p' "$REPO_ROOT/.local/src/docs/capabilities.md" | sed -n 's/^| `\([a-z0-9-]*\)` |.*/\1/p')"
+  [ -n "$keys" ]
+  while IFS= read -r row; do
+    cause="${row%%=*}"; cause="${cause#*:}"; ok=""
+    for k in $keys; do if [[ "$cause" == "$k" || "$cause" == "$k"-* ]]; then ok=1; fi; done
+    [ -n "$ok" ] || { echo "human-actions.conf cause $cause opens with no capabilities.md key" >&2; return 1; }
+  done < <(grep -v '^#' "$REPO_ROOT/.config/agent-ask/human-actions.conf" | grep .)
+}
+
 @test "post: two sessions asking for the same human-only action share one ask, with no --blocker" {
   export AGENT_ASK_ACTIONS_CONF="$REPO_ROOT/.config/agent-ask/human-actions.conf"
   export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
@@ -78,7 +89,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   [[ "$stderr" == *"already ask $first"* ]]
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 1
   run "$AGENT_ASK" show "$first"
-  assert_line 'blocker: kblack0610/fleet:local-auth-state'
+  assert_line 'blocker: kblack0610/fleet:local-auth-state-gh-workflow'
   # A question that only mentions the scope, and a post the human floor makes an approval, stay their own ask.
   id="$(scope sid-8 demo 'Should the release workflow scope cover the docs job?' 2>/dev/null)"; [ "$id" != "$first" ]
   id="$(scope sid-9 demo 'Run gh auth refresh -s workflow and raise the DELAY_RULES limit?' 2>/dev/null)"; [ "$id" != "$first" ]
