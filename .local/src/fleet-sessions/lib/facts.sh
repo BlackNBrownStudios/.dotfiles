@@ -43,15 +43,16 @@ held_asks() {
   grep -xF -f <(cut -f2 <<<"${PENDING_ASKS-$(pending_asks)}" | grep .) <<<"$ids" | sort -u || true
 }
 
-# handed_asks <qheld: "<ask id>\t<the holding item's sessions>" lines> <this session id> -> the pending asks a live item
-# took over from this session, one id per line: it posted the ask (its first claude_session line) or ran the holding item.
-# A session that joined the ask later (agent-ask attach_session) still waits on it: 2026-12-02 razer ucp-3993 joined
-# Qk1a5F, a queued home-config item held it, and the session read STALLED 4.5h on a pending ask (ar-5878).
+# handed_asks <qheld: "<ask id>\t<the holding item's sessions>" lines> <this session id> -> the asks a live item took
+# over from this session (ar-764), one id per line: every held ask but one this session joined after its poster
+# (a later claude_session line, agent-ask attach_session) without running the holding item. That joiner still waits
+# on it: 2026-12-02 razer ucp-3993 joined Qk1a5F, a queued home-config item held it, and the session read STALLED
+# 4.5h on a pending ask (ar-5878). A sibling's or an earlier run's ask (item_asks), or a row with no id, hands over.
 handed_asks() {
-  [ -n "$1" ] && [ -n "$2" ] || return 0
+  [ -n "$1" ] || return 0
   awk -F'\t' -v me="$2" '
-    FNR == NR { if ($2 != "" && !($2 in poster)) poster[$2] = $1; next }
-    $1 != "" { took = (poster[$1] == me); n = split($2, s, " "); for (i = 1; i <= n; i++) if (s[i] == me) took = 1; if (took) print $1 }' \
+    FNR == NR { if ($2 == "") next; seen[$2]++; if (me != "" && $1 == me && seen[$2] > 1) joined[$2] = 1; next }
+    $1 != "" { ran = 0; n = split($2, s, " "); for (i = 1; i <= n; i++) if (s[i] == me) ran = 1; if (ran || !($1 in joined)) print $1 }' \
     <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") <(printf '%s\n' "$1") | sort -u
 }
 

@@ -269,6 +269,13 @@ load 'common'
   assert_output ''
   run pr_owner "$(grep -v q1 <<<"$mine")" "$SANDBOX/c" - 9 sid-2 lab:s2
   assert_output 'r1'
+  # a fleet worker's own item records its bare server:session; with its id it owns nothing here, without it it does (ar-5878)
+  local wk
+  wk="$(jq -nc '{slug: "w1", state: "running", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"}')"
+  run pr_owner "$wk" "$SANDBOX/c" - 9 sid-9 razer-laptop@lab:s1
+  assert_output ''
+  run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
+  assert_output 'w1'
   # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
   # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
   local m='moved:a moved on (queued)'
@@ -645,7 +652,7 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
 }
 
-@test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over takes it only from its poster (ar-5878)" {
+@test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over leaves only a joiner its ask (ar-5878)" {
   # 2026-12-02: razer ucp-3993 joined Qk1a5F (agent-ask attach_session), which home-config-agent-2 posted and its queued
   # item held through ask:Qk1a5F=ssh+token; the ar-764 hand-over took the ask from every waiter, so it read STALLED 4.5h.
   landed_fixture
@@ -673,6 +680,14 @@ load 'common'
   hold_item 'sid-poster sid-9'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .asks <<<"$output")" = 0 ]
+  # handed_asks itself: a sibling's ask this session never joined, and a row with no session id, hand over as before
+  PENDING_ASKS=$'sid-poster\tJn1\nsid-9\tJn1\nsid-old\tSb1'
+  run handed_asks $'Jn1\tsid-poster\nSb1\t' sid-9
+  assert_output 'Sb1'
+  run handed_asks $'Jn1\tsid-poster\nSb1\t' ''
+  assert_output $'Jn1\nSb1'
+  run handed_asks $'Jn1\tsid-poster\nSb1\t' sid-poster
+  assert_output $'Jn1\nSb1'
 }
 
 @test "end to end: a fleet worker's row joins its running item, which records the bare server:session, by session id (ar-5878)" {
