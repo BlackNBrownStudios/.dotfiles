@@ -445,6 +445,32 @@ make_unfillable_submodule() {
   assert_equal "$GIT_CONFIG_COUNT" 1 # the rewrite stayed in the update's subshell
 }
 
+@test "wt_prepare fetches the trunk over the host's own credentials, scoped to the fetch (ar-3218)" {
+  # 2026-12-02: razer-laptop, the lease holder, ran wt on the workstation over ssh, where no agent
+  # holds the GitHub key: every `fetch origin` failed with "Permission denied (publickey)" and the
+  # session was cut off the stale local trunk. The origin URL here only the GitHub stub can rewrite.
+  make_repo
+  git clone --quiet "$ORIGIN" "$SANDBOX/other"
+  git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
+  git -C "$SANDBOX/other" push --quiet origin main
+  tip=$(git -C "$ORIGIN" rev-parse main)
+  git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { true; }
+  before=${GIT_CONFIG_COUNT:-0}
+  wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
+  run cat "$SANDBOX/err"
+  refute_output --partial 'fetch failed'
+  assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+  assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the fetch's subshell
+}
+
 @test "a host whose gh holds no token keeps GitHub on its own transport" {
   make_empty_submodule
   github_over_https() { : >"$SANDBOX/https-called"; }
