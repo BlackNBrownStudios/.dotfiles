@@ -580,10 +580,10 @@ EOF
   assert_output 0
 }
 
-@test "a plan phase after a live item of its plan with an open PR is stacked: no hold, stacked_on names the PR; closed unmerged it is a dead hold (ar-3852)" {
+@test "a plan phase after a live item with an open PR is stacked: no hold, stacked_on names the PR; closed unmerged it is a dead hold (ar-3852)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
-  "$AQ" add --project game --slug base --running "Phase 1 of the plan $SANDBOX/p.md: a"
+  "$AQ" add --project game --slug base --running "a"
   legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
   legacy hand "after: base" --project game "b, once base lands"
   # No PR yet: the dependency is live, so second waits.
@@ -640,7 +640,7 @@ EOF
 @test "a plan phase is not stacked on an open PR in another project's repo: its worktree has no such commit, so it holds for the close (ar-5124)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
-  "$AQ" add --project game --slug base --running "Phase 1 of the plan $SANDBOX/p.md: a"
+  "$AQ" add --project game --slug base --running "a"
   "$AQ" set base open_pr=Org/app#7
   legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | \"\\(.hold) \\(.stacked_on // \"none\")\"'"

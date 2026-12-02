@@ -22,7 +22,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 use crate::pipeline::{Pipeline, Problem, Step};
-use crate::queue::{Queue, Recent, Section, State};
+use crate::queue::{Queue, Recent, State, Stats};
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::vocab::Level;
@@ -30,7 +30,8 @@ use agent_core::stages::{MoveDef, StateDef};
 
 /// The tab a click opens, as a tab or `tab/inner` (`projects/all`, the agent backlog's Board),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
-/// on agent-web) and the section agent-web opens it at (`queue::Section::id`, `""` for none).
+/// on agent-web) and the section agent-web opens it at (`state`, the Flow tab's one table under
+/// that chip; `candidates`; `""` for none).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub tab: &'static str,
@@ -38,8 +39,11 @@ pub struct Target {
     pub section: &'static str,
 }
 
-/// The tab the states open: the Flow tab, whose sections hold the queue's items.
+/// The tab the states open: the Flow tab, whose one table holds the queue's items.
 const QUEUE: &str = "flow";
+
+/// The Flow tab's section that is its one table, opened under the picked state's chip.
+pub const STATE_TABLE: &str = "state";
 
 /// The stage the flow verdict's gate pauses: the verdict reads fleet-dispatch's last pass
 /// (`queue_verdict::Verdict::paused`), so its gate is dispatch's.
@@ -54,11 +58,7 @@ fn target(tab: &'static str, state: &'static str, section: &'static str) -> Opti
 }
 
 fn queue_to(state: &'static str) -> Option<Target> {
-    target(
-        QUEUE,
-        state,
-        Section::of_chip(state).map_or("", Section::id),
-    )
+    target(QUEUE, state, STATE_TABLE)
 }
 
 /// Added against finished over the last 6 hours, and whether the queue shrinks or grows. This is
@@ -538,8 +538,19 @@ fn state_facts(
         parts.push(format!("captures {}", arrived.saturating_sub(back)));
         facts.push(format!("Arrived, 24h: {}", parts.join(", ")));
     }
+    // The window's medians, each on the state it measures: the wait on up next, the time to a
+    // PR on running (agent-queue stats).
+    let median = |label: &str, m: fn(&Stats) -> Option<i64>| {
+        q.and_then(|q| q.stats.as_ref())
+            .and_then(m)
+            .map(|m| format!("{label} median {}", agent_core::fmt::dur_min(Some(m))))
+    };
     match id {
-        "queued" => facts.extend(s.and_then(held_line)),
+        "queued" => {
+            facts.extend(s.and_then(held_line));
+            facts.extend(median("Wait", |s| s.wait_minutes_median));
+        }
+        "running" => facts.extend(median("To PR", |s| s.to_pr_minutes_median)),
         "review" => facts.extend(q.and_then(|q| why(q, State::Review, "Why on a PR"))),
         "done" => {
             let checks = q.and_then(|q| q.done_today(now)).map_or(0, |d| d.checks);
@@ -549,7 +560,7 @@ fn state_facts(
             }
         }
         // Running's ended reasons and the inbox's exits are its moves; the rest say their reasons.
-        "running" | "inbox" => {}
+        "inbox" => {}
         _ => facts.extend(s.and_then(|s| why_line(id, s))),
     }
     facts.extend(s.and_then(|s| s.clears.clone()));
