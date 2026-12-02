@@ -370,11 +370,7 @@ pub fn build(
 }
 
 /// The workers' slots, or none and why in `errors` when the snapshot is stale or unreadable.
-fn slots_of(
-    workers: Result<Workers, String>,
-    now: i64,
-    errors: &mut Vec<String>,
-) -> Vec<Slot> {
+fn slots_of(workers: Result<Workers, String>, now: i64, errors: &mut Vec<String>) -> Vec<Slot> {
     match workers {
         Ok(w) if stale(w.written_epoch(), now) => {
             errors.push(format!(
