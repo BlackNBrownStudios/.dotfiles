@@ -25,9 +25,15 @@ if [ "$1" = devices ]; then
 fi
 serial=$2; cmd=$4
 case " ${ADB_DEAD:-} " in *" $serial "*) echo "error: device '$serial' not found" >&2; exit 1 ;; esac
+case " ${ADB_DENY:-} " in *" $serial "*) echo "Error while accessing provider:sms"; echo "java.lang.SecurityException: Permission Denial"; exit 0 ;; esac
 case "$cmd" in
   getprop*) echo "${SIM_STATE:-READY}"; exit 0 ;;
   "content query"*)
+    n=$(( $(cat "$STUB/reads.$serial" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/reads.$serial"
+    # LATE_SMS arrives on this phone after its first read: a text that comes while --timeout waits.
+    if [ "$n" -eq 2 ] && [ -n "${LATE_SMS:-}" ]; then
+      printf 'Row: 0 date=%s000, body=%s\n' "$(date +%s)" "$LATE_SMS" >> "$STUB/rows/$serial"
+    fi
     since=$(grep -oE "date>[0-9]+" <<< "$cmd" | tr -cd '0-9')
     out=$(awk -v s="$since" '/^Row: / { split($0, a, /date=|,/); keep = (a[2] + 0 > s + 0) } keep' "$STUB/rows/$serial")
     if [ -n "$out" ]; then printf '%s\r\n' "$out"; else echo "No result found."; fi ;;
@@ -87,8 +93,36 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
 @test "an empty inbox exits 1, also when --timeout waits" {
   run "$SUBJECT"
   assert_failure 1
-  run "$SUBJECT" --timeout 1
+  run "$SUBJECT" --timeout 0
   assert_failure 1
+}
+
+@test "--timeout returns a text that arrives while it waits" {
+  LATE_SMS="Acme code 615243" run "$SUBJECT" --timeout 30 --match acme
+  assert_success
+  assert_output "615243"
+  assert_equal "$(cat "$STUB/reads.S21SERIAL")" "2"
+}
+
+@test "--timeout with no --since skips a code from an earlier request" {
+  sms S21SERIAL 180 "Acme code 111111"
+  run "$SUBJECT" --timeout 0 --match acme
+  assert_failure 1
+  run "$SUBJECT" --match acme
+  assert_output "111111"
+}
+
+@test "a number after the word code beats a year when no 6-digit run exists" {
+  sms S21SERIAL 10 "(c) 2026 Acme. Your code is 12345"
+  run "$SUBJECT"
+  assert_output "12345"
+}
+
+@test "a newer text with no code is passed over" {
+  sms S21SERIAL 60 "Acme code 482913"
+  sms S21SERIAL 5 "Acme: reply STOP to opt out"
+  run "$SUBJECT" --match acme
+  assert_output "482913"
 }
 
 @test "a phone not on the allowlist is never read" {
@@ -107,6 +141,20 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   assert_output "482913"
   run grep -c "^ssh mini-host$" "$STUB/calls"
   assert_output "2"
+}
+
+@test "a listed phone not attached here is read over ssh, an attached one locally" {
+  sms ONEPLUS 5 "code 482913"
+  ADB_ATTACHED="S21SERIAL" AGENT_SMS_HOST=mini-host run "$SUBJECT"
+  assert_output "482913"
+  run grep -c "^ssh mini-host$" "$STUB/calls"
+  assert_output "1"
+}
+
+@test "a read the provider refuses is an error, not an empty inbox" {
+  ADB_DENY="S21SERIAL ONEPLUS" run "$SUBJECT"
+  assert_failure 3
+  assert_output --partial "SecurityException"
 }
 
 @test "no listed phone answering exits 3; one answering is enough" {
@@ -133,7 +181,12 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   [ ! -e "$STUB/calls" ]
 }
 
-@test "a bad --since is a usage error" {
+@test "a bad --since, a missing value or a broken --match regex is a usage error" {
   run "$SUBJECT" --since soon
   assert_failure 2
+  run "$SUBJECT" --since
+  assert_failure 2
+  run "$SUBJECT" --match '(acme'
+  assert_failure 2
+  [ ! -e "$STUB/calls" ]
 }
