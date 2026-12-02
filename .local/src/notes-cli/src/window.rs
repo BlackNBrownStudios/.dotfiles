@@ -74,6 +74,9 @@ pub(crate) struct Snapshot {
     /// When a queued sprint ([`queue_sprint`]) starts: the cut of the window before it. `None` for
     /// a sprint that started when it was locked, or a window recorded at a cut.
     pub start: Option<chrono::NaiveDateTime>,
+    /// The sessions dispatch may run its rows in at once (`slots=`, [`set_slots`]); `None` for a
+    /// sprint locked without `--slots`, whose rows dispatch starts as it always has.
+    pub slots: Option<u32>,
     pub keys: HashSet<String>,
     /// The committed lines in snapshot order, read as rows (`- [ ] <text> <!-- id:x -->`).
     pub rows: Vec<String>,
@@ -622,6 +625,81 @@ fn lock(
     })
 }
 
+/// Record on version `v`'s sprint head the sessions dispatch may run its rows in at once
+/// (`slots=N`), in place of any it had: the sprint's share of the live target, which dispatch
+/// starts its rows in first and never past (`fleet-dispatch` `sprint_slots_why`). A lock rewrites
+/// the head, so a relock without `--slots` has none. Refused when `v` has no window.
+pub(crate) fn set_slots(dir: &Path, v: V, n: u32) -> Result<()> {
+    anyhow::ensure!(n >= 1, "--slots takes 1 or more sessions");
+    anyhow::ensure!(
+        read(dir, v).is_some(),
+        "{} has no window to give slots to",
+        projects::fmt_version(v)
+    );
+    rewrite_head(dir, v, |h| {
+        let inner = h
+            .trim_start()
+            .strip_prefix(HEAD)
+            .and_then(|r| r.trim_end().strip_suffix("-->"))
+            .ok_or_else(|| anyhow::anyhow!("the sprint head {h:?} does not end in -->"))?;
+        let kept: Vec<&str> = inner
+            .split_whitespace()
+            .filter(|t| !t.starts_with("slots="))
+            .collect();
+        Ok(format!("{HEAD} {} slots={n} -->", kept.join(" ")))
+    })
+}
+
+/// Rewrite version `v`'s sprint head line with `f`, every other line of its note as it is.
+fn rewrite_head(dir: &Path, v: V, f: impl Fn(&str) -> Result<String>) -> Result<()> {
+    let path = sprint_path(dir, v);
+    let note = fs::read_to_string(&path)?;
+    let lines: Vec<String> = note
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with(HEAD) {
+                f(l)
+            } else {
+                Ok(l.to_string())
+            }
+        })
+        .collect::<Result<_>>()?;
+    let mut text = lines.join("\n");
+    if note.ends_with('\n') {
+        text.push('\n');
+    }
+    md::write_atomic(&path, &text)
+}
+
+/// The slots project `dir`'s sprints hold at once: the most any of its open or queued sprints was
+/// locked with, since a project runs one sprint at a time. Version `except` (the one being
+/// relocked) and a sprint whose cut is past `now` hold none.
+pub(crate) fn slots_held(dir: &Path, except: Option<V>, now: chrono::NaiveDateTime) -> u32 {
+    let Some(open) = projects::open_version(dir) else {
+        return 0;
+    };
+    std::iter::once(open)
+        .chain(queued_chain(dir, open))
+        .filter(|&v| Some(v) != except)
+        .filter_map(|v| read(dir, v))
+        .filter(|s| s.cut.is_none_or(|c| c > now))
+        .filter_map(|s| s.slots)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Refuse slots that would oversubscribe the live target: `others` held by every other project's
+/// sprints plus `mine`, this project's once locked, past `target` (`fleet-dispatch headroom`'s).
+pub(crate) fn slots_fit(others: u32, mine: u32, target: u32) -> Result<()> {
+    anyhow::ensure!(
+        others + mine <= target,
+        "--slots {mine} would give the open sprints {} slots, past the live target of {target} \
+         sessions ({others} held by other projects' sprints); lower --slots or let a sprint cut first",
+        others + mine
+    );
+    Ok(())
+}
+
 /// The weight the agent lane ships in `minutes`: its shipped weight over the budget window scaled
 /// to them, rounded up. The fleet runs around the clock, so a day is 24 hours.
 pub(crate) fn sprint_capacity(dir: &Path, minutes: u32) -> u32 {
@@ -701,6 +779,7 @@ pub(crate) fn read(dir: &Path, cur: V) -> Option<Snapshot> {
         cut: moment("cut="),
         locked: moment("locked="),
         start: moment("start="),
+        slots: md::marker_token(head, "slots=").and_then(|n| n.parse().ok()),
         keys: rows.iter().map(|r| key(r)).collect(),
         rows,
     })
@@ -743,29 +822,17 @@ fn move_start(
         return Ok(cut);
     }
     let new_cut = cut + (to - start);
-    let path = sprint_path(dir, v);
-    let note = fs::read_to_string(&path)?;
     let (old_s, old_c) = (start.format(CUT_FORMAT), cut.format(CUT_FORMAT));
     let (new_s, new_c) = (to.format(CUT_FORMAT), new_cut.format(CUT_FORMAT));
-    let mut out: Vec<String> = Vec::new();
-    for l in note.lines() {
-        if l.trim_start().starts_with(HEAD) {
-            let mut h = l
-                .replace(&format!("start={old_s}"), &format!("start={new_s}"))
-                .replace(&format!("cut={old_c}"), &format!("cut={new_c}"));
-            if let Some(d) = snap.due {
-                h = h.replace(&format!("due={d}"), &format!("due={}", new_cut.date()));
-            }
-            out.push(h);
-        } else {
-            out.push(l.to_string());
-        }
-    }
-    let mut text = out.join("\n");
-    if note.ends_with('\n') {
-        text.push('\n');
-    }
-    fs::write(&path, text)?;
+    rewrite_head(dir, v, |l| {
+        let h = l
+            .replace(&format!("start={old_s}"), &format!("start={new_s}"))
+            .replace(&format!("cut={old_c}"), &format!("cut={new_c}"));
+        Ok(match snap.due {
+            Some(d) => h.replace(&format!("due={d}"), &format!("due={}", new_cut.date())),
+            None => h,
+        })
+    })?;
     Ok(new_cut)
 }
 
@@ -1073,7 +1140,7 @@ pub(crate) struct Cut {
 
 /// What a window's line needs beyond its [`Sprint`]: the days it opened and is due, and what the
 /// last cut carried into it.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Frame {
     pub opened: NaiveDate,
     pub due: Option<NaiveDate>,
@@ -1083,6 +1150,8 @@ pub(crate) struct Frame {
     pub cut: Option<chrono::NaiveDateTime>,
     /// When a queued sprint starts ([`Snapshot::start`]).
     pub start: Option<chrono::NaiveDateTime>,
+    /// The sessions its rows may run in at once ([`Snapshot::slots`]).
+    pub slots: Option<u32>,
     /// Its version is past the open one ([`is_queued`]): it has not started.
     pub queued: bool,
     pub carried: Option<usize>,
@@ -1100,6 +1169,7 @@ pub(crate) fn frame(dir: &Path, cur: V) -> Option<Frame> {
         locked: snap.locked,
         cut: snap.cut,
         start: snap.start,
+        slots: snap.slots,
         queued,
         carried: if queued {
             None

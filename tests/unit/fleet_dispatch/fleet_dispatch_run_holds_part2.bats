@@ -750,3 +750,48 @@ ITEMS
   agent-queue move fix-game queued >/dev/null
   assert_equal "$(qfield "$(qitem queued fix-game)" share_door)" ""
 }
+
+# A sprint locked `--slots N` (the feed's `slots`) runs at most N of its `sprint` items at once: the next waits
+# for one to end, while another project's item takes the start; under the slots, or locked without them, it starts.
+@test "sprint slots: a sprint running its 3 slots holds its 4th row; without slots, or under them, the row starts" {
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  local i
+  for i in 1 2 3; do
+    started_item "sp-$i" "lab:game-agent-l$i" '' '' "board:game:sp-$i"
+    sed -i "/^mode:/a tags: sprint" "$AGENT_QUEUE_DIR"/running/*-sp-$i.md
+    sed -i 's/^agent: claude/agent: claude\nby: dispatch/' "$AGENT_QUEUE_DIR"/running/*-sp-$i.md
+  done
+  printf 'game-agent-l1\ngame-agent-l2\ngame-agent-l3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  sprints() { jq -nc --argjson s "$1" '[{project: "game", queued: false, slots: $s,
+    tasks: ([range(1; 4) | {id: "sp-\(.)", state: "doing"}] + [range(4; 6) | {id: "sp-\(.)", state: "open"}])}]' > "$NOTES_FIXTURE/board.sprints"; }
+  sprints 3
+  agent-queue add --project game --slug sp-4 --priority high --tags sprint --from board:game:sp-4 "sprint row 4" >/dev/null
+  agent-queue add --project app --slug fix-app --priority low "fix the app" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'queue item sp-4 waits: sprint slots: the open sprint of game runs 3 of its 3 (notes projects --commit --slots)'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'started [^ ]+: app: fix-app'
+  refute_output --partial ': game: sp-4'
+  [ -n "$(qitem queued sp-4)" ] || fail "the 4th sprint row started past the sprint's 3 slots"
+  # Negative control: the same sprint locked without slots starts the row as before.
+  sprints null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'started [^ ]+: game: sp-4'
+  refute_output --partial 'sprint slots'
+  # Under its slots (2 of the 3 live), the next row starts.
+  sprints 3
+  printf 'game-agent-l1\ngame-agent-l2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue add --project game --slug sp-5 --priority high --tags sprint --from board:game:sp-5 "sprint row 5" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'started [^ ]+: game: sp-5'
+  # A red sprint row passes full slots, as it passes the project share.
+  printf 'game-agent-l1\ngame-agent-l2\ngame-agent-l3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue add --project game --slug sp-red --priority high --tags "sprint red" --from board:game:sp-4 "sprint red row" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  refute_output --partial 'sp-red waits: sprint slots'
+  assert_output --partial 'sp-red'
+}

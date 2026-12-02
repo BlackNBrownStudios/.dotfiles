@@ -617,7 +617,7 @@ struct ProjectsArgs {
     target: Option<String>,
     /// Record the rows the open version commits to (its release window: the rows that fit its
     /// capacity), once, in the `## Committed` section of its `sprints/<version>.md`. A cut records the next
-    /// window itself; this is for a window already open. On a focus project a later add then
+    /// window itself; this is for a window already open. On a focus project or a running sprint lock a later add
     /// goes to the next window unless it is an interrupt (stages.md, "Release windows")
     #[arg(long, value_name = "NAME")]
     commit: Option<String>,
@@ -625,10 +625,12 @@ struct ProjectsArgs {
     /// earlier snapshot with the rows that fit that many hours of the agent lane's shipped
     /// weight, #urgent and in-progress rows first, then the release's blockers (rows under an
     /// epic aimed at the version or earlier), and records the cut (`cut=` in the head).
-    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its
-    /// end the project is off focus
+    /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     hours: Option<f64>,
+    /// With --commit --hours: run at most N of the sprint's rows at once, inside the live target (sprint skill)
+    #[arg(long, value_name = "N", requires_all = ["commit", "hours"])]
+    slots: Option<u32>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
     /// the last sprint already queued, so any number chain, or the version named
     /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts

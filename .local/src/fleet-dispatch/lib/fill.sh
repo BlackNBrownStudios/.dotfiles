@@ -355,6 +355,19 @@ parent_gate() {
   logline "human start past a parent: $1 $2 ($kids open child row(s))"
 }
 
+# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
+# project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
+# tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
+# #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
+# passed parent_gate. An epic never gets here: take_epic reads off_project itself.
+row_start_gate() {
+  local off
+  off=$(off_project "$1")
+  [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
+  parent_gate "$1" "$2" || return 1
+  [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -362,7 +375,7 @@ parent_gate() {
 # (load_gates) is refused before the start, the human's Start too: the gate is the row's own word that
 # it waits. One exception: `start --now` (START_NOW, set by cmd_start alone, never a fill) takes a
 # pending #after/ as clear and logs it, since an order between rows is not a decision; an ask, rbw,
-# hold or dead gate still refuses. A parent is refused the same way (parent_gate). The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
+# hold or dead gate still refuses. A parent and an off project's row are refused the same way (row_start_gate). The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
 # reads), all but a time of day, which would hold the item again the next morning; once the item is
 # queued their hashtags come off the row. A hand start (PROMOTE_RESTART, cmd_start alone) also takes a row
 # left started by its own item that closed cancelled or failed (row_restart), filing a fresh item, never claiming it again;
@@ -417,7 +430,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  parent_gate "$project" "$key" || return 1
+  row_start_gate "$project" "$key" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -532,7 +545,7 @@ promoted_log() {
 # cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] (--raw LINE | --row ID) -- queue one row as the
 # human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. --row reads the line
 # by its id: the door `agent-queue add --row` names when it refuses an add that is not --running (ar-7240). No load
-# gate: the item starts like any board item (a row gate not yet clear refuses it, promote). Who runs it
+# gate: the item starts like any board item (a row gate not yet clear refuses it, promote, as does an off project, --restart too). Who runs it
 # decides how agent-queue treats the add (agent-panel caller: a machine or a session under fleet-dispatch is a
 # capped pull like dispatch's own, fleet-triage triage's reds, and so is a one-shot the human started, on its item;
 # the human with no item is a hand start past the cap).
@@ -577,7 +590,7 @@ cmd_promote() {
 # --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
-  local id='' board c pri err kept='' rc queue_only='' a off
+  local id='' board c pri err kept='' rc queue_only='' a
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -597,10 +610,6 @@ cmd_pull_after() {
   # session it launches does not keep the row pipe.
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
-    # An off project's rows stay with the human here as in a pass (off_project): an ok close of a Unity
-    # item queued and started its next row past DISPATCH_OFF_PROJECTS (2026-11-29, the Unity pause).
-    off=$(off_project "$(jq -r .project <<<"$c")")
-    [ -z "$off" ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $off"; continue; }
     PROMOTED=''
     # Its reason goes to the log too: the closing session's stderr is gone once it ends. AQ_ROOM_KEEP
     # stops this pull's adds returning the rows it already queued to make room (agent-queue make_room).
