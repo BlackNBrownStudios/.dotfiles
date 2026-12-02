@@ -538,52 +538,69 @@ fn unity(infra: &Infra) -> Option<Unity> {
         return None;
     }
     sets.sort_by(|a, b| a.name.cmp(&b.name));
-    // A tree resource with no series is unread like a failed query: no node reporting it is not
-    // zero trees, and reading it as zero would show a ceiling the pool does not have.
-    let unread = infra.unread.iter().any(|(n, _)| *n == "unity_trees");
-    let trees = |r: &str| {
-        let v: Vec<f64> = infra
-            .get("unity_trees")
-            .iter()
-            .filter(|s| s.label("resource").ends_with(r))
-            .filter_map(|s| s.value)
-            .collect();
-        (!unread && !v.is_empty()).then(|| v.iter().sum::<f64>().max(0.0) as u32)
-    };
-    let mut groups: Vec<TreeGroup> = Vec::new();
-    for s in &sets {
-        match groups
-            .iter_mut()
-            .find(|g| s.tree.is_some() && g.sets[0].tree == s.tree)
-        {
-            Some(g) => g.sets.push(s),
-            None => groups.push(TreeGroup {
-                word: UNITY_TREES
-                    .iter()
-                    .find(|t| Some(t.1) == s.tree)
-                    .map_or("max", |t| t.2),
-                sets: vec![s],
-                trees: s.tree.and_then(trees),
-            }),
+    Some(Unity::of(sets, |end| unity_trees(infra, end)))
+}
+
+/// The trees the CI nodes offer of the tree resource whose name ends `end`. None when the read
+/// failed or returned no series for it: no node reporting a resource is not zero trees, and
+/// reading it as zero would show a ceiling the pool does not have.
+fn unity_trees(infra: &Infra, end: &str) -> Option<u32> {
+    if infra.unread.iter().any(|(n, _)| *n == "unity_trees") {
+        return None;
+    }
+    let v: Vec<f64> = infra
+        .get("unity_trees")
+        .iter()
+        .filter(|s| s.label("resource").ends_with(end))
+        .filter_map(|s| s.value)
+        .collect();
+    (!v.is_empty()).then(|| v.iter().sum::<f64>().max(0.0) as u32)
+}
+
+impl Unity {
+    /// The pool of these sets, given the trees each tree resource offers (`unity_trees`).
+    fn of(sets: Vec<UnitySet>, trees: impl Fn(&str) -> Option<u32>) -> Unity {
+        let groups = TreeGroup::of(&sets, trees);
+        let ceiling = groups.iter().map(TreeGroup::ceiling).sum::<Option<u32>>();
+        let lines: Vec<String> = groups.iter().map(TreeGroup::line).collect();
+        let running = sets.iter().map(|s| s.running).sum();
+        let line = format!(
+            "Unity {running} running of {}: {}",
+            ceiling.map_or("-".into(), |c| c.to_string()),
+            lines.join(", ")
+        );
+        Unity {
+            running,
+            ceiling,
+            sets,
+            line,
         }
     }
-    let running = sets.iter().map(|s| s.running).sum();
-    let ceiling = groups.iter().map(TreeGroup::ceiling).sum::<Option<u32>>();
-    let line = format!(
-        "Unity {running} running of {}: {}",
-        ceiling.map_or("-".into(), |c| c.to_string()),
+}
+
+impl<'a> TreeGroup<'a> {
+    /// The sets grouped by the tree resource they share, in their order; a set that requests no
+    /// tree is a group of its own.
+    fn of(sets: &'a [UnitySet], trees: impl Fn(&str) -> Option<u32>) -> Vec<TreeGroup<'a>> {
+        let mut groups: Vec<TreeGroup> = Vec::new();
+        for s in sets {
+            match groups
+                .iter_mut()
+                .find(|g| s.tree.is_some() && g.sets[0].tree == s.tree)
+            {
+                Some(g) => g.sets.push(s),
+                None => groups.push(TreeGroup {
+                    word: UNITY_TREES
+                        .iter()
+                        .find(|t| Some(t.1) == s.tree)
+                        .map_or("max", |t| t.2),
+                    sets: vec![s],
+                    trees: s.tree.and_then(&trees),
+                }),
+            }
+        }
         groups
-            .iter()
-            .map(TreeGroup::line)
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    Some(Unity {
-        running,
-        ceiling,
-        sets,
-        line,
-    })
+    }
 }
 
 /// A part of the ci domain's status (`cc:component_status{domain="ci"}`).
