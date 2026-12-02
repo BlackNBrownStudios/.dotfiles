@@ -381,7 +381,7 @@ close_row() {
   fi
   reap_unstuck "$1"
   logline "closed $project $lane row on merge proof ($out): $key"
-  dispatch_event settled "$project" "row closed on merge proof" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
+  settle_event "$project" "row closed on merge proof" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
   echo "closed $project: $key (queue item $1, PR $pr merged)"
 }
 
@@ -416,7 +416,7 @@ settle_row() {
       --arg s "$1" --arg e "$end" \
       '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "queue item \($s) ended \($st)\(if $e != "" then ", \($e)" else "" end)", at: $at}' >> "$VERDICTS"
   logline "settled queue item $1: $project $lane row un-started: $key"
-  dispatch_event settled "$project" "row un-started: item ended $(jq -r .status <<<"$it")" --item "$1" --id "$key"
+  settle_event "$project" "row un-started: item ended $(jq -r .status <<<"$it")" --item "$1" --id "$key"
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"
 }
 
