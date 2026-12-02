@@ -101,7 +101,7 @@ note() {
   [ "$DRY" = 1 ] && return 0
   local -a near=()
   [ -z "${5:-}" ] || near=(--near "$5")
-  notes ingest record --action "$1" --from "$2" --why "$3" "${near[@]}" -- "$4" >/dev/null 2>&1 \
+  notes ingest record --action "$1" --from "$2" --why "$3" "${near[@]}" -- "$4" >/dev/null \
     || say "$2: not recorded as $1: $4"
 }
 

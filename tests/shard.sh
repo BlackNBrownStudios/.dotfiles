@@ -76,7 +76,15 @@ tier_files() {
   ' "$EDITORS" <(printf '%s\n' "$2")
 }
 
-# The table from JUnit: a <testsuite> line carries its file's basename and its summed test time.
+# KEYFIX: the awk function that reads a table key the way --junit now writes it. bats names a suite by the
+# path it was given, an absolute one in CI (/__w/.dotfiles/.dotfiles/tests/unit/x.bats), and a table
+# --junit wrote before it took the basename holds "unit//__w/.../x.bats" keys no lookup matches, so
+# those files weighed the median: 175 of a full pick on 2026-12-01, and shard unit 22/24 of #4401 ran
+# into its 10-minute cap four times. A key with "//" is read as <tier>/<basename>; --merge rewrites it.
+KEYFIX='function keyfix(k,  t) { if (k !~ /\/\//) return k; t = substr(k, 1, index(k, "//")); sub(/.*\//, "", k); return t k }'
+
+# The table from JUnit: a <testsuite> line carries its file's path, as bats was given it, and its summed
+# test time; the table keeps the basename.
 junit() {
   [ $# -ge 2 ] || die "--junit needs a tier and at least one directory"
   local tier=$1
@@ -87,7 +95,7 @@ junit() {
     awk -F'\t' -v tier="$tier/" -v ed="$EDITORS" '
       # The editors tier spans both directories: its files are named in editors.txt, by path.
       BEGIN { if (tier == "editors/") { while ((getline l < ed) > 0) if (l !~ /^#/ && l != "") { b = l; sub(/.*\//, "", b); if (b in path) { print "shard.sh: editors.txt lists two files named " b ", which JUnit cannot tell apart" > "/dev/stderr"; bad = 1; exit 2 } path[b] = l } } }
-      { sum[$2] += $1 }
+      { f = $2; sub(/.*\//, "", f); sum[f] += $1 }
       END { if (bad) exit 2; for (f in sum) if (tier != "editors/") printf "%.1f\t%s%s\n", sum[f], tier, f; else if (f in path) printf "%.1f\t%s\n", sum[f], path[f] }' |
     sort -t$'\t' -k2,2
 }
@@ -101,7 +109,8 @@ junit() {
 merge() {
   [ $# -ge 1 ] || die "--merge needs at least one table"
   echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
-  awk -F'\t' '!/^#/ && NF == 2 { w[$2] = $1 } END { for (f in w) printf "%s\t%s\n", w[f], f }' "$@" |
+  awk -F'\t' "$KEYFIX"'
+    !/^#/ && NF == 2 { w[keyfix($2)] = $1 } END { for (f in w) printf "%s\t%s\n", w[f], f }' "$@" |
     sort -t$'\t' -k2,2
 }
 
@@ -123,16 +132,17 @@ weigh() {
   p=$(pfx "$tier")
   if [ -n "$WEIGHTS" ]; then
     [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
-    med=$(awk -F'\t' -v tier="$p" '!/^#/ && substr($2, 1, length(tier)) == tier { print $1 }' "$WEIGHTS" | sort -g |
+    med=$(awk -F'\t' -v tier="$p" "$KEYFIX"'
+      !/^#/ && substr($2, 1, length(tier)) == tier { k[keyfix($2)] = $1 } END { for (f in k) print k[f] }' "$WEIGHTS" | sort -g |
       awk '{ v[NR] = $1 } END { print NR ? (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2) : 1 }')
     decl=$(cd "$DIR" && while read -r f; do
       d=$(awk 'NR > 15 { exit } match($0, /^# shard-seconds: [0-9.]+/) { sub(/^# shard-seconds: /, ""); print $1; exit }' "$f" 2>/dev/null)
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
-    awk -F'\t' -v tier="$p" -v med="$med" '
-      # The table is keyed <tier>/<basename>, as bats names a suite by its basename; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
+    awk -F'\t' -v tier="$p" -v med="$med" "$KEYFIX"'
+      # The table is keyed <tier>/<basename>, as --junit writes it (keyfix reads an older path key the same way); a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
       function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
-      FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
+      FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[keyfix($2)] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
       (key($0) in w) { printf "%s\t%s\n", w[key($0)], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
       ($0 in d) { printf "%s\t%s\n", d[$0], $0; print "shard.sh: " $0 " is not in the table; it weighs its declared " d[$0] "s" > "/dev/stderr"; next }

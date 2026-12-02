@@ -104,13 +104,7 @@ plans_store() {
 cmd_pick() {
     cmd_link
     local b name dir note
-    if [[ -n "${1:-}" ]]; then
-        while IFS=$'\037' read -r name dir; do
-            [[ "$name" == "$1" ]] && { printf '%s\n' "$dir"; return 0; }
-        done < <(accounts)
-        echo "claude-acct: no account '$1' in $CONF (have: $(accounts | cut -d$'\037' -f1 | paste -sd' '))" >&2
-        return 1
-    fi
+    [[ -z "${1:-}" ]] || { dir_of "$1"; return; }
     b=$(best)
     if [[ -z "$b" ]]; then
         echo "claude-acct: no usage data, using the default account" >&2
@@ -166,7 +160,7 @@ acct_token() {
 # token [name|dir]
 cmd_token() {
     local name
-    name=$(acct_name "${1:-}") || { echo "claude-acct token: no account '${1:-}' in $CONF" >&2; return 1; }
+    name=$(acct_name "${1:-}") || { echo "claude-acct token: no account '${1:-}' in $ACCOUNTS_FILE" >&2; return 1; }
     acct_token "$name"
 }
 
@@ -327,7 +321,7 @@ cmd_setup_token() {
     rbw unlocked >/dev/null 2>&1 || { echo "claude-acct setup-token: rbw is locked; run rbw unlock first" >&2; return 1; }
     command -v claude >/dev/null 2>&1 || { echo "claude-acct setup-token: claude is not on PATH" >&2; return 1; }
     if [[ -n "$want" ]]; then
-        name=$(acct_name "$want") || { echo "claude-acct setup-token: no account '$want' in $CONF" >&2; return 1; }
+        name=$(acct_name "$want") || { echo "claude-acct setup-token: no account '$want' in $ACCOUNTS_FILE" >&2; return 1; }
     fi
     # Rows are read first: a loop fed from accounts would hand setup_one's paste prompt that file as stdin.
     local -a rows

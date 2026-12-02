@@ -208,7 +208,7 @@ file_story() {
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
   out="$(notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${checked[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
-  id="$(sed -nE '/.*<!--.*\bid:([a-z0-9]+-[0-9]+).*/{s//\1/p;q;}' <<<"$out")"
+  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2
@@ -216,7 +216,7 @@ file_story() {
        return 0 ;;
     5) printf '%s\n' "$out" >&2
        [ -n "$keep" ] || { printf 'similar\n'; return 0; }
-       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); join the one that is this work, or file it with notes ptask $project --agent add --checked <their ids>" >&2
+       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); start the one that is this work with $(promote_cmd "$project" "<id>"), or file it with notes ptask $project --agent add --checked <their ids>" >&2
        return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||
@@ -485,7 +485,7 @@ board_row_priority() {
   if prio_valid "$p"; then echo "$p"; else echo "$3"; fi
 }
 
-# add_row_prio <file> <priority> -- a row filed before this add (--row, its title's row, a re-queue's
+# add_row_prio <file> <priority> -- a row filed before this add (--running --row, its title's row, a re-queue's
 # row) takes the --priority the human's own add named, since the order reads the row (row_prios); a
 # story row was filed at it already. A session's add leaves a linked row as it is: every session names
 # a priority (ar-2943), and its "low" would demote the human's #urgent row. It retags with bump.
@@ -606,6 +606,7 @@ add_check_args() {
   local row_id='^[a-z0-9]+-[0-9]+$'
   [ -z "$epic" ] || [[ "$epic" =~ $row_id ]] || die "--epic is a row id, <code>-<N>, not $epic"
   row_guard "$row" "$epic$want" "$from"
+  row_door "$row" "$running" "$project"
   check_tags "$tags"
 }
 
@@ -664,7 +665,9 @@ add_admit() {
     auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
   esac
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
-  ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
+  # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
+  # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
+  ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
   [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
   [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
@@ -819,8 +822,8 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
-# cmd_add: an add over the admission cap that already has its row (--row, or a board pull from
-# promote) leaves that row where it is. Only one with no row gets an overflow row: a board pull's
+# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
+# that row where it is. Only one with no row gets an overflow row: a board pull's
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""

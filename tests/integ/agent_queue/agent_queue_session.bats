@@ -308,8 +308,11 @@ load 'common'
 }
 
 @test "a session that takes or lands an item by hand records its account; a --sid claim and a queued add do not" {
+  # the account is the accounts file's name for the config dir, never the dir's basename
+  export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
+  printf 'main -\nbnb /h/.claude-bnb\nmax4 /h/.claude-max4\n' > "$CLAUDE_ACCT_CONFIG"
   CLAUDE_CONFIG_DIR=/h/.claude-bnb CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug hand "taken by hand"
-  [ "$(field "$(item running hand)" account)" = .claude-bnb ]
+  [ "$(field "$(item running hand)" account)" = bnb ]
   CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --priority high --slug later "queued for another session"
   f="$(item queued later)"
   [ -z "$(field "$f" account)" ]

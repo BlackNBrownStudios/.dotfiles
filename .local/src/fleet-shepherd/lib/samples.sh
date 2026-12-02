@@ -2,14 +2,15 @@
 # fleet-shepherd lib/samples.sh: The checks' acting samples: budget, PR park, takeover, close and shared-row samples, the pane helpers, settle, and the say and budget subcommands.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# item_budget <item json>: print its `<size> <usd>`, by the `#size/` tag of its task
+# item_budget <item json>: print its `<size> <usd>`, by the `#size/` tag of its task (row_size_set);
+# an xl item has no budget of its own, so it gets the unsized one
 item_budget() {
-  local size
-  size="$(jq -r '(.task // "" | capture("#size/(?<s>[sml])\\b") | .s) // ""' <<<"$1")"
-  case "$size" in
-    s) echo "s $FLEET_SHEPHERD_BUDGET_S" ;;
-    m) echo "m $FLEET_SHEPHERD_BUDGET_M" ;;
-    l) echo "l $FLEET_SHEPHERD_BUDGET_L" ;;
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in
+    S) echo "s $FLEET_SHEPHERD_BUDGET_S" ;;
+    M) echo "m $FLEET_SHEPHERD_BUDGET_M" ;;
+    L) echo "l $FLEET_SHEPHERD_BUDGET_L" ;;
     *) echo "unsized $FLEET_SHEPHERD_BUDGET_USD" ;;
   esac
 }
@@ -44,11 +45,11 @@ budget_sample() {
     fi
     if out="$(claude-acct park "$target" --why budget 2>&1)"; then
       budget_mark "$slug" "$n" parked "budget: parked $target ($why, $bucket)"
-      [ "$st" = pending ] || budget_page "$target parked at its budget" "$why, $bucket. Resume it with claude-acct unpark $target; it runs one more budget before the next checkpoint."
+      [ "$st" = pending ] || budget_page "Session parked at its budget: $target" "$why, $bucket. Resume it with claude-acct unpark $target; it runs one more budget before the next checkpoint."
     elif [[ "$out" == *"busy mid-turn"* || "$out" == *"background shells"* ]]; then
       [ "$st" = pending ] && continue
       budget_mark "$slug" "$n" pending "budget: $target ($why, $bucket) parks once its turn ends"
-      budget_page "$target is past its budget" "$why, $bucket. It parks once its turn ends; claude-acct unpark $target resumes it."
+      budget_page "Session past its budget: $target" "$why, $bucket. It parks once its turn ends; claude-acct unpark $target resumes it."
     else
       budget_mark "$slug" "$n" left "budget: could not park $target ($why): ${out##*: }"
     fi
@@ -598,7 +599,7 @@ shared_board_owner() {
 }
 
 shared_sample() {
-  local fact test reason cm cls active quarantine slug out keep rows now board="" board_read=""
+  local fact test reason cm cls active quarantine slug out why keep rows now board="" board_read=""
   touch "$SHARED_ITEMS" 2>/dev/null || return 0
   active="$(agent-queue list --json --state active 2>/dev/null)" || return 0
   # One read of the board (every open row, every profile) a sample, only while a row owns a red.
@@ -639,16 +640,20 @@ shared_sample() {
       out="$(agent-queue add --priority high --from shepherd --project "$FLEET_SHARED_RED_PROJECT" --tags '#size/s' \
         --slug "shared-red-$cm" --repeat --title "fix(test): $cm red on several branches at once" \
         "$reason. One test red on several branches at once is a shared cause, not any one branch's work, and every branch gates again into it until it is owned. You own it: reproduce $test on a clean origin/main first. If it fails there, land a quarantine line for it in scripts/test/quarantine.txt (an expiry and this item's board row, docs/operations/ci.md rule 5) through a normal gate, then fix the cause and remove the line. If it passes on main, it is the branches' shared base (a pin, an asset): name it on the agent board and close this item." 2>&1)"
-      # A queued add prints its slug; a board-only one (agent-queue overflow_row) `held <slug> -> <board>:<id>`,
-      # and that row owns the test until dispatch starts it.
-      slug="$(sed -n '/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//board:\1/p;q;};/^[a-z]* \([^ ]*\) -> .*/{s//\1/p;q;}' <<<"$out")"
+      # A queued add prints `<state> <slug> -> <item file>`; a board-only one (agent-queue overflow_row)
+      # `held <slug> -> <board>:<id>`, and that row owns the test until dispatch starts it. An `inboxed <slug>
+      # -> inbox` add filed its row to the outbox and queued nothing, so it owns nothing: read as an item, it
+      # told every branch to wait on an item that never existed (5h STALLED, 2026-12-01, ar-5878).
+      slug="$(sed -n '/^inboxed /q;/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//board:\1/p;q;};/^[a-z]* \([^ ]*\) -> .*/{s//\1/p;q;}' <<<"$out")"
+      why="${out##*: }"
+      ! grep -q '^inboxed ' <<<"$out" || why="its row went to the outbox, not the queue, so no item owns it until inbox-triage files that row"
       if [ -z "$slug" ]; then
         # taken, slugs being cut to 40 characters: another test's item, or this one's at low
         slug="$(sed -n '/.*already in the queue: /{s///p;q;}' <<<"$out")"
         [ -z "$slug" ] || shared_owners "$test" | grep -qxF -- "$slug" || slug=""
       fi
     fi
-    [ -n "$slug" ] || { cmd_log "shared red: could not file an owner for $test: ${out##*: }" >/dev/null; continue; }
+    [ -n "$slug" ] || { cmd_log "shared red: could not file an owner for $test: $why" >/dev/null; continue; }
     printf '%s\t%s\n' "$fact" "$slug" >> "$SHARED_ITEMS"
     cmd_log "shared red: $reason; owned by $(shared_owner_name "$slug")" >/dev/null
   done <<<"$rows"

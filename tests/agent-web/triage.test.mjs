@@ -63,7 +63,7 @@ const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 test("each waiting line is a row with its source and kept answer, and the head says the runner", async () => {
   const h = await shown();
   assert.match(h, /<h2 class="sec" id="sec-outbox-intake">Intake <span class="n">4<\/span><\/h2>/);
-  assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on; inbox off: game; switches in <a class="wl" href="#settings">Settings<\/a>/);
+  assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on; inbox off: game; switches in <a class="wl" href="#settings\/intake">Settings<\/a>/);
   assert.match(h, /data-t="apply" disabled>Apply 0 approved</);
   assert.match(row(h, "fix waybar chip"), /file on dotfiles: fix\(waybar\): x/);
   assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a>/);

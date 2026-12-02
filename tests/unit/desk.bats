@@ -436,6 +436,8 @@ bad += ["placed twice: " + w for w in sorted({w for w in placed if placed.count(
 style = {"fill": bar["capsule_fill"], "border": bar["capsule_border"], "padding": bar["capsule_padding"]}
 bad += ["pod " + i + " style differs" for i, g in groups.items() if {k: g.get(k) for k in style} != style]
 bad += ["pods differ in widget_spacing"] if len({g.get("widget_spacing") for g in groups.values()}) > 1 else []
+# The default end margins (~110 px each) pushed the host pod off a 1920 px screen (ar-7258).
+bad += ["margin_ends unset or over 16"] if not 0 <= bar.get("margin_ends", 999) <= 16 else []
 print(*bad, sep="\n")
 sys.exit(1 if bad else 0)
 ' "$REPO_ROOT/.config/noctalia/config.toml"
@@ -538,7 +540,7 @@ EOF
   assert_success
   # The two streams interleave in any order, and the last line is the state after both.
   last="$(tail -n 1 <<<"$output")"
-  assert_equal "$(jq -r .text <<<"$last")" " 2 agents, 2 health"
+  assert_equal "$(jq -r .text <<<"$last")" " 4"
   assert_equal "$(jq -r .tooltip <<<"$last")" $'8 Notifications\nAgents 2, Health 2'
   assert_equal "$(jq -r .alt <<<"$last")" notification
   [ ! -e "$FX/run/desk/notify-a2.id" ]
@@ -568,7 +570,7 @@ EOF
   run timeout 20 "$DESK" notify bell
   assert_success
   # No NotificationClosed: all three Agents pages from :1.7 still count.
-  assert_equal "$(jq -r .text <<<"$output")" " 3 agents, 2 health"
+  assert_equal "$(jq -r .text <<<"$output")" " 5"
 }
 
 @test "notify show passes on the clicked action of a --wait popup, and a / in a tag stays out of the path" {

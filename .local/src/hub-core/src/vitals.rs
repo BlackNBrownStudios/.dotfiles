@@ -38,6 +38,7 @@ const WORDS: [(&str, &str, Unit); 7] = [
 pub struct Row {
     pub question: String,
     /// Warn when a KPI is past its limit, Nodata when one has no reading, else Ok.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     /// One clause per KPI; joined, they are the row's text, and a narrow screen stacks them.
     pub parts: Vec<String>,
@@ -460,5 +461,20 @@ mod tests {
     fn dollars_read_to_the_cent() {
         assert_eq!(number(12.537, Unit::Usd), "$12.54");
         assert_eq!(number(5.0, Unit::Usd), "$5.00");
+    }
+
+    /// A row with no reading is no data: it sends the neutral tone, grey on the web.
+    #[test]
+    fn a_row_with_no_reading_sends_the_neutral_tone() {
+        let r = Row {
+            question: "Cost".into(),
+            level: Level::Nodata,
+            parts: vec![],
+        };
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            (v["level"].as_str(), v["tone"].as_str()),
+            (Some("nodata"), Some("neutral"))
+        );
     }
 }

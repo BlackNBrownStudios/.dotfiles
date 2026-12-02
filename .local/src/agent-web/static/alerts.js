@@ -28,7 +28,7 @@ const alst = tblTab({
   open: () => alertsOpen,
   lead: () => innerStrip("alerts"),
   params: (p) => { for (const pre of [WATCH_PRE, HIST_PRE, FIX_PRE]) for (const [k, v] of tblParams(st.views.alerts, pre)) p.set(k, v); },
-  head: (t) => alertsHead(t.data), wrap: (html) => innerWrap("alerts", "firing", alertsFold("firing", "Firing", alst.data?.counts?.firing, ALERT_HUE[alst.data?.level], html)),
+  head: (t) => alertsHead(t.data), wrap: (html) => innerWrap("alerts", "firing", alertsFold("firing", "Firing", alst.data?.counts?.firing, toneClass(alst.data?.tone), html)),
   body: (t) => alertsBody(t.data), tail: (t) => alertsFixes(t.data),
   draw: (html) => paint($("alerts"), html + watT.html() + hisT.html(), alertsOpen),
 });
@@ -60,22 +60,21 @@ function alertsFold(k, title, n, level, inner) {
   return fold("sec-d", secHead("", title, n, level), inner, { k, id: `sec-${k}`, open: on });
 }
 
-const ALERT_HUE = { red: "bad", warn: "warn", ok: "ok", nodata: "" };
-const ALERT_LEVEL = { red: "FIRING", warn: "WARN", ok: "NONE FIRING", nodata: NO_DATA.toUpperCase() };
-// A health chip's level as Home's strip words it.
-const HEALTH_WORD = { red: "RED", warn: "WARN", ok: "OK", nodata: NO_DATA.toUpperCase() };
+// The tab's tone as its head words it, and a health chip's as Home's strip words it.
+const ALERT_SAYS = { bad: "FIRING", warn: "WARN", ok: "NONE FIRING", neutral: NO_DATA.toUpperCase() };
+const HEALTH_WORD = { bad: "RED", warn: "WARN", ok: "OK", neutral: NO_DATA.toUpperCase() };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
 // The inner tabs, the tab's level, then each source it could not read. When it was read is a fact
 // in Health's box.
 function alertsHead(d) {
-  const lvl = d.level || "nodata";
-  let html = innerStrip("alerts", [], d.strip) + `<div class="bhead"><span>${cchip(ALERT_HUE[lvl], ALERT_LEVEL[lvl])}</span></div>`;
+  const tone = d.tone || "neutral";
+  let html = innerStrip("alerts", [], d.strip) + `<div class="bhead"><span>${cchip(toneClass(tone), ALERT_SAYS[tone])}</span></div>`;
   if (alst.err) html += `<div class="panel down">${esc(alst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   const chips = d.health || [];
-  const worst = chips.some((c) => c.level === "red") ? "bad" : chips.some((c) => c.level !== "ok") ? "warn" : "";
+  const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
 }
 
@@ -84,8 +83,8 @@ function alertsHead(d) {
 function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
   if (!chips.length) return `<div class="panel muted">No health: Prometheus did not answer.${read}</div>`;
-  const rank = { red: 0, warn: 1, nodata: 2, ok: 3 };
-  const line = [...chips].sort((a, b) => rank[a.level] - rank[b.level]).map((c) => cchip(ALERT_HUE[c.level], `${esc(c.name)} ${HEALTH_WORD[c.level]}`)).join(" ");
+  const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
+  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${HEALTH_WORD[c.tone]}`)).join(" ");
   return `<div class="panel"><div class="cline">${line}</div>${read}</div>`;
 }
 

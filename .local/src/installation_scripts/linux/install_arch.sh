@@ -246,13 +246,34 @@ setup_printing() {
     log_info "Access CUPS web interface at: http://localhost:631"
 }
 
-# Local model on the headless NVIDIA card: llama-server (llama-server.service)
-# serves Qwen3.5-9B to the LiteLLM gateway route "local (qwen3.5-9b)". Only a
-# opt-in module (--with llm) on a machine with an NVIDIA GPU; the unit skips
-# where the model is absent.
+# Local models: llama-server.service serves Qwen3.5-9B on the headless NVIDIA
+# card to the LiteLLM gateway route "local (qwen3.5-9b)", and
+# llama-decide.service serves Liquid's d1-2B decision model on CPU to the route
+# "decide (d1-2b)". An opt-in module (--with llm) on a machine with an NVIDIA
+# GPU; each unit skips where its model is absent.
 LOCAL_LLM_MODEL="$HOME/.local/share/llm-models/Qwen3.5-9B-IQ4_XS.gguf"
 LOCAL_LLM_URL="https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-IQ4_XS.gguf"
 LOCAL_LLM_SHA256="7e918aeca06c52bcb528ea6b04b4ec957e75ee8c0a73138854c0dfcf371ea429"
+LOCAL_DECIDE_MODEL="$HOME/.local/share/llm-models/d1-2B-Q8_0.gguf"
+LOCAL_DECIDE_URL="https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/4a181094d1b6addfaa3a0956f78e7ab2aa406a0c/d1-2B-Q8_0.gguf"
+LOCAL_DECIDE_SHA256="073313d92b53b0ac8193db6e906cb3c78a98183d244b15b7b8f5426115c6738c"
+
+# Download one model file to <path> from a pinned <url>, kept only when it
+# matches <sha256>. A file already in place is left alone.
+fetch_local_model() {
+    local path="$1" url="$2" sha="$3" size="$4"
+    [[ -f "$path" ]] && return 0
+    log_info "Downloading $(basename "$path") (about $size)..."
+    mkdir -p "$(dirname "$path")"
+    curl -fL --retry 3 -C - -o "$path.part" "$url" || return 1
+    if ! echo "$sha  $path.part" | sha256sum -c --quiet; then
+        log_error "Model checksum mismatch; removed the download, re-run to fetch it again"
+        rm -f "$path.part"
+        return 1
+    fi
+    mv "$path.part" "$path"
+}
+
 setup_local_llm() {
     log_section "Setting up the local model (llama-server on NVIDIA)"
 
@@ -265,17 +286,8 @@ setup_local_llm() {
     install_pacman_package "llama-cpp"
     install_pacman_package "ggml-cuda"
 
-    if [[ ! -f "$LOCAL_LLM_MODEL" ]]; then
-        log_info "Downloading $(basename "$LOCAL_LLM_MODEL") (about 5.2 GB)..."
-        mkdir -p "$(dirname "$LOCAL_LLM_MODEL")"
-        curl -fL --retry 3 -C - -o "$LOCAL_LLM_MODEL.part" "$LOCAL_LLM_URL" || return 1
-        if ! echo "$LOCAL_LLM_SHA256  $LOCAL_LLM_MODEL.part" | sha256sum -c --quiet; then
-            log_error "Model checksum mismatch; removed the download, re-run to fetch it again"
-            rm -f "$LOCAL_LLM_MODEL.part"
-            return 1
-        fi
-        mv "$LOCAL_LLM_MODEL.part" "$LOCAL_LLM_MODEL"
-    fi
+    fetch_local_model "$LOCAL_LLM_MODEL" "$LOCAL_LLM_URL" "$LOCAL_LLM_SHA256" "5.2 GB" || return 1
+    fetch_local_model "$LOCAL_DECIDE_MODEL" "$LOCAL_DECIDE_URL" "$LOCAL_DECIDE_SHA256" "1.8 GB" || return 1
 
     # The gateway pod reaches it from whichever k3s node it runs on, so the
     # rule is the home LAN (the 192.168 default route; a USB tether may also
@@ -284,21 +296,23 @@ setup_local_llm() {
     lan_dev="$(ip -4 route show default | awk '/ src 192\.168\./ {print $5; exit}')"
     lan="$(ip -4 route show dev "${lan_dev:-none}" scope link proto kernel 2>/dev/null | awk '{print $1; exit}')"
     if [ -z "$lan" ]; then
-        log_error "No 192.168 LAN route: the gateway could not reach :8780"
+        log_error "No 192.168 LAN route: the gateway could not reach :8780 or :8781"
         return 1
     fi
-    # The server has no key of its own, so without an active firewall :8780 is
-    # open on every interface. Turning UFW on here could cut off SSH, so stop.
+    # The servers have no key of their own, so without an active firewall :8780
+    # and :8781 are open on every interface. Turning UFW on here could cut off
+    # SSH, so stop.
     install_pacman_package "ufw"
     if ! sudo ufw status | grep -q "Status: active"; then
         log_error "UFW is inactive: enable it (allowing SSH first), then re-run --with llm"
         return 1
     fi
     sudo ufw allow from "$lan" to any port 8780 proto tcp comment 'llama-server (LiteLLM local route)'
+    sudo ufw allow from "$lan" to any port 8781 proto tcp comment 'llama-decide (LiteLLM decide route)'
 
     systemctl --user daemon-reload
-    systemctl --user enable --now llama-server
-    log_info "llama-server on :8780; check: curl -s localhost:8780/health"
+    systemctl --user enable --now llama-server llama-decide
+    log_info "llama-server on :8780, llama-decide on :8781; check: curl -s localhost:8780/health localhost:8781/health"
 }
 
 # Override: Setup Sunshine game streaming with GPU auto-detection
@@ -845,7 +859,7 @@ install_all() {
 
     step streaming   install_moonlight
 
-    # Local model on the NVIDIA card (opt-in: --with llm)
+    # Local models: Qwen on the NVIDIA card, d1 on the CPU (opt-in: --with llm)
     step llm         setup_local_llm
 
     # Remote desktop (Azure Virtual Desktop via FreeRDP webview)

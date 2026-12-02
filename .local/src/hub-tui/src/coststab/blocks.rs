@@ -6,20 +6,44 @@ use super::*;
 /// badge, when each account is back on pace, and one row per source claude-acct reads. The keys
 /// under a pool are Consumers rows, so Burn only points there.
 pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     if b.accounts.is_empty() {
         return vec![clip_line(
-            Line::from(vec![dim("BURN  "), Span::raw(b.no_data.clone())]),
+            Line::from(vec![burn_dim("BURN  ", p), Span::raw(b.no_data.clone())]),
             w,
         )];
     }
+    let mut out = burn_head(b, p, w);
+    // A source with no figures has a line of its own, so its words do not widen the columns.
+    let has_figures = |a: &&&Account| a.state == "ok";
+    let top: Vec<&Account> = b.accounts.iter().filter(|a| !a.nested).collect();
+    let mut rows = top
+        .iter()
+        .filter(has_figures)
+        .map(|a| burn_row(a, b.at, p))
+        .collect::<Vec<_>>();
+    if let Some(f) = &b.total {
+        rows.push(burn_total_row(f, b.at, p));
+    }
+    out.extend(burn_table(rows, p, w));
+    out.extend(top.iter().filter_map(|a| burn_note(a, p, w)));
+    out.extend(burn_foot(b, p, w));
+    out
+}
+
+/// A dim span of the Burn section's labels.
+fn burn_dim(s: &str, p: Palette) -> Span<'static> {
+    Span::styled(s.to_string(), p.dim())
+}
+
+/// The Burn section's first lines: the headline, DRIP with its hold badge, BACK ON PACE.
+fn burn_head(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let style = match b.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => p.good(),
     };
     let time = |t: i64| crate::fmt::clock(t, b.at);
-    let mut drip = vec![dim("DRIP  "), Span::raw(b.drip_line.clone())];
+    let mut drip = vec![burn_dim("DRIP  ", p), Span::raw(b.drip_line.clone())];
     if b.drip.held.is_some() {
         drip.push(Span::styled(
             format!("   dispatch held -> {}", burn::hold_badge()),
@@ -33,7 +57,7 @@ pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         .enumerate()
         .map(|(i, l)| {
             let lead = if i == 0 {
-                dim("BURN  ")
+                burn_dim("BURN  ", p)
             } else {
                 Span::raw("      ")
             };
@@ -43,131 +67,140 @@ pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.extend([
         clip_line(Line::from(drip), w),
         clip_line(
-            Line::from(vec![dim("BACK ON PACE  "), Span::raw(b.pace_text(&time))]),
+            Line::from(vec![
+                burn_dim("BACK ON PACE  ", p),
+                Span::raw(b.pace_text(&time)),
+            ]),
             w,
         ),
     ]);
-    // A source with no figures has a line of its own, so its words do not widen the columns.
-    let note = |a: &&Account| {
-        if a.note.is_empty() {
-            return None;
-        }
-        let (text, style) = (a.note, p.hue(a.note_level));
-        Some(clip_line(
-            Line::from(vec![
-                Span::styled(a.name.clone(), p.head()),
-                Span::raw("  "),
-                Span::styled(text.to_string(), style),
-            ]),
-            w,
-        ))
-    };
-    let has_figures = |a: &&&Account| a.state == "ok";
-    let name = |a: &Account| cell(a.name.clone(), p.head());
+    out
+}
+
+/// A source with no figures as one line: its name and its note, None when it has none.
+fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
+    if a.note.is_empty() {
+        return None;
+    }
+    let (text, style) = (a.note, p.hue(a.note_level));
+    Some(clip_line(
+        Line::from(vec![
+            Span::styled(a.name.clone(), p.head()),
+            Span::raw("  "),
+            Span::styled(text.to_string(), style),
+        ]),
+        w,
+    ))
+}
+
+/// One Burn table row for a source with figures, `at` the figures' time.
+fn burn_row(a: &Account, at: i64, p: Palette) -> Vec<Cell> {
+    let time = |t: i64| crate::fmt::clock(t, at);
     let pc = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{}%", v.floor()));
     // Fill is the share used, the tick the share of the week gone; a dollar budget has no week.
-    let usage = |a: &Account| {
+    let usage = || {
         let gone = a.gone.filter(|_| !a.unpaced).map(|g| g as u32);
         let (on, off) = crate::fmt::bar(a.used.map(|u| u as u32), gone, BAR_CELLS);
         Cell::from(format!("[{on}{off}]"))
     };
-    let room = |a: &Account| match &a.room {
+    let room = || match &a.room {
         Some(r) => cell(r.text.clone(), if r.ok { p.good() } else { p.bad() }),
         None => cell("-", p.dim()),
     };
-    let top: Vec<&Account> = b.accounts.iter().filter(|a| !a.nested).collect();
-    let rows = top
-        .iter()
-        .filter(has_figures)
-        .map(|a| {
-            let rate = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.2}"));
-            // A dollar budget has no pace line, so its pace cells say nothing.
-            let paced = |s: String| if a.unpaced { "-".into() } else { s };
-            vec![
-                name(a),
-                a.kind.clone().into(),
-                a.live.to_string().into(),
-                usage(a),
-                a.used_text.clone().into(),
-                pc(a.gone).into(),
-                pc(a.reserve).into(),
-                room(a),
-                cell(
-                    paced(rate(Some(a.burn))),
-                    if a.is_over { p.warn() } else { Style::new() },
-                ),
-                paced(rate(a.sustain)).into(),
-                paced(a.on_pace(a.burn_at, b.at, &time)).into(),
-                paced(a.on_pace(a.idle_at, b.at, &time)).into(),
-                a.run_out.map_or("-".into(), time).into(),
-                a.resets.map_or("-".into(), time).into(),
-                pc(a.five_hour).into(),
-                a.five_hour_resets.map_or("-".into(), time).into(),
-                hub_core::display::fmt::usd_opt(a.cost_24h).into(),
-            ]
-        })
-        .collect::<Vec<_>>();
-    let mut rows = rows;
-    if let Some(f) = &b.total {
-        let dash = || Cell::from("-");
-        let over = if f.over { p.warn() } else { Style::new() };
-        rows.push(vec![
-            cell("TOTAL", p.head()),
-            dash(),
-            f.live.to_string().into(),
-            Cell::from(""),
-            dash(),
-            dash(),
-            dash(),
-            dash(),
-            cell(format!("{:.2}", f.burn), over),
-            format!("{:.2}", f.sustain).into(),
-            dash(),
-            dash(),
-            f.run_out.map_or("-".into(), time).into(),
-            dash(),
-            dash(),
-            dash(),
-            hub_core::display::fmt::usd_opt(f.cost_24h).into(),
-        ]);
+    let rate = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.2}"));
+    // A dollar budget has no pace line, so its pace cells say nothing.
+    let paced = |s: String| if a.unpaced { "-".into() } else { s };
+    vec![
+        cell(a.name.clone(), p.head()),
+        a.kind.clone().into(),
+        a.live.to_string().into(),
+        usage(),
+        a.used_text.clone().into(),
+        pc(a.gone).into(),
+        pc(a.reserve).into(),
+        room(),
+        cell(
+            paced(rate(Some(a.burn))),
+            if a.is_over { p.warn() } else { Style::new() },
+        ),
+        paced(rate(a.sustain)).into(),
+        paced(a.on_pace(a.burn_at, at, &time)).into(),
+        paced(a.on_pace(a.idle_at, at, &time)).into(),
+        a.run_out.map_or("-".into(), time).into(),
+        a.resets.map_or("-".into(), time).into(),
+        pc(a.five_hour).into(),
+        a.five_hour_resets.map_or("-".into(), time).into(),
+        agent_core::fmt::usd_opt(a.cost_24h).into(),
+    ]
+}
+
+/// The Burn table's TOTAL row: the fleet's burn and keep rate, the share and pace columns dashed.
+fn burn_total_row(f: &burn::Total, at: i64, p: Palette) -> Vec<Cell> {
+    let time = |t: i64| crate::fmt::clock(t, at);
+    let dash = || Cell::from("-");
+    let over = if f.over { p.warn() } else { Style::new() };
+    vec![
+        cell("TOTAL", p.head()),
+        dash(),
+        f.live.to_string().into(),
+        Cell::from(""),
+        dash(),
+        dash(),
+        dash(),
+        dash(),
+        cell(format!("{:.2}", f.burn), over),
+        format!("{:.2}", f.sustain).into(),
+        dash(),
+        dash(),
+        f.run_out.map_or("-".into(), time).into(),
+        dash(),
+        dash(),
+        dash(),
+        agent_core::fmt::usd_opt(f.cost_24h).into(),
+    ]
+}
+
+/// The Burn table's header and column order over `rows`, fitted to `w`.
+fn burn_table(rows: Vec<Vec<Cell>>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    Table {
+        header: vec![
+            "SOURCE",
+            "KIND",
+            "LIVE",
+            "BAR",
+            "USED",
+            "GONE",
+            "RESERVE",
+            "ROOM",
+            "BURN/H",
+            "KEEPS/H",
+            "AT BURN",
+            "IF IDLE",
+            "RUNS OUT",
+            "RESETS",
+            "5H",
+            "5H RESETS",
+            "$24H",
+        ],
+        rows,
+        // The 5h window and the day's dollars drop first at a narrow width, $24H before them.
+        keep: vec![0, 7, 4, 1, 8, 9, 2, 14, 10, 11, 3, 5, 6, 12, 13, 15, 16],
+        right: vec![2, 4, 5, 6, 8, 9, 14, 16],
+        ..Default::default()
     }
-    out.extend(
-        Table {
-            header: vec![
-                "SOURCE",
-                "KIND",
-                "LIVE",
-                "BAR",
-                "USED",
-                "GONE",
-                "RESERVE",
-                "ROOM",
-                "BURN/H",
-                "KEEPS/H",
-                "AT BURN",
-                "IF IDLE",
-                "RUNS OUT",
-                "RESETS",
-                "5H",
-                "5H RESETS",
-                "$24H",
-            ],
-            rows,
-            // The 5h window and the day's dollars drop first at a narrow width, $24H before them.
-            keep: vec![0, 7, 4, 1, 8, 9, 2, 14, 10, 11, 3, 5, 6, 12, 13, 15, 16],
-            right: vec![2, 4, 5, 6, 8, 9, 14, 16],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    out.extend(top.iter().filter_map(note));
+    .fit(w, p.head())
+}
+
+/// The Burn section's last lines: the KEYS pointer, the legend and a blank line.
+fn burn_foot(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
     if let Some(k) = &b.keys {
         let head = if k.level == "ok" { p.dim() } else { p.warn() };
         out.push(clip_line(
             Line::from(vec![
-                dim("KEYS  "),
+                burn_dim("KEYS  ", p),
                 Span::styled(k.head.clone(), head),
-                dim("   rows in Consumers (K)"),
+                burn_dim("   rows in Consumers (K)", p),
             ]),
             w,
         ));

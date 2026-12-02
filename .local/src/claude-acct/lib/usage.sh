@@ -662,7 +662,7 @@ usage_json() {
             --argjson usage "$json" --arg used "$used" --arg gone "$gone" \
             --arg resets "$resets" --arg read_at "$read_at" --argjson live "${live:-0}" --argjson working "${working:-0}" --argjson cost "${cost:-0}" --argjson spend "$spend" \
             --argjson now "$now" --argjson reserve "${own_reserve:-$RESERVE_PCT}" --argjson rate "$rate" \
-            --argjson room_slack "$slack" --argjson room_reserve "$row_reserve" "$OVER_JQ"'
+            --argjson room_slack "$slack" --argjson room_reserve "$row_reserve" "$OVER_JQ$JQ_EPOCH"'
             def num: if . == "" then null else tonumber end;
             # What is left of the week, as points an hour to the reset, less what the live sessions
             # there already burn: lower is better. One hour per spare point, so the account whose
@@ -743,7 +743,7 @@ usage_json() {
              rpd: (if $rpd == "" then null else ($rpd | tonumber) end),
              usd_used: ($usage.usd_used // null), usd_max: ($usage.usd_max // null),
              five_hour: ($usage.five_hour.utilization // null),
-             five_hour_resets: ($usage.five_hour.resets_at // null | if . == null then null else (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601? // null) end),
+             five_hour_resets: ($usage.five_hour.resets_at | epoch),
              week_used: ($used | num), week_gone: ($gone | num),
              resets: ($resets | num), read_at: ($read_at | num), live: $live, working: $working, working_cost: $cost,
              # points an hour its working sessions burn: their Opus-equivalents (working_cost) times

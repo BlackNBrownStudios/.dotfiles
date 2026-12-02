@@ -10,9 +10,10 @@
 # score counts it and no row is held by it.
 # `timeout` and `stopped` rate as before. `handoff` is a run that passed its item to a fresh session to keep its
 # context small (`agent-queue handoff`): the item goes on, so that end says nothing about the model either.
+# `landed_by_other` is a plan item fleet-dispatch's reap closed ok because other work landed its phases (settle_landed).
 # `returned` is not here: only `agent-queue return` writes it (end_reason: returned on a cancelled item), so no `--end` or `set` can.
-END_REASONS="refused limit provider cut handoff timeout stopped"
-UNRATED_ENDS="refused limit provider cut handoff"
+END_REASONS="refused limit provider cut handoff landed_by_other timeout stopped"
+UNRATED_ENDS="refused limit provider cut handoff landed_by_other"
 
 # The ends of a canary or trainee run that say nothing about the model (UNRATED_ENDS and a timeout: a timeout rates as
 # before for a Claude run, but a ladder run's pass rate grades the diff a finished session left and its minutes already

@@ -158,6 +158,11 @@ setup() {
   assert_success
 }
 
+@test "agent-web ui.js number formatters read as agent_core::fmt does: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/fmt.test.mjs"
+  assert_success
+}
+
 @test "agent-web cards.js, Home's grid spanned before it packs and before the drawn mark: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/pack.test.mjs"
   assert_success

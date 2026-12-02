@@ -500,7 +500,8 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
+/// or doing, on the human, agent and playtest sheets, never a Focus, closed or held row (an open
+/// row whose `#at/` date is ahead counts from that date). Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
@@ -779,6 +780,14 @@ impl Feed {
                     .as_deref()
                     .is_some_and(|p| p.eq_ignore_ascii_case(project))
         })
+    }
+
+    /// Every open row not held: a held row (its `#at/` date is ahead) is on the Held chip, not
+    /// among the places to look, until the feed stops carrying `held_until` on its date.
+    pub fn unheld_rows(&self) -> Vec<&Row> {
+        let mut rows = self.open_rows(None);
+        rows.retain(|r| !r.held());
+        rows
     }
 
     pub fn open_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {

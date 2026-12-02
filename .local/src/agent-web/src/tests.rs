@@ -61,7 +61,7 @@ const ON_OPEN: [(&str, &str); 14] = [
         ),
         (
             "settings-apps",
-            "Settings' Apps section, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; the registry groups draw without it",
+            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
         ),
         ("session-capacity", "Sessions' header, read with the table"),
         ("session-page", "one per session, keyed by the one opened"),

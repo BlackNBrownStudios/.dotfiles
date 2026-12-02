@@ -249,6 +249,9 @@ fn row_steps(e: &Ev) -> Option<Vec<Step>> {
             v.extend(id_of(e).map(|i| opened(e, i)));
             return Some(v);
         }
+        "refused" if e.stage.as_deref() == Some("promote") => {
+            toned(step(e, "row", "not promoted"), "warn")
+        }
         "refused" => toned(step(e, "gate", "refused"), "bad"),
         "capped" => toned(step(e, "gate", "turned away by the daily cap"), "bad"),
         "dropped" => linked(step(e, "row", "dropped"), row_link(e)),
@@ -350,8 +353,9 @@ fn by_words(e: &Ev) -> bool {
     match e.action.as_str() {
         "added" => CAPTURE_FROM.contains(&e.from.as_str()) || e.id.is_some(),
         "moved" => CAPTURE_FROM.contains(&e.from.as_str()),
-        "split" | "filed" | "dup" | "left" | "asked" | "answered" | "planned" | "refused"
-        | "capped" => true,
+        // A promote `refused` is a row's later event: it joins by the row's id.
+        "refused" => e.stage.as_deref() != Some("promote"),
+        "split" | "filed" | "dup" | "left" | "asked" | "answered" | "planned" | "capped" => true,
         "dropped" => e.id.is_none(),
         _ => false,
     }

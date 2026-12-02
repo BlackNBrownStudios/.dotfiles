@@ -51,7 +51,7 @@ impl Room {
         let pts = |n: f64| {
             format!(
                 "{n} {}",
-                crate::display::fmt::noun(n as usize, "point", "points")
+                agent_core::fmt::noun(n as usize, "point", "points")
             )
         };
         if self.ok {

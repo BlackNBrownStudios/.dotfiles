@@ -56,13 +56,21 @@ rules_new() {
     | if $mode == "json" then map(. + {by_agent: by_agent, pr: pr})
       elif $mode == "text" then .[] | [.added, .id, .asked_by, (pr // "-"), (.rule // "" | gsub("[\t\n]"; " "))] | @tsv
       elif length == 0 then empty
-      else map(select(by_agent)) as $a | ($a | length) as $k
-        | ($a[:5] | map("\(.id) (\(pr // (.asked_by | ltrimstr("agent:") | sub(" [(].*$"; ""))))") | join(", ")) as $names
-        | "\(gates(length)) added \($window), "
-          + (if $k == 0 then (if length == 1 then "on your ask" else "all on your ask" end)
-             elif $k == length and $k == 1 then "by an agent without your ask: \($names)"
-             else "\($k) by an agent without your ask: \($names)" end)
-          + (if $k > 5 then ", and \($k - 5) more" else "" end)
-          + ". List: fleet-bench rules --new \($list)."
+      else map(select(by_agent)) as $a | ($a | length) as $k | length as $total
+        | ($a | map("\(.id) (\(pr // (.asked_by | ltrimstr("agent:") | sub(" [(].*$"; ""))))")) as $full
+        | def line($names; $n): ($names[:$n] | join(", ")) as $shown
+            | "\(gates($total)) added \($window), "
+            + (if $k == 0 then (if $total == 1 then "on your ask" else "all on your ask" end)
+               elif $k == $total and $k == 1 then "by an agent without your ask: \($shown)"
+               else "\($k) by an agent without your ask: \($shown)" end)
+            + (if $k > $n then ", and \($k - $n) more" else "" end)
+            + ". List: fleet-bench rules --new \($list).";
+          # How many names fit the briefing line (channels.toml [channel.briefing] max_line 200).
+          def fits($names; $n): line($names; $n) | length <= 200;
+          def fit($names): [range(1; $k + 1) | select(fits($names; .))] | max // 0;
+          # Names with their PR or plan, or bare ids when those show more; at least one either way.
+          ($a | map(.id)) as $ids
+        | (if fit($full) >= fit($ids) then $full else $ids end) as $names
+        | line($names; [fit($names), $k, 1] | sort | .[1])
       end' "$RULES_REGISTER"
 }

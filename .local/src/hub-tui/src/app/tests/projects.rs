@@ -440,17 +440,43 @@ fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
     assert!(s.contains("[Today] Archive"), "Today opens first: {s}");
     assert!(s.contains("REPORTS  0 unread  0 needs you"), "{s}");
     a.handle(right());
-    assert_eq!(a.reports_inner, "archive");
+    assert_eq!(a.on.reports, "archive");
     assert!(screen(&mut a, 100, 20).contains("Nothing archived yet."));
     a.handle(right());
-    assert_eq!(a.reports_inner, "today", "it wraps");
+    assert_eq!(a.on.reports, "today", "it wraps");
     // A request names the inner tab: a past day is Archive's.
     a.handle(Msg::Tab(Tab::Reports, Some("2020-01-02".into())));
-    assert_eq!(a.reports_inner, "archive");
+    assert_eq!(a.on.reports, "archive");
     let (t, q) = crate::tabreq::parse("reports archive").unwrap();
     assert_eq!((t, q.as_deref()), (Tab::Reports, Some("archive")));
     // The tab has no digit of its own to hide: it is the bar's second.
     assert_eq!(Tab::by_digit('2'), Some(Tab::Reports));
+}
+
+#[test]
+fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    a.runner = Arc::new(Fake::default());
+    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
+    let strip = |a: &mut App| crate::fit::plain(&a.page_lines(120)[0]);
+    a.handle(Msg::Tab(Tab::Settings, None));
+    assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
+    a.handle(key(KeyCode::Right));
+    assert_eq!(a.on.settings, "intake");
+    assert!(strip(&mut a).contains("[Intake]"));
+    a.handle(key(KeyCode::Left));
+    a.handle(key(KeyCode::Left));
+    assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
+    // A request names the inner tab; a word naming none leaves it as it is.
+    a.handle(Msg::Tab(Tab::Settings, Some("projects".into())));
+    assert_eq!(a.on.settings, "projects");
+    a.handle(Msg::Tab(Tab::Settings, Some("nope".into())));
+    assert_eq!(a.on.settings, "projects");
+    // negative control: the keys are Settings' only on Settings
+    a.handle(Msg::Tab(Tab::Reports, None));
+    a.handle(key(KeyCode::Right));
+    assert_eq!(a.on.settings, "projects");
 }
 
 #[test]

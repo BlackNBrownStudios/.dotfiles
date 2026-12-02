@@ -17,7 +17,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fmt::{clock, dash, pct, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// The tables in `hub_core::layout` section order; an index here is a table's view.
 pub const TABLES: [&str; 4] = ["machines", "pools", "runners", "queued"];

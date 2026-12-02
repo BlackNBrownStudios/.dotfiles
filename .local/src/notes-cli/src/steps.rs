@@ -15,10 +15,12 @@ use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-/// The chain's steps, in order. `done` is terminal: it counts arrivals, never what sits in it.
-pub const STEPS: [&str; 7] = [
-    "inbox", "backlog", "queued", "running", "review", "waiting", "done",
-];
+/// The chain's steps, in order: the stage registry's states (`stages.json`, [`crate::stages`]). `done` is
+/// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
+/// [`print`] refuses before any replay.
+fn steps() -> &'static [&'static str] {
+    crate::stages::registry().map_or(&[], |r| r.states())
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Key {
@@ -36,7 +38,7 @@ struct Move {
 }
 
 fn step(name: &str) -> Option<&'static str> {
-    STEPS.iter().copied().find(|s| *s == name)
+    steps().iter().copied().find(|s| *s == name)
 }
 
 /// An intake line's subject: its folded words ([`agent_core::lines::fold_line`]).
@@ -178,6 +180,10 @@ fn problem(e: &Event) -> Option<(&'static str, &'static str, String)> {
             step(why.split(" -> ").next()?).map(|s| (s, "failed", String::new()))
         }
         "reaped" if why == "item was running" => Some(("running", "reaped", e.text.clone())),
+        // A promotion dispatch could not make (agent-queue add refused it) leaves the row on the board.
+        "refused" if e.stage.as_deref() == Some("promote") => {
+            Some(("backlog", "not promoted", why))
+        }
         "refused" => Some(("inbox", "refused", why)),
         "left" => Some(("inbox", "left", why)),
         "asked" => Some(("inbox", "asked you", why)),
@@ -255,7 +261,7 @@ fn pct(v: &[i64], p: usize) -> Option<i64> {
 
 /// One empty row per step; `done` also holds its ok, failed and cancelled counts and its lead.
 fn blank_rows() -> Vec<Row> {
-    STEPS
+    steps()
         .iter()
         .map(|s| {
             let done = (*s == "done").then_some(0);
@@ -312,8 +318,8 @@ pub fn replay(
 ) -> Vec<Row> {
     let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
     let mut rows = blank_rows();
-    let mut dwell: Vec<Vec<i64>> = vec![vec![]; STEPS.len()];
-    let idx = |s: &str| STEPS.iter().position(|x| *x == s).unwrap_or(0);
+    let mut dwell: Vec<Vec<i64>> = vec![vec![]; steps().len()];
+    let idx = |s: &str| steps().iter().position(|x| *x == s).unwrap_or(0);
     let back = |h| (to - Duration::hours(h)).max(from);
     let (h1, h6, h24) = (back(1), back(6), from);
     let mut notes: HashMap<String, String> = HashMap::new();
@@ -457,6 +463,9 @@ pub fn run(p: &crate::config::Profile, cmd: crate::Cmd) -> anyhow::Result<i32> {
     let crate::Cmd::Log { json, window, .. } = cmd else {
         unreachable!("dispatched on Cmd::Log")
     };
+    if let Err(why) = crate::stages::registry() {
+        anyhow::bail!("notes log --steps: {why}");
+    }
     print(p, json, window)
 }
 
@@ -562,6 +571,35 @@ mod tests {
 
     fn now() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-11-05T20:00:00-08:00").unwrap()
+    }
+
+    #[test]
+    fn a_refused_promotion_is_a_backlog_problem_and_an_intake_refusal_an_inbox_one() {
+        let mut e = with(
+            ev("10:00", "refused", "game", "", "fix the door"),
+            Some("ga-2"),
+            None,
+            Some("room"),
+        );
+        assert_eq!(problem(&e).map(|p| (p.0, p.1)), Some(("inbox", "refused")));
+        e.stage = Some("promote".into());
+        assert_eq!(
+            problem(&e),
+            Some(("backlog", "not promoted", "room".into()))
+        );
+    }
+
+    #[test]
+    fn the_steps_are_the_registrys_states_and_every_step_the_tables_name_is_one() {
+        assert_eq!(
+            steps(),
+            ["inbox", "backlog", "queued", "running", "review", "waiting", "done"]
+        );
+        // moves, problem and the done row name these by hand: each must be a registry state, done last.
+        for s in ["inbox", "backlog", "running", "done"] {
+            assert!(step(s).is_some(), "{s} is no state of the registry");
+        }
+        assert_eq!(steps().last(), Some(&"done"));
     }
 
     /// The default window: the 24 hours before `now()`.

@@ -22,8 +22,6 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::fmt::usd;
-use crate::display::fmt::{age, plural};
 use crate::display::{Role, Shown};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
@@ -32,6 +30,8 @@ use crate::queue::{self, Item, Queue, State};
 use crate::reading::State as Reading;
 use crate::releases::Release;
 use crate::text::cap;
+use agent_core::fmt::usd;
+use agent_core::fmt::{age, plural};
 
 mod shipped;
 use shipped::*;
@@ -520,7 +520,7 @@ fn sessions(i: &Inputs) -> Area {
         line,
         details: stuck
             .iter()
-            .map(|(n, m)| format!("{n} idle {}", age(m * 60)))
+            .map(|(n, m)| format!("Idle {}: {n}", age(m * 60)))
             .collect(),
         link: "#sessions",
     }

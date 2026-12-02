@@ -171,7 +171,7 @@ load 'main'
   assert_equal "$stderr" ''
 }
 
-@test "candidates: a draft project's stage rollup row dispatches, its other rows do not, and a project with no stage gets neither (ar-7190)" {
+@test "candidates: a draft project's stage rollup row and the rows under it dispatch, its other rows do not, and a project with no stage gets neither (ar-7190, ar-7218)" {
   board_workers
   mkdir -p "$SANDBOX/repos/sketch" "$SANDBOX/repos/nostage"
   project sketch draft "$SANDBOX/repos/sketch"
@@ -179,10 +179,16 @@ load 'main'
   row sketch agent sk-1 "- [ ] chore(stage): meet the dev stage standard #of/sk-9 #size/m <!-- id:sk-1 -->"
   row sketch agent sk-2 "- [ ] fix(ui): the button is off <!-- id:sk-2 -->"
   row nostage agent ns-1 "- [ ] chore(stage): meet the dev stage standard #size/m <!-- id:ns-1 -->"
+  # Rows under the rollup by #of/, to any depth (a parent is skipped, so the leaves dispatch: sk-1 and sk-5 do not, sk-6 does), and an older rollup titled by its first gap's area (mkt-32);
+  # a row under a row that is no rollup (sk-7 under sk-2) stays out.
+  row sketch agent sk-5 "- [ ] docs(docs): write the one-pager brief #of/sk-1 <!-- id:sk-5 -->"
+  row sketch agent sk-6 "- [ ] docs(docs): name the target load #of/sk-5 <!-- id:sk-6 -->"
+  row sketch agent sk-7 "- [ ] fix(ui): the label clips #of/sk-2 <!-- id:sk-7 -->"
+  row sketch agent sk-8 "- [ ] chore(deploy): meet the dev stage standard #of/sk-9 #size/m <!-- id:sk-8 -->"
 
   run cmd_candidates
   assert_success
-  assert_equal "$(jq -r '"\(.project)/\(.key)=\(.stage)"' <<<"$output" | paste -sd,)" 'sketch/sk-1=draft'
+  assert_equal "$(jq -r '"\(.project)/\(.key)=\(.stage)"' <<<"$output" | sort | paste -sd,)" 'sketch/sk-6=draft,sketch/sk-8=draft'
   # The tier-3 walk (t3_rows) reads the same rule.
   row sketch agent sk-3 "- [ ] chore(stage): meet the beta stage standard #tier/3 <!-- id:sk-3 -->"
   row sketch agent sk-4 "- [ ] fix(ci): retry the runner probe #tier/3 <!-- id:sk-4 -->"
@@ -190,14 +196,14 @@ load 'main'
   pr_lane_verdict sk-4 ci true S sketch
   run t3_rows ''
   assert_success
-  assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | paste -sd,)" 'sketch/sk-1,sketch/sk-3'
+  assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'sketch/sk-3,sketch/sk-6,sketch/sk-8'
   # Negative control: at dev the plain row dispatches too (sk-3 and sk-4 hold verdicts).
   printf 'Version: v1.0.0 #dev\n' > "$SANDBOX/sheets/sketch/README.md"
   run cmd_candidates
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-1,sk-2'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-6,sk-7,sk-8'
   run t3_rows ''
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'sk-1,sk-2,sk-3,sk-4'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-3,sk-4,sk-6,sk-7,sk-8'
   # The fixture's title is the one project-stage-check files, so a reword there fails here.
   grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
 }
@@ -337,6 +343,21 @@ load 'main'
   # One rbw list for the whole pass, however many reads of the board it made.
   run grep -c '^rbw list' "$NOTES_FIXTURE/rbw.calls"
   assert_output 1
+}
+
+@test "promote: a queued row writes the promote stage's promoted step; a row that waits writes none (ar-7246)" {
+  project game beta "$SANDBOX/repos/game"
+  gate_rbw
+  # NEGATIVE CONTROL: a row its gate holds is not promoted, so the chain log has no promote step for it.
+  run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T #rbw/infra/x <!-- id:ga-1 -->"
+  assert_failure
+  run grep -c 'ingest record --stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  row game agent ga-2 "- [ ] fix(game): the door $T <!-- id:ga-2 -->"
+  GATES_LOADED=''; load_gates
+  promote "$(jq -cn '{profile: "bnb", project: "game", lane: "agent", key: "ga-2"}')" '' 'fix(game): the door' >/dev/null
+  run grep -F 'ingest record --stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ingest record --stage promote --action promoted --from game --id ga-2 --item ga-2 --to queued --by fleet-dispatch -- fix(game): the door'
 }
 
 @test "row gates: a gate's value keeps its case: #rbw/infra/Key waits on Key, not key, and its item holds rbw:infra/Key" {

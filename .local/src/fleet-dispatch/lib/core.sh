@@ -46,6 +46,8 @@ dispatch_conf_load() {
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
+# shellcheck source=../../../lib/accounts.sh
+. "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
@@ -57,21 +59,34 @@ stage_of() {
   lab_head_tag "$page" $LAB_STAGES
 }
 
-# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row
-# dispatches, stage_scope), and no stage is a question for the human, so it gets no session.
+# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
+# dispatch, draft_scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row (stage_rollup_row) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# rollup row and the rows under it (draft_scope) and nothing for the rest. The stage gate refuses a move up while that row's gaps
 # stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
 stage_scope() {
   dispatchable "$1" && return 0
   lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
 }
 
-# stage_rollup_row <row text> -> rc 0 for the row project-stage-check files for a stage's gaps,
-# `chore(stage): meet the <target> stage standard` (stages.md, "Requirements").
-stage_rollup_row() { [[ "${1#- \[ \] }" == 'chore(stage): meet the '*' stage standard'* ]]; }
+# draft_scope <board: "<id>\t<row text>" lines> -> the ids a draft project's board dispatches, one a line: its stage rollup rows
+# and every row under one by `#of/`. A rollup is `chore(<area>): meet the <target> stage standard` (project-stage-check files it
+# `chore(stage)`; an older reconcile wrote the first gap's area, mkt-32). It is a parent once a child is filed under it, and
+# dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18). Agent lane only: the
+# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing.
+draft_scope() {
+  awk -F'\t' '
+    { t = $2; sub(/^- \[.\] /, "", t)
+      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) in_scope[$1] = 1
+      if (match(tolower(t), /#of\/[a-z]+-[0-9]+/)) up[$1] = tolower(substr(t, RSTART + 4, RLENGTH - 4)) }
+    END { do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
+          for (k in in_scope) print k }' <<<"$1"
+}
+
+# in_draft_scope <scope: draft_scope's ids> <id> -> rc 0 when the id is one of them.
+in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
@@ -101,19 +116,15 @@ in_repo_dir() {
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
-# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap or
-# settle on the chain log; it has no queue item or session of its own, so it names itself.
+# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
+# rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
+# steps go under their own stage of the registry (stages.json): promote_event, settle_event.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
-
-# tag_of <text> <namespace> -> sets TAG to the value of the row's first `#<namespace>/<value>` tag,
-# or empty. Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not
-# routing. It sets a global, with no fork: the board walks read several tags a row (ar-3988).
-tag_of() {
-  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]+)"
-  TAG=''
-  [[ "$body" =~ $re ]] && TAG=${BASH_REMATCH[1]}
-  return 0
-}
+# promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
+promote_event() { chain_event promote "$@" --by fleet-dispatch; }
+# settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
+# (merged -> done), which the registry folds into the land stage.
+settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
@@ -395,9 +406,13 @@ item_headline() {
 
 # item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
 # board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# any case, as row_size_set reads it; nothing for an unsized or `xl` item, a size model-lane does not
-# take. The one read lane_pick and start's `size=` header share.
-item_size() { jq -r '[(.task // "") | match("#size/([sml])\\b"; "i").captures[0].string | ascii_downcase][0] // empty' <<<"$1"; }
+# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take. The one
+# read lane_pick and start's `size=` header share.
+item_size() {
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
+}
 
 # item_kind <item json> -> the item's row type: its `type:` (promote copies it from the board row),
 # else its title or task parsed as a row (row_kind); nothing for a bare one. The kind the session

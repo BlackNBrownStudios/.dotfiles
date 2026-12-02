@@ -16,7 +16,7 @@
 #       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
 #       that names none takes its linked row's priority, and a session's new story is normal (ar-4374). A session's
 #       --plan queues at high at most: urgent stays for the human's own add, a red, and dispatch's promote.
-#       The human's own add that links a row (--row, the title's row) with an explicit --priority retags that row.
+#       The human's own add that links a row (--running --row, the title's row) with an explicit --priority retags that row.
 #       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (landing_after).
 #       A plan phase or validate item (stack_dependent) after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
@@ -29,10 +29,11 @@
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
 #       --takes names further open rows, on either lane, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
 #       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
-#       --row names the open agent board row this item works on: see link_row. With no --row,
+#       --row names the open agent board row this --running item works on: see link_row. Without --running it queues
+#       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
-#       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): join one with --row <id>, or
+#       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): start one with fleet-dispatch promote --row <id>, or
 #       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
@@ -559,7 +560,7 @@ SIZING_DONE_DAYS=60
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
@@ -587,7 +588,7 @@ AQ_EX_WATCH_OPEN=6
 # OUTCOME_JQ: the landing verdict a done item is stamped with (`outcome:`), the one every reader counts
 # (fleet-bench, agent-land, credit-backfill, fleet-dispatch, day-log, hub-core, model-lane): cancelled;
 # unrated for a canary (from: canary, scored by its oracle, not by landing) and for an UNRATED_ENDS end (a
-# cause outside the model); landed for done ok with a PR (agent-land's merge); failed; and an ok close with
+# cause outside the model, landed_by_other's PR included); landed for done ok with a PR (agent-land's merge); failed; and an ok close with
 # no PR reads its kind's `exit` in kinds.json (its `type:`; none or an unknown one is pr): no-pr when that
 # kind ends in a PR, unrated when it ends in a report, a doc or a proof, so a clean check is no miss; a
 # `verify` item is a proof whatever its kind, as fleet-dispatch starts it.
@@ -595,8 +596,8 @@ AQ_EX_WATCH_OPEN=6
 OUTCOME_JQ='def outcome($exits; $unrated):
   if .status == "cancelled" then "cancelled"
   elif .from == "canary" then "unrated"
-  elif .status == "ok" and (.pr // "") != "" then "landed"
   elif (.end_reason // "") | IN($unrated[]) then "unrated"
+  elif .status == "ok" and (.pr // "") != "" then "landed"
   elif .status == "failed" then "failed"
   elif .status != "ok" then null
   elif (" \(.tags // "") " | contains(" verify ")) then "unrated"

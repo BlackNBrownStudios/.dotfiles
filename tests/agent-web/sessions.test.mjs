@@ -443,7 +443,7 @@ test("CTX meters a known window and says - for an unknown one, never 0%", () => 
   assert.match(html, /title="sort by ctx">ctx<\/button>/);
   assert.match(html, /<td class="n" title="150k of 200k tokens"><span class="meter"><span style="width:75\.0%;[^"]*"><\/span><\/span> 75%<\/td>/);
   const stalled = html.split('<tr class="click"')[2];
-  assert.match(stalled, /<td class="n">1d 9h<\/td><td class="n">-<\/td>/, "the unknown window's ctx cell reads -");
+  assert.match(stalled, /<td class="n">1d9h<\/td><td class="n">-<\/td>/, "the unknown window's ctx cell reads -");
   assert.doesNotMatch(stalled, /%</);
 });
 
@@ -462,7 +462,7 @@ test("Log's ranked sessions list the week worst first, and an open row shows its
   ctx.renderLogRanked();
   const html = boxes["log-ranked"].innerHTML;
   assert.match(html, /<tr class="click" data-sid="6f296b73-b7a5"><td class="n">11<\/td><td>fix the gate <span class="muted">6f296b73<\/span>/);
-  assert.match(html, /<td class="n">6h 10m<\/td><td class="n">\$41\.20<\/td><td class="n">24\/25<\/td>/);
+  assert.match(html, /<td class="n">6h10m<\/td><td class="n">\$41\.20<\/td><td class="n">24\/25<\/td>/);
   assert.match(html, /<pre class="joblog">fix the gate \(6f296b73\)\n  Time/);
   assert.equal(html.match(/joblog/g).length, 1, "only the open row shows a card");
 });

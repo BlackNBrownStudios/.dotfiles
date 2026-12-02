@@ -103,6 +103,14 @@ Knobs, all env with defaults in the script: `RELEASE_DAYS` 14, `EVENT_DAYS` 14, 
 
 Sentinel runs it monthly as the watch `mkt-costs-stale` on `~/.notes/lab/bnb/projects/current/bnb-studios/docs/marketing/costs.csv`. It pages once when rows go due and once when they are clear again. A row is cleared by re-checking its source and updating `last_checked` and `notes`, which is the quarterly marketing research refresh's job.
 
+## Weekly numbers sheet
+
+`~/.notes/lab/bnb/projects/current/bnb-studios/docs/marketing/metrics.md` is the one sheet of marketing numbers: Play and App Store installs, Steam wishlists and site visits, a row per series and a column per week (Monday to Sunday, newest left). Each series names its source (console path, API, rbw entry) in the sheet's Sources table, which is the only home for them; this section does not repeat it.
+
+- A blank cell is not read yet, `n/a` is a source that cannot give it (no public listing, Umami not deployed), and a number that could not be read is never written as 0.
+- Every series is read by hand on the Monday after the week closes. No reader exists: `mkt-metrics` was retired (ar-4455), `store-sales` reads money and not installs, and Search Console waits for the `search_console` rbw entry (ar-3086) and Umami for its deploy (ar-3085). A reader that lands replaces the "by hand" cell of its row in the sheet and nothing else.
+- It is separate from the ledger's `metrics` event, which holds numbers for one sent item; the sheet holds the weekly totals per store, app and site.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |

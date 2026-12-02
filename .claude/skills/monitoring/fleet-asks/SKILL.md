@@ -42,12 +42,12 @@ Before an ask that hands the human an action (run, click, sign in, label, merge,
 
 ## Relay the human's answer
 
-- In an attended session, when the human answers asks in their own words, end the message with one `<id> <option>` line per ask (for example `jDj89B not-now`) and ask for a yes. Their plain yes posts each with `agent-ask answer --by human --quote '<their yes>' <id> <option>` (#3830 matches the yes to the lines they were shown).
-- If the reply changes or drops one ("yes but skip Xbox"), show the corrected list and ask again. Never explain the matcher or the wording it needs to the human.
+- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick you hold with `agent-ask answer --by human --quote '<their words>' <id> <option>` and report what was done; never ask for a separate yes (their words must follow the ask's creation, not its showing, and need not name it). Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
+- If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog
 
-When the human says "go over my asks", follow the `answer-pass` skill in its `--review` mode (read `~/.claude/skills/answer-pass/SKILL.md`; it is human-invoked, so it is not listed). It fetches the facts each pending ask defers on, scores it by `policy.md`, writes the Close, Answer, Park and Only the human tables, and acts on go.
+When the human says "go over my asks", follow the `answer-pass` skill (read `~/.claude/skills/answer-pass/SKILL.md`; it is human-invoked, so it is not listed). A go in the same message ("go over my asks, do it") means no `--review`; the go is the kind "Relay the human's answer" names.
 
 ## Review proposals
 

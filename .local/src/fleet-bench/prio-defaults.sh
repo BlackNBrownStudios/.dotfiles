@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Sourced by fleet-bench: the rows behind the prio_default KPI. Uses its bench_read, JQ_LIB (row_source,
-# iso_epoch), BENCH_INGEST, BENCH_BOARD_CMD and PRIO_SAMPLE.
+# epoch), JQ_EPOCH, BENCH_INGEST, BENCH_BOARD_CMD and PRIO_SAMPLE.
 
 # prio_origins -> {ids: {<row id>: {o: its filer, t: epoch of that event or null, r: epoch of its last
 # rehome or reopen}}, pass: epoch or null}. ids: the first added or filed event of each id in the ingest record: its
@@ -18,14 +18,13 @@
 prio_origins() {
   [ -r "$BENCH_INGEST" ] || return 1
   { grep -hE '"action":"(added|filed|rehomed|reopened)"|"by":"inbox-priority"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
-    def at: try (.ts | sub("\\.[0-9]+"; "") | iso_epoch) catch null;
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
       if $e.action == "tagged" and $e.by == "inbox-priority" then
-        ($e | at) as $t | if $t != null then .tags += [$t] else . end
+        ($e.ts | epoch) as $t | if $t != null then .tags += [$t] else . end
       elif ($e.id // "") == "" then .
-      elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ([.ids[$e.id].r, ($e | at)] | max)
+      elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ([.ids[$e.id].r, ($e.ts | epoch)] | max)
       elif ($e.action | IN("added", "filed")) and .ids[$e.id].o == null then
-        .ids[$e.id] += {o: row_source($e; null; 0; $e.id), t: ($e | at)}
+        .ids[$e.id] += {o: row_source($e; null; 0; $e.id), t: ($e.ts | epoch)}
       else . end)
     | .pass = (.tags | sort | reverse | reduce .[] as $t (null; if . == null or . - $t < $gap then $t else . end))
     | del(.tags)'
@@ -46,13 +45,12 @@ prio_origins() {
 prio_defaults() {
   local origins
   origins=$(bench_read prio_origins) || origins=null
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --argjson o "${origins:-null}" --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" '
-    ($o.pass // null) as $pass
-    | ((if $tz[0:1] == "-" then -1 else 1 end) * (($tz[1:3] | tonumber) * 3600 + ($tz[3:5] | tonumber) * 60)) as $off
+  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "${origins:-null}") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
+    $o[0] as $o | ($o.pass // null) as $pass
     | select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
         | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
         | (($o.ids // {})[.id // ""]) as $f
-        | select($pass == null or (([$f.t, $f.r] | max) // (.since // "" | try (strptime("%Y-%m-%d") | mktime + 86399 - $off) catch null)) < $pass)
+        | select($pass == null or (([$f.t, $f.r] | max) // (.since // "" | . + "T23:59:59" + $tz | epoch)) < $pass)
         | {id, origin: ($f.o // "unrecorded")}] as $r
     | {total: ($r | length),
        origins: ($r | group_by(.origin) | map({origin: .[0].origin, n: length, ids: (map(.id // "?") | .[0:$k])}) | sort_by(-.n))}'

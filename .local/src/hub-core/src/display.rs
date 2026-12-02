@@ -11,7 +11,7 @@
 
 use crate::{plans, text};
 
-pub mod fmt;
+use agent_core::fmt;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;

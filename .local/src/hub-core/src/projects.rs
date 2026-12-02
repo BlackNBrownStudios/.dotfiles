@@ -849,7 +849,7 @@ pub fn window_words(c: &Card) -> String {
     let Some(w) = &c.window else {
         return NO_WINDOW.to_string();
     };
-    let days = |n: i64| crate::display::fmt::counted(n as usize, "day");
+    let days = |n: i64| agent_core::fmt::counted(n as usize, "day");
     let mut s = format!("{} rows", score(w));
     match (&w.due, w.days_left) {
         (Some(d), Some(n)) => {
@@ -864,10 +864,7 @@ pub fn window_words(c: &Card) -> String {
     }
     if w.interrupted > 0 {
         let n = i64::from(w.interrupted);
-        s += &format!(
-            ", {}",
-            crate::display::fmt::counted(n as usize, "interrupt")
-        );
+        s += &format!(", {}", agent_core::fmt::counted(n as usize, "interrupt"));
     }
     s
 }
@@ -884,7 +881,7 @@ pub fn on_time_words(c: &Card) -> String {
     let verdict = match o.state {
         "late" => format!(
             "late {}{eta}",
-            crate::display::fmt::counted(o.late_days as usize, "day")
+            agent_core::fmt::counted(o.late_days as usize, "day")
         ),
         "on track" => format!("on track{eta}"),
         NEVER => NEVER.to_string(),
@@ -957,7 +954,7 @@ pub fn version_words(v: &VersionEpics) -> String {
         "{}: {} open {}, {} of {} points done",
         v.version,
         v.epics,
-        crate::display::fmt::noun(v.epics as usize, "epic", "epics"),
+        agent_core::fmt::noun(v.epics as usize, "epic", "epics"),
         v.done_weight,
         v.total_weight
     )
@@ -1043,9 +1040,9 @@ fn owner(i: &Item, labs: &[&str]) -> Option<String> {
         .map(String::from)
 }
 
-/// A minute count at a glance, `display::fmt::age`'s words: what the `oldest` column prints.
+/// A minute count at a glance, `agent_core::fmt::age`'s words: what the `oldest` column prints.
 pub fn wait_word(min: Option<i64>) -> String {
-    min.map_or_else(|| "-".to_string(), |m| crate::display::fmt::age(m * 60))
+    min.map_or_else(|| "-".to_string(), |m| agent_core::fmt::age(m * 60))
 }
 
 /// A running item no card owns, as the unlinked list words it: its project and whole title.

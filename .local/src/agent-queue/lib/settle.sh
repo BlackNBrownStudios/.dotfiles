@@ -422,7 +422,7 @@ settle_ask() {
 }
 
 # settle_stamp <slug> <ask id> -- each queued item after the failed <slug> that does not name the ask yet gets
-# dead_ask: <id>, and the record an `asked` line for it.
+# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, stages.json).
 settle_stamp() {
   local slug=$1 aid=$2 i SF
   local -a chain=() files=()
@@ -431,7 +431,7 @@ settle_stamp() {
   for i in "${!files[@]}"; do
     [ "$(fm_get "${files[i]}" dead_ask)" != "$aid" ] || continue
     fm_set "${files[i]}" dead_ask "$aid"
-    item_event asked "${files[i]}" --why "ask $aid: $slug failed"
+    item_event item-set "${files[i]}" --why "dead_ask=$aid: $slug failed"
   done
   unlock
 }
@@ -482,14 +482,17 @@ cancel_record_only() {
   added=$(notes log --days 3650 --item "$slug" --json 2>/dev/null | jq -sc 'map(select(.action == "item-added")) | last // {}')
   chain_event queue item-cancelled "$(jq -r '.from // "-"' <<<"$added")" "$(jq -r '.text // "-"' <<<"$added")" \
     --item "$slug" --to done ${by:+--by "$by"} ${why:+--why "$why"}
-  # chain_event swallows a failed write, and here the write is the whole cancel
+  # chain_event reports a refused or failed write on stderr but returns 0, and here the write is the whole cancel
   ! record_active "$slug" || die "$slug is still active in the record: notes ingest record did not close it"
   echo "cancelled $slug in the record: its file was already gone"
 }
 
+# record_active <slug> -> 0 when the chain replay holds <slug> short of done. A replay that fails (no stage
+# registry) dies here, so a cancel never reads "not active" from an empty read.
 record_active() {
-  notes log --steps --json 2>/dev/null |
-    jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null
+  local steps
+  steps=$(notes log --steps --json) || die "notes log --steps failed, so the record cannot say whether $1 is active"
+  jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null <<<"$steps"
 }
 
 # cancel_who -> who a cancel is attributed to: the Claude session, else the item the caller works,

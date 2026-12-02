@@ -17,10 +17,12 @@ own_session() {
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
-# The caller's Claude account as fleet-dispatch start records it (the config dir's basename, `main`
-# when unset). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
+# (name_of, .local/lib/accounts.sh). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-claude_account() { basename "${CLAUDE_CONFIG_DIR:-main}"; }
+# shellcheck source=../../../lib/accounts.sh
+. "$SPLIT_BIN/../lib/accounts.sh"
+claude_account() { name_of "${CLAUDE_CONFIG_DIR:-}"; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -88,8 +90,8 @@ fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
-# item file's row goes through it, so a `--from board:` item added by hand marks and closes its row
-# like a `row:` one.
+# item file's row goes through it, so a promoted item (`from: board:`, a promote's add by dispatch or
+# by the human's `fleet-dispatch start`/`promote`) marks and closes its row like a `row:` one.
 item_row() {
   local row
   row="$(fm_get "$1" row)"
