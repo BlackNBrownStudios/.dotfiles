@@ -757,6 +757,24 @@ notes ptask game --agent unstart gm-5'
   [ "$(field "$(item running linked)" row)" = level:lv-2 ]
 }
 
+# ar-7277: the promote ledger counts every door, so a session's own --running --row record writes the promote
+# stage's step with door=self; the refused bare --row and a --running add of no row write none.
+@test "a --running --row record writes promote promoted door=self; a bare --row and a rowless --running write none" {
+  story_notes
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --row lv-2 --slug bare "feat(menu): the row's work"
+  assert_failure 5
+  run "$AQ" add --running --project level --slug rowless "feat(menu): own story"
+  assert_success
+  run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" add --running --project level --row lv-2 --slug linked "feat(menu): the row's work"
+  assert_success
+  assert_called "ingest record --stage promote --action promoted --from level --item linked --id lv-2 --to running --why door=self -- feat(menu): the row's work"
+  run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
 @test "--row links a row moved to the caller's game, which its code no longer names; open on neither is refused" {
   story_notes
   # ar-9 was moved from arena to level: it keeps its id, so the code sheet (arena) no longer has it.
