@@ -390,6 +390,27 @@ load 'common'
   assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
 }
 
+# ar-4554: a hand tick that lists more than one ref, `(#N, unity-core #M)`, read as no PR, so a done phase sat queued
+# 8.5h and set the queued age p90. NEGATIVE CONTROL: a parenthesis that opens with words, `(see #12)`, still closes nothing.
+@test "reap: a phase ticked with a list, (#12, other #34; note), closes on its leading refs; (see #12) does not (ar-4554)" {
+  pr_item MERGED
+  rm "$(qitem running fix-crash)"
+  plan="$SANDBOX/list-plan.md"
+  printf '# p\n\n## Phases\n\n- [x] P1 one (#12, unity-core #34; a note)\n- [x] P2 two (see #12)\n' > "$plan"
+  for s in ll-p1:1 ll-p2:2; do
+    agent-queue add --project game --slug "${s%%:*}" "phase ${s#*:}" >/dev/null
+    agent-queue set "${s%%:*}" plan="$plan" phases="${s#*:}" >/dev/null
+  done
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed queue item ll-p1 (landed by '
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-ll-p1.md)
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)" "ok|landed_by_other"
+  [[ "$(qfield "$f" pr)" == *'#12' ]] || fail "pr is not #12: $(qfield "$f" pr)"
+  [ -n "$(qitem queued ll-p2)" ] || fail "a parenthesis that opens with words closed its item"
+}
+
 @test "reap leaves an item with no session alone inside its start grace" {
   started_item fresh '' '' '' human
   sed -i "/^session: *\$/d; s/^started: .*/started: $(date -u +%FT%TZ)/" "$AGENT_QUEUE_DIR"/running/*-fresh.md
