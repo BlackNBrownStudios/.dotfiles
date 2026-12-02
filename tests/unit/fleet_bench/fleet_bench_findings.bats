@@ -226,6 +226,13 @@ live_samples() {
   BENCH_PROM_TSV="$SANDBOX/norow.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity-build") | .conclusion' "$FLEET_BENCH_DIR/findings.jsonl"
   assert_output "oldest job waited 2h with 5/183 slots busy in the fleet (the pool has no slots row): demand is over the pool's capacity"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # ar-3729: the pool has its slots row and none of its own jobs running, every slot taken by another kind.
+  # Its share is not demand and not proven labels: the conclusion says the rest is unread, the bind stays capacity.
+  { grep -v '^cc:pool_busy	unity' "$FX/prom.tsv"; printf 'cc:pool_busy\tunity\t%s\t0\n' "$(clock 09:30)"; } > "$SANDBOX/kinds.tsv"
+  BENCH_PROM_TSV="$SANDBOX/kinds.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity oldest job waited 1.1h with 0/6 slots busy: its own jobs hold 0 of its 6 slots; jobs of other kinds may hold the rest, or labels bind, unread"
 }
 
 @test "findings: a starved pool says what binds it; pool other is always labels" {

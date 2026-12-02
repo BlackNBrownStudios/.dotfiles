@@ -139,7 +139,8 @@ finding_rows() {
             | ($ms == null and $a["cc:pool_match_unread"] != null) as $unread
             # No labels read: the pool's own slots and the jobs of its kind running. The fleet sum counts
             # slots no job of the kind can take (2026-12-01: 22/640 for unity, whose own slots were 12; hc-1457),
-            # so it stands in only for a pool with no slots row. Busy decides no bind here: only matching slots read labels.
+            # so it stands in only for a pool with no slots row. A slot runs the jobs of every kind its caps take, so
+            # the kind's own jobs can fill fewer slots than are taken (ar-3729): that reads as unread, never as labels.
             | ($ps[$pool]) as $s | (if $s != null then {u: (($a["cc:pool_busy"][$pool]) // 0), s: $s} else $fu end) as $own
             | ($s == 0) as $off | (if ($off | not) and $ms != null and $mu != null then {u: $mu, s: $ms} else $own end) as $k
             # A pool or fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
@@ -148,7 +149,7 @@ finding_rows() {
             # more sessions add no demand to it. admission when the slots that fit are full but most runners
             # with the labels are parked or offline: on 2026-11-18 a playground gate waited 4h41m on 3
             # admitted of about 13 Unity runners, read as demand, and nobody looked at the hosts (ar-3132).
-            | (if $off then "off" elif $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $k.u != null and $k.s != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
+            | (if $off then "off" elif $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $mu != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
                then "labels"
                elif $ms != null and $mr != null and $mr > 0 and ($ms / $mr) < $l.finding_pool_admitted_share then "admission"
                else "capacity" end) as $bind
@@ -157,12 +158,12 @@ finding_rows() {
             | ($pool == "other" and $ms != null and $ms > 0 and $mu >= $ms
                and (($want // "") | split(" | ") | length > 0 and all(.[]; test("(^|,)host-")))) as $pinned
             | row("starved"; "pool:\($pool)"; (if $off then "report" else "shepherd" end); {waiting: $n, busy: $k.u, slots: $k.s, oldest_s: $w}
-                + (if $ms != null then {pool_busy: $own.u, pool_slots: $own.s, labels: $want, runners: $mr} elif $unread then {match_unread: 1} else {} end); "now"; "cc:pool_*";
+                + (if $ms != null then (if $s == null then {fleet_busy: $own.u, fleet_slots: $own.s} else {pool_busy: $own.u, pool_slots: $own.s} end) + {labels: $want, runners: $mr} elif $unread then {match_unread: 1} else {} end); "now"; "cc:pool_*";
                 (if $off then pool_off($n) else "oldest job waited \($w | dur) with \($k.u | units)/\($k.s | units) slots busy"
                 + (if $unread then " (the slots matching its labels unread)" else "" end)
                 + (if $s == null and $ms == null then " in the fleet (the pool has no slots row)" else "" end)
                 + (if $ms != null then " among those matching its labels (\($want // "?")), \($own.u | units)/\($own.s | units) \(if $s == null then "in the fleet" else "in the pool" end)" else "" end) + ": "
-                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end) end);
+                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" elif $ms == null and $s != null and $s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share then "its own jobs hold \($k.u | units) of its \($k.s | units) slots; jobs of other kinds may hold the rest, or labels bind, unread" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end) end);
                 "\($n) jobs waiting") + {repos: $repos, bind: $bind} ),
           ( ($a["cc:host_load1"] // {}) | to_entries[] | .key as $h | .value as $v | ($a["cc:host_cores"][$h]) as $n
             | select($n != null and $n > 0)
