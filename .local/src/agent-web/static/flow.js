@@ -16,8 +16,13 @@ function flowHref(to) {
 // another page owns (`to`) links there from the state's panel, since the point is a button.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(s.text)}</span>`;
 
+// A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
+// amber. The rail draws it as its class, the picked panel's head as its level.
+const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
+const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
+
 function railNode(n, open) {
-  const cls = "rnode" + (n.stopped ? " stopped" : n.hot ? " hot" : "") + (open ? " sel" : "");
+  const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
     `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(n.label)}</span>` +
     n.subs.map(railSub).join("") + `</button>`;
@@ -25,7 +30,7 @@ function railNode(n, open) {
 
 // A link: its 24h moves and words, and its state when it does not run.
 function railLink(l, open) {
-  const cls = "rnode arrow" + (l.state === "held" ? " stopped" : l.state === "paused" || l.hot ? " hot" : "") + (open ? " sel" : "");
+  const cls = "rnode arrow" + railCls(l) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(l.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
     `<span class="rcount">${esc(l.count ?? "-")}</span><span class="rlabel">${esc(l.label)}</span>` +
     (l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "") + `</button>`;

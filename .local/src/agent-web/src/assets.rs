@@ -487,6 +487,14 @@ mod tests {
             js.contains(&format!("const Q_SECS = [{}];", secs.join(", "))),
             "queue.js Q_SECS is the layout's flow sections"
         );
+        let picks: Vec<String> = crate::queue::PICKS
+            .iter()
+            .map(|s| format!("\"{s}\""))
+            .collect();
+        assert!(
+            js.contains(&format!("const Q_PICKS = [{}];", picks.join(", "))),
+            "queue.js Q_PICKS is the states the server's table lists"
+        );
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );

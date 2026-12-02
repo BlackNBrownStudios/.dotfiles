@@ -138,7 +138,7 @@ pub struct QueueQuery {
 
 /// The states whose items the Flow tab's one table lists, by their chip: the rail's up next,
 /// running and on a PR. What waits on the human is Home's, finished work Log's.
-const PICKS: [&str; 3] = ["ready", "running", "on a PR"];
+pub(crate) const PICKS: [&str; 3] = ["ready", "running", "on a PR"];
 
 /// The chip of the state an item is in, when the table lists that state.
 fn pick_of(state: hub_queue::State) -> Option<&'static str> {
@@ -244,8 +244,8 @@ fn render(
 }
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
-/// only), the state cell (`state_word`, `stuck` for amber, `state_why` for its hover) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
-/// `waits_for`, `source`, `row_id`, `session_name` (its own session's window), `ci` (that session's PR CI state) and `ci_tone` (its hue,
+/// only), why a stuck row is (`state_word`, `stuck`, `state_why`: the title's second line) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
+/// `waits_for`, `source`, `row_id`, `ci` (its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
 fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
     use hub_core::table::Row;
@@ -264,7 +264,6 @@ fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Val
         ("waits_for", "hold"),
         ("source", "from"),
         ("row_id", "row"),
-        ("session_name", "session"),
         ("ci", "ci"),
     ] {
         if let Some(t) = r.val(col).shown() {

@@ -72,28 +72,29 @@ pub enum State {
     Done,
 }
 
-/// The old section ids (`#queue/running`, `hub --tab "queue running"`, and the Flow tab's
-/// sections before its one table: `needs`, `stuck`, `pr`, `next`) and the state chip each opens
-/// the table on, so a link made before the table still lands on that view.
-pub const SECTION_ALIASES: [(&str, &str); 9] = [
+/// The old section ids whose state chip only the TUI's table still lists (agent-web sends them to
+/// Home's Needs you and to Log): what waited on the human and what finished. The rest of the old
+/// ids are layout's `MOVED_CHIPS`, the one table both surfaces read.
+pub const SECTION_ALIASES: [(&str, &str); 3] = [
     ("waiting", "needs you"),
     ("needs", "needs you"),
-    ("running", "running"),
-    ("stuck", "stuck"),
-    ("review", "on a PR"),
-    ("pr", "on a PR"),
-    ("queued", "ready"),
-    ("next", "ready"),
     ("done", "done"),
 ];
 
-/// The state chip an old section id opens, or None for any other word.
+/// The state chip an old section id opens (`#queue/running`, `hub --tab "queue running"`, the
+/// Flow tab's `next`), so a link made before the one table still lands on that view; None for any
+/// other word.
 pub fn section_chip(section: &str) -> Option<&'static str> {
     let s = section.trim().to_ascii_lowercase();
-    SECTION_ALIASES
-        .iter()
-        .find(|(old, _)| *old == s)
-        .map(|(_, chip)| *chip)
+    crate::layout::moved_chip("flow", &s)
+        .filter(|(table, _)| *table == crate::flow::STATE_TABLE)
+        .map(|(_, chip)| chip)
+        .or_else(|| {
+            SECTION_ALIASES
+                .iter()
+                .find(|(old, _)| *old == s)
+                .map(|(_, chip)| *chip)
+        })
 }
 
 /// One item: its header keys as agent-queue prints them, plus `state` and `task`. A key this

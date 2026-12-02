@@ -614,6 +614,9 @@ fn an_old_section_id_opens_its_state_chip() {
     assert_eq!(section_chip("next"), Some("ready"));
     assert_eq!(section_chip("pr"), Some("on a PR"));
     assert_eq!(section_chip("stuck"), Some("stuck"));
+    assert_eq!(section_chip("Running"), Some("running"));
+    assert_eq!(section_chip("review"), Some("on a PR"));
+    assert_eq!(section_chip("done"), Some("done"));
     assert_eq!(section_chip("table"), None, "a live section is no alias");
     for (_, chip) in SECTION_ALIASES {
         assert!(<QueueRow as crate::table::Row>::STATES.contains(&chip));

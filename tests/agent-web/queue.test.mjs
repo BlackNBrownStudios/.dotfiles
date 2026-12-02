@@ -171,7 +171,7 @@ const items = [
   item("q2", { start: 2, timing: { in_state: 65 } }),
 ];
 const running = [
-  item("r1", { state: "running", session_name: "dotfiles-agent-4", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
+  item("r1", { state: "running", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
   item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
 ];
 // What /api/queue sends: one state's page of rows and its counts.

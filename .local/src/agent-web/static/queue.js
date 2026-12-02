@@ -26,7 +26,7 @@ const Q_MODE = { oneshot: "Run to PR", plan: "Plan first" };
 const qst = tblTab({
   tab: "flow", id: "qt", el: "q-list", on: "flow", scroller: "flow", refresh: () => refreshQueue(),
   // The bar sorts (on a phone) by the picked state's own columns only.
-  table: (t) => t.table && { ...t.table, columns: t.table.columns.filter((c) => (Q_COLS[t.state] || Q_COLS.ready)[c.key]) },
+  table: (t) => t.table && { ...t.table, columns: qCols(t.table) },
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
     table: null, items: [], state: "", all: 0, stuck: 0, stuckOn: false, selRow: null, needs: 0, sel: "",
@@ -35,11 +35,11 @@ const qst = tblTab({
     hist: {},
     open: {},
   },
-  head: (t) => qHead(t) + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
+  head: (t) => qHead() + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
   lead: () => qHead(),
   // The picked panel holds the table, the Candidates instead, or no table at all.
   wrap: (h) => qPanelBody(h),
-  body: () => qBody(),
+  body: qBody,
   draw: (html) => {
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
     // reply half typed into an answer card.
@@ -147,7 +147,6 @@ const refreshQueue = coalesce(async () => {
   }
   if (st.tab === "flow") renderQueue();
   renderQueueBadge();
-  if (st.tab === "flow") refreshFlow();
 });
 
 function renderQueueBadge() {
@@ -206,12 +205,8 @@ const Q_COLS = {
   running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
   "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
 };
-
-// The state cell of a stuck row: the word hub-core gives it (`QueueRow::state_word`: stalled, no
-// session, PR red), amber, with the session's why on hover.
-function qState(i) {
-  return `<td class="warn"${i.state_why ? ` title="${esc(i.state_why)}"` : ""}>${esc(i.state_word)}</td>`;
-}
+// The table's columns the picked state draws.
+const qCols = (t) => t.columns.filter((c) => (Q_COLS[qst.state] || Q_COLS.ready)[c.key]);
 
 // The CI cell: fleet-sessions' word for the row's own session's PR, in hub-core's hue for it.
 const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td${["bad", "warn"].includes(i.ci_tone) ? ` class="${i.ci_tone}"` : ""}>${esc(i.ci)}</td>`;
@@ -251,12 +246,10 @@ function qCell(key, i, links) {
     case "title": return `<td class="btitle">${qTitleCell(i)}</td>`;
     case "project": return `<td>${tblLink(links.project, i.project)}</td>`;
     case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
-    case "state": return qState(i);
     case "hold": return qHoldCell(i);
     case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);
-    case "session": return `<td>${i.session_name ? tblLink(links.session, i.session_name) : "-"}</td>`;
     case "ci": return qCiCell(i);
     default: return `<td></td>`;
   }
@@ -281,9 +274,8 @@ function qBody() {
     return `<div class="card muted">${esc(q ? `${what} matches "${q}".` : `${what} ${qst.state === "ready" ? "up next" : qst.state}.`)}` +
       (q ? ` <button type="button" class="btn sm" data-tqc="">Clear search</button>` : "") + `</div>`;
   }
-  const cols = t.columns.filter((c) => labels[c.key]);
   return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}` +
-    `${qst.items.map(qRow(cols, t)).join("")}</table></div>`;
+    `${qst.items.map(qRow(qCols(t), t)).join("")}</table></div>`;
 }
 
 // A finished item a link opened: the table does not hold it, so it is drawn alone with its detail.
@@ -408,8 +400,7 @@ function qPanelHead() {
   const p = qPick();
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
-  const level = e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null;
-  return `<div id="sec-state" class="spanel">${secHead("", e.label, e.count ?? "-", level, "h3")}${railPanel(e, isLink)}` +
+  return `<div id="sec-state" class="spanel">${secHead("", e.label, e.count ?? "-", railTone(e), "h3")}${railPanel(e, isLink)}` +
     (chip && chip !== "ready" ? qStuckChips() : "") +
     (e.key === "dispatch" ? `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>` : "") + `</div>`;
 }
@@ -605,8 +596,8 @@ TABS.flow = {
     }
   },
   onEvent(ev) {
-    if (ev.kind === "queue" || ev.kind === "resync") refreshQueue();
-    if (ev.kind === "resync") refreshFlow();
+    // A pick or a filter reads only the table: the rail moves when the queue does.
+    if (ev.kind === "queue" || ev.kind === "resync") { refreshQueue(); refreshFlow(); }
     // fleet-dispatch wrote its snapshot; a closed tab reads it on show.
     if ((ev.kind === "candidates" || ev.kind === "resync") && qCandShown()) qcd.refresh();
   },
