@@ -26,28 +26,24 @@ WS=kblab          # the panel: special:kblab
 MENU_TITLE=kblab-app
 # shellcheck source=../lib/link-menu.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/link-menu.sh"
+# shellcheck source=../lib/origin-repo.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # url_host
 
 die() { notify "$1" || true; echo "kblab-app: $1" >&2; exit 1; }
 
 # conf <file> <key>: the rest of each "<key> ..." line of a config file, comments and blanks skipped.
 conf() { awk -v k="$2" '$1 == k { $1 = ""; sub(/^ +/, ""); print }' "$CONF/$1"; }
 
-need() { [ -f "$CONF/$1" ] || die "$1 missing: $CONF/$1"; }
+need_conf() { [ -f "$CONF/$1" ] || die "$1 missing: $CONF/$1"; }
 
-# url_host <url>: the host, lowercase, with no login or port.
-url_host() {
-    local h=${1#*://}
-    h=${h%%[/?#]*}; h=${h##*@}; h=${h%%:*}
-    printf '%s\n' "${h,,}"
-}
-
-# app_id <url>: the Wayland app id Chromium gives an --app window of the profile: the host,
-# "_", then the path (no query or fragment) with every "/" as "_".
+# app_id <url>: the Wayland app id Chromium gives an --app window of the profile: the host
+# (url_host: lowercase, no login or port), "_", then the path, with no query or fragment and
+# every "/" as "_".
 app_id() {
     local rest=${1#*://} path=/
     rest=${rest%%[?#]*}
     [[ $rest == */* ]] && path=/${rest#*/}
-    printf 'chrome-%s_%s-%s\n' "$(url_host "$1")" "${path//\//_}" "$PROFILE"
+    printf 'chrome-%s_%s-%s\n' "$(url_host "${1%%[?#]*}")" "${path//\//_}" "$PROFILE"
 }
 
 # view_gaps <view> <width> <height>: the panel's outer gaps "top right bottom left" in pixels
@@ -96,7 +92,7 @@ shown() { read_monitor; [ "$MON_SPECIAL" = "special:$WS" ]; }
 # disabling the newest rule falls back to the defaults, not to the one under it.
 apply_view() {
     local v gaps t r b l
-    need views.conf
+    need_conf views.conf
     v=$(current_view)
     read_monitor
     gaps=$(view_gaps "$v" "$MON_W" "$MON_H") || die "view $v not in $CONF/views.conf"
@@ -109,7 +105,7 @@ if KBLAB_VIEW_KEY ~= key then
 end" >/dev/null || die "hyprctl eval refused the view"
 }
 
-show() {
+panel_show() {
     apply_view
     shown || hyprctl dispatch "hl.dsp.workspace.toggle_special('$WS')" >/dev/null
 }
@@ -122,9 +118,9 @@ window() {
 open_url() {
     local url=$1 id addr flags
     [[ $url == http*://* ]] || die "not a web address: $url"
-    need views.conf
+    need_conf views.conf
     id=$(app_id "$url")
-    show
+    panel_show
     addr=$(window "$id")
     if [ -n "$addr" ]; then
         hyprctl dispatch "hl.dsp.focus({ window = 'address:$addr' })" >/dev/null
@@ -138,9 +134,9 @@ open_url() {
 }
 
 front() {
-    need sites.conf
+    need_conf sites.conf
     local url
-    url=$(conf sites.conf front | head -1)
+    url=$(conf sites.conf front | awk 'NR == 1')
     [ -n "$url" ] || die "no front line in $CONF/sites.conf"
     printf '%s\n' "$url"
 }
@@ -155,16 +151,16 @@ served() {
     local gen="${HOME_CONFIG:-$HOME/dev/home/home-config}/scripts/ingress/gen-ha-launcher.py" sites host
     [ -f "$gen" ] || die "home-config not found: $gen"
     sites=$("$gen" --list-sites) || die "could not list sites from $gen"
-    host=$(url_host "$1")
+    host=$(url_host "${1%%[?#]*}")
     while IFS=$'\t' read -r _ _ url; do
-        [ "$(url_host "$url")" = "$host" ] && return 0
+        [ "$(url_host "${url%%[?#]*}")" = "$host" ] && return 0
     done <<<"$sites"
     return 1
 }
 
-section() {
+open_section() {
     local url
-    need sites.conf
+    need_conf sites.conf
     url=$(sections | awk -F'\t' -v n="$1" '$1 == n { print $2; exit }')
     [ -n "$url" ] || die "no section $1 in $CONF/sites.conf"
     if [ "$url" != "$(front)" ] && ! served "$url"; then
@@ -174,12 +170,12 @@ section() {
     open_url "$url"
 }
 
-toggle() {
-    need views.conf
+panel_toggle() {
+    need_conf views.conf
     if shown; then
         hyprctl dispatch "hl.dsp.workspace.toggle_special('$WS')" >/dev/null
     elif hyprctl clients -j | jq -e --arg p "-$PROFILE" 'any(.[]; .class | startswith("chrome-") and endswith($p))' >/dev/null; then
-        show
+        panel_show
     else
         open_url "$(front)"
     fi
@@ -187,20 +183,20 @@ toggle() {
 
 view() {
     local v=$1
-    need views.conf
+    need_conf views.conf
     [ "$v" = cycle ] && v=$(next_view "$(current_view)")
     conf views.conf view | awk -v v="$v" '$1 == v { f = 1 } END { exit !f }' || die "view $v not in $CONF/views.conf"
     mkdir -p "$STATE"
     printf '%s\n' "$v" >"$STATE/view"
-    show
+    panel_show
 }
 
 main() {
     case "${1:-}" in
         open) [ -n "${2:-}" ] || die "usage: kblab-app open <url>"; open_url "$2" ;;
-        section) [ -n "${2:-}" ] || die "usage: kblab-app section <name>"; section "$2" ;;
+        section) [ -n "${2:-}" ] || die "usage: kblab-app section <name>"; open_section "$2" ;;
         sections) sections ;;
-        toggle) toggle ;;
+        toggle) panel_toggle ;;
         view) [ -n "${2:-}" ] || die "usage: kblab-app view <name>|cycle"; view "$2" ;;
         home) open_url "$(front)" ;;
         *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home" >&2; exit 2 ;;
