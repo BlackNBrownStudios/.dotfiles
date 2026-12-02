@@ -556,8 +556,9 @@ settle_partial() {
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
     ! partial_owned "$it"; }; then
     set_end
-    # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh); an unpark rates the parked run.
-    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; else end+=(--cause partial); fi
+    # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
+    # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
+    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; elif [ -z "$why" ]; then end+=(--cause partial); fi
     requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0

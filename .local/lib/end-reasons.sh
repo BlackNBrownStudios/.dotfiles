@@ -41,9 +41,8 @@ unrated_json() { local s; printf -v s '"%s",' $UNRATED_ENDS; printf '[%s]' "${s%
 # host (the run went with the machine, as a cut does), and a land handoff: the lander merges the same green
 # diff unchanged, so nothing was redone (a headless tier-3 run's --pr-only ends there by design); a pair that
 # stops short of landing still shows as unrated/land in `model-lane report`'s causes. A partial requeue is unrated too:
-# the run's PR merged and the item goes back only for the other repo's landing, so it redid nothing (codex:sol was sent
-# back on four of them, hc-1418, ar-7426); a parked partial's requeue, after a run that ended again without the final
-# landing, stays rated. A ladder run that timed out is
+# the run's PR merged and the item goes back only for the other repo's landing, so it redid nothing (ar-7426); a parked
+# partial's requeue, after a run that ended again without the final landing, stays rated. A ladder run that timed out is
 # queued again with cause timeout (an outside end of the canary or trainee profile that is not in UNRATED_ENDS, so lane_outcome would file a redo).
 MOVE_CAUSES="fix-ci conflict land takeover lost reject already-fixed blocked timeout partial"
 UNRATED_CAUSES="cancel land lost already-fixed blocked timeout partial"
