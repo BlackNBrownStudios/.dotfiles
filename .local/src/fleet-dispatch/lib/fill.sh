@@ -785,8 +785,7 @@ t3_rows() {
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
         ! floor_pass || floor_row "$name" "$text" "$gates" "$key" || continue
         row_sig_set "$text"; line=$SIG
-        det_split "${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t0\t""'}"
-        planned=$D_PLANNED unb=$D_UNB dj=$D_DJ
+        IFS=$'\t' read -r planned unb dj <<<"${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t0\t""'}"
         detail_sig_set "$dj"; dsig=$DSIG
         held "$name" agent "$key" "$line" "$dsig" && continue
         prio_text_rank_set "$text"; prio=$PRIO

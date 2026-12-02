@@ -257,15 +257,8 @@ gates_reread() {
   [ -z "$GATE_ERR" ]
 }
 
-# det_split <DET value> -- sets D_PLANNED (1: inbox-plan wrote the row a `goal:`), D_UNB (1: the row has no brief and
-# DISPATCH_UNBRIEFED_UNCLEAR is on, so the judge is never asked and picks never takes it) and D_DJ (its details json).
-det_split() {
-  local r=${1#*$'\t'}
-  D_PLANNED=${1%%$'\t'*} D_UNB=${r%%$'\t'*} D_DJ=${r#*$'\t'}
-}
-
 # load_extras -- fill the caller's `local -A DET PLN PAR RNK RLD GAT` from one board read, by "<project>\t<lane>\t<id>":
-# DET the row's "<planned 0|1>\t<unbriefed 0|1>\t<details json>" (det_split), PLN 1 when the row is tagged #plan, RNK its feed `rank`
+# DET the row's "<planned 0|1>\t<unbriefed 0|1>\t<details json>" (unbriefed: no brief, with DISPATCH_UNBRIEFED_UNCLEAR on, so the judge is never asked), PLN 1 when the row is tagged #plan, RNK its feed `rank`
 # (RANK_JQ's `frank`), RLD its feed `release_due` (the project's Target: day the rank read, RANK_JQ's why), GAT its gate tags (load_gates); PAR by id alone (a child may sit on another
 # project's board), 1 for a parent: an open row names it in `#of/`, in any release (the feed's `open_of`; its
 # `rows` hold the open release alone, so a parent whose children were aimed later read as a leaf and ran
@@ -284,7 +277,7 @@ load_extras() {
     | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(if $on == 1 and unbriefed then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
   # Every row's dsig in one batch, so a walk hashes no details row by row (ar-4512).
   local -a ds=()
-  for d in "${DET[@]}"; do det_split "$d"; [ "$D_DJ" = '""' ] || ds+=("$D_DJ"); done
+  for d in "${DET[@]}"; do d=${d#*$'\t'}; d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
   sigs_load "${ds[@]+"${ds[@]}"}"
   # A feed with no open_of (a notes built before it) knows no parent: its key `-` (no row id) holds
   # every row off in row_off_set, since a parent read as a leaf runs empty.
@@ -602,8 +595,7 @@ cmd_candidates() {
             rank=$W_RANK worker=$W_NAME tier=$W_TIER
           fi
           row_sig_set "$text"; line=$SIG
-          det_split "${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t0\t""'}"
-          planned=$D_PLANNED unb=$D_UNB dj=$D_DJ
+          IFS=$'\t' read -r planned unb dj <<<"${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t0\t""'}"
           detail_sig_set "$dj"; dsig=$DSIG
           held "$name" "$lane" "$key" "$line" "$dsig" && continue
           prio_text_rank_set "$text"; prio=$PRIO
