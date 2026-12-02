@@ -651,27 +651,6 @@ fn tag_never_links_a_row_under_a_closed_parent() {
         .unwrap()
     };
     assert_eq!(tag_row("dm-7", "of/dm-2"), 0);
-    assert_eq!(tag_row("dm-11", "of/dm-2"), 0, "its own closed parent");
-    let tag_two = |id: &str| {
-        let pick = Pick::new(id, false).unwrap();
-        let add = ["of/dm-4".to_string(), "go".to_string()];
-        tag(
-            &p,
-            &log,
-            "demo",
-            &pick,
-            &add,
-            &[],
-            Lane::Agent,
-            &Writer::human(),
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        tag_two("dm-12"),
-        0,
-        "its own lone closed parent, beside a tag"
-    );
     let sheet = || fs::read_to_string(dir.join("agent/README.md")).unwrap();
     let before = sheet();
     assert_eq!(tag_row("dm-6", "of/dm-4"), 1, "nothing to tag");
@@ -695,16 +674,40 @@ fn tag_never_links_a_row_under_a_closed_parent() {
     );
     assert!(!row("dm-7").contains("#of/dm-7"), "{board}");
     assert!(
+        row("dm-6").contains("#of/dm-1") && !row("dm-6").contains("#of/dm-4"),
+        "{board}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+// A row tagged with the closed parent it already names moves off it, onto the open row above or
+// unlinked when none is open, and keeps one link: it kept both (ar-6522).
+#[test]
+fn tag_moves_a_row_off_the_closed_parent_it_already_names() {
+    let (root, p, dir) = closed_parent_fixture("tag-own");
+    let log = Logger::new(root.join(".state/log"), false);
+    let tag_row = |id: &str, add: &[&str]| {
+        let pick = Pick::new(id, false).unwrap();
+        let add: Vec<String> = add.iter().map(|t| t.to_string()).collect();
+        let w = Writer::human();
+        tag(&p, &log, "demo", &pick, &add, &[], Lane::Agent, &w).unwrap()
+    };
+    assert_eq!(tag_row("dm-11", &["of/dm-2"]), 0);
+    assert_eq!(tag_row("dm-12", &["of/dm-4", "go"]), 0, "beside a tag");
+    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let row = |id: &str| {
+        board
+            .lines()
+            .find(|l| l.contains(&format!("id:{id} ")))
+            .unwrap_or_default()
+    };
+    assert!(
         row("dm-11").contains("#of/dm-1") && !row("dm-11").contains("#of/dm-2"),
-        "tagged with the closed parent it named, it keeps one link: {board}"
+        "{board}"
     );
     assert!(
         !row("dm-12").contains("#of/") && row("dm-12").contains("#go"),
-        "tagged with the lone closed parent it named, it loses the link: {board}"
-    );
-    assert!(
-        row("dm-6").contains("#of/dm-1") && !row("dm-6").contains("#of/dm-4"),
-        "{board}"
+        "no open row above dm-4: {board}"
     );
     let _ = fs::remove_dir_all(&root);
 }
