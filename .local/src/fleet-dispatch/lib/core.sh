@@ -447,6 +447,16 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
+# low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
+# when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
+# so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
+# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). Unreadable, it is DISPATCH_LOW_WATER.
+low_water() {
+  local cap
+  cap=$(agent-queue admission --json 2>/dev/null | jq -er 'if .on then .limit else empty end' 2>/dev/null) || cap=''
+  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
+}
+
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }

@@ -413,6 +413,10 @@ load 'main'
   assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
   DISPATCH_LOW_WATER=1 run dispatch_stats
   assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
+  # A water over the queue cap reads as the cap, since admission holds every add past it (2026-12-01: 500 under 30).
+  export AGENT_QUEUE_CAP=1
+  DISPATCH_LOW_WATER=500 run dispatch_stats
+  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":1,"under_low_water":0}'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
