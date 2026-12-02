@@ -253,6 +253,7 @@ VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
+AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the promoted row (its board_row_owner)
 LOG="$DIR/log.md"
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
