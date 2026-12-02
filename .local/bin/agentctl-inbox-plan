@@ -62,7 +62,7 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
-DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""
+DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""
 SAY_PREFIX='inbox-plan'
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
@@ -356,7 +356,7 @@ hold_row() {
   HELD=$((HELD + 1))
 }
 
-# parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL and INBOX_PLAN_MAX; returns 2 on a
+# parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL (and FEED) and INBOX_PLAN_MAX; returns 2 on a
 # bad one, and 1 after --help, which main ends the run on with 0.
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -364,7 +364,7 @@ parse_args() {
       --dry-run) DRY=1; shift ;;
       --project) ONLY="${2:-}"; [ $# -ge 2 ] || { say "--project takes a name"; return 2; }; shift 2 ;;
       --kick) KICK=1; shift ;;
-      --backfill) BACKFILL=1; shift ;;
+      --backfill) BACKFILL=1; FEED=--later; shift ;;
       --max) MAX="${2:-}"; [ $# -ge 2 ] || { say "--max takes a number"; return 2; }; shift 2 ;;
       -h|--help) sed -n '2,5p' "$0"; return 1 ;;
       *) say "unknown argument: $1"; return 2 ;;
@@ -381,9 +381,7 @@ main() {
   local dir board rows rc=0 r row summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
-  local -a feed=()
-  [ "$BACKFILL" = 1 ] && feed=(--later)
-  if ! read_board "${feed[@]}"; then
+  if ! read_board ${FEED:+"$FEED"}; then
     [ "$KICK$DRY$BACKFILL" != 000 ] || proof_report "$NAME" FAILED
     return 1
   fi
