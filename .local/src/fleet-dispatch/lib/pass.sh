@@ -430,21 +430,21 @@ cmd_run() {
     fi
     PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
+  # The queue comes first; the board tops it up while fewer than low_water items are
   # runnable, so the next pass has work before this one runs dry. An item a firing finding holds is
   # not runnable, so the pass goes on to the board, where a row the same holds would hold stays put
   # (finding_held_rows) and the rest are promoted. On 2026-11-05 held
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps only=''; items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw only=''; lw=$(low_water); items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
     HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
-      if [ "$depth" -lt "$DISPATCH_LOW_WATER" ]; then
-        say "runnable $depth is under the low water $DISPATCH_LOW_WATER, topping the queue up from the board"
+      if [ "$depth" -lt "$lw" ]; then
+        say "runnable $depth is under the low water $lw, topping the queue up from the board"
       else
         rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)
         only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
@@ -459,7 +459,7 @@ cmd_run() {
   fi
   room=$(( room - STARTED ))
   # Promote to the low water, or to the units this pass can start if that is more.
-  want=$(( DISPATCH_LOW_WATER - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
+  want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
   if [ -n "$only" ]; then
     want=0
     [[ " $only " != *" requested "* ]] || want=$rgap
