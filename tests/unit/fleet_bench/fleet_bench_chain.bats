@@ -547,6 +547,25 @@ LIB
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_DISPATCH_CONF"; g5_done 30
   check 'board_orphan_started 1 (max 0)'
+  # a row started inside the grace (the ingest record's newest started event) is not one yet: promote starts a row before
+  # its agent-queue add, which admission may refuse and un-start it (ar-6517: ar-6517 started 04:23:14, refused and
+  # un-started 04:23:17); started past the grace, or with no grace in the conf, it counts
+  g5_started() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+    printf '{"ts":"%s","action":"started","from":"game","lane":"agent","id":"g-5"}\n' "$(date -d "@$((T0 - $1))" -Iseconds)" > "$BENCH_INGEST"; }
+  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
+  g5_started 5
+  run "$SUBJECT" chain --check
+  assert_success
+  restore; g5_started 900
+  check 'board_orphan_started 1 (max 0)'
+  # the table names the row it counts, so the watch's next fixer reads it, not a bare count
+  g5_started 900
+  run "$SUBJECT" chain
+  assert_line 'board_orphan_started: game:g-5'
+  restore
+  rm -f "$BENCH_DISPATCH_CONF"; g5_started 5
+  check 'board_orphan_started 1 (max 0)'
+  rm -f "$BENCH_INGEST"
   # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
   # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
   plan_row='{project: "game", lane: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],
