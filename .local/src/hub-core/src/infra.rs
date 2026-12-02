@@ -801,6 +801,7 @@ mod tests {
                 "cores",
                 "job_kind",
                 "pools",
+                "unity_trees",
                 "disk",
                 "job_pods",
                 "job_requests",
