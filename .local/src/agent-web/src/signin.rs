@@ -2,12 +2,13 @@
 //! each one returns to.
 
 use axum::extract::{Form, Query, State};
+use axum::Extension;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::assets::{self, LOGIN};
-use crate::{auth, cookie_header, signed_in, AppState, Shared};
+use crate::{auth, cookie_header, signed_in, AppState, Here, Shared};
 
 /// `?next=<path>`: the page a sign-in returns to (`auth::next_path` checks it).
 #[derive(Deserialize)]
@@ -25,6 +26,7 @@ fn next_of(uri: &axum::http::Uri) -> Option<String> {
 /// signed-out visit here with `?next=` its own path, so the sign-in returns to it.
 pub(crate) async fn index(
     State(s): State<Shared>,
+    Extension(here): Extension<Here>,
     headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> Response {
@@ -33,8 +35,16 @@ pub(crate) async fn index(
     match signed_in(&s, &headers) {
         // Signed in on another tab since this link was made: go where it was headed.
         Some(_) if next != "/" => see_other(next, &[]),
-        Some(_) => Html(assets::index()).into_response(),
+        Some(_) => Html(app_page(&s, &here)).into_response(),
         None => Html(login_page("", next)).into_response(),
+    }
+}
+
+/// The app for the host: its own site's tabs under a site list, every tab without one.
+fn app_page(s: &AppState, here: &Here) -> String {
+    match (s.sites.current(), here.site.as_deref()) {
+        (Some(list), Some(id)) => assets::index_for(&list, id, s.sites.failed().as_deref()),
+        _ => assets::index().to_string(),
     }
 }
 
@@ -83,7 +93,11 @@ const KEY_FORM: &str = r#"<form method="post" action="/login/key"><input type="h
 /// Start the OAuth flow: remember a random state, and the checked `?next=`, in short-lived
 /// cookies and hand the browser to Forgejo. Forgejo shows its own sign-in form if there is no
 /// session there.
-pub(crate) async fn login(State(s): State<Shared>, uri: axum::http::Uri) -> Response {
+pub(crate) async fn login(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    uri: axum::http::Uri,
+) -> Response {
     let next = next_of(&uri);
     let next = auth::next_path(next.as_deref());
     let Ok(state) = auth::random_hex(16) else {
@@ -94,7 +108,7 @@ pub(crate) async fn login(State(s): State<Shared>, uri: axum::http::Uri) -> Resp
         );
     };
     see_other(
-        &s.oauth.authorize_url(&state),
+        &s.oauth.authorize_url(&here.origin, &state),
         &[auth::state_cookie(&state), auth::next_cookie(next)],
     )
 }
@@ -135,6 +149,7 @@ pub(crate) struct CallbackQuery {
 
 pub(crate) async fn callback(
     State(s): State<Shared>,
+    Extension(here): Extension<Here>,
     headers: HeaderMap,
     Query(q): Query<CallbackQuery>,
 ) -> Response {
@@ -156,7 +171,7 @@ pub(crate) async fn callback(
             next,
         );
     };
-    let login = match s.oauth.login_for_code(code).await {
+    let login = match s.oauth.login_for_code(&here.origin, code).await {
         Ok(l) => l,
         Err(e) => {
             eprintln!("agent-web: sign-in failed: {e:#}");
@@ -290,7 +305,7 @@ mod tests {
             .map(|v| v.to_str().unwrap())
             .collect();
         assert_eq!(set.len(), 3, "{set:?}");
-        assert!(set[0].starts_with("agent_web=abc;"), "{set:?}");
+        assert!(set[0].starts_with("__Host-agent_web=abc;"), "{set:?}");
         for name in [auth::STATE_COOKIE, auth::NEXT_COOKIE] {
             assert!(
                 set.iter()
@@ -317,9 +332,9 @@ mod tests {
             .iter()
             .map(|v| v.to_str().unwrap())
             .collect();
-        assert!(set[0].starts_with("agent_web_state=s1;"), "{set:?}");
+        assert!(set[0].starts_with("__Host-agent_web_state=s1;"), "{set:?}");
         assert!(
-            set[1].starts_with("agent_web_next=/widget/setup;"),
+            set[1].starts_with("__Host-agent_web_next=/widget/setup;"),
             "{set:?}"
         );
     }

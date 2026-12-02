@@ -49,6 +49,7 @@ mod settings;
 mod setup;
 mod shepherd;
 mod signin;
+mod sites;
 mod sprints;
 mod stack;
 mod stages;
@@ -111,6 +112,8 @@ const MAX_ANSWER: usize = 8 * 1024;
 struct AppState {
     oauth: auth::OAuth,
     sessions: auth::Sessions,
+    /// The kblab sites and which host serves each (`sites`); none means every tab on every host.
+    sites: Arc<sites::Sites>,
     events: broadcast::Sender<String>,
     /// True once the server is stopping: each live-update stream ends, so the drain finishes.
     stopping: watch::Receiver<bool>,
@@ -174,6 +177,7 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
 fn new_state(
     oauth: auth::OAuth,
     sessions: auth::Sessions,
+    sites: Arc<sites::Sites>,
     phone: phone::Config,
     events: broadcast::Sender<String>,
     stopping: watch::Receiver<bool>,
@@ -183,6 +187,7 @@ fn new_state(
         stopping,
         oauth,
         sessions,
+        sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
@@ -213,6 +218,15 @@ fn new_state(
 async fn main() -> Result<()> {
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
+    // Read before it serves, so the Host allowlist is in force from the first request; a failed
+    // read leaves the last good copy (or none: every host serves every tab, as before the split).
+    let sites = Arc::new(sites::Sites::load(
+        std::env::var("AGENT_WEB_SITES_URL").ok().filter(|u| !u.trim().is_empty()),
+        oauth.scheme(),
+        auth::config_dir().join("sites.json"),
+    ));
+    sites.read().await;
+    tokio::spawn(sites.clone().run());
     // Transcripts alone write about four events a second; a cache read less often than the
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
@@ -223,6 +237,7 @@ async fn main() -> Result<()> {
     let state = Arc::new(new_state(
         oauth,
         sessions,
+        sites,
         phone::Config::load(),
         events,
         stopping,
@@ -375,6 +390,7 @@ fn router(state: Shared) -> Router {
         .route("/widget/setup/new-key", post(setup::new_key))
         .merge(api.merge(phone_routes(&state)));
     guard_writes(app, state.oauth.base())
+        .layer(middleware::from_fn_with_state(state.clone(), by_host))
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
         .layer(middleware::map_response(assets::headers))
         .layer(middleware::from_fn(reqlog::log))
@@ -470,20 +486,78 @@ fn guard_writes<S: Clone + Send + Sync + 'static>(app: Router<S>, base: &str) ->
     .layer(DefaultBodyLimit::max(audit::BODY_MAX))
 }
 
+/// The site a request is for: its base URL (`scheme://host`, built from the site list's entry the
+/// Host names, never from the header) and the site's id. With no site list, or for a machine or
+/// the legacy host, `origin` is `AGENT_WEB_BASE_URL` and there is no site: every tab shows.
+#[derive(Clone)]
+pub(crate) struct Here {
+    pub origin: String,
+    pub site: Option<String>,
+}
+
+/// Routes a machine calls with a key rather than a browser with a session: the probe, the widget
+/// and its push, the HA token's phone list. They arrive by address (a LAN IP, the cluster), carry no
+/// cookie, and open nothing without their key, so a Host the list does not name is no reason to
+/// refuse them.
+const MACHINE_PATHS: [&str; 4] = ["/healthz", "/widget.json", "/widget/push-", "/api/phone"];
+
+/// Picks the site by `Host`. With a site list, a Host it does not name gets a 404 and builds
+/// nothing, apart from the machine routes and the legacy `AGENT_WEB_BASE_URL` host, which keep
+/// working as they did. The request carries a `Here` for the handlers below.
+async fn by_host(State(s): State<Shared>, mut req: Request, next: Next) -> Response {
+    let base = s.oauth.base();
+    let legacy = || Here {
+        origin: base.to_string(),
+        site: None,
+    };
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| req.uri().authority().map(|a| a.as_str()))
+        .unwrap_or("")
+        .to_string();
+    let here = match s.sites.current() {
+        None => legacy(),
+        Some(list) => match list.site_for(&host) {
+            Some(site) => Here {
+                origin: list.origin(site),
+                site: Some(site.id.clone()),
+            },
+            None if sites::host_only(&host) == sites::host_only(base_host(base)) => legacy(),
+            None if MACHINE_PATHS.iter().any(|p| req.uri().path().starts_with(p)) => legacy(),
+            None => return (StatusCode::NOT_FOUND, "not found").into_response(),
+        },
+    };
+    req.extensions_mut().insert(here);
+    next.run(req).await
+}
+
+/// The authority of a base URL (`https://agents.example` -> `agents.example`).
+fn base_host(base: &str) -> &str {
+    base.split_once("://").map_or(base, |(_, h)| h)
+}
+
 /// Every write a browser makes comes from this server's own pages. A write naming another
 /// `Origin` is refused, and so is one that carries the session cookie with no `Origin` at all
 /// (browsers send it on every POST, PUT and DELETE). A write with neither, the Tilecast app's
 /// push register or agent-mqtt-publish's poke, carries no cookie to ride on and passes to the
-/// route's own key check. SameSite=Lax already keeps the cookie off another site's POST; this
-/// holds without it, and covers the sign-in form, which has no cookie yet.
+/// route's own key check. SameSite=Lax already keeps the cookie off another site's POST, and every
+/// `*.<domain>` host is same-site, so a sibling host's page is not stopped by it; this holds
+/// without it, and covers the sign-in form, which has no cookie yet. The `Origin` must be exactly
+/// the host the request is for (`Here`, from `by_host`), else `base`, the one base of a bare router.
 async fn same_origin(State(base): State<Arc<str>>, req: Request, next: Next) -> Response {
     let m = req.method();
     if m == axum::http::Method::GET || m == axum::http::Method::HEAD {
         return next.run(req).await;
     }
+    let base = req
+        .extensions()
+        .get::<Here>()
+        .map_or_else(|| base.to_string(), |h| h.origin.clone());
     let h = req.headers();
     let ok = match h.get(header::ORIGIN).map(|v| v.to_str()) {
-        Some(o) => o.is_ok_and(|o| o == &*base),
+        Some(o) => o.is_ok_and(|o| o == base),
         None => auth::cookie(cookie_header(h), auth::SESSION_COOKIE).is_none(),
     };
     if ok {
