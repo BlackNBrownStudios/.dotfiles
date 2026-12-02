@@ -46,12 +46,14 @@ in_force() {
     printf '%s' "$v"
 }
 
-# can_patch -> exit 0 when this login may change nodes, 1 when kubectl is missing or the API answers a
-# definite no (the skip: a host that is not the workstation), dying when the call itself fails (an
-# expired login, an unreachable API), so the workstation's timer goes red rather than skipping for good.
+# can_patch -> exit 0 when this login may change nodes, 1 when kubectl is missing, its kubeconfig has no
+# $CI_NODE_CONTEXT context or the API answers a definite no (the skip: a host that is not the
+# workstation), dying when the call itself fails (an expired login, an unreachable API), so the
+# workstation's timer goes red rather than skipping for good.
 can_patch() {
     local out err
     command -v kubectl >/dev/null 2>&1 || return 1
+    kubectl config get-contexts "$CI_NODE_CONTEXT" >/dev/null 2>&1 || return 1
     # can-i prints its yes or no on stdout (exit 1 for a no); any other failure has no answer there. Stderr
     # is kept apart, for the error text only: kubectl warns on it (a context with a namespace warns that
     # nodes have none), and a warning is never the answer. CAN_I_ERR is global so the EXIT trap sees it.

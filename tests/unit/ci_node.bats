@@ -25,6 +25,7 @@ setup() {
 args=" \$* "
 echo "\$*" >> "$SANDBOX/kubectl.log"
 case "\$args" in
+  *" config get-contexts "*) [ -e "$SANDBOX/nocontext" ] && { echo "error: context \"\${args##* get-contexts }\" not found" >&2; exit 1; }; echo "* home-k3s" ;;
   *" auth can-i "*) [ -e "$SANDBOX/nswarn" ] && echo "Warning: resource 'nodes' is not namespace scoped" >&2; [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
   *" get nodes "*) if [ -e "$SANDBOX/stale.json" ]; then cat "$SANDBOX/stale.json"; else cat "$NODES"; fi ;;
   *" taint node "*)
@@ -124,6 +125,17 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_success
   assert_output --partial "skipped, this account cannot patch nodes"
   assert_equal "$(off_nodes)" ""
+}
+
+@test "a host whose kubeconfig has no cluster context skips and exits 0, asking no API" {
+  touch "$SANDBOX/nocontext"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_equal "$(off_nodes)" ""
+  run grep -c 'can-i' "$SANDBOX/kubectl.log"
+  assert_output 0
 }
 
 @test "a node with no ci taint is no CI node: its row is called stale and nothing is tainted" {
