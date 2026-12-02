@@ -245,15 +245,8 @@ load 'fleet_dispatch_run_harness'
 
 # The work only this machine can do never reaches a worker, however idle: host_agent names no harness for it,
 # so host_takers lists none, and the item starts here.
-@test "workers first: a red, a needs:cluster item, an agent-land apply step and a stacked one stay here; a plain item has a harness for a worker" {
+@test "workers first: a red, a needs:cluster item and a stacked one stay here; a plain item has a harness for a worker" {
   run host_agent '{"slug":"fix-menu","project":"game"}'
-  assert_output claude
-  # ar-7354: an after-merge or after-deploy step runs an apply that needs rbw, SOPS and the fleet ssh, untagged or not
-  run host_agent '{"slug":"after-merge-abc1234-7-game","project":"game"}'
-  assert_output ''
-  run host_agent '{"slug":"after-deploy-7-abc1234-game","project":"game","tags":"size/s"}'
-  assert_output ''
-  run host_agent '{"slug":"fix-after-deploy-docs","project":"game"}'
   assert_output claude
   run host_agent '{"slug":"fix-red","project":"game","tags":"red"}'
   assert_output ''

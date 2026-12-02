@@ -123,8 +123,9 @@ EOS
   assert_line "deploy: added $s2: systemctl --user restart notes-web"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 chore(deploy): notes projects --migrate game (left by o/r#42)"
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 chore(deploy): systemctl --user restart notes-web (left by o/r#42)"
+  # ar-7354: hc-1300, an untagged after-deploy apply, ran on razer-laptop, which has no ansible, age key or fleet ssh
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster chore(deploy): notes projects --migrate game (left by o/r#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster chore(deploy): systemctl --user restart notes-web (left by o/r#42)"
   # it goes in as agent-land's own pull: a board-only add went to the outbox and never ran (ar-5865)
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2
@@ -171,8 +172,8 @@ EOS
   assert_line "after-merge: .agent-land/after-merge line 'lonely/' names no step, skipped"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  # hc-1337, ar-7354: the after-merge- slug alone keeps the apply off every worker (fleet-dispatch cluster_login_item), so the add carries no tag
-  assert_output "add --project r --priority high --from item:ship --slug $s chore(after-merge): $step (left by o/r#42)"
+  # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): $step (left by o/r#42)"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
@@ -217,8 +218,8 @@ EOS
   # a role no play runs files no item: there is nothing to apply
   assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) chore(after-merge): apply ansible role ci-host (left by o/r#42)
-add --project r --priority high --from item:ship --slug $(s time-sync) chore(after-merge): apply ansible role time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(after-merge): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(after-merge): apply ansible role time-sync (left by o/r#42)"
   for r in ci-host time-sync; do
     run grep -cx "Roles: $r" "$SANDBOX/aq.task"
     assert_output 1
