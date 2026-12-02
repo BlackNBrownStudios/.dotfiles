@@ -127,7 +127,10 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_success
   assert_output --partial "ask $a"
   assert_output --partial "was cancelled"
-  assert_output --partial "do not say it is still pending"
+  assert_output --partial "do not say the ask is still pending"
+  # ar-7267: the line answers in chat and stops inviting the same ask again.
+  assert_output --partial "Answer the human's message in chat"
+  refute_output --partial "ask again with agent-ask post"
   run "$AGENT_ASK" show "$a"
   assert_line 'status: cancelled'
   # Negative control: an answer naming an option cancels nothing, so the hook prints nothing.
