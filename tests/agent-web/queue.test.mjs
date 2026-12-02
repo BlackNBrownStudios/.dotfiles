@@ -131,7 +131,6 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
   assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ target: "dispatch", confirm: true })}`]);
   assert.deepEqual(prompts, []);
   assert.doesNotMatch(drawStrip(on), /class="toast"/);
-  // A held one releases.
   posted = [];
   drawStrip(rail());
   flip("dispatch");
@@ -148,7 +147,7 @@ test("a stage a session claimed reads held with no switch, and its panel names w
   assert.match(html, /<span class="rsw held" title="its holder releases it">held<\/span>/);
   assert.doesNotMatch(html, /data-switch="dispatch"/);
   assert.match(html, /<div class="muted">A session's claim: its holder releases it\.<\/div>/);
-  // A click that lands on no switch is the rail's pick, as before.
+  // A click that lands on no switch is the rail's pick.
   posted = []; prompts = [];
   flip("gone");
   assert.deepEqual([posted, prompts], [[], []]);
