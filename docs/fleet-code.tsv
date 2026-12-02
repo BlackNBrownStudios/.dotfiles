@@ -958,6 +958,7 @@ fleet-dispatch	branch_pr	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	item_with_branch_pr	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	takeover_branch	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	settle_sessionless	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	settle_landed	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	replay_mark	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_replays	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	store_fresh	.local/src/fleet-dispatch/lib/settle.sh

@@ -900,6 +900,63 @@ settle_sessionless() {
   echo "flagged queue item $1 ($flag)"
 }
 
+# settle_landed -- an active plan item whose every phase line (its `phases:`, read by plan_phase_list) is ticked
+# with the PR that landed it, `- [x] ... (#N)` as agent-land ticks or `(<owner>/<repo>#N)`, each one merged, closes
+# ok with no ask: pr: and merged: from those lines, `end_reason: landed_by_other` (an unrated end: a run it had did
+# not do the work), and its board row, started or not, closes on merge proof. A bare #N is the project's origin repo.
+# A line ticked with a PR not merged, or one its forge cannot read, closes nothing and is logged once a verdict
+# ($DIR/landed-wait/<slug>); so is an item recording a PR of its own, which settle_item and agent-land settle.
+# Why: "done by other work" was no way to close, so a session cancelled the item and the cancel guard asked the
+# human "drop the duplicate?", 7 of 11 asks on 2026-12-01 (ar-7266).
+settle_landed() {
+  local items line slug st plan phases project own refs ref repo info state oid oids why f
+  local -a prs
+  local -A lists=() waits=()
+  items=$(agent-queue list --json --state active 2>/dev/null | jq -c 'select((.plan // "") != "" and (.phases // "" | tostring) != "" and (.mode // "") != "job")
+    | [.slug, .state, .plan, (.phases | tostring), (.project // ""), ((.pr // "") + (.open_pr // ""))]') || return 0
+  # On fd 9: agent-queue and close_row below may read stdin.
+  while IFS= read -r -u 9 line; do
+    [ -n "$line" ] || continue
+    IFS=$'\x1f' read -r slug st plan phases project own < <(jq -r 'join("\u001f")' <<<"$line")
+    [ -n "${lists[$plan]+x}" ] || lists[$plan]=$(plan_phase_list "$plan")
+    refs=$(jq -r --arg ph "$phases" '. as $l | [$ph | split(" ")[] | select(. != "") as $n | [$l[] | select((.n | tostring) == $n)]
+      | if length == 1 and .[0].state == "done" then ((.[0].name | capture("\\((?<r>([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)\\)\\s*$") | .r) // "?") else "?" end]
+      | select(length > 0 and all(. != "?")) | unique | join(" ")' <<<"${lists[$plan]:-[]}" 2>/dev/null)
+    [ -n "$refs" ] || continue
+    prs=() oids='' why=''
+    for ref in $refs; do
+      if [[ "$ref" == '#'* ]]; then
+        repo=$(origin_repo "$(repo_dir "$project")") || { why="no origin repo for project $project to read $ref in"; break; }
+        ref=$repo$ref
+      fi
+      [[ " ${prs[*],,} " != *" ${ref,,} "* ]] || continue   # `#12` and `<owner>/<repo>#12` on two lines are one PR
+      prs+=("$ref")
+      info=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || info=''
+      read -r state oid _ <<<"$info"
+      if [ "$state" != MERGED ] || [ "${oid:--}" = - ]; then why="PR $ref ${state:-could not be read}${state:+, not merged}"; break; fi
+      oids+="${oids:+ }$oid"
+    done
+    [ -n "$why" ] || [ -z "$own" ] || why="it records a PR of its own, $own, which settles it"
+    if [ -n "$why" ]; then
+      waits[$slug]=1 f="$DIR/landed-wait/$slug" why="queue item $slug: its phases are ticked as landed by other work, but $why, so it stays $st"
+      [ "$(cat "$f" 2>/dev/null)" = "$why" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$why" > "$f"; logline "$why"; }
+      continue
+    fi
+    agent-queue set "$slug" "pr=${prs[*]}" "merged=$oids" >/dev/null || { logline "queue item $slug: landed by ${prs[*]}, but recording them failed"; continue; }
+    if ! agent-queue move "$slug" done --status ok --end landed_by_other --if "$st" >/dev/null 2>&1; then
+      # Moved on meanwhile: an active item gets its stamps back (it recorded no PR of its own), a closed one is its closer's.
+      case "$(item_state "$slug")" in done | '') ;; *) agent-queue set "$slug" pr= merged= >/dev/null ;; esac
+      continue
+    fi
+    rm -f "$DIR/landed-wait/$slug"
+    logline "queue item $slug done: its phases were landed by ${prs[*]} (end_reason landed_by_other)"
+    echo "closed queue item $slug (landed by ${prs[*]})"
+    close_row "$slug" open
+  done 9<<<"$items"
+  for f in "$DIR"/landed-wait/*; do [ -e "$f" ] && [ -z "${waits[${f##*/}]+x}" ] && rm -f "$f"; done
+  return 0
+}
+
 # reap -- settle the queue items whose session is gone (settle_item, then settle_row for an
 # item with a row), go by its PR for one that records no session (settle_sessionless), and keep each
 # live one's state true to its session: waiting/ while it waits on the human
@@ -989,6 +1046,7 @@ reap_once() {
   settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
   pass_mark "reap settle-after"
+  settle_landed; pass_mark "reap landed"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")

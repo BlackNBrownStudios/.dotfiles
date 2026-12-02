@@ -166,10 +166,11 @@ cmd_move() {
       esac ;;
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
-    # A run that landed or was cancelled has no end to report: a reason left from a wait on its PR goes.
+    # A run that landed or was cancelled has no end to report: a reason left from a wait on its PR goes. A phase
+    # other work landed (fleet-dispatch settle_landed) closes ok with end landed_by_other, so its run is filed unrated.
     done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why"
-      case "$status" in ok | cancelled) header_del "$f" end_reason; end="" ;; esac ;;
+      case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
   [ "$to" != done ] || stamp_outcome "$f"

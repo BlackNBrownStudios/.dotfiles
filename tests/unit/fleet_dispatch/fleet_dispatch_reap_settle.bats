@@ -357,6 +357,39 @@ load 'common'
   refute_output --partial 'flagged queue item noted'
 }
 
+# ar-7266: a phase another piece of work landed had no way to close, so its session cancelled the item and the cancel
+# guard asked the human "drop the duplicate?". NEGATIVE CONTROLS: an open line, an unmerged PR, the item's own PR and no plan.
+@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR, its own PR or no plan leaves it (ar-7266)" {
+  pr_item OPEN
+  rm "$(qitem running fix-crash)"
+  plan="$SANDBOX/landed-plan.md"
+  printf '# p\n\n## Phases\n\n- [x] P1 one (#12)\n- [ ] P2 two\n- [x] P3 three, by other work (o/game#12)\n- [x] P4 four, ticked with no PR\n- [x] P5 five (#12)\n' > "$plan"
+  for s in lp-p13:"1 3" lp-p2:2 lp-p4:4 lp-own:5; do
+    agent-queue add --project game --slug "${s%%:*}" "phase ${s#*:}" >/dev/null
+    agent-queue set "${s%%:*}" plan="$plan" phases="${s#*:}" >/dev/null
+  done
+  agent-queue set lp-own open_pr=o/game#12 >/dev/null
+  agent-queue add --project game --slug noplan "no plan" >/dev/null
+  # Ticked, but #12 is open: nothing closes, and each waiting item is logged once, not on every pass.
+  run cmd_reap
+  assert_success
+  for s in lp-p13 lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s moved while #12 is open"; done
+  run cmd_reap
+  assert_equal "$(grep -c 'queue item lp-p13: its phases are ticked as landed by other work, but PR o/game#12 OPEN, not merged' "$FLEET_DISPATCH_DIR/log.md")" 1
+  grep -q 'queue item lp-p2:\|queue item lp-p4:\|queue item noplan:' "$FLEET_DISPATCH_DIR/log.md" && fail "logged an item whose lines are not all ticked with a PR"
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed queue item lp-p13 (landed by o/game#12)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-p13.md)
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|o/game#12|$OID"
+  [ ! -e "$FLEET_DISPATCH_DIR/landed-wait/lp-p13" ] || fail "the closed item's wait stamp was kept"
+  for s in lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
+  assert_equal "$(agent-queue show lp-own --json | jq -r '.pr // ""')" ""
+  run cmd_reap
+  assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
+}
+
 @test "reap leaves an item with no session alone inside its start grace" {
   started_item fresh '' '' '' human
   sed -i "/^session: *\$/d; s/^started: .*/started: $(date -u +%FT%TZ)/" "$AGENT_QUEUE_DIR"/running/*-fresh.md
