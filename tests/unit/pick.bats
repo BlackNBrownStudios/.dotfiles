@@ -65,6 +65,7 @@ setup() {
   # One pick of store-auth.sh answers all four sourcers and the two refutes below: a pick scans
   # every test file, about 20 s each, and this test ran it six times for one input.
   PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
   for f in store_sales release_state store_reviews sentry_issues; do
     assert_line "unit/$f.bats"
   done

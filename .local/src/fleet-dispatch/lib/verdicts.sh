@@ -644,11 +644,11 @@ cmd_drain() {
     fi
     if [ -n "$dry" ]; then seen["$key"]=1; printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
     flag=(); [ "$lane" = human ] || flag=(--agent)
-    if ! np "$prof" ptask "$p" "${flag[@]}" drop "$id" --why "moved: inbox" >/dev/null 2>&1; then
+    if ! np "$prof" ptask "$p" "${flag[@]}" drop "$id" --why "moved: inbox" </dev/null >/dev/null 2>&1; then
       say "drain: could not drop $p $lane row $id; left as it is"; failed=$(( failed + 1 )); continue
     fi
-    if ! np "$prof" outbox add "#p:$p $body (was $id)$([ "$det" = - ] || printf ' | %s' "$det")" >/dev/null 2>&1; then
-      np "$prof" ptask "$p" reopen --why "drain: the outbox line failed" "$id" >/dev/null 2>&1 ||
+    if ! np "$prof" outbox add "#p:$p $body (was $id)$([ "$det" = - ] || printf ' | %s' "$det")" </dev/null >/dev/null 2>&1; then
+      np "$prof" ptask "$p" reopen --why "drain: the outbox line failed" "$id" </dev/null >/dev/null 2>&1 ||
         say "drain: $p $id is dropped and not in the outbox, and would not reopen: $raw"
       failed=$(( failed + 1 )); continue
     fi
