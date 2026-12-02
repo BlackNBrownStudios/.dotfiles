@@ -23,7 +23,7 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$here/pango.sh"
 
 key="${1:?usage: chain.sh <state>}"
-now="${CHAIN_NOW:-$(date +%s)}"
+now="${CHAIN_NOW:-$EPOCHSECONDS}"
 
 # The publisher resends the document every minute with a new as_of, so five missed runs is a
 # stopped publisher, not a slow one.
@@ -36,7 +36,7 @@ WAIT_SECS=1
 SHARE_SECS=10
 # A chip waits this long for another chip's read before it reads on its own.
 LOCK_SECS=5
-CACHE="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/waybar-chain.$(id -u)}"
+CACHE="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/waybar-chain.$UID}"
 
 # The hover's caps: the comms-lint bar channel's max_lines and max_line (comms-standard rule 12),
 # the shipped numbers when channels.toml cannot be read.
@@ -63,21 +63,21 @@ broker_read() {
     -t 'agents/+/summary/bar' --retained-only -W "$WAIT_SECS" 2>/dev/null)"
   rc=$?
   if [ -z "$raw" ] && ((rc != 0 && rc != 27)); then echo "no cannot reach the broker $host:${port:-1883}"; return; fi
-  best="$(jq -cnR '[inputs | capture("^agents/[^/ ]+/summary/bar (?<m>.*)$")? | .m | fromjson? | objects
-    | select(.as_of | type == "number")] | max_by(.as_of) // empty' <<< "$raw")"
-  if [ -z "$best" ]; then echo "no no summary/bar on $host"; return; fi
-  printf 'ok %s\n%s\n' "$(jq -r '.as_of | floor' <<< "$best")" "$best"
+  best="$(jq -rnR '[inputs | capture("^agents/[^/ ]+/summary/bar (?<m>.*)$")? | .m | fromjson? | objects
+    | select(.as_of | type == "number")] | max_by(.as_of) // empty | "ok \(.as_of | floor)", tojson' <<< "$raw")"
+  printf '%s\n' "${best:-no no summary/bar on $host}"
 }
 
-# The shared copy: read under the lock, so the chips that start with this one wait for its read.
-exec 9>"$CACHE.lock"
-flock -w "$LOCK_SECS" 9 || true
-age=$(($(date +%s) - $(stat -c %Y "$CACHE" 2>/dev/null || echo 0)))
-if ((age > SHARE_SECS)); then
-  broker_read > "$CACHE.tmp.$$" && mv -f "$CACHE.tmp.$$" "$CACHE"
+# The shared copy: a young one is read as it is (mv replaces it whole); an old one is re-read under
+# the lock, so the chips that start with this one wait for its read and take it.
+fresh() { ((EPOCHSECONDS - $(stat -c %Y "$CACHE" 2>/dev/null || echo 0) <= SHARE_SECS)); }
+if ! fresh; then
+  exec 9>"$CACHE.lock"
+  flock -w "$LOCK_SECS" 9 || true
+  fresh || { broker_read > "$CACHE.tmp.$$"; mv -f "$CACHE.tmp.$$" "$CACHE"; }
+  exec 9>&-
 fi
-{ read -r status at_or_why; doc="$(cat)"; } < "$CACHE"
-exec 9>&-
+{ read -r status at; IFS= read -rd '' doc; } < "$CACHE"
 
 # The chip word with no document: the registry's, else the state id.
 word() {
@@ -86,11 +86,15 @@ word() {
     "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}" 2>/dev/null)"
   printf '%s' "${w:-$key}"
 }
-# unread <why>: the chip as `<word> ?` in amber, the hover why (pango.sh waybar_unknown exits 0).
-unread() { waybar_unknown "$(pango_esc "$(word)")" "<b>$(pango_esc "$(word)")</b>  not read:" "$1"; }
-[ "$status" = ok ] || unread "$at_or_why"
-at="$at_or_why"
-((now - at > LATE_SECS)) && unread "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
+# not_read <why>: the chip as `<word> ?` in amber, the hover why (pango.sh waybar_unknown exits 0).
+not_read() {
+  local w
+  w="$(pango_esc "$(word)")"
+  waybar_unknown "$w" "<b>$w</b>  not read:" "$1"
+}
+# On a failed read the line after the status is the why.
+[ "$status" = ok ] || not_read "$at"
+((now - at > LATE_SECS)) && not_read "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
 
 # The node and what is around it, a line each on the unit separator (it is not IFS whitespace, so
 # an empty field keeps its place): node, row, err.
@@ -104,9 +108,6 @@ def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
       ($n.more | tostring)] | join("\u001f")),
     ($n.rows[] | "row\u001f" + (clean | fit($w - 2) | esc))
   else empty end),
-  (if $n and ($k == "inbox" or $k == "backlog") and .chain.stale then
-    "row\u001f" + ("From the fleet-bench snapshot of " + (.chain.as_of // "an unknown time") | clean | fit($w) | esc)
-  else empty end),
   ((.chain.error // empty), .errors[]? | "err\u001f" + (clean | fit($w - 14) | esc))'
 node='' rows=() errs=()
 while IFS=$'\x1f' read -r kind a b c d e f g; do
@@ -116,32 +117,32 @@ while IFS=$'\x1f' read -r kind a b c d e f g; do
     err) errs+=("$a") ;;
   esac
 done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$doc")
-[ -n "$node" ] || unread "summary/bar has no $key node in .chain${errs[0]:+: ${errs[0]}}"
+[ -n "$node" ] || not_read "summary/bar has no $key node in .chain${errs[0]:+: ${errs[0]}}"
 
 case "$tone" in warn) lv=1 ;; bad) lv=2 ;; *) lv=0 ;; esac
 # The count as drawn: - when unread, 1.4k past 999 (a shorter number, not a new one).
-n="${count:--}"
-if [[ "$n" =~ ^[0-9]+$ ]] && ((n > 9999)); then n="$((n / 1000))k"
-elif [[ "$n" =~ ^[0-9]+$ ]] && ((n > 999)); then n="$((n / 1000)).$((n % 1000 / 100))k"
+count="${count:--}" n="$count"
+if [[ "$n" =~ ^[0-9]+$ ]]; then
+  if ((n > 9999)); then n="$((n / 1000))k"; elif ((n > 999)); then n="$((n / 1000)).$((n % 1000 / 100))k"; fi
 fi
 [[ "$sub" =~ ^([0-9]+)\ stuck$ ]] && n+=" x${BASH_REMATCH[1]}"
 shown="$(pango_esc "$n")"
 ((lv > 0)) && shown="$(paint "${LEVEL_COLOUR[$lv]}" "$shown")"
 text="$(paint "$(label_colour)" "$(pango_esc "$chip")") $shown"
 
-tip="<b>$(pango_esc "${label^}")</b>  ${count:--}${sub:+, $(pango_esc "$sub")}"
+tip="<b>$(pango_esc "${label^}")</b>  ${count}${sub:+, $(pango_esc "$sub")}"
 ((lv > 0)) && [ -n "$why" ] && tip+=$'\n'"$(paint "${LEVEL_COLOUR[$lv]}" "$(pango_esc "${why^}.")")"
 # The rows, as many as the channel's line cap leaves: the hover is the head's lines, a blank, the
 # rows, +N more, the errors, a blank and the as-of line.
 nl="${tip//[!$'\n']/}"
 room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]} - 2))
 ((room < 0)) && room=0
-cut=$((${#rows[@]} > room ? ${#rows[@]} - room : 0))
-((${#rows[@]} > 0)) && tip+=$'\n'
+nrows=${#rows[@]}
+((nrows > 0)) && tip+=$'\n'
 for r in "${rows[@]:0:room}"; do tip+=$'\n'"$r"; done
-more=$((${more:-0} + cut))
+more=$((${more:-0} + (nrows > room ? nrows - room : 0)))
 ((more > 0)) && tip+=$'\n'"+$more more: click for the hub"
 for e in "${errs[@]}"; do tip+=$'\n'"$(paint "$C_YEL" "Not all read: $e")"; done
-tip+=$'\n\n'"$(paint "$C_DIM" "As of $(date -d "@$at" +%H:%M), hub bar on the lease holder")"
+tip+=$'\n\n'"$(paint "$C_DIM" "As of $(printf '%(%H:%M)T' "$at"), hub bar on the lease holder")"
 
 emit "$text" "$tip" "${LEVEL_CLASS[$lv]}"
