@@ -463,6 +463,12 @@ load 'fleet_dispatch_run_holds'
   [[ "$PICK_WHY" == "finding firing: "* ]] || fail "a pass a finding held read: $PICK_WHY"
   assert_equal "$PICK_FULL" 0
   held_by() { :; }
+  # So does a red cluster holding cluster work: the pass is BLOCKED on it, not a full fleet (ar-7272).
+  fleet-shepherd() { echo "infra: k3s nodes red"; }
+  pick_item "$heavy"$'\n'"$fleet"$'\n''{"slug":"hc-1","project":"home-config"}' && fail "an item was picked past the cluster"
+  [[ "$PICK_WHY" == "cluster: "* ]] || fail "a pass the cluster held read: $PICK_WHY"
+  assert_equal "$PICK_FULL" 0
+  unset -f fleet-shepherd
   # Off the let-go pass the share's hold names it, as before.
   SHARE_LET_GO=0 pick_item "$heavy"$'\n'"$fleet" && fail "an item was picked off the let-go pass"
   [[ "$PICK_WHY" == "project share full: "* ]] || fail "a pass off the let-go read: $PICK_WHY"

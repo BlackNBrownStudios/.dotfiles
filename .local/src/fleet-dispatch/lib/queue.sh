@@ -179,7 +179,8 @@ start_failed_end() {
 
 # held_pass_why <units alone 0|1> <findings> <cluster> <load> <share> <causes> <list> -> pick_item's
 # PICK_WHY for a pass that held every item: the counts are the items each kind held, <causes> one line
-# per held item naming its cause. The lead names the kind that held the most, a tally follows when more
+# per held item naming its cause. The lead names whichever of finding, cluster and load held the most
+# items (units or the share lead only alone), a tally of every cause follows when more
 # than one cause held any, and <list> (the first items with their whys) closes it. On 2026-12-01 two
 # NotReady k3s nodes held every home-config item (cluster work) from 15:00 to 16:46 while starved pools
 # held the Unity ones, and the line read "finding firing: hc-1453, db-423, db-463, 24 more", so the
@@ -300,9 +301,9 @@ pick_item() {
       PICKED=$sfirst PLACE_HOST=$shost PICK_NOTE="; the project share cap let it go, as nothing else could start ($swhy)"
       return 0
     fi
-    # A wait for units is a full fleet (NOOP), as when units alone hold every item; with a finding or
-    # load holding another item held_pass_why names that instead (ar-4450).
-    if [ -n "$uheld" ] && [ "$fhit$mhit" = 00 ]; then
+    # A wait for units is a full fleet (NOOP), as when units alone hold every item; with a finding, cluster or
+    # load holding another item held_pass_why names that instead (ar-4450, ar-7272).
+    if [ -n "$uheld" ] && [ $(( fhit + chit + mhit )) = 0 ]; then
       PICK_FULL=1 PICK_WHY="run units: $uheld needs $uneed, $free free, so the project share cap does not let $(jq -r .slug <<<"$sfirst") go to them; $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
       return 1
     fi
