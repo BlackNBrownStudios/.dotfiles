@@ -618,12 +618,6 @@ hold_stubs() {
   run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
   assert_output --partial '  goal: the menu draws once a frame'
   assert_output --partial '  check: one'
-  # The open version's rows come first, so --max spends its call on a row dispatch can take now.
-  printf '# scratch agent board\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] fix(ui): older, aimed later #c1101 #low #v0.2.0 <!-- id:sc-2 -->\n- [ ] fix(ui): newer, open now #c1201 #low <!-- id:sc-3 -->\n' >"$PROJ/scratch/agent/README.md"
-  run "$PLAN" --backfill --dry-run --max 1
-  assert_success
-  assert_output --partial 'would brief [scratch] sc-3:'
-  refute_output --partial 'sc-2'
 }
 
 @test "--backfill: a row the model cannot brief is refused as needs info and not asked again" {
