@@ -193,7 +193,7 @@ fn a_session_asked_for_before_the_feed_has_it_stays_wanted_until_the_page_moves_
 #[test]
 fn home_says_nothing_about_proposals_before_the_read_answers() {
     let mut a = app(Tab::Home);
-    let s = screen(&mut a, 120, 40);
+    let s = screen(&mut a, 120, 44);
     assert!(
         s.contains("PROPOSALS  reading") && !s.contains("nothing proposed"),
         "{s}"
