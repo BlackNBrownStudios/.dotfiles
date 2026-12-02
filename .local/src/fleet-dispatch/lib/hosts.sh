@@ -212,7 +212,8 @@ remote_open() {
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
 # stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item
-# (cluster_login_item), a thread it resumes here, or
+# (cluster_login_item; agent-land's after-merge and after-deploy applies carry it: lwG1vz, TFs3Mt and
+# hc-1300 ran on razer-laptop, which has no ansible, age key or fleet ssh), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
