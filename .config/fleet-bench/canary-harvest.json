@@ -1,0 +1,17 @@
+{
+  "per_week": 5,
+  "per_run": 3,
+  "retries": 2,
+  "days": 7,
+  "max_chars": 1500,
+  "pts": [{"lines": 40, "pts": 1}, {"lines": 150, "pts": 2}, {"lines": 400, "pts": 3}],
+  "projects": {"dotfiles": "bats"},
+  "stacks": {
+    "bats": {
+      "tests": "^tests/.*\\.bats$",
+      "lay": "^tests/(?!vendor/)",
+      "name": "^@test \"(?<n>[^\"$`\\\\]+)\" \\{",
+      "cmd": ["tests/vendor/bats-core/bin/bats", "-f", "{filter}", "{tests}"]
+    }
+  }
+}
