@@ -68,6 +68,7 @@ impl Writer {
             key: None,
             name: Some(origin.or(from).unwrap_or(OUTBOX_ORIGIN).to_string()),
             refused: None,
+            from: from.map(str::to_string),
             person: false,
             session: false,
             triage: Triage::Off,

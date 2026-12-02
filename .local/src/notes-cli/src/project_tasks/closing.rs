@@ -659,8 +659,8 @@ pub fn reopen(
 /// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
 /// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
 /// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
-/// parent, or loses the tag when none is open. A parent that is no row of this project's tree
-/// (another project's) is left as written: this tree cannot judge it.
+/// parent, or loses the tag when none is open. Another project's parent is judged in that
+/// project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
 /// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
 pub(super) fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
     if let Err(e) = settle_parent(p, log, name, row) {
@@ -673,7 +673,7 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
-    let Some(moved) = relink(&dir, &parent) else {
+    let Some(moved) = relink(p, &dir, &parent) else {
         return Ok(());
     };
     let why = format!("{} (reopened {id})", moved.why());
@@ -762,7 +762,7 @@ pub fn tag(
     let add: Vec<String> = add
         .into_iter()
         .filter(
-            |t| match t.strip_prefix("#of/").and_then(|q| relink(&dir, q)) {
+            |t| match t.strip_prefix("#of/").and_then(|q| relink(p, &dir, q)) {
                 Some(m) => {
                     moves.push(m);
                     false
@@ -798,14 +798,14 @@ pub fn tag(
     Ok(rc)
 }
 
-/// `line` linked under each move's open row, unless that row is `line` itself: a row tagged
-/// under its own closed child would name itself.
+/// `line` moved under each move's open row, or unlinked when none is open, and off the closed
+/// parent should it carry that link already, unless the open row is `line` itself: a row tagged
+/// under its own closed child would name itself. Why: tagging a row with the closed parent it
+/// already named kept both links (ar-6522).
 fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     moves.iter().fold(line.to_string(), |l, m| match &m.onto {
-        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => {
-            md::add_tag(&l, &format!("#of/{q}"))
-        }
-        _ => l,
+        Some(q) if md::row_id(&l).as_deref() == Some(q.as_str()) => l,
+        _ => m.apply(&l),
     })
 }
 
