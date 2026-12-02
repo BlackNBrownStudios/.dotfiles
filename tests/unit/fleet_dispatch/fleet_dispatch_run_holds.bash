@@ -3,16 +3,6 @@
 
 load 'common'
 
-# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
-# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
-landing_rows() {
-  local p="$1"; shift
-  fleet_state 0
-  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
-    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-}
-
 # share_history <capped> <other> -- items started and closed today: <capped> on game (the capped project in
 # these tests, DISPATCH_PROJECT_SHARE=game:30) and <other> on app, the starts the project share counts.
 share_history() {

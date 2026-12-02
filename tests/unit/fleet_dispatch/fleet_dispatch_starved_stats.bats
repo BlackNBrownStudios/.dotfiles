@@ -123,7 +123,7 @@ load 'main'
 
 # 2026-11-22: an urgent item sat 100 min behind "starved pool:unity" while the probe's last pass named
 # another item's run-floor start, so the gate holding it showed nowhere the watch reads (ar-3172).
-@test "starved names the firing finding that holds each waiting item, none an urgent item goes past, and unreadable findings" {
+@test "starved names the firing finding that holds each waiting item, an urgent one too, never a starved pool, and unreadable findings" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
   queued_item rush urgent "$old"
@@ -134,17 +134,18 @@ load 'main'
   assert_failure
   assert_output --partial "stuck (high, queued $old)"
   refute_output --partial 'held by finding'
-  findings "$(finding starved pool:unity)"
+  findings "$(finding starved host)"
   run cmd_starved
   assert_failure
-  assert_output --partial "stuck (high, queued $old, held by finding starved pool:unity)"
-  # An urgent item goes past a starved pool (pool_pass), so the pool is not what holds it.
-  assert_output --partial "rush (urgent, queued $old)"
-  # A finding scoped to another repo holds nothing here.
-  findings "$(finding starved pool:unity '["other-repo"]')"
+  assert_output --partial "stuck (high, queued $old, held by finding starved host)"
+  # 2026-12-01: no urgent pass any more (the human: block none): a finding that holds, holds an urgent item too.
+  assert_output --partial "rush (urgent, queued $old, held by finding starved host)"
+  # A starved CI pool holds nothing, scoped to this repo or naming none.
+  findings "$(finding starved pool:unity)" "$(finding starved pool:unity '["game"]' capacity)"
   run cmd_starved
   assert_failure
   assert_output --partial "stuck (high, queued $old)"
+  refute_output --partial 'held by finding'
   # Unreadable findings hold every item in a pass, and the probe says so.
   stub fleet-bench 'exit 1'
   run cmd_starved
