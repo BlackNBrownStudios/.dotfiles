@@ -128,7 +128,9 @@ impl QueueView {
         };
         match n.table.as_ref().filter(|t| t.tab == "flow") {
             Some(t) if t.section == hub_core::flow::STATE_TABLE && !t.state.is_empty() => {
+                // A new chip is a new view: the selection goes to its top, as `f` puts it.
                 self.table.view.state = t.state.into();
+                (self.table.sel, self.table.top) = (0, 0);
             }
             Some(t) if t.section == "candidates" => self.cands_open = true,
             _ => {}

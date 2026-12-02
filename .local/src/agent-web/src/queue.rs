@@ -210,7 +210,8 @@ fn render(
         .or_else(|| old_stuck.then_some("running"))
         .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
         .unwrap_or("ready");
-    let stuck_on = old_stuck || q.stuck == "1";
+    // Up next has no stuck rows and draws no stuck tiles, so the filter is off there.
+    let stuck_on = state != "ready" && (old_stuck || q.stuck == "1");
     let view = View::new::<QueueRow>(&q.q, state, &q.sort, &q.dir);
     let (mut shown, mut table) = view.summary(&rows);
     let stuck = shown.iter().filter(|r| r.stuck()).count();
@@ -731,6 +732,9 @@ mod tests {
             (&"running".into(), &true.into())
         );
         assert_eq!(slugs(&old), stuck);
+        // NEGATIVE CONTROL: up next draws no stuck tiles, so the filter cannot strand it empty.
+        let ready = render(vec![], &qs("s=ready&stuck=1"), now);
+        assert_eq!(ready["stuck_on"], false);
     }
 
     #[test]

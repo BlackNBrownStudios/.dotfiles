@@ -970,8 +970,14 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
         ..QueueView::default()
     };
     for (n, chip) in [(1, "running"), (2, "on a PR"), (0, "ready")] {
+        (v.table.sel, v.table.top) = (5, 3);
         v.follow(hub_core::flow::Pick::Node(&r.nodes[n]));
         assert_eq!(v.table.view.state, chip);
+        assert_eq!(
+            (v.table.sel, v.table.top),
+            (0, 0),
+            "{chip}: the selection is the new view's top"
+        );
     }
     assert!(!v.cands_open);
     v.follow(hub_core::flow::Pick::Node(&r.nodes[3]));

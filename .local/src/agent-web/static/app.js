@@ -464,6 +464,12 @@ function seekSection() {
 // (`#daily/status/inbox`) or the project a `#p:` link opens (`#projects/notes-cockpit`).
 // The retired `#outbox` is Daily's outbox (`#daily/outbox`); `#focus/<note>` is `#daily/<note>`.
 // After a `?` is the tab's own view state, so a view can be linked (`#sessions/runners?rs=failed`).
+// The link's own query, then each `key=value` of the moved name's view whose key it lacks.
+function movedQuery(query, view = "") {
+  const has = new URLSearchParams(query);
+  const add = view.split("&").filter((kv) => kv && !has.has(kv.split("=")[0]));
+  return [query, ...add].filter(Boolean).join("&");
+}
 function route(hash) {
   const [h, q = ""] = String(hash || "").replace(/^#/, "").split(/\?(.*)/s);
   let query = q;
@@ -473,9 +479,10 @@ function route(hash) {
   try { arg = decodeURIComponent(arg); } catch (e) { /* keep it as typed */ }
   if (name === "outbox" && !arg) arg = "outbox";
   // A section that left its tab keeps the query as written: it is that section's view, not the
-  // retired tab's table (`#fleet/tokens?q=x` is Costs' q).
+  // retired tab's table (`#fleet/tokens?q=x` is Costs' q). Its chip or search is added under any
+  // key the link does not set (`#flow/pr?q=x` is on a PR, searched).
   const moved = MOVED[name + "/" + arg.toLowerCase()];
-  if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: query || moved[2] || "", section: moved[1] });
+  if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: movedQuery(query, moved[2]), section: moved[1] });
   const old = Object.hasOwn(RETIRED_TAB_PAGES, name) ? RETIRED_TAB_PAGES[name] : null;
   if (old && query) {
     // The retired tab's table keeps its view under the prefix it has on its new tab.

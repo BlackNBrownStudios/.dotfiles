@@ -145,6 +145,8 @@ const refreshQueue = coalesce(async () => {
       setQuery(tblSet(st.views.flow, { q: arg })); refreshQueue();
     } else st.arg = "";
   }
+  // The rail may have answered first, before there was a table to set its chip on.
+  if (st.tab === "flow" && d && !st.arg) qSync();
   if (st.tab === "flow") renderQueue();
   renderQueueBadge();
 });

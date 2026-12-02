@@ -342,6 +342,21 @@ test("the rail's own pick names a state the read did not serve: the URL takes it
   } finally { reply = {}; }
 });
 
+test("a cold load whose rail answered before the table still reads the rail's pick", async () => {
+  load(data, { table: null }, "");
+  asked = [];
+  reply = (url) => url.includes("s=running") ? answer(running, "running") : data;
+  try {
+    run(`qfl.data = ${JSON.stringify({ line: rail({ open: "running" }) })}; qSync()`);
+    assert.deepEqual(asked, [], "no table yet: nothing to set the chip on");
+    run("refreshQueue()");
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(run("st.views.flow"), "s=running");
+    assert.equal(run("qst.state"), "running");
+    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue")), ["/api/queue", "/api/queue?s=running"]);
+  } finally { reply = {}; }
+});
+
 test("a sorted header says its direction, and the number columns are n", () => {
   const sorted = (c) => ({ ...c, sort: "desc", next_dir: "asc", next_sort: "run" });
   load(answer(running, "running", { table: { sort: "run", dir: "desc", columns: QCOLS.map((k) => (k === "run" ? sorted(col(k)) : col(k))) } }));
