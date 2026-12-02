@@ -105,6 +105,21 @@ attach_missing() {
   elif [ "$n" -gt 0 ] || [ "$m" -gt 0 ]; then
     announce "~: $what (dotfiles-deploy --apply --missing)"
   fi
+  attach_manager "$out"
+}
+
+# attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. The merge
+# hook reloads on a pulled unit or environment.d edit, but a file the pull added is linked only by
+# attach_missing, after that reload, so a new unit or PATH conf stayed unread until the next boot
+# (ar-5878). Reload once more when this pass linked one.
+attach_manager() {
+  printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  if systemctl --user daemon-reload 2>/dev/null; then
+    announce "~: linked a user unit or environment.d file, reloaded systemd --user"
+  else
+    announce "~: linked a user unit or environment.d file, and systemctl --user daemon-reload failed; run it by hand"
+  fi
 }
 
 # attach_skills -> one line when it changed a link or failed, nothing otherwise. Idempotent and quiet,

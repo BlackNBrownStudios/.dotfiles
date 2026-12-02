@@ -37,13 +37,15 @@ setup() {
   assert_output ""
 }
 
-@test "environment.d puts ~/.local/bin first on the user manager PATH" {
-  run grep -E '^PATH=' "$ROOT/.config/environment.d/10-path.conf"
-  assert_output 'PATH=${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}'
+@test "environment.d gives the user manager a whole PATH with ~/.local/bin first" {
+  run grep -cE '^PATH=\$\{HOME\}/\.local/bin:\$\{HOME\}/\.cargo/bin:' "$ROOT/.config/environment.d/10-path.conf"
+  assert_output 1
+  run grep -E '^PATH=.*[$][{]PATH[}]' "$ROOT/.config/environment.d/10-path.conf"
+  assert_failure
   gen=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
   [ -x "$gen" ] || skip "no systemd environment generator on this host"
   d="$BATS_TEST_TMPDIR/cfg"; mkdir -p "$d/environment.d"
   cp "$ROOT/.config/environment.d/10-path.conf" "$d/environment.d/"
   run env -i HOME=/home/u PATH=/usr/local/bin:/usr/bin XDG_CONFIG_HOME="$d" "$gen"
-  assert_line 'PATH=/home/u/.local/bin:/home/u/.cargo/bin:/usr/local/bin:/usr/bin'
+  assert_line --regexp '^PATH=/home/u/\.local/bin:/home/u/\.cargo/bin:.*:/usr/bin(:|$)'
 }
