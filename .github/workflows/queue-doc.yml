@@ -6,8 +6,8 @@ name: queue doc
 # catches an intake caller that landed in this repo (ar-4243). A case that skips fails the run.
 # It also runs tests/unit/agent_queue/admission_table.bats on the overlay's admission.json, the table of
 # every intake exemption (ar-6692): its ids against the code that reads them, skipped here like QUEUE.md.
-# And tests/unit/agent_queue/stages_registry.bats on the overlay's stages.json, the one list of the work flow's
-# states and stages (ar-7245): the overlay's copy against this repo's fixture, skipped here the same way.
+# And tests/unit/agent_queue/flow_registry.bats on the overlay's flow.json, the one list of the work flow's
+# states, arrows, loops and exits (ar-7245, ar-7261): the overlay's copy against this repo's fixture, skipped here the same way.
 on:
   workflow_call:
     inputs:
@@ -61,10 +61,10 @@ jobs:
           cat "$RUNNER_TEMP/tap"
           if grep -q '# skip' "$RUNNER_TEMP/tap"; then echo "::error::an admission_table.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
           exit "$rc"
-      - name: stages.json against its public fixture
+      - name: flow.json against its public fixture
         if: ${{ !cancelled() }}   # its own check: a red step above must not hide a registry drift
         run: |
-          rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/stages_registry.bats > "$RUNNER_TEMP/stages-tap" || rc=$?
-          cat "$RUNNER_TEMP/stages-tap"
-          if grep -q '# skip' "$RUNNER_TEMP/stages-tap"; then echo "::error::a stages_registry.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
+          rc=0; DOTFILES_PRIVATE="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/flow_registry.bats > "$RUNNER_TEMP/flow-tap" || rc=$?
+          cat "$RUNNER_TEMP/flow-tap"
+          if grep -q '# skip' "$RUNNER_TEMP/flow-tap"; then echo "::error::a flow_registry.bats case skipped: the private checkout is not where DOTFILES_PRIVATE points"; exit 1; fi
           exit "$rc"

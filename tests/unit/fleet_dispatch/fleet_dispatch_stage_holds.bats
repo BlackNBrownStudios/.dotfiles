@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# fleet-dispatch, the stage switches: each stage of the registry (stages.json, the fixture under
-# tests/fixtures/stages) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
+# fleet-dispatch, the stage switches: each stage of the registry (flow.json, the fixture under
+# tests/fixtures/flow) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
 # Promote stops every automatic board -> queue move but the human's own Start; dispatch stops starts only;
 # land stops settle; `stopped` lists each held stage (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
@@ -89,7 +89,7 @@ setup_rows() {
   assert_success
   refute_output --partial 'Promote held'
   # A registry that cannot be read holds every stage, and says why.
-  AGENT_STAGES_FILE="$SANDBOX/missing.json" run cmd_stopped
+  AGENT_FLOW_FILE="$SANDBOX/missing.json" run cmd_stopped
   assert_output --partial 'names no hold for it, so its switch cannot be read. Clears once its switch can be read.'
   # NEGATIVE CONTROL: nothing held, nothing printed.
   stub agent-hold 'exit 0'

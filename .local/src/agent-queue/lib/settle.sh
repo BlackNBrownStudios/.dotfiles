@@ -438,7 +438,7 @@ settle_ask() {
 }
 
 # settle_stamp <slug> <ask id> -- each queued item after the failed <slug> that does not name the ask yet gets
-# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, stages.json).
+# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, flow.json).
 settle_stamp() {
   local slug=$1 aid=$2 i SF
   local -a chain=() files=()

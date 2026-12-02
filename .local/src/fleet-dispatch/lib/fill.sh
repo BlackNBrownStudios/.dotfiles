@@ -570,7 +570,7 @@ promote() {
 }
 
 # promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
-# stage's step on the chain log (stages.json; P5's pipeline view counts promotions there) and the activity line.
+# stage's step on the chain log (flow.json; P5's pipeline view counts promotions there) and the activity line.
 # A chain that filed every phase on its own row queued nothing (no slug), so it promoted nothing here.
 promoted_log() {
   local project=$1 lane=$2 id=$3 slug=$4 title=$5 tags=$6 plan=${7-}

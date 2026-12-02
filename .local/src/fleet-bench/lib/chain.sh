@@ -377,17 +377,19 @@ ingest_flow() {
        out: (reduce ($ev[] | out_kind) as $k ({merged: 0, done: 0, dup: 0, moved: 0, dropped: 0}; .[$k] += 1))}' "$BENCH_INGEST"
 }
 
-# pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the stage registry, in its order; says so
-# and fails when it cannot be read, names no state, or has a state or stage with no id.
+# pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the flow registry, in its order; says so
+# and fails when it cannot be read, names no state, or has a state or arrow with no id. The registry's `arrows`
+# go out under `stages` on purpose: pipeline.json and its readers keep that key until the Flow tab phases
+# (plan expressive-conjuring-twilight P4, P5) rename it with them.
 pipeline_registry() {
-  jq -ce '{states: [.states[].id], stages: [.stages[] | {id, from, to}]}
+  jq -ce '{states: [.states[].id], stages: [.arrows[] | {id, from, to}]}
     | select(.states != [] and all(.states[], .stages[].id; type == "string"))' "$(stage_file)" 2>/dev/null ||
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }
 
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
-# (stages.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
+# (flow.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
 # {stage: <id>, from, to, ...} with the same fields, so a stage's verdict sits on the arrow, never on a step of its
 # own (plan lib-caller-sh-69-caller-hand-breezy-prism P5). A registry that cannot be read is a failed rollup,
 # never a list of our own. WIP and the age of what sits in a

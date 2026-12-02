@@ -281,7 +281,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   grep -q "hb is work the human asked for" "$a"
   [ -n "$(item queued hb)" ]
   [ "$(field "$(item queued hb)" dead_ask)" = "$id" ]
-  # The stamp is an item-set under queue, a pair stages.json takes; an `asked` there is refused and dropped.
+  # The stamp is an item-set under queue, a pair flow.json takes; an `asked` there is refused and dropped.
   assert_called "--stage queue --action item-set --from game --item hb"
   assert_called "--why dead_ask=$id: ha failed"
   run grep -q -- '--stage queue --action asked' "$NOTES_FIXTURE/calls.log"

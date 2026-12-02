@@ -20,7 +20,7 @@
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
-//! The `intake` stage's hold (`agent-hold set intake`, the switch stages.json names) is the same for
+//! The `intake` stage's hold (`agent-hold set intake`, the switch flow.json names) is the same for
 //! every board at once, read before the per-project tag.
 //! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
 //! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on

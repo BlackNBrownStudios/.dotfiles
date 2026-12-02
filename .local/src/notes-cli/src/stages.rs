@@ -1,10 +1,10 @@
-//! The reader of `stages.json`, the one list of the work flow's states and stages (plan
+//! The reader of `flow.json`, the one list of the work flow's states and arrows (plan
 //! lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three things from it: the states
 //! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
 //! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
 //! write against. The notes gate takes the `intake` stage's switch from it, its `hold` (`intake_held`).
-//! It reads `agent_core::stages::file()`: `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private
-//! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/stages/stages.json`;
+//! It reads `agent_core::stages::file()`: `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
+//! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/flow/flow.json`;
 //! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
 //! check a write against, so `ingest record` refuses it and `log --steps` fails, each saying why: a
 //! missing registry stops the ledger loudly, it never lets an unknown name in.
@@ -26,7 +26,7 @@ impl Registry {
         &self.states
     }
 
-    /// The ledger stages, in registry order (stages first, then `ledger_other`).
+    /// The ledger stages, in registry order (the arrows' first, then `ledger_other`).
     pub fn ledger_stages(&self) -> impl Iterator<Item = &str> {
         self.ledger.iter().map(|(s, _)| s.as_str())
     }
@@ -75,7 +75,7 @@ impl Registry {
 const NAMED: [&str; 4] = ["inbox", "backlog", "running", "done"];
 
 #[cfg(test)]
-const FIXTURE: &str = include_str!("../../../../tests/fixtures/stages/stages.json");
+const FIXTURE: &str = include_str!("../../../../tests/fixtures/flow/flow.json");
 
 /// The registry `text` holds. The state names are leaked once, so a step's name is `&'static str`
 /// as the replay's rows need; a process reads one registry.
@@ -110,15 +110,15 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     if states.last() != Some(&"done") {
         return Err("`done` is not the last state".into());
     }
-    let stages = doc["stages"].as_array().ok_or("stages is not a list")?;
-    let holds = stages
+    let arrows = doc["arrows"].as_array().ok_or("arrows is not a list")?;
+    let holds = arrows
         .iter()
         .filter_map(|s| match (s["id"].as_str(), s["hold"].as_str()) {
             (Some(id), Some(h)) if !h.is_empty() => Some((id.to_string(), h.to_string())),
             _ => None,
         })
         .collect();
-    let rows = stages.iter().map(|s| &s["ledger"]).chain(
+    let rows = arrows.iter().map(|s| &s["ledger"]).chain(
         doc["ledger_other"]
             .as_array()
             .map(Vec::as_slice)
@@ -141,14 +141,14 @@ pub fn registry() -> Result<&'static Registry, &'static str> {
     static REG: OnceLock<Result<Registry, String>> = OnceLock::new();
     REG.get_or_init(|| {
         #[cfg(test)]
-        if std::env::var_os("AGENT_STAGES_FILE").is_none() {
+        if std::env::var_os("AGENT_FLOW_FILE").is_none() {
             return Ok(Registry::fixture());
         }
         let f = agent_core::stages::file();
         std::fs::read_to_string(&f)
             .map_err(|e| e.to_string())
             .and_then(|t| parse(&t))
-            .map_err(|e| format!("the stage registry {} is unreadable ({e}): the overlay's .config/agentctl/stages.json", f.display()))
+            .map_err(|e| format!("the stage registry {} is unreadable ({e}): the overlay's .config/agentctl/flow.json", f.display()))
     })
     .as_ref()
     .map_err(String::as_str)
@@ -162,7 +162,7 @@ pub fn check_write(stage: &str, action: &str) -> Result<(), String> {
         .and_then(|r| r.check(stage, action))
 }
 
-/// The `intake` stage's switch: its hold (the resource stages.json names, `agent-hold set intake`) closes
+/// The `intake` stage's switch: its hold (the resource flow.json names, `agent-hold set intake`) closes
 /// every board to new agent rows at once, the fleet-wide form of `#intake/paused` (`gate.rs`). `Some` is
 /// the hold's line (`held: intake since <t> by <who>: <reason>`), `None` an open intake. Read once a
 /// process, as the cap is; `agent-hold check --no-caller` so a session's own grant opens nothing. A
@@ -260,11 +260,11 @@ mod tests {
     #[test]
     fn a_registry_that_is_not_json_or_lacks_a_state_the_replay_names_is_an_error() {
         assert!(parse("not json").is_err());
-        assert!(parse(r#"{"states":[],"stages":[]}"#).is_err());
+        assert!(parse(r#"{"states":[],"arrows":[]}"#).is_err());
         let st = r#"[{"id":"inbox"},{"id":"backlog"},{"id":"running"},{"id":"done"}]"#;
         let doc = |states: &str, actions: &str| {
             format!(
-                r#"{{"states":{states},"stages":[{{"ledger":{{"stage":"x","actions":{actions}}}}}]}}"#
+                r#"{{"states":{states},"arrows":[{{"ledger":{{"stage":"x","actions":{actions}}}}}]}}"#
             )
         };
         assert!(parse(&doc(st, "[1]")).is_err());

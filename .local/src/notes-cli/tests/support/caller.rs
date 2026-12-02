@@ -17,7 +17,7 @@ pub const SETTINGS_REGISTRY: &str = concat!(
 /// The stage registry the intake hold's name is read from: the public fixture, never the overlay's.
 pub const STAGES_FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/fixtures/stages/stages.json"
+    "/../../../tests/fixtures/flow/flow.json"
 );
 
 /// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
@@ -95,6 +95,6 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
         .env("AGENT_ADMISSION_FILE", ADMISSION_FILE)
         .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
-        .env("AGENT_STAGES_FILE", STAGES_FILE)
+        .env("AGENT_FLOW_FILE", STAGES_FILE)
         .env("PATH", format!("{}:{path}", settings_bin().display()));
 }

@@ -179,7 +179,7 @@ pub(crate) mod tests {
     pub(crate) fn snapshot(rows: &[(&str, u64, f64, f64)]) -> Pipeline {
         let is_stage = |id: &str| {
             agent_core::stages::fixture()
-                .stages
+                .arrows
                 .iter()
                 .any(|g| g.id == id)
         };

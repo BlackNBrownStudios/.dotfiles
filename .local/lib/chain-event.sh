@@ -8,7 +8,7 @@
 #
 #   chain_event <stage> <action> <from> <text> [notes ingest record flags...]
 #
-# The stage and action are a pair the stage registry (`stages.json`) names; notes refuses any other.
+# The stage and action are a pair the stage registry (`flow.json`) names; notes refuses any other.
 # On a fleet worker the line goes to that worker's own record; the lease holder's `fleet-dispatch record`
 # reads it over ssh (worker_records). Best effort, like the record itself: a step never fails because its
 # log line did not land, but a refused or failed write says so on stderr, so a dropped event is seen.
