@@ -11,9 +11,10 @@
 #   (c) the real file, the overlay's copy, equals the fixture, and each state's bound is a key of the overlay's
 #       kpi-thresholds (skipped where the overlay is absent, as in public CI; the queue-doc workflow runs it where
 #       it is, and a skip fails that run).
-#   (d) the docs name exactly these arrows (plan P1b, ar-7255): the arrows of QUEUE.md's flow diagram, and in
-#       ARCHITECTURE.md "Words" both the diagram's arrows and the entries that open "the arrow from" (ar-7237's names),
-#       with a planted extra arrow as the negative control. Read from the overlay, so skipped like (c).
+#   (d) the docs name exactly the registry's arrows, loops and exits (plans P1b, ar-7255, and expressive-conjuring-twilight
+#       P6, ar-7265): ARCHITECTURE.md "Words" is the one picture, so its diagram names each arrow, and its entries that open
+#       "the arrow from", "the loop from" and "the exit from" name each arrow, loop and exit (ar-7237's names); QUEUE.md
+#       holds no copy. A planted extra of each kind is the negative control. Read from the overlay, so skipped like (c).
 # DOTFILES_PRIVATE names the overlay checkout (default ~/.dotfiles-private, the main checkout, which lacks the file
 # until the private PR lands); run it from a worktree with DOTFILES_PRIVATE pointing at the sibling private worktree.
 # Each check takes the file as an argument, so a negative control runs it on a planted copy.
@@ -27,7 +28,6 @@ setup() {
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   REAL="$PRIVATE/.config/agentctl/flow.json"
   KPI="$PRIVATE/.config/agentctl/kpi-thresholds"
-  QUEUE_MD="$PRIVATE/.config/agentctl/QUEUE.md"
   ARCH_MD="$PRIVATE/.config/agentctl/ARCHITECTURE.md"
 }
 
@@ -45,15 +45,16 @@ arrows() {
          prev = $0 }' | sort
 }
 
-# word_arrows <file> -> each ARCHITECTURE.md "Words" entry that opens "the arrow from", by its word, sorted
-word_arrows() {
-  awk '$0 == "## Words" {s=1; next} s && /^## / {exit} s' "$1" | sed -nE 's/^- `([a-z0-9_-]+)`: the arrow from .*/\1/p' | sort
+# word_entries <kind> <file> -> each ARCHITECTURE.md "Words" entry that opens "the <kind> from" (arrow, loop or exit),
+# by its word, sorted
+word_entries() {
+  awk '$0 == "## Words" {s=1; next} s && /^## / {exit} s' "$2" | sed -nE "s/^- \`([a-z0-9_-]+)\`: the $1 from .*/\\1/p" | sort
 }
 
-# have_docs -> fails naming the first of the overlay's registry and two docs that is missing
+# have_docs -> fails naming the first of the overlay's registry and ARCHITECTURE.md that is missing
 have_docs() {
   local f
-  for f in "$REAL" "$QUEUE_MD" "$ARCH_MD"; do [ -f "$f" ] || fail "no $f: the overlay must carry the registry and the docs that name its arrows"; done
+  for f in "$REAL" "$ARCH_MD"; do [ -f "$f" ] || fail "no $f: the overlay must carry the registry and the doc that names its arrows, loops and exits"; done
 }
 
 # missing_bounds <flow.json> -> each state's bound that the overlay's kpi-thresholds has no key for, one a line
@@ -61,19 +62,19 @@ missing_bounds() {
   comm -23 <(jq -r '.states[].bound // empty' "$1" | sort) <(sed -nE 's/^([a-z0-9_]+)=.*/\1/p' "$KPI" | sort)
 }
 
-# check_docs <flow.json> <QUEUE.md> <ARCHITECTURE.md> -> each name one side has and the other lacks, one a line;
-# none when the three doc lists each name exactly the registry's arrows
+# check_docs <flow.json> <ARCHITECTURE.md> -> each name one side has and the other lacks, one a line; none when
+# Words names exactly the registry's arrows (diagram and entries), loops and exits
 check_docs() {
   local want name list
-  want=$(jq -r '.arrows[].id' "$1" | sort)
-  for name in "QUEUE.md flow diagram" "ARCHITECTURE.md Words diagram" "ARCHITECTURE.md Words entries"; do
+  for name in "arrow diagram" "arrow entries" "loop entries" "exit entries"; do
     case $name in
-      QUEUE*) list=$(fenced 'The flow: inbox to ledger' "$2" | arrows) ;;
-      *diagram) list=$(fenced Words "$3" | arrows) ;;
-      *) list=$(word_arrows "$3") ;;
+      "arrow diagram") want=$(jq -r '.arrows[].id' "$1" | sort); list=$(fenced Words "$2" | arrows) ;;
+      "arrow entries") want=$(jq -r '.arrows[].id' "$1" | sort); list=$(word_entries arrow "$2") ;;
+      "loop entries") want=$(jq -r '.loops[].id' "$1" | sort); list=$(word_entries loop "$2") ;;
+      *) want=$(jq -r '.exits[].id' "$1" | sort); list=$(word_entries exit "$2") ;;
     esac
-    comm -23 <(echo "$want") <(grep . <<<"$list") | sed "s/^/$name: no arrow /; s/\$/ (flow.json has it)/"
-    comm -13 <(echo "$want") <(grep . <<<"$list") | sed "s/^/$name: names /; s/\$/, which flow.json lacks/"
+    comm -23 <(echo "$want") <(grep . <<<"$list") | sed "s/^/ARCHITECTURE.md Words $name: no /; s/\$/ (flow.json has it)/"
+    comm -13 <(echo "$want") <(grep . <<<"$list") | sed "s/^/ARCHITECTURE.md Words $name: names /; s/\$/, which flow.json lacks/"
   done
 }
 
@@ -201,26 +202,29 @@ check_schema() {
   assert_output 'step_age_p90_planted_max'
 }
 
-@test "the docs name exactly the registry's arrows: QUEUE.md's flow arrows, the Words diagram and its arrow entries" {
-  has_private || skip "private: $PRIVATE is not a checkout, the docs' arrows unchecked"
+@test "the docs name exactly the registry's arrows, loops and exits: ARCHITECTURE.md Words, diagram and entries" {
+  has_private || skip "private: $PRIVATE is not a checkout, the docs' names unchecked"
   have_docs
-  run check_docs "$REAL" "$QUEUE_MD" "$ARCH_MD"
+  run check_docs "$REAL" "$ARCH_MD"
   assert_output ''
 }
 
-@test "negative control: a planted extra arrow, and a planted extra arrow in each doc, are reported" {
-  has_private || skip "private: $PRIVATE is not a checkout, the docs' arrows unchecked"
+@test "negative control: a planted extra arrow, loop and exit in the registry, and in Words, are each reported" {
+  has_private || skip "private: $PRIVATE is not a checkout, the docs' names unchecked"
   have_docs
-  jq '.arrows += [{"id": "planted"}]' "$REAL" >"$BATS_TEST_TMPDIR/s.json"
-  run check_docs "$BATS_TEST_TMPDIR/s.json" "$QUEUE_MD" "$ARCH_MD"
-  assert_output --partial 'QUEUE.md flow diagram: no arrow planted (flow.json has it)'
-  assert_output --partial 'ARCHITECTURE.md Words diagram: no arrow planted (flow.json has it)'
-  assert_output --partial 'ARCHITECTURE.md Words entries: no arrow planted (flow.json has it)'
-  sed 's/--promote-->/--promote--> x --planted-->/' "$QUEUE_MD" >"$BATS_TEST_TMPDIR/q.md"
-  sed 's/--land-->/--land--> x --planted-->/' "$ARCH_MD" |
-    awk '{print} /^- `land`: the arrow from/ {print "- `planted`: the arrow from x to y."}' >"$BATS_TEST_TMPDIR/a.md"
-  run check_docs "$REAL" "$BATS_TEST_TMPDIR/q.md" "$BATS_TEST_TMPDIR/a.md"
-  assert_output --partial 'QUEUE.md flow diagram: names planted, which flow.json lacks'
-  assert_output --partial 'ARCHITECTURE.md Words diagram: names planted, which flow.json lacks'
-  assert_output --partial 'ARCHITECTURE.md Words entries: names planted, which flow.json lacks'
+  jq '.arrows += [{"id": "planted-arrow"}] | .loops += [{"id": "planted-loop"}] | .exits += [{"id": "planted-exit"}]' "$REAL" >"$BATS_TEST_TMPDIR/s.json"
+  run check_docs "$BATS_TEST_TMPDIR/s.json" "$ARCH_MD"
+  assert_output --partial 'ARCHITECTURE.md Words arrow diagram: no planted-arrow (flow.json has it)'
+  assert_output --partial 'ARCHITECTURE.md Words arrow entries: no planted-arrow (flow.json has it)'
+  assert_output --partial 'ARCHITECTURE.md Words loop entries: no planted-loop (flow.json has it)'
+  assert_output --partial 'ARCHITECTURE.md Words exit entries: no planted-exit (flow.json has it)'
+  sed 's/--land-->/--land--> x --planted-arrow-->/' "$ARCH_MD" |
+    awk '{print} /^- `land`: the arrow from/ {print "- `planted-arrow`: the arrow from x to y."}
+         /^- `requeue`: the loop from/ {print "- `planted-loop`: the loop from x to y."}
+         /^- `cancelled`: the exit from/ {print "- `planted-exit`: the exit from x."}' >"$BATS_TEST_TMPDIR/a.md"
+  run check_docs "$REAL" "$BATS_TEST_TMPDIR/a.md"
+  assert_output --partial 'ARCHITECTURE.md Words arrow diagram: names planted-arrow, which flow.json lacks'
+  assert_output --partial 'ARCHITECTURE.md Words arrow entries: names planted-arrow, which flow.json lacks'
+  assert_output --partial 'ARCHITECTURE.md Words loop entries: names planted-loop, which flow.json lacks'
+  assert_output --partial 'ARCHITECTURE.md Words exit entries: names planted-exit, which flow.json lacks'
 }
