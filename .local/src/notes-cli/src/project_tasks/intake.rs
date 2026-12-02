@@ -31,17 +31,7 @@ pub(crate) fn file(
     let typed = text.trim();
     let lane = writer.epic_lane(typed, lane);
     refuse_carried_origin(typed)?;
-    // A stamped row's text is its first line and any later lines go before its details, so
-    // the tags and id marker land on the row line, the only line a pick or the board reads.
-    let (text, more) = typed.split_once('\n').unwrap_or((typed, ""));
-    let text = text.trim_end();
-    if text.is_empty() {
-        bail!("nothing to add (provide task text)");
-    }
-    let mut row_details = details.to_vec();
-    if !more.trim().is_empty() {
-        row_details.insert(0, md::dedent(more));
-    }
+    let (text, row_details) = row_line(typed, details)?;
     let want = want_arg.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = to_arg.map(parse_to).transpose()?;
@@ -63,16 +53,6 @@ pub(crate) fn file(
     if lane == Lane::Human && !projects::is_typed(text) {
         return inbox_untyped(p, log, &proj_dir, name, typed, to, details, want);
     }
-    if refuse_twin(&path, &content, text, writer.key.as_deref()) {
-        // A human's want that joins an open row must still mark it, and the ingest record must say whose
-        // words it is: dropped here the row counted against the project share (ar-6060).
-        if want.is_some_and(crate::projects::human_channel) && lane == Lane::Agent {
-            if let Err(e) = stamp_twin_requested(p, &path, &content, text, name, lane, want) {
-                eprintln!("could not mark the open row #requested: {e}");
-            }
-        }
-        return Ok(3);
-    }
     let d = Draft {
         name,
         text,
@@ -87,7 +67,26 @@ pub(crate) fn file(
         path,
         content,
     };
+    if d.joins_twin(p, writer) {
+        return Ok(3);
+    }
     propose(p, log, &d, writer, systems, inbox)
+}
+
+/// The row line of `typed` and the details it files with: a stamped row's text is its first line
+/// and any later lines go before its details, so the tags and id marker land on the row line, the
+/// only line a pick or the board reads.
+fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a str, Vec<String>)> {
+    let (text, more) = typed.split_once('\n').unwrap_or((typed, ""));
+    let text = text.trim_end();
+    if text.is_empty() {
+        bail!("nothing to add (provide task text)");
+    }
+    let mut row_details = details.to_vec();
+    if !more.trim().is_empty() {
+        row_details.insert(0, md::dedent(more));
+    }
+    Ok((text, row_details))
 }
 
 /// A row [`file`] has read and found no twin for: what each later step reads.
@@ -104,6 +103,26 @@ struct Draft<'a> {
     cur: Option<V>,
     path: PathBuf,
     content: String,
+}
+
+impl Draft<'_> {
+    /// Whether the row is a twin of an open one, refused (exit 3). A human's want that joins an
+    /// open row must still mark it, and the ingest record must say whose words it is: dropped here
+    /// the row counted against the project share (ar-6060).
+    fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
+        if !refuse_twin(&self.path, &self.content, self.text, writer.key.as_deref()) {
+            return false;
+        }
+        if self.want.is_some_and(crate::projects::human_channel) && self.lane == Lane::Agent {
+            let (path, content, text) = (&self.path, &self.content, self.text);
+            if let Err(e) =
+                stamp_twin_requested(p, path, content, text, self.name, self.lane, self.want)
+            {
+                eprintln!("could not mark the open row #requested: {e}");
+            }
+        }
+        true
+    }
 }
 
 /// `d`'s row, built and held to the board's grammar: an inboxing writer's goes to the outbox, and
