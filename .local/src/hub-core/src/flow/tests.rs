@@ -445,8 +445,8 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!(r.head.unwrap().key, "promote");
 }
 
-#[test]
-fn each_link_switch_says_what_a_click_does() {
+/// A rail with promote held by the human, land by a session's claim, and dispatch paused by a gate.
+fn switched() -> Rail {
     let row = |resource: &str, can_release| crate::settings_live::HoldRow {
         resource: resource.into(),
         by: "human".into(),
@@ -464,11 +464,13 @@ fn each_link_switch_says_what_a_click_does() {
         paused: Some("no account has room".into()),
         ..Verdict::default()
     });
-    let r = build(
-        Some(&q),
-        None,
-        &Stages::of(Ok(agent_core::stages::fixture()), &holds),
-    );
+    let reg = agent_core::stages::fixture();
+    build(Some(&q), None, &Stages::of(Ok(reg), &holds))
+}
+
+#[test]
+fn each_link_switch_says_what_a_click_does() {
+    let r = switched();
     let at = |k: &str| {
         let l = link_at(&r, k);
         (l.state, l.switch, l.hold.as_str())
@@ -482,17 +484,20 @@ fn each_link_switch_says_what_a_click_does() {
         at("dispatch"),
         (LinkState::Paused, Toggle::None, "dispatch")
     );
-    // The held detail names who, since, until and why.
-    let stop = link_at(&r, "promote").stop.clone().unwrap();
-    assert!(
-        stop.starts_with("held by human since ")
-            && stop.contains(" until Dec 01 14:00: held from Flow"),
-        "{stop}"
-    );
     let json = serde_json::to_value(link_at(&r, "promote")).unwrap();
     assert_eq!(
         (json["switch"].as_str(), json["hold"].as_str()),
         (Some("release"), Some("promote"))
+    );
+}
+
+#[test]
+fn a_held_link_names_who_since_until_and_why_and_unread_holds_leave_no_switch() {
+    let stop = link_at(&switched(), "promote").stop.clone().unwrap();
+    assert!(
+        stop.starts_with("held by human since ")
+            && stop.contains(" until Dec 01 14:00: held from Flow"),
+        "{stop}"
     );
     // NEGATIVE CONTROL: holds that cannot be read leave no link a switch.
     let unread = Stages::of(
