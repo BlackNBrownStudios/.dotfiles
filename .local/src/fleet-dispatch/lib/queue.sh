@@ -220,8 +220,7 @@ held_pass_why() {
 # project while the other 40 waited on account pace, which the message never named.
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
-  local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare='' sfull slhit=0
-  local cause causes=''
+  local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare='' sfull slhit=0 cause causes=''
   share_state; sprint_rows_ready; sfull=$(sprint_slots_full)   # in this shell: one share count and the sprints a process, their live slots a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
@@ -246,24 +245,24 @@ pick_item() {
     elif host=$(place_host "$it"); then :
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
       ! cluster_login_item "$it" || why+=", and it needs the cluster login (needs:cluster), so no fleet worker takes it"
-    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; PICK_FULL=0 mhit=$(( mhit + 1 )) cause='machine pace'
-    else why="$mwhy, and no fleet worker takes it"; PICK_FULL=0 mhit=$(( mhit + 1 )) cause='machine pace'
+    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; mhit=$(( mhit + 1 )) cause='machine pace'
+    else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace'
     fi
     ppass=''
     # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable, read once a pick; nothing else does.
     if [ -z "$why" ] && cluster_item "$it"; then
       [ "$cread" = 1 ] || { cwords=$(fleet-shepherd infra 2>/dev/null); cread=1; }
-      [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; PICK_FULL=0 chit=$(( chit + 1 )) cause=$cwords; }
+      [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords; }
     fi
     if [ -z "$why" ]; then
       why=$(held_by "$it" "$FIRING")
       if pool_pass "$it" "$why"; then ppass=$why why=''; fi
-      [ -z "$why" ] || { PICK_FULL=0 fhit=$(( fhit + 1 )) cause=$why; }
+      [ -z "$why" ] || { fhit=$(( fhit + 1 )) cause=$why; }
     fi
-    if [ -z "$why" ]; then why=$(sprint_slots_why "$it" "$sfull"); [ -z "$why" ] || PICK_FULL=0 slhit=$(( slhit + 1 )) cause='sprint slots'; fi
+    if [ -z "$why" ]; then why=$(sprint_slots_why "$it" "$sfull"); [ -z "$why" ] || slhit=$(( slhit + 1 )) cause='sprint slots'; fi
     if [ -z "$why" ]; then
       why=$(share_why "$it")
-      [ -z "$why" ] || { PICK_FULL=0; shold=$(( shold + 1 )) cause='project share'; [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
+      [ -z "$why" ] || { shold=$(( shold + 1 )) cause='project share'; [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
     fi
     # The first urgent item or fresh ask (runs_now) that waits only on units, and could fit them all,
     # keeps the free ones: a later item that would use them waits too, or a stream of light items starves a heavy one.
@@ -291,7 +290,7 @@ pick_item() {
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
     held+=("$(jq -r .slug <<<"$it") ($why)")
-    causes+="$cause"$'\n'
+    causes+="$cause"$'\n'; [ "$cause" = 'run units' ] || PICK_FULL=0   # units alone held them all, or not
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
   # it had, unless the free units wait for a reserved item or one the share does not hold (uheld); a
