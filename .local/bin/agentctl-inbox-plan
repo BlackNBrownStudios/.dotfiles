@@ -84,7 +84,8 @@ refused() {
   say "$1: $3 ($2)"
   proof_why "$1: $2"
   FAILED=$((FAILED + 1))
-  [ "$DRY" = 1 ] || notes ingest record --action refused --from "$1" --why "$2" -- "$3" >/dev/null 2>&1
+  [ "$DRY" = 1 ] || notes ingest record --action refused --from "$1" --why "$2" -- "$3" >/dev/null \
+    || say "$1: not recorded as refused: $3"
 }
 
 # add_splits <project> <id> <lane> <split row>...: add each split row under <id>, then write the
@@ -220,7 +221,7 @@ plan_row() {
   fi
   add_splits "$p" "$id" "$lane" "${rows[@]}"
   why="$why$SPLIT_WHY"
-  notes ingest record --action planned --from "$p" --id "$id" --why "$why" -- "$new" >/dev/null 2>&1 \
+  notes ingest record --action planned --from "$p" --id "$id" --why "$why" -- "$new" >/dev/null \
     || say "$p $id: not recorded as planned"
 }
 

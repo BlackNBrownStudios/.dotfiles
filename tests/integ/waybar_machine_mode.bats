@@ -12,7 +12,7 @@ setup() {
   MODULE="$REPO_ROOT/.config/waybar/machine_mode.sh"
   ICON=$'\uf1de' # nf-fa-sliders, as an escape so no editor can strip it
   export FX="$BATS_TEST_TMPDIR" AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds"
-  ln -s "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   mkdir -p "$HOME/.agent"
 }
 

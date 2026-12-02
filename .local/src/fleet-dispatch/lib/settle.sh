@@ -49,9 +49,12 @@ panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
 claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; }
 
-# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago.
+# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
+# no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight
+# such an item read as just started and reap left it (fleet_dispatch_reap_partial.bats red at 00:02 UTC).
 past_reap_grace() {
   local t
+  [ -n "$1" ] || return 0
   t=$(date -d "$1" +%s 2>/dev/null) || return 1
   [ $(( $(date +%s) - t )) -ge "$DISPATCH_REAP_GRACE" ]
 }
@@ -501,7 +504,8 @@ after_cleared_since() {
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
-# review with its own note (PARTIAL_PARKED), where the human sees it, instead of looping; "second" is read from
+# review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
+# else with its own note (PARTIAL_PARKED) and a row; "second" is read from
 # note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
 # (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
@@ -545,16 +549,47 @@ settle_partial() {
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   head=$(note_head "$it")
-  if [ -n "$cleared$merged" ] || [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]]; then
-    set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+  if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
+    ! partial_owned "$it"; }; then
+    [ -z "$cleared$merged" ] || partial_unpark "$1" "$it"; set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
   [ "$st" = review ] || agent-queue move "$1" review --if "$st" >/dev/null || return 0
+  ! partial_own_open_pr "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+}
+
+# partial_own_open_pr <slug> <session> <item json> -- settle_partial's parked item whose last PR is still open
+# (agent-land --partial keeps the unmerged ones in pr:) is a parked PR like any other: own_parked_pr gives it
+# fix-ci on a red and a lander on a green or a conflict, then its own escalation row. Without this a parked
+# partial's PR had no owner: tilecast#24 sat red behind ar-5454 and held pr-blocked red (ar-6986).
+# own_parked_pr rewrites the note, so settle_partial's note markers would not hold it parked: partial_parked
+# (the pr: it parked on, partial_owned) does, or each fix-ci run, admission hold or twin note would requeue
+# another final landing. A pending PR waits for its checks, as any parked PR does. Fails (1) when its PR is not
+# open or its forge cannot be read, for settle_partial's park note and row.
+partial_own_open_pr() {
+  local info state oid head ci mergeable reruns redjobs
+  info=$(item_pr_state "$1" "$3") && read -r state oid head ci mergeable reruns redjobs <<<"$info" && [ "$state" = OPEN ] || return 1
+  reap_unstuck "$1"
+  partial_owned "$3" || agent-queue set "$1" "partial_parked=$(jq -r '.pr // ""' <<<"$3")" >/dev/null || return 0
+  own_parked_pr "$1" "$2" "$3" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
+}
+
+# partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
+# parked on. A later --partial landing grows pr: (agent-land), and that stage gets its own one requeue.
+partial_owned() { jq -e '(.partial_parked // "") != "" and .partial_parked == (.pr // "")' <<<"$1" >/dev/null; }
+
+# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
+# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
+# to fix or land a PR that merged, not to make the final landing. pr_owner: human (workflow_gate) stays.
+partial_unpark() {
+  local clear=(partial_parked= fix_tries= land_tries= fix_human=)
+  [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
+  agent-queue set "$1" "${clear[@]}" >/dev/null || :
 }
 
 # partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every

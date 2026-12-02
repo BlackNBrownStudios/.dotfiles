@@ -31,13 +31,15 @@ pub const OPEN: [&str; 7] = [
     "queued",
 ];
 /// The outcomes that need nothing: the fix held, the red cleared itself, the item was dropped, its
-/// red is routed to alert (its watch pages the human on a KPI no merge clears), or a cleanup merge
-/// held, is inside its hold window, or broke and the red is over.
-pub const SETTLED: [&str; 7] = [
+/// red is routed to alert (its watch pages the human on a KPI no merge clears), an owner holds it (an
+/// `owned:` route's row or a live quarantine's owner), or a cleanup merge held, is inside its hold
+/// window, or broke and the red is over.
+pub const SETTLED: [&str; 8] = [
     "fixed",
     "cleared",
     "cancelled",
     "alert route",
+    "owned",
     "held",
     "holding",
     "recovered",
@@ -403,6 +405,8 @@ mod tests {
         "\n",
         r#"{"slug":"ar-10","red":"watch chain-doctor_fail","state":"done","queued":"2026-11-05T12:00:00Z","merged":"fed","outcome":"alert route"}"#,
         "\n",
+        r#"{"slug":"ar-11","red":"watch mkt-costs-stale","state":"done","queued":"2026-11-05T13:00:00Z","merged":"fee","outcome":"owned"}"#,
+        "\n",
     );
 
     #[test]
@@ -418,12 +422,12 @@ mod tests {
         );
         assert_eq!(
             slugs(&r.settled),
-            ["ar-9", "ar-6", "ar-10", "ar-1"],
+            ["ar-9", "ar-6", "ar-11", "ar-10", "ar-1"],
             "newest first"
         );
         assert_eq!(
             r.summary.full(),
-            "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route in 7d, fix p50 34m"
+            "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route, 1 owned in 7d, fix p50 34m"
         );
     }
 
