@@ -1117,6 +1117,14 @@ reload_on_pull() {
 }
 
 # sync_one <remote>: fetch it, merge it into HEAD, push HEAD to it.
+# record_conflict <file> <pair>: writes the pair, keeping the file's mtime when it exists. store-sync-age reads
+# the mtime as when the stall began (ar-7281: a stall from 09:58 paged as "since 17:27").
+record_conflict() {
+  printf '%s\n' "$2" > "$1.new"
+  [ ! -e "$1" ] || touch -r "$1" "$1.new"
+  mv -f "$1.new" "$1"
+}
+
 # 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push
 # failed (rejected because another machine pushed first, or a transient error).
 sync_one() {
@@ -1179,11 +1187,7 @@ sync_one() {
         [ "$trc" = 1 ] || CONFLICT_FILES="(git merge-tree exit $trc) "
         # Page on entering the stuck state only: a notes conflict once sat unseen for two days.
         [ -f "$cf" ] || notify high "The $STORE_NAME store on $HOST_TAG hit a merge conflict with $r in ${CONFLICT_FILES:-some files} and stopped syncing with $r; local commits are kept. Resolve it in $STORE; see $LOG"
-        # A retry on a moved pair rewrites the pair but keeps the file's mtime: store-sync-age reads it as
-        # when the stall began (ar-7281: a stall from 09:58 paged as "since 17:27").
-        printf '%s %s\n' "$(g rev-parse HEAD)" "$ref" > "$cf.new"
-        [ ! -e "$cf" ] || touch -r "$cf" "$cf.new"
-        mv -f "$cf.new" "$cf"
+        record_conflict "$cf" "$(g rev-parse HEAD) $ref"
         return 2
       # Clean in memory, so this merge fails when the working tree refuses it (a write here on a
       # path it changes); the next round commits that write and tries again.
