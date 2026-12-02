@@ -47,7 +47,13 @@ run_types_check() {
                      (if ($r.cmd | type) != "array" or ($r.cmd | length) == 0 or ($r.cmd | map(type != "string") | any) then "\($k): ready_probe.cmd is not a non-empty argv" else empty end),
                      (if ($r.timeout | type) != "number" or $r.timeout <= 0 then "\($k): ready_probe.timeout is not a positive number of seconds" else empty end),
                      (if ($r.sandboxed | type) != "boolean" then "\($k): ready_probe.sandboxed is not true or false" else empty end),
-                     (["tools_missing", "no_answer", "failed"][] as $m | select(($r[$m] | type) != "string" or $r[$m] == "") | "\($k): ready_probe.\($m) is not a message")
+                     (["tools_missing", "no_answer", "failed"][] as $m | select(($r[$m] | type) != "string" or $r[$m] == "") | "\($k): ready_probe.\($m) is not a message"),
+                     (($r.models // null) as $mo
+                      | if $mo == null then empty
+                        elif ($mo | type) != "object" then "\($k): ready_probe.models is not null or an object"
+                        elif ($mo.cmd | type) != "array" or ($mo.cmd | length) == 0 or ($mo.cmd | map(type != "string") | any) then "\($k): ready_probe.models.cmd is not a non-empty argv"
+                        elif ($mo.unknown | type) != "string" or $mo.unknown == "" then "\($k): ready_probe.models.unknown is not a message"
+                        else empty end)
                 end)
            end)),
       ([$t[] | select(type == "object" and (.harnesses | type) == "array") | .harnesses[]] | group_by(.) | map(select(length > 1) | "harness \(.[0]) is in two profiles")[]),
