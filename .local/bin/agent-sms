@@ -119,7 +119,7 @@ newest_code() {
     code=$(grep -oE '(^|[^0-9])[0-9]{6}([^0-9]|$)' <<< "$body" | awk 'NR == 1' | tr -cd '0-9') || true
     [ -n "$code" ] || code=$(grep -oE '(^|[^0-9])[0-9]{4,8}([^0-9]|$)' <<< "$body" | awk 'NR == 1' | tr -cd '0-9') || true
     if [ -n "$code" ]; then echo "$code"; return 0; fi
-  done < <(sort -t$'\t' -k1,1n <<< "$rows")
+  done < <(sort -t$'\t' -k1,1nr <<< "$rows")
   return 1
 }
 
