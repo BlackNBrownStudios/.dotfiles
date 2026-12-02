@@ -156,3 +156,68 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         "filed and twin lines dropped, the human's words and an untyped line left"
     );
 }
+
+#[test]
+fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_file_it() {
+    let v = vault("triage-off-epic", "", "");
+    let w = runner().triage(Triage::Off);
+    let rc = add_via(
+        &v.p,
+        &v.log,
+        "scratch",
+        "epic(cli): the outbox drains itself",
+        &[],
+        None,
+        None,
+        Lane::Agent,
+        &w,
+        None,
+    );
+    let board =
+        fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+    assert!(
+        !board.contains("epic(cli)"),
+        "an epic is never on the agent board: {board}"
+    );
+    // Past the board's epic refusal: the scratch vault has no tracker code, which only the human
+    // sheet's epic filing asks for.
+    let e = rc
+        .expect_err("scratch has no tracker code for an epic id")
+        .to_string();
+    assert!(e.contains("no `code`"), "{e}");
+    // NEGATIVE CONTROL: a hand session files directly, so its agent-lane epic is still refused.
+    let hand = Writer::of(None, s("c1"), None, None, &[], false).triage(Triage::Off);
+    let rc = add_via(
+        &v.p,
+        &v.log,
+        "scratch",
+        "epic(cli): the outbox drains itself",
+        &[],
+        None,
+        None,
+        Lane::Agent,
+        &hand,
+        None,
+    );
+    let e = rc.expect_err("a hand session's board epic").to_string();
+    assert!(e.contains("belongs on the human sheet"), "{e}");
+}
+
+#[test]
+fn an_outbox_line_files_under_its_writers_name_so_the_cap_counts_it() {
+    assert_eq!(
+        Writer::outbox_line(None, Some("ar-1")).name.as_deref(),
+        Some("ar-1")
+    );
+    assert_eq!(
+        Writer::outbox_line(Some(ORIGIN_PLAN), Some("ar-1"))
+            .name
+            .as_deref(),
+        Some(ORIGIN_PLAN)
+    );
+    assert_eq!(
+        Writer::outbox_line(None, None).name.as_deref(),
+        Some(OUTBOX_ORIGIN)
+    );
+    assert!(Writer::outbox_line(None, None).self_files());
+}

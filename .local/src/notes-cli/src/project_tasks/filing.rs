@@ -372,7 +372,9 @@ impl Writer {
     /// A hand session or inbox-triage: the writers whose new epic must name a listed system. A
     /// script that files an epic carries a reviewed one.
     pub(super) fn checks_epic_system(&self) -> bool {
-        self.self_checks() || (self.ingest && self.name.as_deref() == Some(TRIAGE))
+        self.self_checks()
+            || self.self_files()
+            || (self.ingest && self.name.as_deref() == Some(TRIAGE))
     }
 }
 

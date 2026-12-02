@@ -99,6 +99,8 @@ pub(super) fn note_refused(writer: &Writer, inbox: bool) {
     if let Some(o) = &writer.refused {
         let then = if inbox {
             "the row goes to the outbox"
+        } else if writer.self_files() && !writer.self_checks() {
+            "the row is filed under triage's gate and cap (inbox-triage is off)"
         } else {
             "the session checks the row itself"
         };

@@ -418,6 +418,7 @@ struct Waiting {
     text: String,
     want: Option<String>,
     origin: Option<&'static str>,
+    from: Option<String>,
 }
 
 /// The routing tags an automated line carries that are no part of its row: `#from/<writer>`,
@@ -454,6 +455,7 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
             crate::agent_sheet::Lane::Human
         },
         want: tag("want/"),
+        from: tag("from/"),
         origin: project_tasks::carried_origin(&l.text),
         text,
     })
@@ -495,7 +497,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
             None,
             w.want.as_deref(),
             w.lane,
-            &project_tasks::Writer::outbox_line(w.origin),
+            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()),
             Some(crate::standing::SYSTEMS_BIN),
         );
         let why = match rc {

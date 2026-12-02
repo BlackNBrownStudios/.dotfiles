@@ -479,6 +479,13 @@ pub(crate) fn add_via(
     systems: Option<&str>,
 ) -> Result<i32> {
     let typed = text.trim();
+    // A writer filing its own row while triage is off puts an epic on the human sheet, where
+    // triage would have filed it (`inbox_followup` drops its `#agent`).
+    let lane = if writer.self_files() && crate::epics::is_epic(typed) {
+        Lane::Human
+    } else {
+        lane
+    };
     filing::refuse_carried_origin(typed)?;
     // A stamped row's text is its first line and any later lines go before its details, so
     // the tags and id marker land on the row line, the only line a pick or the board reads.
@@ -552,6 +559,14 @@ pub(crate) fn add_via(
         bail!("{why}, so nothing was added");
     }
     note_refused(writer, inbox);
+    // A keyed filer proposes its key once, as on the outbox path: an open outbox line or a
+    // recent triage drop under it holds a self-filed row too.
+    if let Some(k) = writer.key.as_deref().filter(|_| writer.self_files()) {
+        if proposed_earlier(p, name, k)? {
+            println!("inboxed earlier: {text}");
+            return Ok(EXIT_INBOXED);
+        }
+    }
     // A session's row is no row yet: the outbox holds it for inbox-triage, which checks it
     // against the board. Only the writers `Writer` lets through file now; a `--want` rides on
     // the outbox line and lets no automated writer past.
