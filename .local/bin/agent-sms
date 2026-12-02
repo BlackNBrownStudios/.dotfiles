@@ -31,14 +31,14 @@ POLL_SECS="${AGENT_SMS_POLL_SECS:-5}"   # mechanism: the read cadence of a wait,
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "agent-sms: $1" >&2; exit "${2:-2}"; }
-need() { [ "$1" -ge 2 ] || die "$2 needs a value"; }
+optarg() { [ "$1" -ge 2 ] || die "$2 needs a value"; }
 
 since="" match="" timeout="" status=false
 while [ $# -gt 0 ]; do
   case "$1" in
-    --since) need $# "$1"; since="$2"; shift 2 ;;
-    --match) need $# "$1"; match="$2"; shift 2 ;;
-    --timeout) need $# "$1"; timeout="$2"; shift 2 ;;
+    --since) optarg $# "$1"; since="$2"; shift 2 ;;
+    --match) optarg $# "$1"; match="$2"; shift 2 ;;
+    --timeout) optarg $# "$1"; timeout="$2"; shift 2 ;;
     --status) status=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
