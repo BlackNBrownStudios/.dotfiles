@@ -232,6 +232,8 @@ load 'common'
 
 @test "run publishes NOOP when a gate stops it or no row qualifies" {
   game_ready
+  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
+  export DISPATCH_LOW_WATER=0
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" NOOP

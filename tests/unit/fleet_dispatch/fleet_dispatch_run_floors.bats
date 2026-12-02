@@ -316,6 +316,8 @@ load 'fleet_dispatch_run_floors'
 
 @test "sprint floor: an urgent sprint row still on the board is queued and starts past a full pace target the same pass" {
   full_fleet
+  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
+  export DISPATCH_LOW_WATER=0
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss
   # Negative control: no open sprint, so the row stays on the board behind the full target.
