@@ -21,7 +21,7 @@ PHONES_FILE="${AGENT_SMS_PHONES:-$HOME/.config/agent-sms/phones}"
 HOST="${AGENT_SMS_HOST:-mac-mini}"
 # Seconds between reads while --timeout waits. adb offers no push signal for a new SMS,
 # so a bounded poll is the only way to wait for one.
-POLL_SECS="${AGENT_SMS_POLL_SECS:-5}"
+POLL_SECS="${AGENT_SMS_POLL_SECS:-5}"   # mechanism: the read cadence of a wait, no operator choice; tests set 0
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "agent-sms: $1" >&2; exit "${2:-2}"; }
@@ -116,8 +116,8 @@ newest_code() {
     [ -n "$date" ] || continue
     if [ -n "$match" ] && ! grep -qiE -- "$match" <<< "$body"; then continue; fi
     # A 6-digit run first (most codes), else any 4-8 digit run; neither part of a longer number.
-    code=$(grep -oE '(^|[^0-9])[0-9]{6}([^0-9]|$)' <<< "$body" | head -1 | tr -cd '0-9') || true
-    [ -n "$code" ] || code=$(grep -oE '(^|[^0-9])[0-9]{4,8}([^0-9]|$)' <<< "$body" | head -1 | tr -cd '0-9') || true
+    code=$(grep -oE '(^|[^0-9])[0-9]{6}([^0-9]|$)' <<< "$body" | awk 'NR == 1' | tr -cd '0-9') || true
+    [ -n "$code" ] || code=$(grep -oE '(^|[^0-9])[0-9]{4,8}([^0-9]|$)' <<< "$body" | awk 'NR == 1' | tr -cd '0-9') || true
     if [ -n "$code" ]; then echo "$code"; return 0; fi
   done < <(sort -t$'\t' -k1,1nr <<< "$rows")
   return 1
