@@ -169,7 +169,7 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   SIM_STATE="ABSENT,NOT_READY" ADB_DEAD="ONEPLUS" run "$SUBJECT" --status
   assert_failure 3
   assert_line "s21 S21SERIAL adb=ok sim=ABSENT,NOT_READY"
-  assert_line "oneplus ONEPLUS adb=missing"
+  assert_line "oneplus ONEPLUS adb=missing (error: device 'ONEPLUS' not found)"
 }
 
 @test "a missing or empty allowlist refuses to read anything" {
