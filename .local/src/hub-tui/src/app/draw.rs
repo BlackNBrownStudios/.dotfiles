@@ -453,7 +453,10 @@ impl App {
         let now = jobs::now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
-            (Tab::Overview, _, i) => (crate::overviewtab::page(i.as_ref(), self.p, w), vec![]),
+            (Tab::Overview, _, i) => (
+                crate::overviewtab::page(i.as_ref(), self.money.data.as_ref(), self.p, w),
+                vec![],
+            ),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows; Board has the tab's strip. Only

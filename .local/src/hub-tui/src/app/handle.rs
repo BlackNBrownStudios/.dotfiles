@@ -152,6 +152,12 @@ impl App {
                     self.read_settings();
                 }
             }
+            Msg::Money(m) => {
+                self.money.got(*m);
+                if self.money.read.done() && self.tab == Tab::Overview {
+                    self.read_money();
+                }
+            }
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);

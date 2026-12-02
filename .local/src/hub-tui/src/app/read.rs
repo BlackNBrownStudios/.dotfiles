@@ -97,7 +97,20 @@ impl App {
         match tab {
             Tab::Stack if !tick || self.stack.due(STACK_REFRESH) => self.read_stack(),
             Tab::Settings if !tick || self.settings.due(SETTINGS_REFRESH) => self.read_settings(),
+            Tab::Overview if !tick || self.money.due(MONEY_REFRESH) => self.read_money(),
             _ => {}
+        }
+    }
+
+    /// The Overview's Money reads on entering, on `r`, and on the tick while it is shown once
+    /// `MONEY_REFRESH` has passed: `store-sales` and Prometheus have no file to watch.
+    pub fn read_money(&mut self) {
+        if self.money.read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let day = hub_core::briefing::date_before(jobs::now(), 1);
+                let _ = tx.send(Msg::Money(Box::new(hub_core::money::read(&day))));
+            });
         }
     }
 

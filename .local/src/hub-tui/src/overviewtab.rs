@@ -11,21 +11,44 @@ use ratatui::text::{Line, Span};
 use crate::fit::clip_line;
 use crate::fmt::Palette;
 
-/// The Overview as lines: the vitals, or why there are none (Prometheus unread or silent).
-pub fn page(infra: Option<&Infra>, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let Some(i) = infra else {
-        return vec![Line::styled("Reading Prometheus...", p.dim())];
+/// The Overview as lines: the vitals, or why there are none (Prometheus unread or silent), then
+/// Money as the card it is on the web, or that it is still being read.
+pub fn page(
+    infra: Option<&Infra>,
+    money: Option<&hub_core::money::Read>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let mut out = match infra {
+        None => vec![Line::styled("Reading Prometheus...", p.dim())],
+        Some(i) => match hub_core::vitals::read(i) {
+            Some(v) => vitals(&v, p, w),
+            None => vec![Line::styled(
+                format!(
+                    "VITALS    not read: Prometheus {}",
+                    i.error.as_deref().unwrap_or("did not answer")
+                ),
+                p.warn(),
+            )],
+        },
     };
-    match hub_core::vitals::read(i) {
-        Some(v) => vitals(&v, p, w),
-        None => vec![Line::styled(
-            format!(
-                "VITALS    not read: Prometheus {}",
-                i.error.as_deref().unwrap_or("did not answer")
-            ),
-            p.warn(),
-        )],
-    }
+    out.push(Line::raw(""));
+    out.extend(money_section(money, p, w));
+    out
+}
+
+/// MONEY: `hub_core::cards::money` over yesterday's read, drawn as Home's cards are.
+pub fn money_section(
+    money: Option<&hub_core::money::Read>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let Some(m) = money else {
+        return vec![Line::styled("MONEY     reading...", p.dim())];
+    };
+    let mut out = vec![Line::styled("MONEY", p.head())];
+    out.extend(crate::hometab::cards(&[hub_core::cards::money(m)], p, w));
+    out
 }
 
 /// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row
@@ -139,14 +162,53 @@ mod tests {
     fn no_prometheus_read_says_so_never_an_all_clear() {
         let p = Palette { no_color: true };
         let none = |l: Vec<Line<'static>>| l.iter().map(plain).collect::<Vec<_>>().join("\n");
-        assert_eq!(none(page(None, p, 80)), "Reading Prometheus...");
+        assert_eq!(
+            none(page(None, None, p, 80)),
+            "Reading Prometheus...\n\nMONEY     reading..."
+        );
         let down = Infra {
             error: Some("timed out".into()),
             ..Default::default()
         };
-        assert_eq!(
-            none(page(Some(&down), p, 80)),
-            "VITALS    not read: Prometheus timed out"
+        assert!(none(page(Some(&down), None, p, 80))
+            .starts_with("VITALS    not read: Prometheus timed out\n"));
+    }
+
+    fn made(name: &str, basis: &str, usd: f64) -> hub_core::money::Source {
+        hub_core::money::Source {
+            name: name.into(),
+            basis: basis.into(),
+            made: Some(vec![hub_core::money::Amount {
+                currency: "USD".into(),
+                amount: usd,
+            }]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn money_is_the_card_over_the_read_and_an_unread_source_is_not_zero() {
+        let p = Palette { no_color: true };
+        let text = |m: &hub_core::money::Read| {
+            money_section(Some(m), p, 100)
+                .iter()
+                .map(plain)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut m = hub_core::money::Read {
+            day: "2026-12-01".into(),
+            sales: Ok(vec![]),
+            trader: vec![made("Alpaca (paper)", hub_core::money::PNL, 1.2)],
+        };
+        let ok = text(&m);
+        assert!(
+            ok.starts_with("MONEY\nMONEY  +$1.20 made yesterday"),
+            "{ok}"
         );
+        m.sales = Err("store-sales: not found".into());
+        let down = text(&m);
+        assert!(down.contains("Stores no data"), "{down}");
+        assert!(down.contains("store-sales: not found"), "{down}");
     }
 }

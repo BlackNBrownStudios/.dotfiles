@@ -1307,3 +1307,130 @@ fn every_card_sits_in_exactly_one_overview_section() {
     assert_eq!(all, ORDER.len());
     assert_eq!(in_section("ops").next(), Some("red"));
 }
+
+fn made(name: &str, basis: &str, usd: f64) -> crate::money::Source {
+    use crate::money::{Amount, Source};
+    Source {
+        name: name.into(),
+        basis: basis.into(),
+        made: Some(vec![Amount {
+            currency: "USD".into(),
+            amount: usd,
+        }]),
+        ..Default::default()
+    }
+}
+
+fn unread(name: &str, basis: &str) -> crate::money::Source {
+    crate::money::Source {
+        name: name.into(),
+        basis: basis.into(),
+        error: Some("no data at 00:00".into()),
+        ..Default::default()
+    }
+}
+
+fn day(
+    sales: Result<Vec<crate::money::Source>, String>,
+    trader: Vec<crate::money::Source>,
+) -> crate::money::Read {
+    crate::money::Read {
+        day: "2026-12-01".into(),
+        sales,
+        trader,
+    }
+}
+
+fn part<'a>(c: &'a Card, label: &str) -> &'a Part {
+    c.parts
+        .iter()
+        .find(|p| p.label == label)
+        .unwrap_or_else(|| panic!("no {label} part"))
+}
+
+#[test]
+fn money_sums_the_usd_read_with_a_sign_and_one_line_per_source() {
+    use crate::money::PNL;
+    let c = money(&day(
+        Ok(vec![made("App Store", "proceeds", 12.5)]),
+        vec![made("Alpaca (paper)", PNL, -3.0)],
+    ));
+    assert_eq!(
+        (c.big.as_str(), c.unit.as_str()),
+        ("+$9.50", "made yesterday")
+    );
+    assert_eq!(c.level, Level::Ok);
+    assert_eq!(part(&c, "Stores").value, "+$12.50");
+    assert_eq!(part(&c, "Trader").value, "-$3.00");
+    let rows = &c.lists[0].rows;
+    assert_eq!(c.lists[0].head, "Yesterday");
+    assert_eq!(rows.len(), 2, "no source is cut off the card");
+    assert_eq!(rows[1].text, "Alpaca (paper): lost $3.00 yesterday.");
+    assert_eq!(
+        c.link.href(),
+        "#daily",
+        "the briefing's Money section is the one place"
+    );
+    assert!(
+        !ORDER.contains(&"money"),
+        "Home asks what needs me: Money is the Overview's"
+    );
+}
+
+#[test]
+fn a_money_source_not_read_is_amber_and_never_a_zero() {
+    use crate::money::PNL;
+    let c = money(&day(
+        Ok(vec![made("App Store", "proceeds", 2.0)]),
+        vec![
+            unread("Alpaca (paper)", PNL),
+            made("Kalshi paper league", PNL, 1.0),
+        ],
+    ));
+    assert_eq!(c.big, "+$3.00");
+    assert_eq!(c.level, Level::Warn);
+    assert_eq!(part(&c, "Trader").level, Level::Warn, "one of two read");
+    assert!(c
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("Alpaca (paper): no data"));
+    let down = &c.lists[0].rows[1];
+    assert_eq!(down.level, Level::Warn);
+    assert!(
+        down.text.starts_with("Alpaca (paper): not read"),
+        "{}",
+        down.text
+    );
+}
+
+#[test]
+fn money_with_no_source_read_is_no_data_with_every_reason() {
+    use crate::money::PNL;
+    let c = money(&day(
+        Err("store-sales: not found".into()),
+        vec![unread("Alpaca (paper)", PNL)],
+    ));
+    assert_eq!(c.big, NO_DATA.to_uppercase());
+    assert_eq!(c.level, Level::Nodata);
+    let why = c.error.unwrap();
+    assert!(why.contains("store-sales: not found"), "{why}");
+    assert!(why.contains("Alpaca (paper): no data"), "{why}");
+}
+
+#[test]
+fn a_down_store_reader_leaves_stores_no_data_beside_a_read_trader() {
+    use crate::money::PNL;
+    let c = money(&day(
+        Err("store-sales: not found".into()),
+        vec![made("Alpaca (paper)", PNL, 0.0)],
+    ));
+    assert_eq!(c.big, "$0.00", "a read flat day is a zero");
+    assert_eq!(c.level, Level::Warn);
+    let stores = part(&c, "Stores");
+    assert_eq!(
+        (stores.value.as_str(), stores.level),
+        (NO_DATA, Level::Nodata)
+    );
+    assert_eq!(part(&c, "Trader").value, "$0.00");
+}
