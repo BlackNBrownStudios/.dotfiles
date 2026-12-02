@@ -208,6 +208,8 @@ cmd_improve() {
 # sweep found again in BENCH_GUARD_SEEN or more sweeps (so_lesson_seen, keyed by its file and title; a
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
+# The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
+# ", " in the claim is written "; " to keep the claim and its count in the title.
 retro_guard_rows() {
   local sigs seen sig claim since file n h key title last
   # shellcheck source=/dev/null
@@ -219,8 +221,8 @@ retro_guard_rows() {
   while IFS=$'\t' read -r title claim file last n; do
     h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"
-    printf '%s\t%s lesson "%s" (%s, last %s) was found again in %s dream sweeps; make it a hook, test or lint, then delete the lesson\t%s\n' \
-      "$key" "$key" "$claim" "$file" "$last" "$n" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
+    printf '%s\t%s lesson "%s" was found again in %s dream sweeps, from %s, last %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
+      "$key" "$key" "${claim//, /; }" "$n" "$file" "$last" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
   done
   jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
     .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
@@ -228,8 +230,8 @@ retro_guard_rows() {
   while IFS=$'\t' read -r sig claim since file n; do
     h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"
-    printf '%s\t%s lesson "%s" (%s, %s) recurred in %s sessions; make it a hook, test or lint, then delete the lesson\t%s\n' \
-      "$key" "$key" "$claim" "$file" "$since" "$n" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
+    printf '%s\t%s lesson "%s" recurred in %s sessions, from %s, written %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
+      "$key" "$key" "${claim//, /; }" "$n" "$file" "$since" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
   done
 }
 

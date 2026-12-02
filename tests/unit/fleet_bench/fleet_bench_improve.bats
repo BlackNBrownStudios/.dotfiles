@@ -296,15 +296,15 @@ check_fixture() {
   assert_output --partial '0 added, 1 refreshed, 1 twins dropped'
   run grep -c -- '--agent drop ar-32 --dup ar-31$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent edit ar-31 --text check(watch): spend tripped since 2026-11-25, z #size/s$' "$NLOG"
+  run grep -c -- '--agent edit ar-31 --text check(watch): spend tripped since 2026-11-25 #size/s --detail z$' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
-  run grep -c 'z #size/s <!-- id:ar-31 -->' "$BOARD"
+  run grep -c '2026-11-25 #size/s <!-- id:ar-31 -->' "$BOARD"
   assert_output 1
-  # Negative control: one row on the key drops nothing, and its edit still names it by id.
+  # Negative control: one row on the key drops nothing, and its edit (its title moved a day) still names it by id.
   : > "$NLOG"
-  rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, w' '#high')
+  rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-26, w' '#high')
   run up
   assert_success
   run grep -c -- '--agent drop' "$NLOG"
@@ -408,8 +408,10 @@ check_fixture() {
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
   run grep 'guard ' "$BOARD"
-  assert_output --partial 'lesson "never killall node." (dotfiles.md, 2026-10-02) recurred in 2 sessions'
+  assert_output --partial 'lesson "never killall node." recurred in 2 sessions'
   assert_output --partial '#low'
+  run grep -c -- ' --detail from dotfiles.md, written 2026-10-02; make it a hook' "$NLOG"
+  assert_output 1
   out_row game '{session_id: "s3", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1}}'
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" retro
@@ -432,7 +434,9 @@ check_fixture() {
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
   run grep 'guard ' "$BOARD"
-  assert_output --partial 'lesson "name the pid." (dotfiles.md, last 2026-11-05) was found again in 3 dream sweeps'
+  assert_output --partial 'lesson "name the pid." was found again in 3 dream sweeps'
+  run grep -c -- ' --detail from dotfiles.md, last 2026-11-05; make it a hook' "$NLOG"
+  assert_output 1
   refute_output --partial 'two is not enough'
   sed -i 's/seen:3 /seen:6 /' "$SO_LESSONS_DIR/dotfiles.md"
   : > "$NLOG"

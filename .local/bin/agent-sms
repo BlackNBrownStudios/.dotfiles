@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# agent-sms: print the newest SMS verification code sent to an agent phone.
+#
+# The agent phones sit on the mac-mini's USB. The adb shell user holds READ_SMS, so the phone's SMS provider is read with `content query` over adb: no app on the phone, and Doze does not stop it. Only the phones in the allowlist are read (~/.config/agent-sms/phones, one "<serial> <name>" a line), so a phone plugged in for any other reason is never read. A listed phone this machine's adb does not see is read over ssh to $AGENT_SMS_HOST (default mac-mini). The phone filters on --since, so only texts newer than that leave it, and only the code is printed, never a text.
+#
+# Usage:
+#   agent-sms [--since 10m|1h|30s|<epoch-ms>] [--match <regex>] [--timeout <secs>]
+#   agent-sms --status        each listed phone: reachable, its SIM state, and whether its SMS inbox reads
+#
+# It prints the code of the newest text in the window that matches --match and holds a code; a newer text with no code is passed over. To be sure of a fresh code, note the time before the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>; agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the window starts 60s before the call, so a code from an earlier request is not returned. A code split in two groups of three right after a keyword ("code 123 456", "code 123-456") is printed joined.
+#
+# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 a listed phone refused the SMS read and none read, or no listed phone answered (with --timeout, at no poll up to the deadline).
+set -euo pipefail
+
+PHONES_FILE="${AGENT_SMS_PHONES:-$HOME/.config/agent-sms/phones}"
+HOST="${AGENT_SMS_HOST:-mac-mini}"
+# Seconds between reads while --timeout waits. adb offers no push signal for a new SMS, so a bounded poll is the only way to wait for one.
+POLL_SECS="${AGENT_SMS_POLL_SECS:-5}"   # mechanism: the read cadence of a wait, no operator choice; tests set 0
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+die() { echo "agent-sms: $1" >&2; exit "${2:-2}"; }
+optarg() { [ "$1" -ge 2 ] || die "$2 needs a value"; }
+
+since="" match="" timeout="" status=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --since) optarg $# "$1"; since="$2"; shift 2 ;;
+    --match) optarg $# "$1"; match="$2"; shift 2 ;;
+    --timeout) optarg $# "$1"; timeout="$2"; shift 2 ;;
+    --status) status=true; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+done
+
+# since_ms <spec>: epoch milliseconds for "30s", "2m", "1h" ago, or an epoch-ms value as is.
+since_ms() {
+  local now; now=$(date +%s)
+  [[ "$1" =~ ^[0-9]+[smh]?$ ]] || return 1
+  case "$1" in
+    *s) echo $(( (now - ${1%s}) * 1000 )) ;;
+    *m) echo $(( (now - ${1%m} * 60) * 1000 )) ;;
+    *h) echo $(( (now - ${1%h} * 3600) * 1000 )) ;;
+    *) [ "${#1}" -ge 13 ] || return 1; echo "$1" ;;
+  esac
+}
+
+[ -r "$PHONES_FILE" ] || die "no phone allowlist at $PHONES_FILE"
+PHONES=()   # bash 3.2 (macOS /bin/bash) has no mapfile
+while read -r serial name _; do
+  [ -n "${name:-}" ] && PHONES+=("$serial $name")
+done < <(sed 's/#.*//' "$PHONES_FILE")
+[ "${#PHONES[@]}" -gt 0 ] || die "the allowlist $PHONES_FILE lists no phone"
+[ -z "$timeout" ] || [[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout takes whole seconds"
+if [ -z "$since" ]; then
+  if [ -n "$timeout" ]; then since=60s; else since=10m; fi
+fi
+SINCE_MS=$(since_ms "$since") || die "--since takes 30s, 2m, 1h or epoch milliseconds"
+if [ -n "$match" ]; then
+  rc=0; grep -qiE -- "$match" < /dev/null || rc=$?
+  [ "$rc" -le 1 ] || die "--match is not a valid extended regex: $match"
+fi
+
+# The serials this machine's adb sees; a listed phone among them is read here, any other over ssh.
+attached=""
+if [ "$HOST" = local ]; then
+  attached=$(printf '%s\n' "${PHONES[@]%% *}")
+elif command -v adb >/dev/null 2>&1; then
+  attached=$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" {print $1}')
+fi
+
+# phone_shell <serial> <device-command>: run a command in the phone's shell.
+phone_shell() {
+  if grep -qxF -- "$1" <<< "$attached"; then
+    adb -s "$1" shell "$2"
+  else
+    ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "adb -s $(printf %q "$1") shell $(printf %q "$2")"
+  fi
+}
+
+ERR="$(mktemp)"
+trap 'rm -f "$ERR"' EXIT
+
+# is_inbox <output>: true when a content query answered with rows or the empty answer. Anything else (a SecurityException printed with exit 0) is a failed read, not an empty one; its last line goes to $ERR.
+is_inbox() {
+  case "$1" in
+    "No result found."|Row:\ *) return 0 ;;
+    *) printf '%s\n' "$1" | tail -n 1 > "$ERR"; return 1 ;;
+  esac
+}
+
+if $status; then
+  rc=0
+  for p in "${PHONES[@]}"; do
+    serial=${p%% *} name=${p#* }
+    if sim=$(phone_shell "$serial" 'getprop gsm.sim.state' 2> "$ERR"); then
+      sim=${sim//$'\r'/}
+      if ! out=$(phone_shell "$serial" "content query --uri content://sms/inbox --projection _id --where '_id<0'" 2> "$ERR"); then
+        echo "$name $serial adb=ok sim=$sim sms=unreadable ($(tail -n 1 "$ERR"))"; rc=3
+      elif is_inbox "${out//$'\r'/}"; then
+        echo "$name $serial adb=ok sim=$sim sms=ok"
+      else
+        echo "$name $serial adb=ok sim=$sim sms=denied ($(tail -n 1 "$ERR"))"; rc=3
+      fi
+    else
+      echo "$name $serial adb=missing ($(tail -n 1 "$ERR"))"; rc=3
+    fi
+  done
+  exit "$rc"
+fi
+
+# first_code <body>: the verification code in a text, or nothing. A number right after the word "code", "PIN", "OTP" or "passcode" first (there, two 3-digit groups split by one space or hyphen are one code, printed joined), then a 6-digit run, then any 4-8 digit run; none of them part of a longer number.
+first_code() {
+  local re hit
+  for re in '(^|[^a-z0-9])(code|pin|otp|passcode)s?([^a-z0-9][^0-9]{0,19})?([0-9]{4,8}|[0-9]{3}[ -][0-9]{3})([^0-9]|$)' '(^|[^0-9])[0-9]{6}([^0-9]|$)' '(^|[^0-9])[0-9]{4,8}([^0-9]|$)'; do
+    hit=$(grep -oiE -- "$re" <<< "$1" | awk 'NR == 1') || true
+    [ -z "$hit" ] || { tr -cd '0-9' <<< "$hit"; echo; return 0; }
+  done
+}
+
+# newest_code: the code in the newest matching text on any listed phone, or nothing. Returns 4 when no listed phone read its inbox and one refused the read (a revoked READ_SMS, which a retry does not fix), 3 when none answered at all.
+newest_code() {
+  local p rows="" out answered=false refused=false
+  local query="content query --uri content://sms/inbox --projection date:body --where 'date>$SINCE_MS' --sort 'date DESC'"
+  for p in "${PHONES[@]}"; do
+    out=$(phone_shell "${p%% *}" "$query" 2> "$ERR") || continue
+    out=${out//$'\r'/}
+    is_inbox "$out" || { refused=true; continue; }
+    answered=true
+    rows+=$(awk '
+      /^Row: [0-9]+ date=[0-9]+, body=/ {
+        if (d != "") print d "\t" b
+        sub(/^Row: [0-9]+ date=/, ""); d = $0; sub(/,.*/, "", d)
+        b = $0; sub(/^[0-9]+, body=/, "", b); next
+      }
+      d != "" { b = b " " $0 }
+      END { if (d != "") print d "\t" b }
+    ' <<< "$out")$'\n'
+  done
+  $answered || { $refused && return 4; return 3; }
+  local date body code
+  while IFS=$'\t' read -r date body; do
+    [ -n "$date" ] || continue
+    if [ -n "$match" ] && ! grep -qiE -- "$match" <<< "$body"; then continue; fi
+    code=$(first_code "$body")
+    if [ -n "$code" ]; then echo "$code"; return 0; fi
+  done < <(sort -t$'\t' -k1,1nr <<< "$rows")
+  return 1
+}
+
+# A poll no phone answered (a USB or adb blip) is retried like an empty one until the deadline; it is exit 3 only when no poll in the wait was answered. A refused read fails at once.
+deadline=$(( $(date +%s) + ${timeout:-0} ))
+ever_answered=false
+while :; do
+  rc=0; newest_code || rc=$?
+  [ "$rc" -eq 0 ] && exit 0
+  [ "$rc" -eq 4 ] && die "the SMS read was refused: $(tail -n 1 "$ERR") (agent-sms --status)" 3
+  [ "$rc" -eq 3 ] || ever_answered=true
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    $ever_answered || die "no listed phone answered: $(tail -n 1 "$ERR") (agent-sms --status)" 3
+    exit 1
+  fi
+  sleep "$POLL_SECS"
+done
