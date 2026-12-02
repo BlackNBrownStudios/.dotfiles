@@ -531,6 +531,11 @@ load 'main'
   assert_success
   refute_output --partial 'not on the game agent board as given'
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+  # --row goes through the same row_line, so a later row given by its id promotes too.
+  row game agent ga-2 "- [ ] fix(game): the other watch $T #v2.0.0 <!-- id:ga-2 -->"
+  run cmd_promote --project game --agent --row ga-2
+  assert_success
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" ga-1,ga-2
 }
 
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {

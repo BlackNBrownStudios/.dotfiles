@@ -232,8 +232,9 @@ close_row_on_item() {
   fi
   row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
+  # Every release: a row aimed past the open one is still open, and promote queues one (ar-7282).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
-  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
+  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list --all 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
     return 0
   fi
   echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2
