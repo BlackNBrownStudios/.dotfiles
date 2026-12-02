@@ -855,7 +855,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # untracked_merged_prs: of the PRs merged in the last CHAIN_DAYS (pr-ci.jsonl), how many an item
 # names (owner/repo#N, a forge URL, or a bare N by number). board_orphan_started: started agent rows
 # no active item owns (row_owned, the orphan pass's rule), past the orphan pass's grace (ORPHAN_STARTED_JQ). merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
-# was not reopened after the item finished (the ingest record's newest reopened event, row_last): a
+# was not reopened after the item finished (the row's reopened: marker token, or the ingest record's newest reopened
+# event, row_last, which holds only this host's writes): a
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
 # the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row another open
 # item works or takes, in any state, is that item's to close: agent-land leaves it open for that landing (row_worker), so it counts once that item ends (ar-6521). A row an
@@ -881,7 +882,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # `<repo>_fn_over_cap=N` lines; ? for a night with none. fn_over_cap_max steps down each week, so a count that
 # stops shrinking trips it and improve files the next split.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90 in minutes, 0 for an empty step (its measure; pipeline --json keeps age_p90_min null there).
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); reconcile_plans files them, so it grows while switched off (chain_held).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried) that reconcile_plans could have filed: a plan it holds on purpose (switched off, or left for another day by its day budget) is left out and named under the chain table (plans_held_note).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
 # rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the ingest record or the queue cannot be read.
@@ -926,9 +927,9 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 # shellcheck source=../src/fleet-bench/runner-rows.sh
 . "$BENCH_BIN/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
-. "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
+. "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check: a chain watch probe's verdict and evidence
 # shellcheck source=../src/fleet-bench/chain-plans.sh
-. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans: the plan KPIs
+. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_held_note: the plan KPIs and the plans they leave out
 
 # The open PRs the fleet authored, one GraphQL search (paginated, 100 a page) per call: the last
 # commit's check rollup and GitHub's mergeable verdict ride along, so a check costs one request,

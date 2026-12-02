@@ -568,7 +568,8 @@ pub fn redate(
 /// id goes back to todo (`[ ]`), and what `done` or `drop` stamped on its marker comes off, so a
 /// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
 /// another repo's PR, after agent-land closed it from the wrong session). A row already archived
-/// into its version note moves back onto its sheet. The why goes to the log. An id names one row
+/// into its version note moves back onto its sheet. The why goes to the log, and the row's marker
+/// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row
 /// across both lanes (`next_id` never reuses one), so a row the other lane holds reopens there:
 /// on 2026-11-12 `reopen ucp-1978` without `--agent` read only the human sheet and found nothing.
 pub fn reopen(
@@ -609,7 +610,7 @@ pub fn reopen(
             println!("reopened {}", row.trim());
         };
         if let Some((new, _)) =
-            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose(l)))
+            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
         {
             write_sheet(&sheet, &new)?;
             let row = new
@@ -630,7 +631,7 @@ pub fn reopen(
                 else {
                     continue;
                 };
-                let mut block = vec![unclose(&row)];
+                let mut block = vec![unclose_now(&row)];
                 block.extend(detail);
                 // The board first: a failure between the two writes leaves the row in both, never
                 // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
@@ -681,18 +682,19 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
     Ok(())
 }
 
-/// `line` open again: `[ ]`, and the marker without what a close stamped. `done` puts its
-/// `done:<day>` token first and the proof after it, `drop` its `dropped:` or `dup:`; each only
-/// appends, so the close is that token and everything after it. The tokens before it (the id)
-/// stay, and so does any text after the marker; a title that quotes one is never read, since only
-/// the last marker is. Total: a row is never lost, since `edit_first_in_section` deletes on None.
-pub(super) fn unclose(line: &str) -> String {
+/// `line` open again: `[ ]`, and the marker without what a close stamped, plus `stamp` (the
+/// reopen's [`reopened_token`], in place of an earlier one). `done` puts its `done:<day>` token
+/// first and the proof after it, `drop` its `dropped:` or `dup:`; each only appends, so the close is
+/// that token and everything after it. The tokens before it (the id) stay, and so does any text
+/// after the marker; a title that quotes one is never read, since only the last marker is. Total:
+/// a row is never lost, since `edit_first_in_section` deletes on None.
+pub(super) fn unclose(line: &str, stamp: &str) -> String {
     let t = line.trim_end();
     let marker = t
         .rfind("<!--")
         .and_then(|at| Some((at, at + t[at..].find("-->")?)));
     let Some((at, end)) = marker else {
-        return md::set_checkbox(t, ' ');
+        return format!("{} <!-- {stamp} -->", md::set_checkbox(t, ' '));
     };
     let inner: Vec<&str> = t[at + 4..end].split_whitespace().collect();
     let cut = inner
@@ -705,10 +707,26 @@ pub(super) fn unclose(line: &str) -> String {
         .unwrap_or(inner.len());
     let head = md::set_checkbox(t[..at].trim_end(), ' ');
     let tail = &t[end + 3..];
-    match &inner[..cut] {
-        [] => format!("{head}{tail}"),
-        keep => format!("{head} <!-- {} -->{tail}", keep.join(" ")),
-    }
+    let mut keep: Vec<&str> = inner[..cut]
+        .iter()
+        .copied()
+        .filter(|k| !k.starts_with("reopened:"))
+        .collect();
+    keep.push(stamp);
+    format!("{head} <!-- {} -->{tail}", keep.join(" "))
+}
+
+/// [`unclose`] stamped with this second.
+fn unclose_now(line: &str) -> String {
+    unclose(line, &reopened_token(chrono::Utc::now()))
+}
+
+/// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared
+/// store, so a host that did not reopen it can tell a reopen from a close a landing lost: the
+/// `reopened` event is only in the record of the host that wrote it (fleet-bench merged_open_rows,
+/// ar-6521: the workstation reopened ar-4272, and razer-laptop's count read a lost close).
+pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
+    format!("reopened:{}", at.format("%Y-%m-%dT%H:%M:%SZ"))
 }
 
 /// The marker token `done` stamps beside the proof: the day the row closed, what a project's
