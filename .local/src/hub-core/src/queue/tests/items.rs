@@ -88,38 +88,32 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
 }
 
 #[test]
-fn add_holds_after_items_and_links_a_row() {
+fn add_holds_after_items() {
     let mut a = add_of("dotfiles", "", "", "", "x");
     a.after = "ar-7149, 20261130-fix-x".into();
-    a.row = " ar-7155 ".into();
     let args = add_argv(&a).unwrap();
     assert_eq!(
         args[args.len() - 6..],
         [
+            "--priority",
+            "high",
             "--after",
             "ar-7149,20261130-fix-x",
-            "--row",
-            "ar-7155",
             "--",
             "x"
         ]
     );
-    assert!(
-        !args.contains(&"--priority".to_string()),
-        "no priority named keeps the row's"
-    );
-    a.priority = "low".into();
-    assert!(add_argv(&a)
-        .unwrap()
-        .windows(2)
-        .any(|w| w == ["--priority", "low"]));
     a.after = "ar-1 --force".into();
     assert!(add_argv(&a).is_err(), "an option in after");
-    a.after = String::new();
-    a.row = "ar-1 ar-2".into();
-    assert!(add_argv(&a).is_err(), "two rows");
-    a.row = "-x".into();
-    assert!(add_argv(&a).is_err());
+}
+
+// A board row is queued by promote (the Start list), never by an add: agent-queue refuses a bare
+// --row (ar-7240), so the hub's Add has no row to send, and a client that sends one is refused.
+#[test]
+fn add_takes_no_board_row() {
+    let r: Result<Add, _> =
+        serde_json::from_str(r#"{"project":"dotfiles","task":"x","row":"ar-7155"}"#);
+    assert!(r.is_err(), "row is not a field of Add");
 }
 
 #[test]
