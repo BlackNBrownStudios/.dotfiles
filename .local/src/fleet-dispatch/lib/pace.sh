@@ -385,7 +385,7 @@ sync_sprint_tags() {
 # the sprint floor take them ahead of the queued items off the sprint. The low-water fill reads the board only
 # after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows that
 # turned dispatchable could wait behind queued off-sprint low items, and an urgent one the sprint floor never
-# saw (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
+# saw (ar-3816). <room> is the pass's room: it queues up to that or low_water, whichever is more,
 # as the low-water fill does, under the queue cap. Nothing to do with no unstarted open sprint row
 # (SPRINT_PROJECT), under a gate the sprint floor's start would stop at (gate under HUMAN_PASS), at the queue
 # cap, or in a dry run. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
@@ -398,7 +398,7 @@ sprint_top_up() {
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
   [ -z "$(HUMAN_PASS=1 gate)" ] || return 0
-  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
+  want=$(low_water); [ "${1:-0}" -le "$want" ] || want=$1
   qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
   load_findings || return 0

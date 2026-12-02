@@ -391,6 +391,11 @@ load 'main'
   assert_output --partial '1 board row(s) a pass would pick'
   DISPATCH_LOW_WATER=0 run cmd_starved
   assert_success
+  # A water over the queue cap is held to the cap: a queue full at its cap is not short (2026-12-01: 500 under 30).
+  agent-queue add --project game --slug held-one "held one" >/dev/null
+  AGENT_QUEUE_CAP=1 DISPATCH_LOW_WATER=500 run cmd_starved
+  refute_output --partial 'under the low water'
+  agent-queue cancel held-one >/dev/null 2>&1 || rm -f "$AGENT_QUEUE_DIR"/queued/held-one*
   # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf -- '- %s started game-agent-1 on lab (run) for game: queue item x\n' "$(date -d '-90 min' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
