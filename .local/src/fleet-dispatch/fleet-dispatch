@@ -144,7 +144,7 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_SPRINT_FLOOR DISPATCH_RUN_FLOOR DISPATCH_STARVED_MIN
   DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_FINDING_FRESH_MIN DISPATCH_JUDGE_MAX
-  DISPATCH_DETAIL_CHARS DISPATCH_UNBRIEFED_UNCLEAR DISPATCH_PLAN_BACKLOG DISPATCH_EXIT_MAX DISPATCH_STALE_DAYS DISPATCH_STALE_MAX DISPATCH_START_WAIT
+  DISPATCH_DETAIL_CHARS DISPATCH_PLAN_BACKLOG DISPATCH_EXIT_MAX DISPATCH_STALE_DAYS DISPATCH_STALE_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE DISPATCH_PLAN_RECONCILE_DAY
@@ -434,13 +434,6 @@ def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
-# has_brief / unbriefed: the brief rule of notes-cli README "The brief" (shape::has_brief, which counts `no brief` in
-# doctor), read from the full detail lines: a `goal: ` and a `check: ` line, or an `item: ` line (the story row of a queue item,
-# whose brief is the plan file). unbriefed is an agent row without one that is not an epic, a triage red or an ask row
-# (an `ask:<id>` marker): with DISPATCH_UNBRIEFED_UNCLEAR on, it is `unclear` with no judge call (load_extras, skip_exits).
-def has_brief: any(.details[]?; startswith("item: ")) or (any(.details[]?; startswith("goal: ")) and any(.details[]?; startswith("check: ")));
-def unbriefed: .lane == "agent" and (.type // "") != "epic" and ((triage_red or bench_keyed) | not)
-  and (((.raw // "") | test("<!--[^>]*\\bask:")) | not) and (has_brief | not);
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # (on any board but KPI_BOARD, whose reds are triage_queued)
 # reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
