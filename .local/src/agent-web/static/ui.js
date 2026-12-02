@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 const { esc, secHead, pageHead, fold, errPanel, clamp2, clamp1, rec2, tblRec, dialogButton, dialogMount, dialogOpen, dialogClose, dialogSay } = kbUi;
 // The empty-state words, hub_core::reading's NOT_READ and NO_DATA; its guard test keeps them equal.
 const NOT_READ = "not read", NO_DATA = "no data";
+// How long the toast of a click stays, in ms (Settings' switches, Flow's stage switches): a UI timer, there is no event to end it.
+const TOAST_MS = 10e3;
 // A display::Shown's uncut words; an absent one is empty. Every tab draws a Shown through this one.
 const shownFull = (x) => (x ? x.full || x.text : "");
 
