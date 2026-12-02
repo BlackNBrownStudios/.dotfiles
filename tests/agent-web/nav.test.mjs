@@ -48,8 +48,8 @@ test("the open tab's anchors are listed under its button, by their own headings"
 });
 
 test("a fold is listed by its heading's title, without the count beside it", () => {
-  show("flow", [anchor("sec-flow", "Flow"), anchor("sec-candidates", "Candidates", "DETAILS")]);
-  assert.match(outline.innerHTML, /data-sec="candidates">Candidates</);
+  show("log", [anchor("sec-work", "Work"), anchor("sec-history", "History", "DETAILS")]);
+  assert.match(outline.innerHTML, /data-sec="history">History</);
 });
 
 test("a record's anchor (an Archive day) is not listed, only the sections around it", () => {

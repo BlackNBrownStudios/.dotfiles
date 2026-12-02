@@ -192,6 +192,8 @@ fn opens(id: &str) -> &str {
         "needs" | "red" => "home",
         "done" | "queue" => "flow",
         "health" => "infra",
+        // The briefing's Money section is the one place the lines are written down.
+        "money" => "daily",
         tab => tab,
     }
 }
@@ -1421,6 +1423,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.projects, "projects", "Projects", projects),
     ]
 }
+
+mod money_card;
+pub use money_card::money_card;
 
 #[cfg(test)]
 mod tests;

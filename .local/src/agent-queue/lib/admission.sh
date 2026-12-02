@@ -336,12 +336,10 @@ client_set_guard() {
 }
 
 # story_refused <story> <slug> <project>: an add whose own story row was refused queues nothing and exits:
-# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`), AQ_EX_SIMILAR for notes' similar-rows shortlist (`similar`).
+# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`).
 story_refused() {
   case "$1" in
     gated) echo "agent-queue: $2 is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2; exit "$AQ_EX_GATED" ;;
-    similar) echo "agent-queue: $2 is not queued: notes lists similar open rows on $3 (above). Start the one that is this work with $(promote_cmd "$3" "<id>") (a session working it now: add --running --row <id>), or rerun this add with --checked <the ids listed> when none is" >&2
-      exit "$AQ_EX_SIMILAR" ;;
   esac
 }
 

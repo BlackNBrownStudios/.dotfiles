@@ -6,14 +6,14 @@
 //! runtime fault that happens now or recurs) or is `sot`, or the row is health work as
 //! `notes improve --check` judges it (`improve::health_of`, which `notes improve` itself refuses).
 //! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick. A plan's
-//! phases come through `agent-queue add --plan`: from a hand session they file as its own tool and
-//! from a queue item they wait in the outbox, carrying `#origin/plan`.
+//! phases come through `agent-queue add --plan` and wait in the outbox carrying `#origin/plan`
+//! while inbox-triage reads it, or file at once while it is off; either way they pass by that origin.
 //!
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
-//! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, a hand session's
-//! own tool and the person at a terminal each have one.
+//! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, a plan's phase or
+//! story row (by its carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
 //! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate

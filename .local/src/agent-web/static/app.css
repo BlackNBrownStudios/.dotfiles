@@ -204,26 +204,35 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .rail { display: flex; flex-wrap: wrap; }
 .rnode { position: relative; flex: 1 1 0; min-width: 0; padding: 18px 2px 4px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
 .rnode::before { content: ""; position: absolute; top: 8px; left: 0; right: 0; height: 2px; background: var(--line); }
-.rnode:first-of-type::before { left: 50%; } .rnode:last-of-type::before { right: 50%; }
+.rnode:nth-child(1 of .rnode)::before { left: 50%; } .rnode:nth-last-child(1 of .rnode)::before { right: 50%; }
 .rdot { position: absolute; top: 3px; left: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--muted); }
 .rnode.hot .rdot { background: var(--b-stalled); } .rnode.stopped .rdot { background: var(--b-needs); }
 .rnode.sel .rdot { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rcount { font-size: var(--fs-md); font-weight: 650; } .rnode.hot .rcount { color: var(--b-stalled); } .rnode.stopped .rcount { color: var(--b-needs); }
 .rlabel { font-size: var(--fs-sm); } .rnode.sel .rlabel { font-weight: 650; } .rsub { font: var(--fs-xs) var(--mono); color: var(--muted); } .rsub.hot { color: var(--b-stalled); }
-.rdetail { order: 99; flex-basis: 100%; padding: 6px 2px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.rdetail { padding: 6px 2px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* The picked entry's panel under the rail: its head, lines and controls, then the one table. */
+.spanel { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; } .spanel .rdetail { padding: 0 2px 6px; }
+#flow tr.qr.warn .bt { color: var(--b-stalled); }
 .rstop { color: var(--b-needs); font-weight: 600; } .rphead { font-weight: 600; margin-top: 4px; }
 .rprob { display: block; font: var(--fs-xs) var(--mono); color: inherit; text-decoration: none; padding: 1px 0; } a.rprob:hover { text-decoration: underline; }
 /* A link (stage) is a square on the rail where a state is a dot; held reads red, paused amber. */
 .rnode.arrow .rdot { border-radius: 2px; width: 10px; height: 10px; margin-left: -5px; top: 4px; }
 .rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
 .rnode.arrow.hot .rcount, .rnode.arrow.hot .rsub { color: var(--b-stalled); } .rnode.arrow.stopped .rcount, .rnode.arrow.stopped .rsub { color: var(--b-needs); }
+/* A link is a span holding two buttons: the pick (its count and words) and its switch, a pill that
+   reads on, or held in red; a claim's held is a pill with no button. */
+.rpick { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
+.rsw { margin-top: 2px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); color: var(--muted); font: var(--fs-xs) var(--mono); cursor: pointer; }
+.rsw.held { color: var(--b-needs); border-color: var(--b-needs); background: var(--bad-bg); } span.rsw { cursor: default; }
+.rsw:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }
   .rnode { flex-direction: row; gap: 10px; padding: 4px 2px 4px 22px; flex: none; }
   .rnode::before { top: 0; bottom: 0; left: 7px; right: auto; width: 2px; height: auto; }
-  .rnode:first-of-type::before { left: 7px; top: 50%; } .rnode:last-of-type::before { right: auto; bottom: 50%; }
+  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: 50%; } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: 50%; }
+  .rpick { flex-direction: row; gap: 10px; } .rsw { margin-top: 0; }
   .rdot { top: calc(50% - 6px); left: 8px; }
-  .rdetail { order: 0; padding-left: 22px; }
 }
 .qhold { font-size: var(--fs-sm); color: var(--b-stalled); margin-bottom: 6px; }
 .badge-line { margin: 6px 0; }
