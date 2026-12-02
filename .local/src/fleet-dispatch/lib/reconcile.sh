@@ -392,12 +392,12 @@ repose_ask() {
 }
 
 # reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a local day (plans_filed_today), the newest
-# approved plan first; a plan whose open phases would pass that is left for another day, whole, and a smaller one
+# approved plan first; a plan whose open phases would pass that is left for another day, whole (PLANS_HELD names it), and a smaller one
 # behind it may still fit, and one with more open phases than the whole budget files only by hand. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
 # 2026-11-30 filed the backlog the cap had held, 53 phases from 24 plans, and the human switched it off (ar-7060).
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day
+  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day held=
   local max=$DISPATCH_PLAN_RECONCILE_DAY
   day=$(date +%F)
   [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; return 0; }
@@ -414,7 +414,7 @@ reconcile_plans() {
     if [ -n "$loose" ]; then
       # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
       n=$(grep -c . <<<"$loose")
-      if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
+      if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
       plan_file_loose "$plan" "$project" "$loose" "$day"; continue
     fi
     plan_carried "$plan" "$rows" && continue
@@ -422,7 +422,7 @@ reconcile_plans() {
     # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
     [ -n "$open" ] || continue
     n=$(awk -F, '{ print NF }' <<<"$open")
-    if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
+    if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
       plan_filed_mark "$plan" "$open" "$n" "$day"
@@ -441,12 +441,22 @@ reconcile_plans() {
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
+  # rewritten each pass that read the board, so it names only the plans this day's last pass left
+  mkdir -p "$DIR" && printf '%s' "$held" > "$PLANS_HELD.$$" && mv -f "$PLANS_HELD.$$" "$PLANS_HELD" || say "reconcile_plans: could not write $PLANS_HELD"
   # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
   # which would say the same every 12 minutes.
   used=$(plans_filed_today "$day")
   [ "$left" -eq 0 ] && return 0
   [ "$used" -ne "$start" ] || ! grep -q "^- $day [0-9:]* plans left for another day: " "$LOG" 2>/dev/null || return 0
   logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
+}
+
+# plan_held_mark <plan> <open phases> <max> <YYYY-MM-DD> -- a plan reconcile_plans leaves for another day: counted in its
+# caller's left, leftn and big, and its PLANS_HELD line ("<plan><TAB><day><TAB>day|big", big: more open phases than a
+# whole day's budget, which files only by hand) added to the caller's held, so plans_unqueued leaves it out (plan_held_today)
+plan_held_mark() {
+  left=$((left + 1)) leftn=$((leftn + $2)) big=$((big + ($2 > $3)))
+  held+="$1"$'\t'"$4"$'\t'"$( (($2 > $3)) && echo big || echo day)"$'\n'
 }
 
 # plan_filed_mark <plan> <open phases> <phases filed> <YYYY-MM-DD> -- add reconcile_plans' filing record (PLANS_FILED):
