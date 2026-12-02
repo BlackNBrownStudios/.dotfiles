@@ -41,6 +41,14 @@ rule("steam-ws9",       { class = "^(steam)$", float = false }, { workspace = "9
 rule("steam-game-ws10", { class = "^(steam_app_.+)$" },         { workspace = "10" })
 rule("game-ws10",       { content = "game" },                   { workspace = "10" })
 
+-- The kblab panel (kblab-app): every Chromium app window of its kblab profile, app id
+-- chrome-<host>__<path>-kblab, drops into special:kblab, stacked in one group.
+rule("kblab-panel", { class = "^(chrome-.+-kblab)$" },                 { workspace = "special:kblab" })
+rule("kblab-group", { class = "^(chrome-.+-kblab)$", float = false }, { group = "set" })
+-- kblab-app's view is a workspace rule it adds at runtime, keyed in these globals; each config
+-- load clears them, so the next show sets the view's rule again.
+KBLAB_VIEW, KBLAB_VIEW_KEY = nil, nil
+
 -- Automation windows land on 7 without stealing focus.
 local quiet = function() return { workspace = "7", no_initial_focus = true, suppress_event = "activate" } end
 rule("playwright-ws7", { class = "^(chromium|Chromium|chrome|Chrome|google-chrome|Google-chrome)$", title = ":.*Playwright.*" }, quiet())

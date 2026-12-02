@@ -27,13 +27,13 @@ const ctx = vm.createContext({
   URLSearchParams,
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path === "/api/home/chain" ? chain() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
 });
-// Every Home refresh also reads the cards (refreshCards), so a test's own fetch stub answers that
+// Every Home refresh also reads the cards (refreshCards) and the chain (refreshChain), so a test's own fetch stub answers that
 // read with the fixture cards and only has to stub the reads it is about.
 let fetchNow = ctx.fetch;
 Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
-  fetchNow = f.cards ? f : Object.assign((path, o) => (path === "/api/home/cards" ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => cards() }) : f(path, o)), { cards: true });
+  fetchNow = f.cards ? f : Object.assign((path, o) => (path === "/api/home/cards" || path === "/api/home/chain" ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/chain" ? chain() : cards()) }) : f(path, o)), { cards: true });
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
@@ -338,6 +338,8 @@ const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1)
 // The page's cards, read from hub-core (hub_core::cards::ORDER, Needs you first, without Main red: agent-web cards.rs PAGE_SKIPS).
 const TABS = [...readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8").match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => t !== "red");
 const cards = () => TABS.map((t) => card(t));
+const cnode = (key, label, count, extra) => ({ key, chip: label, label, count, sub: null, tone: "ok", why: null, rows: [], more: 0, to: { tab: "queue", state: key, section: "" }, ...extra });
+const chain = (nodes = [cnode("backlog", "Inbox", "3"), cnode("running", "Session", "5", { sub: "2 stuck", tone: "warn", why: "2 past the stall bound", rows: ["ar-1 stalled 41m"] }), cnode("done", "Done", "7")]) => ({ nodes, stale: false, as_of: null, error: null, line: "" });
 function drawCards(list, o = {}) {
   ctx.list = list;
   vm.runInContext("hst.cards = list; hst.cardsErr = null", ctx);
@@ -842,4 +844,30 @@ test("a hold's and a budget stop's opened card carry the control their text name
   ctx.fetch = was;
   vm.runInContext("hst.act = {}", ctx);
   reads.length = 0;
+});
+
+test("Home's head strip draws the chain's nodes with their counts, links and the worst one's words", async () => {
+  const html = vm.runInContext(`hst.chain = input.chain; hst.chainErr = null; chainHtml(hst.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
+  assert.match(html, /<b>3<\/b> Inbox/);
+  assert.match(html, /class="cnode warn" data-chain="running"/);
+  assert.match(html, /<b>5<\/b> Session <span class="csub">\(2 stuck\)<\/span>/);
+  assert.match(html, /Session: 2 past the stall bound ar-1 stalled 41m/);
+  assert.match(html, /href="[^"]*\?s=running" class="cnode warn"/);
+});
+
+test("an unread node reads - and the strip says the chain could not be read, never 0", async () => {
+  const unread = chain([cnode("backlog", "Inbox", null, { tone: "bad", why: "not read" })]);
+  const html = vm.runInContext(`chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: unread } }));
+  assert.match(html, /<b>-<\/b> Inbox/);
+  assert.match(html, /Inbox: not read/);
+  const none = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(null)`, ctx);
+  assert.match(none, /chain: 500/);
+});
+
+test("a failed chain read keeps the last strip up and says it is the last read", async () => {
+  const html = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
+  assert.match(html, /<b>3<\/b> Inbox/);
+  assert.match(html, /chain: 500, showing the last read/);
+  const calm = vm.runInContext(`hst.chainErr = null; chainHtml(input.chain)`, ctx);
+  assert.ok(!calm.includes("showing the last read"));
 });

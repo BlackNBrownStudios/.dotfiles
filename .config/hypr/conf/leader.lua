@@ -86,6 +86,7 @@ k.submap("pinbar", function()
     branch("u", "utils >", "pinbar-utils")
     branch("s", "settings >", "pinbar-settings")
     branch("d", "desk parts >", "pinbar-desk")
+    branch("l", "kblab panel >", "pinbar-kblab")
     k.bind("b", "bar panels >", k.run(dsp.exec_cmd(LETTERS_ON), dsp.exec_cmd(hint("pinbar-panels")),
         dsp.submap("pinbar-panels")), "submap pinbar-panels", through)
     exits(nil)
@@ -109,6 +110,18 @@ k.submap("pinbar-agents", function()
     leaf("n", "pick a page", BIN .. "tmx popup " .. BIN .. "agent-notify pick")
     leaf("o", "open the newest page", BIN .. "agent-notify open")
     leaf("h", "triage the newest page", BIN .. "agent-notify triage")
+    exits("pinbar")
+end)
+
+-- The kblab panel (kblab-app): a section opens or focuses its window, by the name sites.conf
+-- gives its address; a view sets the panel's geometry (views.conf).
+k.submap("pinbar-kblab", function()
+    for _, l in ipairs({ { "k", "overview" }, { "w", "work" }, { "a", "agents" }, { "o", "ops" } }) do
+        leaf(l[1], l[2], BIN .. "kblab-app section " .. l[2])
+    end
+    for _, l in ipairs({ { "s", "side" }, { "e", "wide" }, { "f", "full" } }) do
+        leaf(l[1], "view: " .. l[2], BIN .. "kblab-app view " .. l[2])
+    end
     exits("pinbar")
 end)
 

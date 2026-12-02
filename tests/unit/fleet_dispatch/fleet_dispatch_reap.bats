@@ -355,6 +355,8 @@ esac; exit 0'
   run grep -c -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
   assert_output 0
   grep -q "plans left for another day: 1 (2 phases, 0 of them more than a whole day's); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today" "$FLEET_DISPATCH_DIR/log.md"
+  # the plan it left is named for fleet-bench's plans_unqueued, which leaves it out (plan_held_today, ar-6523)
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'day
   # the same day, the next pass: the budget is spent, nothing filed and nothing said again
   DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
   assert_equal "$(adds)" 2
@@ -365,6 +367,8 @@ esac; exit 0'
   DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
   assert_equal "$(adds)" 3
   grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+  # NEGATIVE CONTROL: filed, it is no longer held; each pass rewrites the record
+  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
 }
 
 @test "reconcile_plans files nothing when DISPATCH_PLAN_RECONCILE_DAY is 0 or not a count, and says so once a day (ar-7060)" {
@@ -374,12 +378,16 @@ esac; exit 0'
   assert_equal "$(adds)" 0
   # a pass that files nothing still says so, once a day, naming the plan no whole day fits
   grep -q "plans left for another day: 1 (2 phases, 1 of them more than a whole day's); reconcile_plans files at most 0 phases a day" "$FLEET_DISPATCH_DIR/log.md"
+  # more phases than a whole day's: held as big, which files only by hand
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'big
   DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
   assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
   DISPATCH_PLAN_RECONCILE_DAY=lots run reconcile_plans
   assert_success
   assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
   assert_equal "$(adds)" 0
+  # a pass that files nothing for a bad budget holds nothing either, so the record clears (ar-6523)
+  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
   # NEGATIVE CONTROL: a budget that fits the plan files it
   DISPATCH_PLAN_RECONCILE_DAY=2 run reconcile_plans
   assert_equal "$(adds)" 1
