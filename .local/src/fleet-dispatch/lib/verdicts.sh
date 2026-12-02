@@ -588,9 +588,9 @@ ask_stale_skips() {
 # then its text goes to the outbox as `#p:<project> <text> (was <id>)` with no `#agent`, so inbox-triage
 # files it again on whichever lane fits and the judge reads it new. The drop goes first: a row both open and
 # in the outbox would read as a twin, and a failed outbox line reopens the row. Every row moved is a line of
-# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest. `notes ptask <p> reopen <id>` only reopens the dropped row: the outbox line and the manifest line stay, so a reopened row is never drained again and its outbox line files a twin unless `notes outbox drop` cancels it first.
+# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest. `notes ptask <p> reopen --why <why> <id>` only reopens the dropped row: the outbox line and the manifest line stay, so a reopened row is never drained again and its outbox line files a twin unless `notes outbox drop` cancels it first.
 # Its detail lines ride on the outbox line after ` | ` and in the manifest. A text already in the manifest is
-# not drained twice, and a `#requested` row is the person's own want: both stay where they are, so a row
+# not drained twice (a trailing ` (was <id>)` from an earlier drain is stripped first, as triage files the row back with it), and a `#requested` row is the person's own want: both stay where they are, so a row
 # triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
 # judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
 cmd_drain() {
@@ -619,6 +619,7 @@ cmd_drain() {
     [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
     body=$(sheet_body "$body"); body=${body//$tab/ }
+    while [[ $body =~ ^(.*[^[:space:]])[[:space:]]+\(was\ [^\)\ ]+\)$ ]]; do body=${BASH_REMATCH[1]}; done
     key=$p$tab$body
     [ -z "${seen["$key"]:-}" ] || continue
     if [ -f "$DIR/drain.tsv" ]; then
@@ -632,7 +633,7 @@ cmd_drain() {
       say "drain: could not drop $p $lane row $id; left as it is"; failed=$(( failed + 1 )); continue
     fi
     if ! np "$prof" outbox add "#p:$p $body (was $id)$([ "$det" = - ] || printf ' | %s' "$det")" >/dev/null 2>&1; then
-      np "$prof" ptask "$p" reopen "$id" >/dev/null 2>&1 ||
+      np "$prof" ptask "$p" reopen --why "drain: the outbox line failed" "$id" >/dev/null 2>&1 ||
         say "drain: $p $id is dropped and not in the outbox, and would not reopen: $raw"
       failed=$(( failed + 1 )); continue
     fi

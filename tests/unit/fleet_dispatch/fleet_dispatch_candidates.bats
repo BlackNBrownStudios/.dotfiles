@@ -1247,7 +1247,8 @@ exits: sheet 1'
   assert_failure
   assert_output --partial 'drain: 0 row(s) back to intake, 1 refused'
   [ ! -f "$FLEET_DISPATCH_DIR/drain.tsv" ] || fail "manifest written for a refused row"
-  grep -q 'ptask game reopen gh-1' "$NOTES_FIXTURE/calls.log" || fail "no reopen"
+  grep -q 'ptask game reopen --why .* gh-1' "$NOTES_FIXTURE/calls.log" || fail "no reopen"
+  grep -q '	- \[ \] .*id:gh-1 ' "$NOTES_FIXTURE/rows.game.human" || fail "the row is still dropped"
 }
 
 @test "drain: a body with a backslash is matched in the manifest, and twin texts in one pass count once (ar-7226)" {
@@ -1268,4 +1269,18 @@ exits: sheet 1'
   grep -q 'id:gh-2 -->$' "$NOTES_FIXTURE/rows.game.human" || fail "the twin gh-2 was moved"
   run cmd_drain --dry-run
   assert_output 'drain: 0'
+}
+
+@test "drain: a refiled row, whose text triage kept with ' (was <id>)', matches its manifest line and is not drained again (ar-7226)" {
+  exits_fixture
+  row game human gh-1 '- [ ] feat(game): fix the door (was gh-0) (was gh-00) <!-- id:gh-1 -->'
+  : > "$NOTES_FIXTURE/board.rows"; board_row game human gh-1 '[]' '[]'
+  verdict game human gh-1 skip
+  jq -c '.rule = "unclear" | .exit = "hold"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  printf '2026-12-01\tgame\thuman\tgh-0\tx\tfeat(game): fix the door\t-\n' > "$FLEET_DISPATCH_DIR/drain.tsv"
+  run cmd_drain --dry-run
+  assert_output 'drain: 0'
+  rm "$FLEET_DISPATCH_DIR/drain.tsv"
+  run cmd_drain --dry-run
+  assert_output --partial 'drain: 1'
 }
