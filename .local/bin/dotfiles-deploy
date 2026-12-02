@@ -550,6 +550,21 @@ link_findings() {
   return 0
 }
 
+# mirror_detail <tracked-source> <copy> - the MIRROR line's detail: what serves the path instead.
+mirror_detail() {
+  local src="$1" copy="$2" at="${2/#$HOME/\~}"
+  if stow_unfold "$copy" "$src"; then
+    printf 'served by %s, a directory of per-file links to it, as stow lays out a submodule (its .git link is broken)\n' "$at"
+  elif cmp -s -- "$src" "$copy" 2>/dev/null; then
+    # Identical today. This is the LATENT half of the bug and the reason --check is
+    # noisier than dotfiles-drift on purpose: nothing is wrong yet, and nothing will
+    # report it on the day the tracked source is edited and this copy is not.
+    printf 'served by a copy at %s (same content, will drift on the next edit)\n' "$at"
+  else
+    printf 'served by a copy at %s (CONTENT DIFFERS from the tracked source)\n' "$at"
+  fi
+}
+
 classify_all() {
   FINDINGS=()
   local rec path owner dir mode src tgt real_src real_tgt lp fold
@@ -597,18 +612,7 @@ classify_all() {
       continue
     fi
 
-    local detail
-    if stow_unfold "$real_tgt" "$src"; then
-      detail="served by ${real_tgt/#$HOME/\~}, a directory of per-file links to it, as stow lays out a submodule (its .git link is broken)"
-    elif cmp -s -- "$src" "$real_tgt" 2>/dev/null; then
-      # Identical today. This is the LATENT half of the bug and the reason --check is
-      # noisier than dotfiles-drift on purpose: nothing is wrong yet, and nothing will
-      # report it on the day the tracked source is edited and this copy is not.
-      detail="served by a copy at ${real_tgt/#$HOME/\~} (same content, will drift on the next edit)"
-    else
-      detail="served by a copy at ${real_tgt/#$HOME/\~} (CONTENT DIFFERS from the tracked source)"
-    fi
-    FINDINGS+=("MIRROR${SEP}$owner${SEP}$path${SEP}$real_tgt${SEP}$detail")
+    FINDINGS+=("MIRROR${SEP}$owner${SEP}$path${SEP}$real_tgt${SEP}$(mirror_detail "$src" "$real_tgt")")
   done
   return 0
 }
