@@ -14,6 +14,8 @@ use crate::settings_live::{HoldRow, Holds};
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Switch {
     pub stage: String,
+    /// The state (or point, `want`) it moves work out of, as an id.
+    pub from: String,
     /// The state it moves work into, as an id (`queued`).
     pub to: String,
     /// The same in the states' words: `agent backlog -> up next`.
@@ -57,6 +59,7 @@ impl Stages {
             .iter()
             .map(|s| Switch {
                 stage: s.id.clone(),
+                from: s.from.clone(),
                 to: s.to.clone(),
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
                 hold: s.hold.clone(),

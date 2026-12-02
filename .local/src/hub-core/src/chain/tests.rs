@@ -1,0 +1,194 @@
+use super::*;
+use crate::display::Shown;
+use crate::flow::tests::{pipe, queue, shipped, stages};
+use crate::pipeline::Pipeline;
+use crate::queue::LIST_FAILED;
+use crate::settings_live::{HoldRow, Holds};
+
+const NOW: i64 = 1_794_000_000;
+
+fn rail(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Rail {
+    Rail::build(Some(q), Some(read), st, NOW)
+}
+
+fn chain_of(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Chain {
+    let ready = Ready::default();
+    Chain::build(
+        &rail(q, read, st),
+        st,
+        &Feeds {
+            queue: q,
+            sessions: &[],
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    )
+}
+
+fn node<'a>(c: &'a Chain, key: &str) -> &'a ChainNode {
+    c.nodes.iter().find(|n| n.key == key).expect(key)
+}
+
+#[test]
+fn one_node_per_chip_state_in_registry_order_and_waiting_is_not_on_it() {
+    let c = chain_of(&queue(), &Ok(Some(pipe(0.5))), &stages());
+    let keys: Vec<_> = c.nodes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["inbox", "backlog", "queued", "running", "review", "done"]
+    );
+    let chips: Vec<_> = c.nodes.iter().map(|n| n.chip.as_str()).collect();
+    assert_eq!(chips, ["In", "Board", "Q", "\u{f06a9}", "CI", "Done"]);
+}
+
+#[test]
+fn each_count_is_the_rails_and_done_is_the_items_shipped_today() {
+    let q = shipped(queue(), NOW);
+    let read = Ok(Some(pipe(0.5)));
+    let c = chain_of(&q, &read, &stages());
+    let r = rail(&q, &read, &stages());
+    for n in &c.nodes {
+        let on_rail = r.nodes.iter().find(|x| x.key == n.key).unwrap();
+        assert_eq!(n.count, on_rail.count, "{}", n.key);
+        assert_eq!(n.to, on_rail.to, "{}", n.key);
+    }
+    assert_eq!(node(&c, "done").count.as_deref(), Some("1"));
+    assert_eq!(node(&c, "done").sub.as_deref(), Some("1 check"));
+    assert_eq!(node(&c, "inbox").count.as_deref(), Some("4"));
+}
+
+#[test]
+fn an_unread_source_reads_dash_and_red_never_zero() {
+    // No snapshot: inbox and board have no count. A failed queue list: none of the queue's states do.
+    let mut q = queue();
+    q.errors.push(format!("{LIST_FAILED}: exit 1"));
+    let c = chain_of(&q, &Ok(None), &stages());
+    assert_eq!(c.nodes.len(), 6);
+    for n in &c.nodes {
+        assert_eq!(n.count, None, "{} must not read 0", n.key);
+        assert_eq!(n.tone, Level::Bad, "{}", n.key);
+        assert_eq!(n.why.as_deref(), Some("not read"), "{}", n.key);
+    }
+}
+
+#[test]
+fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
+    let hold = |r: &str| HoldRow {
+        resource: r.into(),
+        kind: "resource".into(),
+        by: "human".into(),
+        since: "Dec 01 10:00".into(),
+        until: "-".into(),
+        reason: Shown::note("verify"),
+        can_release: true,
+        level: "ok",
+    };
+    let held = Stages::of(
+        Ok(agent_core::stages::fixture()),
+        &Holds {
+            rows: vec![hold("dispatch")],
+            ..Holds::default()
+        },
+    );
+    let read = Ok(Some(pipe(0.5)));
+    let c = chain_of(&queue(), &read, &held);
+    // Dispatch leaves up next: it is red and its first row says the hold.
+    let q = node(&c, "queued");
+    assert_eq!(q.tone, Level::Bad);
+    assert!(q.rows[0].starts_with("held by human"), "{:?}", q.rows);
+    // Promote is not held: the board node is not red for it.
+    assert_ne!(node(&c, "backlog").tone, Level::Bad);
+    // pipe(2.0) puts waiting past its bound, which is Needs', so no chain node turns amber for it.
+    let c = chain_of(&queue(), &Ok(Some(pipe(2.0))), &stages());
+    assert!(
+        c.nodes.iter().all(|n| n.tone != Level::Bad),
+        "{:?}",
+        c.nodes
+    );
+}
+
+#[test]
+fn rows_are_capped_at_eight_and_the_rest_counted() {
+    let items: Vec<crate::bar::BarItem> = (0..11)
+        .map(|i| crate::bar::BarItem {
+            slug: format!("s{i}"),
+            project: "dotfiles".into(),
+            priority: "high".into(),
+            title: Shown::name(&format!("task {i}")),
+            ..Default::default()
+        })
+        .collect();
+    let ready = Ready {
+        total: 11,
+        items,
+        ..Ready::default()
+    };
+    let q = queue();
+    let st = stages();
+    let read = Ok(Some(pipe(0.5)));
+    let c = Chain::build(
+        &rail(&q, &read, &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &[],
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    );
+    let n = node(&c, "queued");
+    assert_eq!(n.rows.len(), ROWS_MAX);
+    assert!(n.more >= 3, "{}", n.more);
+    assert_eq!(n.rows[0], "high dotfiles: task 0");
+}
+
+#[test]
+fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
+    let s = |bucket: &str, pr: Option<&str>, ci: &str, task: &str| BarSession {
+        bucket: bucket.into(),
+        project: "dotfiles".into(),
+        task: task.into(),
+        pr: pr.map(Into::into),
+        ci: ci.into(),
+        runs_on: "opus".into(),
+        ..BarSession::default()
+    };
+    let sessions = [
+        s("WORKING", None, "none", "a"),
+        s("STALLED", Some("12"), "pass", "b"),
+        s("WORKING", Some("13"), "fail", "c"),
+        s("PARKED", None, "none", "parked"),
+    ];
+    let (q, st, ready) = (queue(), stages(), Ready::default());
+    let read = Ok(Some(pipe(0.5)));
+    let c = Chain::build(
+        &rail(&q, &read, &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &sessions,
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    );
+    let run = node(&c, "running");
+    assert_eq!(run.rows.iter().filter(|r| r.contains("parked")).count(), 0);
+    assert!(run.rows.iter().any(|r| r.starts_with("dotfiles a, ")));
+    let ci = node(&c, "review");
+    assert!(ci.rows[0].starts_with("PR #13 fail"), "{:?}", ci.rows);
+    assert!(ci.rows[1].starts_with("PR #12 pass"), "{:?}", ci.rows);
+}
+
+#[test]
+fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
+    let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
+    let c = chain_of(&queue(), &Ok(None), &st);
+    assert!(c.nodes.is_empty());
+    assert_eq!(c.error.as_deref(), Some("flow.json: not found"));
+}

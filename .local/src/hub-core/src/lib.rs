@@ -22,6 +22,7 @@ pub mod burn;
 pub mod capacity;
 pub mod cards;
 pub mod cases;
+pub mod chain;
 pub mod ci;
 pub mod class_history;
 pub mod costs;
