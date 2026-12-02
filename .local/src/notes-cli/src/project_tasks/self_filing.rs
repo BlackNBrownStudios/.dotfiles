@@ -127,4 +127,19 @@ impl Writer {
             .as_deref()
             .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
     }
+
+    /// The `added` event of a row this writer files on `lane`.
+    pub(super) fn added_event(
+        &self,
+        name: &str,
+        lane: Lane,
+        row: &str,
+        want: Option<&str>,
+    ) -> crate::ingest::Event {
+        let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), row);
+        ev.want = want.map(str::to_string);
+        ev.origin = self.name.clone().filter(|_| lane == Lane::Agent);
+        ev.why = self.added_why();
+        ev
+    }
 }

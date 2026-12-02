@@ -96,7 +96,7 @@ stack_same_checkout() {
 # stack_dependent [<item file>] [<after slug>] -- the item waiting may stack on its after: item's open PR
 # (hold_for, cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate`
 # item, which reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item
-# file: its `validate` tag, else its plan (item_plan). No file: the add under way (AQ_ADD_STACKS, which
+# file: its `validate` tag, else its plan (phase_plan). No file: the add under way (AQ_ADD_STACKS, which
 # cmd_add sets). Given <after slug>, a phase stacks only on an item of its own plan: an after: on other
 # work (an overlap the filer reported, ar-7421) waits for that work's merge. Any other after: means
 # "once it lands" and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`,
@@ -106,17 +106,17 @@ stack_dependent() {
   local own af
   if [ -n "${1-}" ]; then
     [[ " $(fm_get "$1" tags) " != *" validate "* ]] || return 0
-    own="$(item_plan "$1")"
+    own="$(phase_plan "$1")"
   else own="${AQ_ADD_STACKS-}"; fi
   [ -n "$own" ] || return 1
   [ "$own" != validate ] && [ -n "${2-}" ] || return 0
   af="$(find_item "$2")" && [ -n "$af" ] || return 1
-  [ "$(item_plan "$af")" = "${own##*/}" ]
+  [ "$(phase_plan "$af")" = "${own##*/}" ]
 }
 
-# item_plan <item file> -> the base name of the plan the item is a phase of: its plan: line (add_plan),
+# phase_plan <item file> -> the base name of the plan the item is a phase of: its plan: line (add_plan),
 # else its brief (plan_phase_task: a phase promoted from its row); nothing for any other item.
-item_plan() {
+phase_plan() {
   local p
   p="$(fm_get "$1" plan)"
   [ -n "$p" ] || ! plan_phase_task "$(fm_body "$1")" || p="${BASH_REMATCH[3]}"

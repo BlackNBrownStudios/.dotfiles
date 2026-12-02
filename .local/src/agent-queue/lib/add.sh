@@ -149,8 +149,17 @@ story_owed() {
   echo 1
 }
 
+# story_overlap <notes add output> -> `overlaps<TAB><slug>` for the live item notes reported the row is like
+# (`overlaps <slug> (...)`, ar-7421), when the add asked for it (AQ_OVERLAP_OUT: add_story reads the line).
+story_overlap() {
+  local ov
+  [ -n "${AQ_OVERLAP_OUT:-}" ] || return 0
+  ov="$(sed -n '/^overlaps [^ ]* /{s/^overlaps \([^ ]*\) .*/\1/p;q;}' <<<"$1")"
+  [ -z "$ov" ] || printf 'overlaps\t%s\n' "$ov"
+}
+
 file_story() {
-  local ov project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() checked=() tk=() tp
+  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() checked=() tk=() tp
   ! interrupt_tag "${9:-}" || gates+="${gates:+ }interrupt"
   for g in $gates; do gt+=" #$g"; done
   [ -z "${5:-}" ] || want=(--want "$5")
@@ -208,12 +217,7 @@ file_story() {
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
   out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${checked[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
-  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}
-  # The live item whose row this one is like (notes `overlaps <slug>`, ar-7421): only add asks for it (AQ_OVERLAP_OUT).
-  if [ -n "${AQ_OVERLAP_OUT:-}" ]; then
-    ov="$(sed -n '/^overlaps [^ ]* /{s/^overlaps \([^ ]*\) .*/\1/p;q;}' <<<"$out")"
-    [ -z "$ov" ] || printf 'overlaps\t%s\n' "$ov"
-  fi
+  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}; story_overlap "$out"
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2

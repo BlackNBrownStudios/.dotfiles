@@ -186,8 +186,7 @@ pub struct Writer {
     pub(super) session: bool,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
-    /// The agent-queue binary asked whether a live item holds a row like this one ([`overlap`]);
-    /// none skips the check (a test, a person's own add).
+    /// The agent-queue asked which live item holds a row like this one ([`overlap`]); none: no check.
     pub(crate) queue: Option<String>,
 }
 
@@ -622,6 +621,7 @@ pub(super) fn inbox_followup(
     want: Option<&str>,
     details: &[String],
 ) -> Result<i32> {
+    overlap(p, name, text, writer);
     let text = &without_origin(text);
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };

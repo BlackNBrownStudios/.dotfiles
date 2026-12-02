@@ -547,7 +547,6 @@ pub(crate) fn add_via(
         if to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
         }
-        overlap::overlap(p, name, text, writer);
         return inbox_followup(p, log, writer, name, lane, text, want, &row_details);
     }
     let canon = proj_dir
@@ -590,10 +589,7 @@ pub(crate) fn add_via(
     write_sheet(&path, &new)?;
     note_ids(&proj_dir, &block)?;
     log.info("ptask", &format!("added to {} ({name})", path.display()));
-    let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), &block[0]);
-    ev.want = want.map(str::to_string);
-    ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
-    ev.why = writer.added_why();
+    let mut ev = writer.added_event(name, lane, &block[0], want);
     ev.checked = checked;
     ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
