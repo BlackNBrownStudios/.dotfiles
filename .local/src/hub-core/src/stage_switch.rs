@@ -20,6 +20,8 @@ pub struct Switch {
     pub path: String,
     /// The agent-hold resource Hold and Release write.
     pub hold: String,
+    /// Who moves work along it, in the registry's words.
+    pub owner: String,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -32,6 +34,9 @@ pub struct Stages {
     pub states: Vec<StateDef>,
     /// One row per stage, in registry order.
     pub rows: Vec<Switch>,
+    /// The loops back up the line and the exits out of it, in registry order.
+    pub loops: Vec<agent_core::stages::MoveDef>,
+    pub exits: Vec<agent_core::stages::MoveDef>,
 }
 
 impl Stages {
@@ -55,6 +60,7 @@ impl Stages {
                 to: s.to.clone(),
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
                 hold: s.hold.clone(),
+                owner: s.owner.clone(),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
@@ -62,6 +68,8 @@ impl Stages {
             error: holds.error.as_ref().map(|e| format!("holds: {e}")),
             states: reg.states,
             rows,
+            loops: reg.loops,
+            exits: reg.exits,
         }
     }
 

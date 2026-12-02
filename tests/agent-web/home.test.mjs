@@ -156,7 +156,7 @@ test("a need whose session is gone has no Open button; a waiting queue item open
   ];
   const html = draw(home({ needs }), [], ["session:lab/x:1", "queue:fix-it"]);
   assert.doesNotMatch(html, /data-open/);
-  assert.match(html, /need k-turn.*need k-blocked.*<span class="nkind">Blocked<\/span>.*data-tab="queue">Open the queue/s);
+  assert.match(html, /need k-turn.*need k-blocked.*<span class="nkind">Blocked<\/span>.*data-tab="flow">Open the queue/s);
 });
 
 // What the page does with an event on its board.
@@ -430,7 +430,7 @@ test("a retired tab name lands on its new tab, and anything unknown on the landi
   const of = (n) => vm.runInContext(`tabOf(${JSON.stringify(n)})`, ctx);
   assert.equal(of("waiting"), "home");
   assert.equal(of("asks"), "home");
-  assert.equal(of("queue"), "queue");
+  assert.equal(of("queue"), "flow", "the Queue tab is the Flow tab; an old #queue lands on it");
   assert.equal(of("home"), "home");
   assert.equal(of("outbox"), "daily");
   assert.equal(of("focus"), "daily");

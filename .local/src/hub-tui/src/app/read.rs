@@ -1118,7 +1118,7 @@ impl App {
         }
     }
 
-    /// The candidates are fleet-dispatch's snapshot, read in a worker on entering the Queue tab,
+    /// The candidates are fleet-dispatch's snapshot, read in a worker on entering the Flow tab,
     /// on `r` there and after a queue action (a promote takes its row out of the file).
     pub fn read_candidates(&mut self) {
         if self.candidates_read.want() {

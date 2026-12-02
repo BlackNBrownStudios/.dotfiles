@@ -190,7 +190,7 @@ function needCard(n) {
   const band = needBand(n.label, [esc(n.project), esc(n.what), id, n.since ? waited(n.since) : "", esc(n.holds_line)]);
   const live = n.target && st.agents.find((a) => a.target === n.target);
   const btn = live ? `<div class="opts"><button class="btn sm" data-open="${esc(n.target)}">Open session</button></div>`
-    : n.kind === "queue" ? `<div class="opts"><button class="btn sm" data-tab="queue">Open the queue</button></div>`
+    : n.kind === "queue" ? `<div class="opts"><button class="btn sm" data-tab="flow">Open the queue</button></div>`
     : n.kind === "sheet" ? sheetClose(n)
     : NEED_ACTS[n.kind] ? needAction(n) : "";
   const close = n.kind === "sheet" && ROW_ID.test(n.id) ? ` data-close="${esc(n.id)}" data-closeproj="${esc(n.project)}"` : "";
@@ -335,7 +335,7 @@ function nightSection() {
   return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label)}</div>`;
 }
 
-// Queue a fix: the area's task, worded by hub-core, through the Queue tab's own POST.
+// Queue a fix: the area's task, worded by hub-core, through the Flow tab's own POST.
 async function queueFix(name) {
   const r = hst.night && hst.night.rows.find((x) => x.name === name);
   if (!r || !r.fix) return;

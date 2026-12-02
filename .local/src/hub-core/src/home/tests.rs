@@ -653,7 +653,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     // No session: the item opens its queue record, and a CI never read links nothing.
     assert_eq!(
         (at(1, "item"), at(1, "epic"), at(1, "ci")),
-        (Some("#queue/lone"), None, None)
+        (Some("#flow/lone"), None, None)
     );
 }
 

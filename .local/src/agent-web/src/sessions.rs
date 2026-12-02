@@ -94,7 +94,7 @@ fn render(r: &Read, q: &TableQuery) -> String {
 
 impl Cache {
     /// The table's rows: the sessions are the sidebar's read (`live.rs`) and the queue items are
-    /// the Queue tab's (`queue::Cache`), so this runs neither `collect_all` nor `agent-queue`.
+    /// the Flow tab's (`queue::Cache`), so this runs neither `collect_all` nor `agent-queue`.
     pub(crate) async fn read(&self, s: &Shared) -> Result<Arc<Read>, String> {
         // Fetched inside the kept read, so a table that is fresh touches neither source.
         let s = s.clone();
