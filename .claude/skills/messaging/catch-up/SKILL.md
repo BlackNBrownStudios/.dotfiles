@@ -25,7 +25,7 @@ Not for status across all sessions: that is `fleet-lead`. Not for explain-first 
 ## Steps
 
 1. Read before writing. Use what this session actually did: its own conversation so far, its pending ask (`agent-ask list --pending`, then `agent-ask card <id>` for the exact question and options), its plan file (`~/.claude/plans/<slug>.md` or the plan the session named), its queue item (`$AGENT_QUEUE_ITEM`), and its PR (`gh pr view <N> -R <repo>`). Do not reconstruct from memory. Anything you did not check, label as assumed.
-2. Change nothing. This turn is read-only: no edits, pushes or landings. The one exception: when the open question has no pending ask (it was only asked in chat), post it once with `agent-ask post`, as the `88-ask-filed` Stop hook requires.
+2. Change nothing. This turn is read-only: no edits, pushes or landings. The one exception: when the open question has no pending ask (it was only asked in chat), post it once with `agent-ask post` (`~/.config/agent-ask/README.md` "Ask or act").
 3. Write the answer in the shape below, in this order, under these headings. Keep it to about 25 lines: define only the terms the answer uses, and give each option at most three lines.
 
 ## The shape

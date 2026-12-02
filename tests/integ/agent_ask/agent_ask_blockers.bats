@@ -78,7 +78,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   [[ "$stderr" == *"already ask $first"* ]]
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 1
   run "$AGENT_ASK" show "$first"
-  assert_line 'blocker: kblack0610/fleet:gh-workflow-scope'
+  assert_line 'blocker: kblack0610/fleet:local-auth-state'
   # A question that only mentions the scope, and a post the human floor makes an approval, stay their own ask.
   id="$(scope sid-8 demo 'Should the release workflow scope cover the docs job?' 2>/dev/null)"; [ "$id" != "$first" ]
   id="$(scope sid-9 demo 'Run gh auth refresh -s workflow and raise the DELAY_RULES limit?' 2>/dev/null)"; [ "$id" != "$first" ]
