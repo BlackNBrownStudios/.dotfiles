@@ -18,6 +18,8 @@ PANGO_PALETTE="${PANGO_PALETTE:-$(dirname "${BASH_SOURCE[0]}")/palette.css}"
 
 # The hub binary the chips read; a test points HUB at a stub.
 HUB="${HUB:-$HOME/.local/bin/hub}"
+# Under a module's interval: a hung hub reads as unread, not a stuck chip.
+HUB_TIMEOUT=10
 
 # label_colour: the colour of a bar label (A:, H:, a chain chip's word), the theme accent
 # (palette.css's palette_accent), so a theme switch recolours it. It is C_DIM with no palette, and

@@ -12,7 +12,7 @@
 # Hover: the stage and its count, why when not ok, the node's rows (worst first, at most 8, then
 # +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
 #
-# Usage: chain.sh <state>    a flow.json state id with a chip (inbox backlog queued running review done)
+# Usage: chain.sh <state>    a flow.json state id with a chip (inbox queued running review done)
 #
 # Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FLOW_FILE (the chip
 # word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.

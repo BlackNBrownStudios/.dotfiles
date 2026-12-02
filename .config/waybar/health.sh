@@ -17,8 +17,6 @@
 # show. Prometheus unreadable, or no rows, reads ? in amber.
 
 set -u
-# Under the module's interval, and a file read: a hung hub is no reason, not a stuck hover.
-HUB_TIMEOUT=10
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=../../.local/lib/prom.sh
 . "${PROM_LIB:-$here/../../.local/lib/prom.sh}" 2>/dev/null || . "$HOME/.local/lib/prom.sh"

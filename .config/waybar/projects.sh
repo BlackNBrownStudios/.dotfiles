@@ -23,7 +23,8 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 ICON=$'\uf0ae'
 title="<b>Projects</b>"
 
-raw="$("$HUB" projects --json 2>&1)" || waybar_unknown "$ICON" "$title" "hub projects failed: ${raw:0:200}"
+err="$(mktemp)"; trap 'rm -f "$err"' EXIT
+raw="$(timeout "$HUB_TIMEOUT" "$HUB" projects --json 2>"$err")" || waybar_unknown "$ICON" "$title" "hub projects failed: $(head -c 200 "$err")"
 jq -e '.cards | type == "array"' <<< "$raw" > /dev/null 2>&1 || waybar_unknown "$ICON" "$title" "hub projects: not JSON"
 
 # The hover body: one row per project in flight (running or waiting), in hub's order, with its
