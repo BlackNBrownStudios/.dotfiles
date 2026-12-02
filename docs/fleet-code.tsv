@@ -1123,8 +1123,6 @@ fleet-dispatch	host_agent	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_lacks_clone	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_takers	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	room_share	.local/src/fleet-dispatch/lib/hosts.sh
-fleet-dispatch	mem_avail_pct	.local/src/fleet-dispatch/lib/hosts.sh
-fleet-dispatch	local_share	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_share	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	place_host	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	stuck_on	.local/src/fleet-dispatch/lib/hosts.sh
@@ -1426,7 +1424,9 @@ fleet-bench	release_kpis	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_counts	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_origins	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_defaults	.local/src/fleet-bench/lib/chain.sh
-fleet-bench	row_reopens	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	row_last	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_grace	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_links	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_release	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_board	.local/src/fleet-bench/lib/chain.sh

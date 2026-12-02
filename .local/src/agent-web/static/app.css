@@ -149,6 +149,10 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .cchip.state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: var(--c); }
 .cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
 .cline.vital b { display: inline-block; min-width: 5em; }
+.chain { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 8px; font-size: var(--fs-sm); }
+.cnode { color: inherit; text-decoration: none; } a.cnode:hover { text-decoration: underline; }
+.cnode.warn { color: var(--b-stalled); } .cnode.bad { color: var(--b-needs); } .cnode.ok b { color: var(--accent); }
+.csub, .carrow { color: var(--muted); }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 8px; }
 .cline a { color: var(--accent); }
 .cfold dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0 0 8px; font-size: var(--fs-xs); font-family: var(--mono); }
@@ -514,6 +518,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 @media (max-width: 760px) {
   /* Home's cards two across and compact: title, number, bar, its first two counts and its first look-first row
      (with its level word, so a state never rests on colour alone); the rest is the tab a tap opens. */
+  .chain { gap: 0 8px; margin-bottom: 4px; }  /* six nodes on one line, so the strip costs the first screen one row */
+  .chain .carrow, .chain .csub { display: none; }
+  .chain + .cline { display: none; }  /* the worst node already wears its hue; its words cost the Needs you head the first screen (phone/render.mjs) */
   .kgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
   .kgrid.packed { row-gap: 0; margin-bottom: 4px; }
   .kcard { padding: 6px 10px; }

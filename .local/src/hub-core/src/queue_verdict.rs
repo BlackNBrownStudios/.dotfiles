@@ -1,7 +1,7 @@
 //! Whether agent work flows: the last dispatch pass's facts turned into exceptions, each with its
 //! level and its Do (the command or skill that shows or fixes its cause). The one home for this
-//! verdict: the Queue card carries it (`cards::queue`), the waybar queue chip lays that card out
-//! from summary/cards, and the hub and web Queue tabs draw the same lines (dashboards.md rule 8).
+//! verdict: the Queue card carries it (`cards::queue`), and the hub and web Queue tabs draw the same
+//! lines (dashboards.md rule 8).
 //!
 //! The facts are the live topics the fleet lease holder's agent-mqtt-publish sends, read back from
 //! Prometheus in one instant query (`QUERY`): summary/dispatch (`fleet-dispatch stats`), the

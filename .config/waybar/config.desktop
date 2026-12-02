@@ -8,14 +8,17 @@
         "hyprland/workspaces",
         "custom/passthrough",
         "custom/gungan",
-        "custom/webcam"
+        "custom/webcam",
+        "custom/timebox"
     ],
     "modules-right": [
         "group/status",
+        "custom/printer",
         "custom/caffeine",
         "pulseaudio",
         "custom/bluetooth",
         "network",
+        "custom/fleet",
         "group/cpu-temp",
         "temperature#gpu",
         "memory",

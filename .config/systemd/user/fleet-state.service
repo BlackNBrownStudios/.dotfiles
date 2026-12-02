@@ -22,6 +22,8 @@ ExecStartPost=-%h/.local/bin/hub needs --page
 # Home Assistant hears from agent-mqtt-publish.timer (--full, every 5 minutes) and the agentctl
 # and sentinel triggers, not from this pass: a publish per pass cost about 15 CPU-hours a day.
 StandardOutput=null
+# stderr inherits stdout unless set: without this the tick's skip and fault lines went to null too.
+StandardError=journal
 TimeoutStartSec=120
 # The tick costs 1.2-1.5 CPU-minutes and shares app.slice and the agent CPUs with every agent scope
 # at weight 100, so at load 2x it got under half a CPU and every run hit the timeout (2026-11-29,

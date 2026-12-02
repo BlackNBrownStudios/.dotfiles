@@ -21,6 +21,11 @@ pub const CARD_CSS: &str = include_str!("card.css");
 const VERSION_MARK: &str = "{{v}}";
 /// Where the page takes its tab list.
 const NAV_MARK: &str = "{{nav}}";
+const BRAND_MARK: &str = "{{brand}}";
+const APPS_MARK: &str = "{{apps}}";
+const META_MARK: &str = "{{site_meta}}";
+/// The brand with no site list: the page names itself, and goes nowhere.
+const BRAND: &str = "<h1 class=\"kb-brand\">Agents</h1>";
 
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -55,6 +60,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("waiting.js", JS, include_bytes!("../static/waiting.js")),
     ("cards.js", JS, include_bytes!("../static/cards.js")),
     ("home.js", JS, include_bytes!("../static/home.js")),
+    ("overview.js", JS, include_bytes!("../static/overview.js")),
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
     ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
@@ -125,7 +131,7 @@ struct Built {
 fn built() -> &'static Built {
     static BUILT: OnceLock<Built> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let page = INDEX.replace(NAV_MARK, &nav_html());
+        let page = page(&nav_html(None), BRAND, "", "");
         let mut h = fnv(FNV_OFFSET, page.as_bytes());
         for (name, _, body) in FILES {
             h = fnv(fnv(h, name.as_bytes()), body);
@@ -151,16 +157,31 @@ fn built() -> &'static Built {
     })
 }
 
-/// The sidebar's tabs under their group headings, from `hub_core::layout`. Four tabs carry a
-/// count that their own script fills in.
-fn nav_html() -> String {
+/// The app page with its four site-dependent parts filled in.
+fn page(nav: &str, brand: &str, apps: &str, meta: &str) -> String {
+    INDEX
+        .replace(META_MARK, meta)
+        .replace(BRAND_MARK, brand)
+        .replace(NAV_MARK, nav)
+        .replace(APPS_MARK, apps)
+}
+
+/// The sidebar's tabs under their site headings, from `hub_core::layout`; a site of one tab (the
+/// Overview) has no heading above itself. Four tabs carry a count that their own script fills in.
+/// With `only` a site id, the tabs of the other sites stay in the page (app.js wires every tab)
+/// but hidden, and have no heading: each host shows its own site's tabs and no other.
+fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
-    let mut group = "";
+    let mut site = "";
     for t in &hub_core::layout::TABS {
-        if t.group != group {
-            group = t.group;
-            html += &format!("<div class=\"kb-group\">{group}</div>\n");
+        let shown = only.is_none_or(|o| o == t.site);
+        if t.site != site {
+            site = t.site;
+            if let Some(h) = site_heading(site).filter(|_| shown) {
+                html += &format!("<div class=\"kb-group\">{h}</div>\n");
+            }
         }
+        let hidden = if shown { "" } else { " hidden" };
         let badge = match t.id {
             "home" => "<span id=\"ask-badge\"></span>",
             "reports" => "<span id=\"reports-badge\"></span>",
@@ -168,9 +189,19 @@ fn nav_html() -> String {
             "sessions" => "<span id=\"wait-badge\"></span>",
             _ => "",
         };
-        html += &format!("<button id=\"tab-{}\">{}{badge}</button>\n", t.id, t.title);
+        html += &format!(
+            "<button id=\"tab-{}\"{hidden}>{}{badge}</button>\n",
+            t.id, t.title
+        );
     }
     html
+}
+
+/// The heading over a site's run of tabs, none for a site of one tab.
+fn site_heading(id: &str) -> Option<&'static str> {
+    (hub_core::layout::site_tabs(id).count() > 1)
+        .then(|| hub_core::layout::site(id).map(|s| s.title))
+        .flatten()
 }
 
 /// FNV-1a, 64-bit: stable across builds and Rust versions, unlike `DefaultHasher`, so the
@@ -186,6 +217,64 @@ fn fnv(h: u64, bytes: &[u8]) -> u64 {
 /// The app page, with the current asset version in its links.
 pub fn index() -> &'static str {
     &built().index
+}
+
+/// The app page for the site `id` of `list`: only its tabs, the brand back to the front site, the
+/// Apps menu of every site, and the `kb-site` meta app.js reads to send a tab to its own host.
+/// `stale` is why the last read of the list failed, shown in the menu: a list that is the last
+/// good copy never passes for a fresh one.
+pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -> String {
+    let Some(site) = list.site(id) else {
+        return index().to_string();
+    };
+    let front = list.front();
+    let brand = if front.id == id {
+        format!("<a class=\"kb-brand\" href=\"/\">{}</a>", esc(&front.title))
+    } else {
+        format!(
+            "<a class=\"kb-brand\" href=\"{}\">{}</a>",
+            esc(&list.origin(front)),
+            esc(&front.title)
+        )
+    };
+    let mut apps = String::from("  <nav class=\"kb-apps\" aria-label=\"Apps\">\n");
+    for a in list.apps(id) {
+        let cur = if a.current {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        apps += &format!(
+            "    <a href=\"{}\"{cur}>{}</a>\n",
+            esc(&a.url),
+            esc(&a.name)
+        );
+    }
+    if stale.is_some() {
+        apps += "    <span>Site list not read: showing the last copy</span>\n";
+    }
+    apps += "  </nav>\n";
+    let origins: serde_json::Map<String, serde_json::Value> = list
+        .origins()
+        .into_iter()
+        .map(|(k, v)| (k, serde_json::Value::String(v)))
+        .collect();
+    let meta = serde_json::json!({ "site": site.id, "origins": origins, "stale": stale.is_some() });
+    let meta = format!(
+        "<meta name=\"kb-site\" content=\"{}\">\n",
+        esc(&meta.to_string())
+    );
+    page(&nav_html(Some(id)), &brand, &apps, &meta).replace(VERSION_MARK, &built().version)
+}
+
+/// `s` as HTML text or a double-quoted attribute.
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        // A `{{` in a title is text, never a placeholder a later replace in `page` fills.
+        .replace('{', "&#123;")
 }
 
 /// One asset. Only a request naming the current version may be cached for good; any other
@@ -240,6 +329,16 @@ pub async fn headers(mut res: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_title_with_a_placeholder_in_it_stays_text() {
+        let text =
+            crate::sites::TEST_LIST.replace(r#""title": "Work""#, r#""title": "{{nav}}{{apps}}""#);
+        let list = crate::sites::SiteList::parse(&text, "https").unwrap();
+        let page = index_for(&list, "ops", None);
+        assert!(!page.contains("{{"), "a placeholder was left in the page");
+        assert_eq!(page.matches("id=\"tab-infra\"").count(), 1);
+    }
 
     /// The phone render harness (tests/agent-web/phone/render.mjs) serves exactly this page and CSP.
     #[test]
@@ -539,18 +638,20 @@ mod tests {
 
     #[test]
     fn the_nav_is_the_layout() {
-        // docs/dashboards.md rule 8: every tab, in the layout's order, under its own heading.
+        // docs/dashboards.md rule 8: every tab, in the layout's order, under its site's heading.
         let page = index();
         assert!(!page.contains(NAV_MARK), "the nav mark was not filled");
         let mut at = 0;
-        let mut group = "";
+        let mut site = "";
         for t in &hub_core::layout::TABS {
-            if t.group != group {
-                group = t.group;
-                let head = format!(">{group}</div>");
-                at += page[at..]
-                    .find(&head)
-                    .unwrap_or_else(|| panic!("{head} missing or out of order"));
+            if t.site != site {
+                site = t.site;
+                if let Some(h) = site_heading(site) {
+                    let head = format!(">{h}</div>");
+                    at += page[at..]
+                        .find(&head)
+                        .unwrap_or_else(|| panic!("{head} missing or out of order"));
+                }
             }
             let id = format!("id=\"tab-{}\"", t.id);
             at += page[at..]
@@ -588,23 +689,9 @@ mod tests {
         chip.or(query)
     }
 
-    /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
-    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
-    /// the link shapes are written once, in hub_core, and these are what it writes.
-    fn generated() -> Vec<(&'static str, &'static str, String)> {
-        let tab_names = hub_core::layout::TABS
-            .iter()
-            .map(|t| format!("\"{}\"", t.id))
-            .collect::<Vec<_>>()
-            .join(", ");
-        // overview and forecast were only ever TUI tabs; the web never had them.
-        let retired = hub_core::layout::RETIRED
-            .iter()
-            .filter(|(old, _)| !["overview", "forecast"].contains(old))
-            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let moved = hub_core::layout::MOVED
+    /// The body of the `MOVED` declaration: one `"tab/old": [to, section, view?]` line each.
+    fn moved_lines() -> String {
+        hub_core::layout::MOVED
             .iter()
             .map(|(tab, old, to, sec)| {
                 let view = moved_view(tab, old)
@@ -612,7 +699,30 @@ mod tests {
                     .unwrap_or_default();
                 format!("  \"{tab}/{old}\": [\"{to}\", \"{sec}\"{view}],\n")
             })
-            .collect::<String>();
+            .collect::<String>()
+    }
+
+    /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
+    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
+    /// the link shapes are written once, in hub_core, and these are what it writes.
+    fn generated() -> Vec<(&'static str, &'static str, String)> {
+        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
+            hub_core::layout::TABS
+                .iter()
+                .map(f)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let tab_names = tabs(|t| format!("\"{}\"", t.id));
+        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
+        // forecast was only ever a TUI tab; the web never had it.
+        let retired = hub_core::layout::RETIRED
+            .iter()
+            .filter(|(old, _)| *old != "forecast")
+            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let moved = moved_lines();
         let kinds = hub_core::links::web_templates()
             .iter()
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
@@ -623,6 +733,11 @@ mod tests {
                 "app.js",
                 "TAB_NAMES",
                 format!("const TAB_NAMES = [{tab_names}];"),
+            ),
+            (
+                "app.js",
+                "TAB_SITE",
+                format!("const TAB_SITE = {{ {tab_site} }};"),
             ),
             (
                 "app.js",

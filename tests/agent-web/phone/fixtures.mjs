@@ -531,7 +531,7 @@ const settings = {
   },
 };
 
-// Settings' Apps group: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
+// Releases' Flags: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
 const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
@@ -695,6 +695,20 @@ const reports = {
   moved: "2 unread moved to archive", archive: reportArchive, older_days: 3, unread: 4,
 };
 
+// /api/home/chain: hub_core::chain::Chain, the six nodes Home's head strip draws (chain.rs ChainNode); Session is the one off.
+const chainNode = (key, chip, label, count, sub, tone, why, rows, to) => ({ key, chip, label, count, sub, tone, why, rows, more: 0, to });
+const homeChain = {
+  nodes: [
+    chainNode("inbox", "In", "Inbox", "3", null, "ok", null, [], { tab: "queue", state: "inbox" }),
+    chainNode("board", "Board", "Board", "14", null, "ok", null, [], { tab: "board" }),
+    chainNode("queue", "Q", "Queue", "12", "9 ready", "ok", null, [], { tab: "queue", state: "queued" }),
+    chainNode("session", "S", "Session", "5", "2 stuck", "warn", "2 sessions past the stall bound", ["dotfiles ar-7301 stalled 41m"], { tab: "sessions" }),
+    chainNode("ci", "CI", "CI", "2", null, "ok", null, [], { tab: "ci" }),
+    chainNode("done", "Done", "Done", "7", null, "ok", null, [], { tab: "queue", state: "done" }),
+  ],
+  stale: false, as_of: null, error: null, line: "In 3 Board 14 Q 12 S 5 CI 2 Done 7",
+};
+
 // The one order every surface draws (hub_core::cards::ORDER), read from hub-core so a change there
 // moves the fixture too.
 const CARDS_RS = readFileSync(new URL("../../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8");
@@ -704,7 +718,7 @@ export const CARD_ORDER = ids("ORDER");
 const homeCards = CARD_ORDER.filter((t) => t !== "red").map(byTab);
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": [], "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { actions: [], accounts: [] },
-  "/api/home": home, "/api/home/cards": homeCards, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/queue": queue, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],

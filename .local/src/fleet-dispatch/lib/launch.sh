@@ -5,8 +5,8 @@
 # The env prefix that starts claude on the account claude-acct names: the one `room` picks (the best
 # with room, under its weekly pace), else `pick`, since a hand start is never refused. A run pass has
 # already chosen from `claude-acct room --json` (acct_room) and passes that account in RUN_ACCOUNT.
-# Empty for the main account or when claude-acct is missing. Accounts share ~/.claude/projects, so
-# a resumed session works from either one.
+# Empty for the main account or when claude-acct is missing. A resumed session works from any
+# account; its transcript is found on any of them (claude-transcript.sh).
 account_dir() {
   if [ "${RUN_ACCOUNT+set}" = set ]; then printf '%s' "$RUN_ACCOUNT"; return; fi
   local rows
@@ -167,11 +167,11 @@ lane_sandbox() {
 # sbx_flags, one line each.
 cmd_lane_sandbox() { local sbx_env sbx_flags; lane_sandbox "$1" || return 1; printf '%s\n%s\n' "$sbx_env" "$sbx_flags"; }
 
-# last_mode <id> -> the permission mode it last ran in, from the transcript, which outlives its
-# server: a permission-mode line, or the mode on a user turn, whichever is last.
+# last_mode <id> -> the permission mode it last ran in, from the transcript on any account, which
+# outlives its server: a permission-mode line, or the mode on a user turn, whichever is last.
 last_mode() {
   local t
-  t=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | awk 'NR==1')
+  t=$(session_transcript "$1")
   [ -n "$t" ] || return 0
   tac "$t" | grep -m1 -o '"permissionMode":"[A-Za-z]*"' | cut -d'"' -f4
 }

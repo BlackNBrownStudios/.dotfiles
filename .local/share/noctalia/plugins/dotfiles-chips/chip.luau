@@ -230,7 +230,7 @@ function onRightClick()
 end
 
 -- `desk signal` sends the signal number, as waybar's SIGRTMIN+n reaches every chip on it.
--- `desk panel letters` sends "custom/ci=c custom/fleet=f ..." (leader.lua's PANELS) on entering
+-- `desk panel letters` sends "custom/chain-review=c custom/fleet=f ..." (leader.lua's PANELS) on entering
 -- Super+A b and "off" on leaving it; a chip with no key in the list shows none.
 function onIpc(event, payload)
   if event == "refresh" and spec ~= nil and spec.mode ~= "stream" and tostring(spec.signal) == payload then

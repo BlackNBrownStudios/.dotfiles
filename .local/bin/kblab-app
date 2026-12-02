@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# kblab-app: the kblab sites as Chromium app windows (no tabs, no URL bar) in a Hyprland
+# drop-down panel, the special workspace "kblab". One window per site, one browser profile, so
+# a sign-in carries across the windows.
+#
+#   kblab-app open <url>          focus the site's window in the panel, or open one there
+#   kblab-app section <name>      open a section named in sites.conf; one not served yet says so
+#   kblab-app sections            the sections, one "name<TAB>url" line each (kblab-menu lists them first)
+#   kblab-app toggle              show or hide the panel; an empty panel opens the front door
+#   kblab-app view side|wide|full|cycle   set the panel's geometry (views.conf)
+#   kblab-app home                open the front door
+#
+# Bound in hypr/conf/keybindings.lua (Super+O, Super+Alt+O) and leader.lua (Super+A l).
+# views.conf (this repo) holds each view's geometry and the Chromium flags; sites.conf (the
+# private overlay, since the hosts are private) holds the front door and the sections. Each
+# window's app id is chrome-<host>__<path>-kblab, which conf/rules.lua sends to the panel.
+# A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprctl eval`.
+set -euo pipefail
+
+CONF=${KBLAB_APP_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/kblab-app}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/kblab-app
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/kblab-app
+PROFILE=kblab     # the app id's suffix; conf/rules.lua matches ^chrome-.+-kblab$
+WS=kblab          # the panel: special:kblab
+
+MENU_TITLE=kblab-app
+# shellcheck source=../lib/link-menu.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/link-menu.sh"
+# shellcheck source=../lib/origin-repo.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # url_host
+
+die() { notify "$1" || true; echo "kblab-app: $1" >&2; exit 1; }
+
+# conf <file> <key>: the rest of each "<key> ..." line of a config file, comments and blanks skipped.
+conf() { awk -v k="$2" '$1 == k { $1 = ""; sub(/^ +/, ""); print }' "$CONF/$1"; }
+
+need_conf() { [ -f "$CONF/$1" ] || die "$1 missing: $CONF/$1"; }
+
+# app_id <url>: the Wayland app id Chromium gives an --app window of the profile: the host
+# (url_host: lowercase, no login or port), "_", then the path, with no query or fragment and
+# every "/" as "_".
+app_id() {
+    local rest=${1#*://} path=/
+    rest=${rest%%[?#]*}
+    [[ $rest == */* ]] && path=/${rest#*/}
+    printf 'chrome-%s_%s-%s\n' "$(url_host "${1%%[?#]*}")" "${path//\//_}" "$PROFILE"
+}
+
+# view_gaps <view> <width> <height>: the panel's outer gaps "top right bottom left" in pixels
+# for a monitor of that logical size: each edge's percent of views.conf plus its pad.
+view_gaps() {
+    local spec pad
+    spec=$(conf views.conf view | awk -v v="$1" '$1 == v { print $2, $3, $4, $5 }')
+    [ -n "$spec" ] || return 1
+    pad=$(conf views.conf pad); pad=${pad:-0}
+    awk -v w="$2" -v h="$3" -v p="$pad" -v s="$spec" 'BEGIN {
+        split(s, e, " ")   # left right top bottom
+        printf "%d %d %d %d\n", p + h * e[3] / 100, p + w * e[2] / 100, p + h * e[4] / 100, p + w * e[1] / 100
+    }'
+}
+
+# next_view <current>: the view after it in views.conf's order, wrapping; the first for an unknown one.
+next_view() {
+    conf views.conf view | awk -v c="$1" '
+        NR == 1 { first = $1 } found { print $1; done = 1; exit } $1 == c { found = 1 }
+        END { if (!done) print first }'
+}
+
+current_view() {
+    local v
+    v=$(cat "$STATE/view" 2>/dev/null || true)
+    if [ -z "$v" ] || ! conf views.conf view | awk -v v="$v" '$1 == v { f = 1 } END { exit !f }'; then
+        v=$(conf views.conf view | awk 'NR == 1 { print $1 }')
+    fi
+    printf '%s\n' "$v"
+}
+
+# read_monitor: the focused monitor's name, logical size and shown special workspace, into
+# MON_NAME MON_W MON_H MON_SPECIAL, a rotated monitor's sides swapped. Run in this shell, never
+# in $(...), so its die exits the script.
+read_monitor() {
+    local m
+    m=$(hyprctl monitors -j 2>/dev/null | jq -er 'first(.[] | select(.focused))
+        | (if (.transform // 0) % 2 == 1 then [.height, .width] else [.width, .height] end) as [$w, $h]
+        | "\(.name) \(($w / .scale) | floor) \(($h / .scale) | floor) \(.specialWorkspace.name // "")"') \
+        || die "could not read the focused monitor from hyprctl"
+    read -r MON_NAME MON_W MON_H MON_SPECIAL <<<"$m"
+}
+
+shown() { read_monitor; [ "$MON_SPECIAL" = "special:$WS" ]; }
+
+# apply_view: set the panel's gaps for the current view on the focused monitor. Keyed on the
+# view, the monitor and views.conf's checksum, so a toggle that changes nothing adds no rule;
+# conf/rules.lua clears the key on every config load, so a reload sets the rule again. The old
+# rule is disabled before the new one, since disabling the newest rule falls back to the
+# defaults, not to the one under it.
+apply_view() {
+    local v gaps t r b l sum
+    need_conf views.conf
+    sum=$(cksum <"$CONF/views.conf"); sum=${sum%% *}
+    v=$(current_view)
+    read_monitor
+    gaps=$(view_gaps "$v" "$MON_W" "$MON_H") || die "view $v not in $CONF/views.conf"
+    read -r t r b l <<<"$gaps"
+    hyprctl eval "local key = '$v:$MON_NAME:${MON_W}x$MON_H:$sum'
+if KBLAB_VIEW_KEY ~= key then
+    if KBLAB_VIEW then KBLAB_VIEW:set_enabled(false) end
+    KBLAB_VIEW = hl.workspace_rule({ workspace = 'special:$WS', gaps_out = { top = $t, right = $r, bottom = $b, left = $l } })
+    KBLAB_VIEW_KEY = key
+end" >/dev/null || die "hyprctl eval refused the view"
+}
+
+panel_show() {
+    apply_view
+    shown || hyprctl dispatch "hl.dsp.workspace.toggle_special('$WS')" >/dev/null
+}
+
+# window <app id>: the address of the panel's window with that app id, if one is open.
+window() {
+    hyprctl clients -j | jq -r --arg c "$1" 'first(.[] | select(.class == $c) | .address) // empty'
+}
+
+open_url() {
+    local url=$1 id addr flags
+    [[ $url == http*://* ]] || die "not a web address: $url"
+    need_conf views.conf
+    id=$(app_id "$url")
+    panel_show
+    addr=$(window "$id")
+    if [ -n "$addr" ]; then
+        hyprctl dispatch "hl.dsp.focus({ window = 'address:$addr' })" >/dev/null
+        return
+    fi
+    command -v chromium >/dev/null 2>&1 || die "chromium not found"
+    flags=$(conf views.conf flags)
+    mkdir -p "$DATA"
+    # shellcheck disable=SC2086 # flags is a list of words
+    setsid -f chromium --user-data-dir="$DATA" --profile-directory="$PROFILE" $flags --app="$url" >/dev/null 2>&1
+}
+
+front() {
+    need_conf sites.conf
+    local url
+    url=$(conf sites.conf front | awk 'NR == 1')
+    [ -n "$url" ] || die "no front line in $CONF/sites.conf"
+    printf '%s\n' "$url"
+}
+
+# front's die runs in $(...), so its failure is passed on here.
+open_home() {
+    local url
+    url=$(front) || exit 1
+    open_url "$url"
+}
+
+sections() {
+    [ -f "$CONF/sites.conf" ] || return 0
+    conf sites.conf section | awk '{ print $1 "\t" $2 }'
+}
+
+# served <url>: the url's host is one of home-config's sites (gen-ha-launcher.py --list-sites).
+served() {
+    local gen="${HOME_CONFIG:-$HOME/dev/home/home-config}/scripts/ingress/gen-ha-launcher.py" sites host site
+    [ -f "$gen" ] || die "home-config not found: $gen"
+    sites=$("$gen" --list-sites) || die "could not list sites from $gen"
+    host=$(url_host "${1%%[?#]*}")
+    while IFS=$'\t' read -r _ _ site; do
+        [ "$(url_host "${site%%[?#]*}")" = "$host" ] && return 0
+    done <<<"$sites"
+    return 1
+}
+
+open_section() {
+    local url home
+    need_conf sites.conf
+    url=$(sections | awk -F'\t' -v n="$1" '$1 == n { print $2; exit }')
+    [ -n "$url" ] || die "no section $1 in $CONF/sites.conf"
+    home=$(front) || exit 1
+    if [ "$url" != "$home" ] && ! served "$url"; then
+        notify "$1 is not served yet" || true
+        exit 0
+    fi
+    open_url "$url"
+}
+
+panel_toggle() {
+    need_conf views.conf
+    if shown; then
+        hyprctl dispatch "hl.dsp.workspace.toggle_special('$WS')" >/dev/null
+    elif hyprctl clients -j | jq -e --arg p "-$PROFILE" 'any(.[]; .class | startswith("chrome-") and endswith($p))' >/dev/null; then
+        panel_show
+    else
+        open_home
+    fi
+}
+
+view() {
+    local v=$1
+    need_conf views.conf
+    [ "$v" = cycle ] && v=$(next_view "$(current_view)")
+    conf views.conf view | awk -v v="$v" '$1 == v { f = 1 } END { exit !f }' || die "view $v not in $CONF/views.conf"
+    mkdir -p "$STATE"
+    printf '%s\n' "$v" >"$STATE/view"
+    panel_show
+}
+
+main() {
+    case "${1:-}" in
+        open) [ -n "${2:-}" ] || die "usage: kblab-app open <url>"; open_url "$2" ;;
+        section) [ -n "${2:-}" ] || die "usage: kblab-app section <name>"; open_section "$2" ;;
+        sections) sections ;;
+        toggle) panel_toggle ;;
+        view) [ -n "${2:-}" ] || die "usage: kblab-app view <name>|cycle"; view "$2" ;;
+        home) open_home ;;
+        *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home" >&2; exit 2 ;;
+    esac
+}
+
+# Sourced (the tests), it only defines the functions.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

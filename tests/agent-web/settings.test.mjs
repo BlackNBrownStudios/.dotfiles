@@ -24,8 +24,7 @@ const done = { ok: true, status: 204, headers: { get: () => "" } };
 // Every write is followed by a read of the page, which answers with the page as it stands.
 let now = null;
 let nowLive = null;
-let appsNow = null;
-const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/live" ? json(nowLive) : url === "/api/settings/apps" ? json(appsNow) : write(url, init));
+const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/live" ? json(nowLive) : write(url, init));
 let prompts = [], yes = true;
 let answer = () => done;
 const ctx = vm.createContext({
@@ -243,15 +242,15 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 });
 
 test("each inner tab draws and reads only its own source, and each poll runs only while its tab shows", async () => {
-  nowLive = live(); appsNow = apps([flag()]);
+  nowLive = live();
   show(page([item()]));
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
   await tick(); await tick();
   assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
-  assert.doesNotMatch(box.innerHTML, /data-in="switches"|data-in="apps"/, "Fleet draws no other part");
-  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"], ["apps", "/api/settings/apps", "set-apps"], ["intake", "/api/settings", "set-intake"], ["projects", "/api/settings", "set-projects"]]) {
+  assert.doesNotMatch(box.innerHTML, /data-in="switches"/, "Fleet draws no other part");
+  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"], ["intake", "/api/settings", "set-intake"], ["projects", "/api/settings", "set-projects"]]) {
     asked = [];
     run(`innerGo("settings", "${id}")`);
     await tick(); await tick();
@@ -327,9 +326,9 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the six inner tabs, and Switches and Watches each draw in their own group", () => {
+test("the strip has the five inner tabs, and Switches and Watches each draw in their own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "intake", "projects", "apps", "switches", "watches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "intake", "projects", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
 });
@@ -567,60 +566,6 @@ test("a refused write shows the server's words under its section, and a section 
   assert.match(h, /not read: the pause flag: agentctl\/PAUSED: permission denied/);
   assert.match(h, /not read: the holds: holds: permission denied/);
   assert.doesNotMatch(h, /Nothing is held/, "an unread store is never shown as free");
-});
-
-const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shown("Tool calls in chat."), confirm: false, ...o });
-const apps = (flags, o = {}) => ({
-  error: null, repo: "o/home-config", git_ref: "master",
-  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shown("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shown("flags: first"), items: flags }],
-  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shown("In its own admin screen.") }], ...o,
-});
-const showApps = (a) => { appsNow = a; show(page([item()]), "apps"); Object.assign(run("sapps"), { data: a, err: null, msg: {}, busy: "" }); run("settingsRender()"); return box.innerHTML; };
-
-test("Apps lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", () => {
-  const h = showApps(apps([flag(), flag({ name: "MODE", value: "fast", on: null })]));
-  assert.match(h, /id="sec-set-apps">Apps <span class="n">1<\/span>/);
-  assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
-  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
-  assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
-  assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
-});
-
-test("an Apps read that failed says so, and one not yet answered says it is reading", () => {
-  const h = showApps(apps([], { error: "no token: FORGEJO_TOKEN unset" }));
-  assert.match(h, /no token: FORGEJO_TOKEN unset/);
-  assert.doesNotMatch(h, /id="sec-settings-pace"/, "the registry groups are on Fleet");
-  assert.match(showApps(null), /Reading the app flags\.\.\./);
-});
-
-test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
-  showApps(apps([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
-  answer = () => done;
-  asked = []; prompts = []; yes = true;
-  click({ flip: "a/X_ENABLED", to: "false" });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/apps/set", JSON.stringify({ app: "a", name: "X_ENABLED", value: "false", confirm: false })]);
-  assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
-  assert.ok(asked.some(([u]) => u === "/api/settings/apps"), "the page reads the flags again");
-  asked = []; yes = false;
-  click({ flip: "a/AUTH_DISABLED", to: "true" });
-  await tick(); await tick();
-  assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
-  assert.equal(asked.filter(([u]) => u === "/api/settings/apps/set").length, 0, "declined, so nothing is committed");
-  yes = true;
-  click({ flip: "a/AUTH_DISABLED", to: "true" });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(asked.find(([u]) => u === "/api/settings/apps/set"), ["/api/settings/apps/set", JSON.stringify({ app: "a", name: "AUTH_DISABLED", value: "true", confirm: true })]);
-});
-
-test("a refused flip shows the server's words on its row", async () => {
-  showApps(apps([flag()]));
-  answer = (u) => (u === "/api/settings/apps/set" ? refuse("a/X_ENABLED guards nothing") : done);
-  click({ flip: "a/X_ENABLED", to: "false" });
-  await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
-  answer = () => done;
 });
 
 const intakePage = (o = {}) => page([item()], {

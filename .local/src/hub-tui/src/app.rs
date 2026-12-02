@@ -87,6 +87,7 @@ pub enum Opened {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Overview,
     Home,
     Daily,
     Reports,
@@ -105,43 +106,46 @@ pub enum Tab {
 
 impl Tab {
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 14] = [
+    pub const ALL: [Tab; 15] = [
+        Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
-        Tab::Log,
+        Tab::Projects,
         Tab::Flow,
         Tab::Sessions,
-        Tab::Projects,
-        Tab::Releases,
-        Tab::Alerts,
-        Tab::Infra,
-        Tab::Schedules,
+        Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Alerts,
+        Tab::Infra,
+        Tab::Releases,
+        Tab::Schedules,
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
     /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
-    pub const SHOWN: [Tab; 13] = [
+    pub const SHOWN: [Tab; 14] = [
+        Tab::Overview,
         Tab::Home,
         Tab::Reports,
-        Tab::Log,
+        Tab::Projects,
         Tab::Flow,
         Tab::Sessions,
-        Tab::Projects,
-        Tab::Releases,
-        Tab::Alerts,
-        Tab::Infra,
-        Tab::Schedules,
+        Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Alerts,
+        Tab::Infra,
+        Tab::Releases,
+        Tab::Schedules,
     ];
     pub fn title(self) -> &'static str {
         match self {
+            Tab::Overview => "Overview",
             Tab::Home => "Home",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
@@ -189,6 +193,7 @@ impl Tab {
     fn dashboard(self) -> Option<&'static str> {
         match self {
             Tab::Home => Some("kb-command-center"),
+            Tab::Overview => Some("kb-agents-overview"),
             Tab::Infra => Some("kb-ci-runners"),
             Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
