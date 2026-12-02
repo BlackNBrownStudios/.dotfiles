@@ -288,8 +288,7 @@ fn router(state: Shared) -> Router {
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
-        .route("/api/vitals", get(vitals_board))
-        .merge(home_head_routes())
+        .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
         .route("/api/proposals/accept", post(proposals::accept))
         .route("/api/proposals/reject", post(proposals::reject))
@@ -1178,9 +1177,10 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// The two reads that head Home: the chain strip and the card grid.
-fn home_head_routes() -> Router<Shared> {
+/// The reads that head the front pages: the Overview's vitals, then Home's chain strip and card grid.
+fn head_routes() -> Router<Shared> {
     Router::new()
+        .route("/api/vitals", get(vitals_board))
         .route("/api/home/chain", get(home_chain))
         .route("/api/home/cards", get(cards::get))
 }

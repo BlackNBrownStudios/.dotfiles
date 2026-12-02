@@ -863,6 +863,11 @@ pub fn flags_lines(p: Palette, w: usize) -> Vec<Line<'static>> {
     )]
 }
 
+/// The Flags page as the TUI draws it: the strip, then the pointer.
+pub fn flags_page(strip: Line<'static>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    std::iter::once(strip).chain(flags_lines(p, w)).collect()
+}
+
 /// The key hint of Flow (`flow`), Flags or the Apps page; `tabs` the digits.
 pub fn hint(on: &str, tabs: &str) -> String {
     match on {

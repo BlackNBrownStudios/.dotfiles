@@ -197,14 +197,26 @@ impl App {
         }
     }
 
+    /// Home's keys: a query being typed, the proposals' record open, or the page's own.
+    fn home_hint(&self, tabs: &str) -> String {
+        if self.hv.typing() || self.prv.table.typing.is_some() {
+            return QUERY_HINT.into();
+        }
+        if self.prv.open {
+            return format!(
+                "a accept  d reject  Enter record  / query  f state  s sort  S asc/desc  x clear  Esc back  r refresh  {tabs} tabs  q quit"
+            );
+        }
+        format!(
+            "/ query  f state  s/S sort  x clear  F fix  {}{tabs} pages  j/k scroll  r refresh  o Grafana  q quit",
+            if open_rows(&self.proposals).is_empty() { "" } else { "Enter proposals  " }
+        )
+    }
+
     pub(super) fn hints(&self) -> String {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
         match self.tab {
-            Tab::Home if self.hv.typing() || self.prv.table.typing.is_some() => QUERY_HINT.into(),
-            Tab::Home if self.prv.open => format!(
-                "a accept  d reject  Enter record  / query  f state  s sort  S asc/desc  x clear  Esc back  r refresh  {tabs} tabs  q quit"
-            ),
             Tab::Alerts if self.av.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Alerts if self.av.on() == "firing" => format!(
                 "<-/-> view  j/k move  Enter open  o fix PR  i its item  w ok watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
@@ -347,13 +359,8 @@ impl App {
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  / f s S x table  c cancel  +/- priority  C candidates  p promote  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects => self.projects_hint(),
-            Tab::Overview => {
-                format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit")
-            }
-            Tab::Home => format!(
-                "/ query  f state  s/S sort  x clear  F fix  {}{tabs} pages  j/k scroll  r refresh  o Grafana  q quit",
-                if open_rows(&self.proposals).is_empty() { "" } else { "Enter proposals  " }
-            ),
+            Tab::Overview => format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit"),
+            Tab::Home => self.home_hint(tabs),
         }
     }
 
@@ -1066,27 +1073,14 @@ impl App {
         let flagged = releases::flagged(s);
         let strip = crate::innertabs::strip(releases::tab(), on, &flagged, self.p, w);
         if on == "flags" {
-            let mut lines = vec![strip];
-            lines.extend(releases::flags_lines(self.p, w));
+            let lines = releases::flags_page(strip, self.p, w);
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
         if on == "flow" {
-            let mut lines = vec![strip];
-            match &self.builds {
-                None => lines.push(Line::styled("Reading runs...", self.p.dim())),
-                Some(b) => {
-                    let now = jobs::now();
-                    let flow = self.rv.flow(b, s, now);
-                    lines.extend(releases::flow_lines(&flow, self.p, now, w));
-                }
-            }
-            let h = (area.height as usize).saturating_sub(1).max(1);
+            let (lines, h) =
+                releases_flow(&mut self.rv, self.builds.as_ref(), s, strip, self.p, area);
             self.page = h;
-            self.rv.flow_down = self.rv.flow_down.min(lines.len().saturating_sub(h + 1));
-            // The strip stays; the lines under it scroll.
-            let rest = lines.split_off(1).into_iter().skip(self.rv.flow_down);
-            lines.extend(rest);
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
@@ -1256,4 +1250,31 @@ impl App {
             f.render_widget(Paragraph::new(lines), area);
         }
     }
+}
+
+/// Releases' Flow inner tab: the strip, then the lanes under it, scrolled by `flow_down`; with the
+/// page height the keys step by.
+fn releases_flow(
+    rv: &mut ReleasesView,
+    builds: Option<&Builds>,
+    s: &Releases,
+    strip: Line<'static>,
+    p: Palette,
+    area: Rect,
+) -> (Vec<Line<'static>>, usize) {
+    let mut lines = vec![strip];
+    match builds {
+        None => lines.push(Line::styled("Reading runs...", p.dim())),
+        Some(b) => {
+            let now = jobs::now();
+            let flow = rv.flow(b, s, now);
+            lines.extend(releases::flow_lines(&flow, p, now, area.width as usize));
+        }
+    }
+    let h = (area.height as usize).saturating_sub(1).max(1);
+    rv.flow_down = rv.flow_down.min(lines.len().saturating_sub(h + 1));
+    // The strip stays; the lines under it scroll.
+    let rest = lines.split_off(1).into_iter().skip(rv.flow_down);
+    lines.extend(rest);
+    (lines, h)
 }

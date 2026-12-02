@@ -624,9 +624,6 @@ fn the_inner_tab_a_word_opens() {
     );
     assert_eq!(at(Some("swimlanes")), Some("flow"));
     assert_eq!(at(Some("project:binks")), Some("apps"));
-    let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
-    assert_eq!(titles, ["Apps", "Flow", "Flags"]);
-    assert_eq!(at(Some("flags")), Some("flags"));
     // Costs' Sections is on Spend, beside the spend it cuts, and Home has no spend or health.
     assert_eq!(
         inner_tab(costs, Some("sections")).map(|i| i.id),
@@ -636,7 +633,15 @@ fn the_inner_tab_a_word_opens() {
     for gone in ["spend", "health", "vitals"] {
         assert!(!home.sections.contains(&gone), "{gone}");
     }
-    // Vitals is the Overview's, and Settings' Apps is Releases' Flags: the old words land there.
+}
+
+#[test]
+fn vitals_are_the_overviews_and_apps_are_releases_flags() {
+    let rel = resolve("releases").unwrap();
+    let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
+    assert_eq!(titles, ["Apps", "Flow", "Flags"]);
+    assert_eq!(inner_tab(rel, Some("flags")).map(|i| i.id), Some("flags"));
+    // The old words land there.
     assert_eq!(resolve("kblab").unwrap().sections, ["vitals"]);
     for (tab, old) in [
         ("home", "vitals"),
