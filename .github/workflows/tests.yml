@@ -791,12 +791,20 @@ jobs:
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
   # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
   # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
+  # Since main saves only in the daily schedule (ar-7177) and those crates change several times a day,
+  # it hit 5 of 135 jobs (2026-12-02); the misses pay Restore cargo (p50 26 s) and Build notes (p50 19 s).
   # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
   # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
   # pulled (run 46513903818, cut at the guard in its second test step), 11 and 1 s on a quiet node
-  # (ar-6999). With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
+  # (ar-6999). After it, 135 PR jobs (2026-12-02 01:48-15:42 UTC) reached the first bats step in
+  # p50 64 s, p90 103 s, max 180 s, where a dind job on 2026-11-26 spent 3m48 in test-image and 2m05
+  # starting the build's container (ar-7345). Green jobs read p50 290 s, p90 393 s: what is over the
+  # budget is test time, mostly the inbox step (p50 170 s, p90 252 s), serial because the pod books
+  # 750m and cpus.sh gives --jobs 1. The one guard cut, run 46810584959 beside the schedule's full
+  # suite, was that step at 442 s after 66 s of setup.
+  # With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
   # and tests/Makefile resolves it against the checkout.
   notes:
