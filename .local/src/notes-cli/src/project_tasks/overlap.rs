@@ -34,8 +34,8 @@ fn bare_names(line: &str) -> Words {
 
 /// The open rows (on any of `lanes`) with an id that `text` overlaps, best first, each with its
 /// [`share`]: at or above [`OVERLAP_MIN`], [`OVERLAP_WORDS`] title words in common, and no names
-/// that differ (both rows naming units, ids or dates and not the same ones are two rows of one
-/// template, as [`near_twin`] reads them).
+/// that differ (both rows naming units, ids or dates, neither set within the other, are two rows of
+/// one template, as [`near_twin`] reads them; a rewrite that names one more is the same work).
 pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, String)> {
     let line = format!("- [ ] {text}");
     let (_, want) = title_words(&line);
@@ -48,7 +48,10 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
             let (_, have) = title_words(l);
             let pct = share(&want, &have);
             let theirs = bare_names(l);
-            let other_names = !own.is_empty() && !theirs.is_empty() && own != theirs;
+            let other_names = !own.is_empty()
+                && !theirs.is_empty()
+                && !own.is_subset(&theirs)
+                && !theirs.is_subset(&own);
             (pct >= OVERLAP_MIN
                 && want.intersection(&have).count() >= OVERLAP_WORDS
                 && !other_names)
@@ -147,6 +150,18 @@ mod tests {
         let rows = ["- [ ] fix(watch): agentctl@inbox-plan.service failed 3 times since boot today <!-- id:ar-1 -->"];
         let text = "fix(watch): agentctl@nightly-measure.service failed 3 times since boot today";
         assert!(candidates(&board(&rows), text).is_empty());
+    }
+
+    #[test]
+    fn a_rewrite_naming_one_more_unit_overlaps() {
+        let rows = ["- [ ] fix(watch): agentctl@inbox-plan.service failed 3 times since boot today <!-- id:ar-1 -->"];
+        let text = "fix(watch): agentctl@inbox-plan.service failed 3 times since boot today, as did agentctl@nightly-measure.service";
+        assert_eq!(
+            candidates(&board(&rows), text)
+                .first()
+                .map(|h| h.1.as_str()),
+            Some("ar-1")
+        );
     }
 
     #[test]

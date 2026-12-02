@@ -890,16 +890,14 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
-# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
-# that row where it is. Only one with no row gets an overflow row: a board pull's
-# overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 # add_overlap -- the add's row is like one a live item holds (file_story's `overlaps <slug>`, ar-7421). A queued add
 # waits after that item, so the same work is not run twice at once; as no phase of its plan, it waits for that item's
 # merge (stack_dependent). A --running add is the session's own work, never stopped: it records `overlaps: <slug>`,
-# the session is told here, and overlap_settle tells the other once the item is written.
+# the session is told here, and overlap_settle tells the other once the item is written. An urgent, red or interrupt
+# add is never held behind other work either: it records `overlaps: <slug>` and says so, as a --running one does.
 add_overlap() {
   [ -n "$overlap" ] || return 0
-  if [ -n "$running" ]; then
+  if [ -n "$running" ] || [ "$priority" = urgent ] || [[ " $tags " == *" red "* ]] || interrupt_tag "$tags"; then
     echo "agent-queue: $slug overlaps $overlap, which already works a row like this one: agent-queue show $overlap; check its work before you build the same thing" >&2
   elif [[ " $after " != *" $overlap "* ]]; then
     echo "agent-queue: $slug waits after $overlap, which already works a row like this one; agent-queue set $slug after= runs it now" >&2
@@ -928,6 +926,9 @@ overlap_settle() {
     echo "agent-queue: could not tell $overlap's session about the overlap" >&2
 }
 
+# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
+# that row where it is. Only one with no row gets an overflow row: a board pull's
+# overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" AQ_ADD_CHECKED="" job_run=""
