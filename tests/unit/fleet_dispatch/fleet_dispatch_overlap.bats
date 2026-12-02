@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch's overlap skip (ar-7421): a queued item that records `overlaps: <slug>` (agent-queue add_overlap,
-# tests/integ/agent_queue/agent_queue_overlap.bats) waits a pass while that item runs or is in review
+# tests/integ/agent_queue/agent_queue_overlap.bats) waits a pass while that item is running, waiting or in review
 # (pick_item, kind=overlap), and starts once it closes in any way, still queued, never cancelled with it.
 # shard-seconds: 37 (measured locally, 2 cases)
 

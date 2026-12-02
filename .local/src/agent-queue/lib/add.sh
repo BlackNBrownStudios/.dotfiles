@@ -891,7 +891,7 @@ add_write() {
 }
 
 # add_overlap -- the add's row is like one a live item holds (file_story's `overlaps <slug>`, ar-7421). The item records
-# `overlaps: <slug>`, a fact and never a hold: fleet-dispatch skips a queued one while that item runs or is in review
+# `overlaps: <slug>`, a fact and never a hold: fleet-dispatch skips a queued one while that item is running, waiting or in review
 # (overlap_why), so no close of that item, cancelled or failed, takes this one with it as an after: would (dead_root).
 # A --running add is the session's own work, never stopped: the session is told here, and overlap_settle marks or
 # tells the other once the item is written.
@@ -900,7 +900,7 @@ add_overlap() {
   if [ -n "$running" ]; then
     echo "agent-queue: $slug overlaps $overlap, which already works a row like this one: agent-queue show $overlap; check its work before you build the same thing" >&2
   else
-    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one; dispatch skips it while $overlap runs or is in review, unless it is urgent or red; agent-queue set $slug overlaps= clears it" >&2
+    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one; dispatch skips it while $overlap is running, waiting or in review, unless it is urgent or red; agent-queue set $slug overlaps= clears it" >&2
   fi
 }
 
@@ -912,6 +912,8 @@ overlap_settle() {
   f="$(find_item "$overlap")" && [ -n "$f" ] || return 0
   st="$(state_of "$f")"
   if [ "$st" = queued ]; then
+    # One it already records keeps it: a second slug would let it start when the first is still live.
+    [ -z "$(fm_get "$f" overlaps)" ] || return 0
     "$0" set "$overlap" overlaps="$slug" >/dev/null ||
       echo "agent-queue: $overlap did not take overlaps: $slug; mark it with agent-queue set $overlap overlaps=$slug" >&2
     return 0

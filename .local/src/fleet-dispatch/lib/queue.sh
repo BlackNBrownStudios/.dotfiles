@@ -224,7 +224,7 @@ held_waits() {
 }
 
 # overlap_why <item json> -> why the item waits on live work its row overlaps (`overlaps: <slug>`, agent-queue
-# add_overlap, ar-7421): that item is running or in review. Nothing for none, for an urgent, red or interrupt
+# add_overlap, ar-7421): that item is running, waiting or in review. Nothing for none, for an urgent, red or interrupt
 # item, or once that item is queued again or closed in any way. Read each pass and never stored as a hold, so
 # a cancelled or failed item frees this one on the next pass instead of taking it down, as an after: would (dead_root).
 overlap_why() {
@@ -233,7 +233,7 @@ overlap_why() {
   o=$(jq -r 'select(.priority != "urgent" and ((" \(.tags // "") ") | test(" #?(red|interrupt) ") | not)) | .overlaps // empty' <<<"$1")
   [ -n "$o" ] || return 0
   st=$(agent-queue show "$o" --json 2>/dev/null | jq -r '.state // empty')
-  case "$st" in running | review) echo "its row overlaps $o's, which is $st (agent-queue set $(jq -r .slug <<<"$1") overlaps= clears it)" ;; esac
+  case "$st" in running | waiting | review) echo "its row overlaps $o's, which is $st (agent-queue set $(jq -r .slug <<<"$1") overlaps= clears it)" ;; esac
 }
 
 # pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the cluster

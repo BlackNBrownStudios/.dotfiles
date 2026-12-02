@@ -34,7 +34,7 @@
 #       writes the promote ledger's step `promoted` with why door=self (self_door). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
-#       fleet-dispatch skips the item while that one runs or is in review; a --running add marks that item likewise, or tells its session (add_overlap, overlap_settle; ar-7421).
+#       fleet-dispatch skips the item while that one is running, waiting or in review; a --running add marks that item likewise, or tells its session (add_overlap, overlap_settle; ar-7421).
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
 #       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): start one with fleet-dispatch promote --row <id>, or
 #       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
