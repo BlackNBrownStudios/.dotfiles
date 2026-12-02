@@ -1105,11 +1105,12 @@ pub(crate) mod tests {
         let narrow: Vec<String> = b.numbers(40).iter().map(plain).collect();
         assert!(narrow.len() > wide.len(), "{narrow:?}");
         let joined = narrow.join("\n");
+        let spend = hub_core::costs::spend_badge();
         for item in [
             "nodes ",
             "heartbeats ",
             "ci 3 running, waiting 4",
-            &format!("spend: {}", hub_core::layout::bar_label("costs")),
+            spend.as_str(),
         ] {
             assert!(joined.contains(item), "{item} lost: {narrow:?}");
         }

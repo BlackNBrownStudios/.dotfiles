@@ -302,8 +302,7 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
 /// running items, the ones parked on a PR and the next to start (`bar::ready`, in start order), each
 /// `SHOWN_FIRST` rows, then Flow (`queue_verdict`): the head verdict, then the item a hold keeps
 /// waiting and each other exception, each with its Do, worst first, uncapped; the card wears the
-/// worst. The waybar queue chip lays this card out from summary/cards, and the Queue tabs draw the
-/// same lines, so the three agree.
+/// worst. The hub and web Queue tabs draw these lines, so they agree.
 pub fn queue(
     q: &crate::queue::Queue,
     pipeline: Option<&Result<Option<crate::pipeline::Pipeline>, String>>,

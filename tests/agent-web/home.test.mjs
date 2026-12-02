@@ -408,7 +408,7 @@ test("a retired tab name lands on its new tab, and anything unknown on the landi
   assert.equal(of("home"), "home");
   assert.equal(of("outbox"), "daily");
   assert.equal(of("focus"), "daily");
-  assert.equal(of(""), "kblab", "the bare URL's tab is the Overview");
+  assert.equal(of(""), "kblab");
   assert.equal(of("nope"), "kblab");
 });
 
@@ -590,11 +590,10 @@ test("a search reads the Proposals section alone and lays it over the Home alrea
 });
 
 test("a failed section read falls back to the full Home read, which shows the error", async () => {
-  const seen = [];
-  const before = ctx.fetch;
-  // Home is the open tab: refreshHome draws only the tab that shows, and the landing tab is the Overview.
   const tab = vm.runInContext("st.tab", ctx);
   vm.runInContext(`st.tab = "home"`, ctx);
+  const seen = [];
+  const before = ctx.fetch;
   ctx.URLSearchParams = URLSearchParams;
   ctx.fetch = async (path) => {
     seen.push(path);
@@ -634,11 +633,10 @@ test("a slow full read that started before a search cannot put the older rows ba
 });
 
 test("after a failed proposals read the next search goes to the full read, so the recovery shows", async () => {
-  const seen = [];
-  const before = ctx.fetch;
-  // Home is the open tab: refreshHome draws only the tab that shows, and the landing tab is the Overview.
   const tab = vm.runInContext("st.tab", ctx);
   vm.runInContext(`st.tab = "home"`, ctx);
+  const seen = [];
+  const before = ctx.fetch;
   ctx.URLSearchParams = URLSearchParams;
   ctx.fetch = async (path) => {
     seen.push(path);

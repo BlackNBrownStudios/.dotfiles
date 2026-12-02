@@ -31,8 +31,7 @@ fn the_glance_counts_each_slot_once() {
     assert_eq!((g.up, g.expected, g.alert), (3, 3, Level::Ok));
     let kinds: Vec<&str> = g.kinds.iter().map(|k| k.kind.as_str()).collect();
     assert_eq!(kinds, ["unity", "gates", "macos"]);
-    // The waybar chip (.config/waybar/ci_runners.sh) reads these JSON keys by name, and its
-    // bats suite feeds a fixture, so a renamed field shows here first.
+    // Readers of `hub ci --json` read these JSON keys by name, so a renamed field shows here first.
     let v = serde_json::to_value(g).unwrap();
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(

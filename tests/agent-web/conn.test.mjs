@@ -123,7 +123,7 @@ test("coalesce: a call while a read runs returns that run, its trailing refetch 
 });
 
 test("setTab takes the last tab's mark off and marks the new one once its reads land, a path heard before included", async () => {
-  assert.equal(parts.main.dataset.drawn, "kblab", "the stream is open and every read of the landing tab, the Overview, landed");
+  assert.equal(parts.main.dataset.drawn, "kblab", "the stream is open and every read landed");
   vm.runInContext('TABS.costs = { show() { api("/api/agents"); } }; setTab("costs")', ctx);
   assert.equal(parts.main.dataset.drawn, undefined, "the sessions read was heard on the Overview, and counts again");
   await land();

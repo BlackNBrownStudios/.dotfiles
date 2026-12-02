@@ -7,8 +7,9 @@
 # The waybar chips, each a dotfiles-chips widget naming its module in config.base, grouped by job
 # (waybar keeps config.desktop's order); Noctalia's own widgets stand in for waybar's
 # built-ins. Noctalia clips the start side where the end side begins, so both sides together
-# must fit the screen; the fleet and host pods stay in start, since with every chip in end,
-# timebox through ci fell off a 1920 px screen. The clock is last in end, clear of the left pods.
+# must fit the screen; the work and host pods stay in start, since with every chip in end,
+# timebox through ci fell off a 1920 px screen. The work pod is the heart, Needs, then the work
+# chain in flow.json order (plan jsut-vectorized-crown); the fleet dots sit in sys beside load. The clock is last in end, clear of the left pods.
 # The bar itself is clear and each group of chips sits in its own pod (a capsule group),
 # as on the CachyOS default. A group does not inherit the bar's capsule_* style, so each
 # one repeats fill, border and padding; desk.bats checks they all match.
@@ -17,7 +18,7 @@
 # so a hidden chip takes its divider with it.
 [bar.default]
 position = "top"
-start = ["workspaces", "group:live", "group:fleet", "group:host"]
+start = ["workspaces", "group:live", "group:work", "group:host"]
 center = []
 end = ["group:sound", "group:sys", "group:tray", "clock"]
 background_opacity = 0.0
@@ -39,8 +40,8 @@ padding = 10.0
 widget_spacing = 10
 
 [[bar.default.capsule_group]]
-id = "fleet"
-members = ["needs", "health", "fleet", "projects", "ai-agents", "queue", "ci"]
+id = "work"
+members = ["health", "needs", "chain-inbox", "chain-backlog", "chain-queued", "chain-running", "chain-review", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 10.0
@@ -56,7 +57,7 @@ widget_spacing = 10
 
 [[bar.default.capsule_group]]
 id = "sys"
-members = ["load", "cpu-temp", "gpu-temp", "memory", "storage"]
+members = ["fleet", "load", "cpu-temp", "gpu-temp", "memory", "storage"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 10.0
@@ -124,24 +125,34 @@ type = "dotfiles/chips:chip"
 module = "custom/fleet"
 divider = "after"
 
-[widget.projects]
+[widget.chain-inbox]
 type = "dotfiles/chips:chip"
-module = "custom/projects"
+module = "custom/chain-inbox"
 divider = "after"
 
-[widget.ai-agents]
+[widget.chain-backlog]
 type = "dotfiles/chips:chip"
-module = "custom/ai-agents"
+module = "custom/chain-backlog"
 divider = "after"
 
-[widget.queue]
+[widget.chain-queued]
 type = "dotfiles/chips:chip"
-module = "custom/queue"
+module = "custom/chain-queued"
 divider = "after"
 
-[widget.ci]
+[widget.chain-running]
 type = "dotfiles/chips:chip"
-module = "custom/ci"
+module = "custom/chain-running"
+divider = "after"
+
+[widget.chain-review]
+type = "dotfiles/chips:chip"
+module = "custom/chain-review"
+divider = "after"
+
+[widget.chain-done]
+type = "dotfiles/chips:chip"
+module = "custom/chain-done"
 
 [widget.printer]
 type = "dotfiles/chips:chip"

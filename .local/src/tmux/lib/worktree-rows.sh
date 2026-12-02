@@ -222,14 +222,9 @@ wt_recycle() {
       [ -z "$(git rev-list -n 1 "$sha1" --not --all 2>/dev/null)" ] && exit 0
     [ -e "$WT_MAIN/$displaypath/.git" ] || exit 0
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
-  # Over the credentials a headless host holds, in a subshell so nothing else here inherits them: a
-  # fleet worker has no GitHub ssh key and no Forgejo entry in its store, and a submodule's clone
-  # reads none of its superproject's config, so on razer-laptop every recycle of a tree with an
-  # empty submodule failed (ar-3218). GitHub goes over HTTPS with gh's token (github_over_https)
-  # where gh holds one (hp-victus has none, and its ssh stays as it was), a listed Forgejo host gets
-  # the worker's bot token (so_forgejo_git_env).
-  if ! (! wt_gh_has_token || github_over_https; so_forgejo_git_env
-    GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2); then
+  # Over the host's own credentials (wt_host_creds): a submodule's clone reads none of its
+  # superproject's config, so on razer-laptop every recycle of a tree with an empty submodule failed.
+  if ! wt_host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
     empty=$(wt_empty_submodules "$path")
     [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   fi

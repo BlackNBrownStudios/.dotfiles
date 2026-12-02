@@ -214,12 +214,10 @@ fn text(f: &Fleet, w: usize) -> String {
 #[test]
 fn the_page_shows_the_one_table_and_no_accounts() {
     let s = text(&fixture(), 160);
+    let runners = format!("RUNNERS  3 of 3 rows, {}", hub_core::costs::spend_badge());
     for want in [
         "dispatch: unreadable",
-        &format!(
-            "RUNNERS  3 of 3 rows, spend: {}",
-            hub_core::layout::bar_label("costs")
-        ),
+        runners.as_str(),
         "all 3  lead 1  deliver 0  observe 2  learn 0  maintain 0",
         "KIND",
         "FOR",

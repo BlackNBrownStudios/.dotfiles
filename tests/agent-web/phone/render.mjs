@@ -462,7 +462,9 @@ async function appsCheck(browser, page0) {
       const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
       try {
         if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
-        await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
+        // The landing page with no fragment: Chromium starts Tab at a fragment's target once the route
+        // draws it, so `/#home` begins inside Home's cards and never comes back to the header in 40 presses.
+        await page.goto(`${ORIGIN}/`, { waitUntil: "load" });
         await page.waitForLoadState("networkidle");
         await page.evaluate(async () => { await document.fonts.ready; });
         const total = await page.locator(APPS.links).count();
@@ -477,9 +479,7 @@ async function appsCheck(browser, page0) {
           expect((await visibleLinks(page)) === 0, `${name}: the app links show before the button is used`);
           expect((await state(page)).expanded === "false", `${name}: aria-expanded is not false when closed`);
           let reached = false;
-          // The walk starts at the top of the page: a blur alone leaves Chromium's Tab start at the
-          // `#home` fragment once its section is shown, and Home holds more links than the walk.
-          await page.evaluate(() => { const b = document.body; document.activeElement?.blur(); b.tabIndex = -1; b.focus(); b.removeAttribute("tabindex"); });
+          await page.evaluate(() => document.activeElement?.blur());
           for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press("Tab"); reached = (await state(page)).focused; }
           expect(reached, `${name}: Tab does not reach the Apps button`);
           if (reached) {

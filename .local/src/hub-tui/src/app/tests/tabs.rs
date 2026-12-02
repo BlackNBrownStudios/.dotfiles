@@ -237,7 +237,7 @@ fn a_failed_watch_or_socket_is_on_screen_and_the_tick_reads_the_boards() {
     assert!(!screen(&mut a, 160, 6).contains("no file watch"));
     a.watch_failed = Some("inotify full".into());
     a.tab_failed = Some("path must be shorter than SUN_LEN".into());
-    let s = screen(&mut a, 280, 6);
+    let s = screen(&mut a, 264, 6);
     let bar = s.lines().next().unwrap();
     assert!(bar.contains("no file watch (inotify full)"), "{s}");
     assert!(
@@ -1069,7 +1069,7 @@ fn number_keys_switch_pages_and_q_quits() {
     assert_eq!(a.tab, Tab::Reports);
     a.handle(key('7'));
     assert_eq!(a.tab, Tab::Log);
-    a.polls.settings.read.busy = true;
+    a.settings.read.busy = true;
     a.handle(key('0'));
     assert_eq!(a.tab, Tab::Settings, "0 opens the tenth tab");
     // The ops tabs are past the tenth: Tab reaches them and no digit does.

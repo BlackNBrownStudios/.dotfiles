@@ -354,9 +354,7 @@ fn home_draws_what_needs_you_and_green_collapses() {
 
 #[test]
 fn a_retired_tab_name_opens_its_new_home() {
-    // `overview` is the live Overview's title again (hub_core::layout::RETIRED), `kblab` its id.
     assert_eq!(Tab::parse("overview"), Some(Tab::Overview));
-    assert_eq!(Tab::parse("kblab"), Some(Tab::Overview));
     assert_eq!(Tab::parse("waiting"), Some(Tab::Home));
     assert_eq!(Tab::parse("ci"), Some(Tab::Infra));
     assert_eq!(Tab::parse("machines"), Some(Tab::Infra));
@@ -386,14 +384,12 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
         .map(|t| t.title)
         .collect();
     assert_eq!(shown, bar);
-    // A tab's id is the layout's, not its title lowercased (the Overview is `kblab`).
-    let ids: Vec<&str> = hub_core::layout::TABS
-        .iter()
-        .filter(|t| !hub_core::layout::OFF_BAR.contains(&t.id))
-        .map(|t| t.id)
-        .collect();
     for (i, t) in Tab::SHOWN.iter().enumerate() {
-        let id = ids[i];
+        let id = hub_core::layout::TABS
+            .iter()
+            .find(|l| l.title == t.title())
+            .unwrap()
+            .id;
         if i >= 10 {
             assert_eq!((t.digit(), hub_core::layout::bar_digit(id)), (' ', None));
             continue;

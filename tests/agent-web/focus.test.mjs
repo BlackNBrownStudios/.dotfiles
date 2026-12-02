@@ -140,7 +140,7 @@ test("a hash routes to its tab and the note it opens, decoded", () => {
   assert.deepEqual(r("#queue?q=lab&s=open"), { name: "queue", tab: "flow", arg: "", query: "q=lab&s=open" }, "after a ? is the tab's view state");
   assert.deepEqual(r("#queue/ucp-412"), { name: "queue", tab: "flow", arg: "ucp-412", query: "" }, "an old Queue link keeps its slug and lands on Flow");
   assert.deepEqual(r("#flow/next"), { name: "flow", tab: "flow", arg: "next", query: "" });
-  assert.deepEqual(r("#nope"), { name: "nope", tab: "kblab", arg: "", query: "" }, "an unknown tab lands on the landing tab");
+  assert.deepEqual(r("#nope"), { name: "nope", tab: "kblab", arg: "", query: "" });
 });
 
 test("Daily writes nothing to the outbox; #daily/outbox shows the outbox view in the note's place", () => {
