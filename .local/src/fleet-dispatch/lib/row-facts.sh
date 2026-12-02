@@ -309,6 +309,8 @@ load_sprints() {
     | ((.tasks[]? | select((.state == "open" or .state == "doing") and .id != null) | "\($p)\t\(.id)\t\(.state)"),
        (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"),
        (.slots | select(type == "number" and . >= 1) | "\($p)\t\(.)\tslots"))' <<<"$1" 2>/dev/null)
+  # A share read before the sprints were takes their slots now (share_slotted).
+  [ -z "${SHARE_STATE:-}" ] || share_set "$(jq -c --argjson sl "$(slotted_json)" '.slotted = $sl' <<<"$SHARE_STATE")"
 }
 
 # promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote

@@ -788,4 +788,10 @@ ITEMS
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'started [^ ]+: game: sp-5'
+  # A red sprint row passes full slots, as it passes the project share.
+  printf 'game-agent-l1\ngame-agent-l2\ngame-agent-l3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue add --project game --slug sp-red --priority high --tags "sprint red" --from board:game:sp-4 "sprint red row" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  refute_output --partial 'sp-red waits: sprint slots'
+  assert_output --partial 'sp-red'
 }

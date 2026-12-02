@@ -629,7 +629,7 @@ struct ProjectsArgs {
     #[arg(long, value_name = "H", requires = "hours_with")]
     hours: Option<f64>,
     /// With --commit --hours: run at most N of the sprint's rows at once, inside the live target (sprint skill)
-    #[arg(long, value_name = "N", requires = "hours")]
+    #[arg(long, value_name = "N", requires_all = ["commit", "hours"])]
     slots: Option<u32>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
     /// the last sprint already queued, so any number chain, or the version named

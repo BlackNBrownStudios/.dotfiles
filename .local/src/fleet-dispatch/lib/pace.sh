@@ -123,14 +123,15 @@ share_state() {
       | {total: ($st | length), projects: ($caps | map(.key as $p | [$st[] | select((.project // "") == $p)] as $ps
           | .value = {cap: .value, n: ($ps | length), doors: ($ps | share_doors)}) | from_entries)}') &&
     [ -n "$s" ] || return 0
-  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ),
-  # and the projects whose open sprint has slots: their sprint items pass too (share_slotted).
-  sprint_rows_ready
+  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ);
+  # the slotted projects are load_sprints' (share_slotted), never a board read of their own.
   s=$(jq -c --argjson src "$(jq -c '[.harnesses // {} | to_entries[] | select(.value.source) | .key]' "$HARNESSES" 2>/dev/null || echo '[]')" \
-    --argjson sl "$(printf '%s\n' "${!SPRINT_SLOTS[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
-    '.sourced = $src | .slotted = $sl' <<<"$s") || return 0
+    --argjson sl "$(slotted_json)" '.sourced = $src | .slotted = $sl' <<<"$s") || return 0
   share_set "$s"
 }
+
+# slotted_json -> the projects whose open sprint has slots (SPRINT_SLOTS), as a JSON array: SHARE_STATE's .slotted.
+slotted_json() { printf '%s\n' "${!SPRINT_SLOTS[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 
 # share_set <state json> -- SHARE_STATE from its counts, each project's `full` and the whole's worked out again.
 share_set() {
@@ -360,11 +361,13 @@ sprint_slots_full() {
 # sprint_slots_why <item json> <sprint_slots_full> -> why a sprint's slots hold the item, or nothing: a `sprint`
 # item of a project whose open sprint runs its N slots (`--slots N`) waits for one to end. The slots are the
 # sprint's share of the pace target, never more: an item under them still needs room under the target and its
-# account's, and the project share cap does not hold it (share_slotted). No floor or let-go passes this hold.
+# account's, and the project share cap does not hold it (share_slotted). A red or the human's own item (share_exempt
+# `red`, `human`) passes it, as it passes the share; no floor or let-go passes it otherwise.
 sprint_slots_why() {
   local p
   [ -n "$2" ] && [[ "$1" == *sprint* ]] || return 0
-  p=$(jq -r 'select((" " + (.tags // "") + " ") | contains(" sprint ")) | .project // empty' <<<"$1" 2>/dev/null)
+  p=$(jq -r "$SHARE_JQ"'select((" " + (.tags // "") + " ") | contains(" sprint "))
+    | select(share_exempt | . != "red" and . != "human") | .project // empty' <<<"$1" 2>/dev/null)
   [ -n "$p" ] || return 0
   awk -F'\t' -v p="$p" '$1 == p { printf "sprint slots: the open sprint of %s runs %s of its %s (notes projects --commit --slots)\n", p, $2, $3 }' <<<"$2"
 }

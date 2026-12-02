@@ -641,17 +641,17 @@ pub(crate) fn set_slots(dir: &Path, v: V, n: u32) -> Result<()> {
             .trim_start()
             .strip_prefix(HEAD)
             .and_then(|r| r.trim_end().strip_suffix("-->"))
-            .unwrap_or_default();
+            .ok_or_else(|| anyhow::anyhow!("the sprint head {h:?} does not end in -->"))?;
         let kept: Vec<&str> = inner
             .split_whitespace()
             .filter(|t| !t.starts_with("slots="))
             .collect();
-        format!("{HEAD} {} slots={n} -->", kept.join(" "))
+        Ok(format!("{HEAD} {} slots={n} -->", kept.join(" ")))
     })
 }
 
 /// Rewrite version `v`'s sprint head line with `f`, every other line of its note as it is.
-fn rewrite_head(dir: &Path, v: V, f: impl Fn(&str) -> String) -> Result<()> {
+fn rewrite_head(dir: &Path, v: V, f: impl Fn(&str) -> Result<String>) -> Result<()> {
     let path = sprint_path(dir, v);
     let note = fs::read_to_string(&path)?;
     let lines: Vec<String> = note
@@ -660,10 +660,10 @@ fn rewrite_head(dir: &Path, v: V, f: impl Fn(&str) -> String) -> Result<()> {
             if l.trim_start().starts_with(HEAD) {
                 f(l)
             } else {
-                l.to_string()
+                Ok(l.to_string())
             }
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let mut text = lines.join("\n");
     if note.ends_with('\n') {
         text.push('\n');
@@ -828,10 +828,10 @@ fn move_start(
         let h = l
             .replace(&format!("start={old_s}"), &format!("start={new_s}"))
             .replace(&format!("cut={old_c}"), &format!("cut={new_c}"));
-        match snap.due {
+        Ok(match snap.due {
             Some(d) => h.replace(&format!("due={d}"), &format!("due={}", new_cut.date())),
             None => h,
-        }
+        })
     })?;
     Ok(new_cut)
 }
