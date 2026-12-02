@@ -297,7 +297,7 @@ pub struct Node {
     pub label: String,
     /// The live count; None reads `-`.
     pub count: Option<String>,
-    /// `p90 2.8d`, `ok` for an empty step, `24h` on done.
+    /// `p90 2.8d`, `ok` for an empty step, `shipped today` on done.
     pub sub: String,
     /// Past its age bound: amber.
     pub hot: bool,
@@ -634,8 +634,9 @@ fn queue_facts(nodes: &mut [Node], q: &Queue, now: i64) {
             "review" => n.facts.extend(why(q, State::Review, "Why on a PR")),
             "done" => {
                 if let Some(d) = q.done_today(now) {
+                    let noun = if d.checks == 1 { "check" } else { "checks" };
                     n.facts
-                        .push(format!("{} checks closed with no merge", d.checks));
+                        .push(format!("{} {noun} closed with no merge", d.checks));
                 }
             }
             "queued" => part(n, q.queued_counts().ready, "ready"),
@@ -1064,7 +1065,7 @@ pub(crate) mod tests {
             ("done today", "shipped today")
         );
         assert_eq!(d.count.as_deref(), Some("1"));
-        assert_eq!(d.facts, ["1 checks closed with no merge"]);
+        assert_eq!(d.facts, ["1 check closed with no merge"]);
     }
 
     #[test]

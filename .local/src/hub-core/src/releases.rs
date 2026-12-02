@@ -783,15 +783,12 @@ impl Releases {
     /// The deploys since `midnight` per app, over its channels, busiest first (the name breaks a
     /// tie); an app with none is left out.
     pub fn deploys_today(&self, midnight: i64) -> Vec<(String, usize)> {
-        let mut out: Vec<(String, usize)> = self
-            .apps
-            .iter()
-            .map(|a| {
-                let n = a.channels.iter().map(|c| c.deploys.today(midnight)).sum();
-                (a.project.clone(), n)
-            })
-            .filter(|(_, n)| *n > 0)
-            .collect();
+        let mut by: std::collections::BTreeMap<String, usize> = Default::default();
+        for a in &self.apps {
+            let n: usize = a.channels.iter().map(|c| c.deploys.today(midnight)).sum();
+            *by.entry(a.project.clone()).or_default() += n;
+        }
+        let mut out: Vec<(String, usize)> = by.into_iter().filter(|(_, n)| *n > 0).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         out
     }

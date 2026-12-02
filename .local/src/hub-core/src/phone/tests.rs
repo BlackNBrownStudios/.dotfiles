@@ -467,7 +467,8 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         },
     );
     assert_eq!(disagree(&cards, &doc, &figs, &p), Vec::<String>::new());
-    assert_eq!(figs["done_headline"], 3);
+    assert_eq!(figs["done_headline"], 2);
+    assert_eq!(figs["done_prs_merged"], 3);
     // The fixture reaches the figures the phone shares: shipped counts the stray project's
     // item, and on deck is the runnable count, not every queued item.
     assert_eq!(figs["done_shipped"], 2);

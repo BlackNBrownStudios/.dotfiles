@@ -662,8 +662,9 @@ pub fn done(
                 })
                 .collect();
         }
-        Some(Err(why)) => {
-            unread.push(why);
+        Some(Err(_)) => {
+            // Optional detail: a dash on its own part, never the card's `error`, which would
+            // blank the shipped and checks figures the queue read fine.
             c = c.part("Deploys", crate::reading::NOT_READ, Level::Nodata);
         }
         None => {}

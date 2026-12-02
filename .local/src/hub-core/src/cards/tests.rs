@@ -1278,16 +1278,13 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .map(|r| (r.text.as_str(), r.sub.as_str()))
         .collect();
     assert_eq!(rows, [("app", "2 deploys"), ("web", "1 deploy")]);
-    // Releases unread: the part is a dash and the reason is kept, never a 0.
+    // Releases unread: the part is a dash, never a 0, and the card keeps its figures.
     let c = done(d.as_ref(), Some(Err("release-state: boom")));
     assert_eq!(
         c.parts.last().map(|p| p.value.as_str()),
         Some(crate::reading::NOT_READ)
     );
-    assert!(c
-        .error
-        .as_deref()
-        .is_some_and(|e| e.contains("release-state")));
+    assert!(c.error.is_none());
     // Still reading: no Deploys part at all.
     assert!(done(d.as_ref(), None)
         .parts
