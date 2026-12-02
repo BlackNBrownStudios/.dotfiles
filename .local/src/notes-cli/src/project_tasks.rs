@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod self_filing;
+pub(crate) use self_filing::*;
+
 mod proposed;
 use proposed::*;
 

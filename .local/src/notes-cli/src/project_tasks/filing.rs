@@ -60,7 +60,7 @@ pub(crate) const ORIGIN_PLAN: &str = "plan";
 /// and an item's story row, whose `filed` event the cap and the plan-phase gate read once
 /// inbox-triage files them (`gate::counts_toward_cap`, `gate::phase_of`). Only [`inbox_followup`]
 /// writes the tag, for a writer that vouched for the name; it is stripped from any text it is given.
-const CARRIED_ORIGINS: [&str; 2] = [ORIGIN_PLAN, crate::ingest::ORIGIN_STORY];
+pub(super) const CARRIED_ORIGINS: [&str; 2] = [ORIGIN_PLAN, crate::ingest::ORIGIN_STORY];
 
 /// The carried origin an inbox line names (`#origin/plan`, `#origin/agent-queue`), if any.
 pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
@@ -155,25 +155,6 @@ pub struct Writer {
     pub(super) session: bool,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
-}
-
-/// Whether inbox-triage reads the outbox: `Probe` asks its switch once a process (only when a row
-/// would wait there), and a test names the answer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Triage {
-    Probe,
-    On,
-    Off,
-}
-
-impl Triage {
-    fn on(self) -> bool {
-        match self {
-            Triage::Probe => !crate::stages::triage_off(),
-            Triage::On => true,
-            Triage::Off => false,
-        }
-    }
 }
 
 impl Writer {
@@ -280,32 +261,6 @@ impl Writer {
         }
     }
 
-    /// This writer as if inbox-triage were off (or on): a test of either branch.
-    #[cfg(test)]
-    pub(crate) fn triage(self, triage: Triage) -> Writer {
-        Writer { triage, ..self }
-    }
-
-    /// The writer of an automated outbox line `notes outbox file` files while inbox-triage is off:
-    /// the writer that left it is gone, so it files as a runner filing its own row (gated and
-    /// capped, no shortlist), carrying the line's origin (`#origin/`, written only by
-    /// [`inbox_followup`] for a vouched writer).
-    pub(crate) fn outbox_line(origin: Option<&str>) -> Writer {
-        Writer {
-            automated: true,
-            hand: false,
-            ingest: false,
-            runner: true,
-            checked: Vec::new(),
-            key: None,
-            name: origin.map(str::to_string),
-            refused: None,
-            person: false,
-            session: false,
-            triage: Triage::Off,
-        }
-    }
-
     /// This writer, keying its row by `key` (`ptask add --key`).
     pub fn keyed(self, key: Option<String>) -> Writer {
         Writer {
@@ -338,40 +293,6 @@ impl Writer {
     /// `window::refuse_relock`).
     pub(crate) fn is_person(&self) -> bool {
         self.person
-    }
-
-    /// An automated writer that is no hand session's own add or vouched tool, no ingest runner and
-    /// no ingest-bypass red: its row is triage's to file. A hand session running any other script
-    /// that vouches for its name is that script's row, automated, so it waits for triage too.
-    fn triages(&self) -> bool {
-        let hand = self.hand
-            && self
-                .name
-                .as_deref()
-                .is_none_or(|n| CARRIED_ORIGINS.contains(&n));
-        self.automated && !hand && !self.ingest && self.bypass().is_none()
-    }
-
-    /// A row triage files ([`Writer::triages`]) while inbox-triage reads the outbox: it goes there.
-    pub(super) fn inboxes(&self) -> bool {
-        self.triages() && self.triage.on()
-    }
-
-    /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer
-    /// files it on its board itself, gated and capped as triage gates a follow-up
-    /// ([`Writer::gated`], [`Writer::capped`]), and a claude session self-checks it too
-    /// ([`Writer::self_checks`]).
-    pub(super) fn self_files(&self) -> bool {
-        self.triages() && !self.triage.on()
-    }
-
-    /// The writer vouched for a carried origin: a plan's phases (`--origin plan`) or agent-queue's
-    /// story row (`--origin agent-queue`). A hand session files it directly, and a queue session's
-    /// waits in the outbox carrying it ([`CARRIED_ORIGINS`]) while triage reads it.
-    fn carried(&self) -> bool {
-        self.name
-            .as_deref()
-            .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
     }
 
     /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only
