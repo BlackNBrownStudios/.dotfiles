@@ -55,13 +55,14 @@ quote_picks() {
 }
 
 # relay_proof <id> <quote> <answer>: why an attended session may record the human's answer to <id>, or
-# what is missing (stderr, rc 1). The quote passes human_words since the ask was posted; an ask at
-# the human floor also needs its id in that entry's words or in what they were shown. The answer is
-# one of the ask's options when it has any, and the words do not contradict it: neither the quote nor the human's whole entry names
-# another option ("don't keep them, drop them" does not pick keep). Words that name no option ("yes,
-# go off your recs") are the human answering in the session, and the session reads which option they
-# mean, because an attended session answers from the conversation; RELAY_NOTE then says so for the
-# answer note. Only a pending ask, or one the judge or a hold answered, takes it.
+# what is missing (stderr, rc 1). The quote passes human_words since the ask was posted, so a go typed
+# before the ask was shown counts; only an ask at the human floor also needs its id in that entry's
+# words or in what they were shown. The answer is one of the ask's options when it has any, and the
+# words do not contradict it: neither the quote nor the human's whole entry names another option
+# ("don't keep them, drop them" does not pick keep). Words that name no option ("yes, go off your
+# recs") are the human answering in the session, and the session reads which option they mean, because
+# an attended session answers from the conversation; RELAY_NOTE then says so for the answer note. Only
+# a pending ask, or one the judge or a hold answered, takes it.
 relay_proof() {
   local id="$1" quote="$2" answer="$3" f made hits why rc; RELAY_NOTE=""
   f="$(find_ask "$id")"; [ -n "$f" ] || { echo "no ask '$id'" >&2; return 1; }

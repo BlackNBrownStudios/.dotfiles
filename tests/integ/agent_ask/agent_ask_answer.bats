@@ -110,6 +110,7 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture typed 'do it' "Ask $fl: change the ask-judge policy? go or no"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
   assert_success
+  unset AGENT_ASK_PROMPT
   local pl; pl="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait?')"
   relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$pl" park

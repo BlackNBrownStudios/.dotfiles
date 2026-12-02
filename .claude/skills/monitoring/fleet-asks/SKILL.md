@@ -42,7 +42,7 @@ Before an ask that hands the human an action (run, click, sign in, label, merge,
 
 ## Relay the human's answer
 
-- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick with `agent-ask answer --by human --quote '<their words>' <id> <option>` and report what was done; never ask for a separate yes (their words must follow the ask's creation, not its showing, and need not name it). Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
+- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick you hold with `agent-ask answer --by human --quote '<their words>' <id> <option>` and report what was done; never ask for a separate yes (their words must follow the ask's creation, not its showing, and need not name it). Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
 - If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog
