@@ -88,7 +88,7 @@ defaults:
 # shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps at most N shards of a run on the
 # pool, only those past what hosted fits (tests/shard.sh --matrix), the last ones of the tiers
 # with the most shards, and sends the rest to GitHub-hosted; the split
-# gives a pool shard half a hosted one's load (the matrix `runner` and `pool_shards` fields,
+# gives a pool shard a third of a hosted one's load (the matrix `runner` and `pool_shards` fields,
 # tests/shard.sh --matrix), and a fork's shards always
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
@@ -160,8 +160,8 @@ jobs:
       pull-requests: read
     env:
       # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
-      # three tries of PR #4389 (pool ran 1.3-1.7x predicted, hosted 0.6-0.75x; 7 pool at 350 s plus 17 hosted at
-      # 800 s held 16071 s at p90). 32 gives 7 pool and 25 hosted: p90 about 520 s.
+      # three tries of PR #4389: 7 pool shards at 1.3-2x their predicted seconds and 17 hosted at 0.6x held less
+      # than the pick's 17333 s inside the cap. 32 shards put the pick's load on 25 hosted and 7 pool.
       FAST_SHARDS: unit=32 integ=6 editors=2
       # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
@@ -431,16 +431,18 @@ jobs:
       # The list is taken in its own step so a failed split stops the job (bash -e) before any
       # test runs. A tier that picked nothing gets one empty shard, not a failure; every shard
       # puts its predicted seconds beside the actual ones on the Summary page, so a skewed split
-      # shows. The split loads the tier's pool shards (pool_shards, the last of them) at half a
+      # shows. The split loads the tier's pool shards (pool_shards, the last of them) at a third of a
       # hosted shard's: a pool shard ran 0.6-1.7 times its predicted seconds and a hosted one
-      # 0.3-0.75 times, in runs 46377873989 and 46386750753 (2026-11-30).
+      # 0.3-0.75 times, in runs 46377873989 and 46386750753 (2026-11-30); in run 46798454531
+      # (2026-12-02, 32 unit shards at speed 2) the pool shards ran 1.4-2.0 times, 604 s at worst,
+      # and the hosted ones 0.5-0.6 times, 375 s at worst.
       - name: The shard's files
         id: pick
         env:
           PICKED: ${{ needs.weights.outputs.picked }}
           WEIGHTS_TABLE: ${{ needs.weights.outputs.table }}
           SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}
-          SHARD_HOSTED_SPEED: 2
+          SHARD_HOSTED_SPEED: 3
         run: |
           if [ -n "$WEIGHTS_TABLE" ]; then
             printf '%s\n' "$WEIGHTS_TABLE" >"$RUNNER_TEMP/weights.tsv"
