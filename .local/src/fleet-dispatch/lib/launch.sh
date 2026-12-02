@@ -5,8 +5,8 @@
 # The env prefix that starts claude on the account claude-acct names: the one `room` picks (the best
 # with room, under its weekly pace), else `pick`, since a hand start is never refused. A run pass has
 # already chosen from `claude-acct room --json` (acct_room) and passes that account in RUN_ACCOUNT.
-# Empty for the main account or when claude-acct is missing. Accounts share ~/.claude/projects, so
-# a resumed session works from either one.
+# Empty for the main account or when claude-acct is missing. A resumed session works from any
+# account; its transcript is found on any of them (claude-transcript.sh).
 account_dir() {
   if [ "${RUN_ACCOUNT+set}" = set ]; then printf '%s' "$RUN_ACCOUNT"; return; fi
   local rows
