@@ -592,13 +592,18 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
     }))
 }
 
-/// Done today: the PRs merged and the queue items closed since local midnight, by project,
-/// from the one count the phone's Done section shows (`phone::Done`). A source that could not be
-/// read is a dash and its reason, never a zero.
-pub fn done(d: Option<&crate::phone::Done>) -> Card {
-    const COUNTED: &str = "PRs merged today (the day-log record) and agent-queue items closed \
-         since local midnight: shipped is closed ok with a merge, checks closed with none, one \
-         per slug";
+/// Done today: the queue items shipped since local midnight, the one done (`queue::done_today`),
+/// with the checks closed, the PRs merged and the deploys made as its detail, by project, from the
+/// one count the phone's Done section shows (`phone::Done`). `deploys` is each app's deploys today
+/// (`Releases::deploys_today`), None while the releases are unread. A source that could not be read
+/// is a dash and its reason, never a zero.
+pub fn done(
+    d: Option<&crate::phone::Done>,
+    deploys: Option<Result<Vec<(String, usize)>, &str>>,
+) -> Card {
+    const COUNTED: &str = "agent-queue items shipped since local midnight (closed ok with a \
+         merge, one per slug); the detail is the checks closed with none, the PRs merged (the \
+         day-log record) and the deploys made (release-state)";
     let Some(d) = d else {
         return Card::failed(
             "done",
@@ -608,44 +613,93 @@ pub fn done(d: Option<&crate::phone::Done>) -> Card {
         );
     };
     let mut c = Card::new("done", "Done today", COUNTED);
-    c.big = d.prs.map_or("-".into(), |n| n.to_string());
-    c.unit = "PRs merged".into();
-    c.level = Level::Ok;
+    c.unit = "shipped".into();
     let mut unread = vec![];
-    match d.items {
-        Some(t) => {
-            c = c
-                .part("Shipped", t.shipped, Level::Ok)
-                .part("Checks", t.checks, Level::Ok);
-        }
+    c = done_items(c, d.items, &mut unread);
+    c = match d.prs {
+        Some(n) => c.part("PRs merged", n, Level::Ok),
         None => {
-            c = c
-                .part("Shipped", crate::reading::NOT_READ, Level::Nodata)
-                .part("Checks", crate::reading::NOT_READ, Level::Nodata);
-            unread.push("agent-queue list could not be read");
-            c.level = Level::Warn;
+            unread.push("no day-log record for today yet");
+            if c.level == Level::Ok {
+                c.level = Level::Warn;
+            }
+            c.part("PRs merged", crate::reading::NOT_READ, Level::Nodata)
         }
-    }
-    if d.prs.is_none() {
-        unread.push("no day-log record for today yet");
-        c.level = Level::Nodata;
-    }
+    };
+    let (c, deployed) = done_deploys(c, deploys);
+    let mut c = c;
     if !unread.is_empty() {
         c.error = Some(unread.join("; "));
     }
-    c.list(
-        "By project",
-        d.by.iter()
-            .map(|(name, t, prs)| {
-                row(
-                    name.clone(),
-                    crate::phone::Done::said(t, *prs),
-                    Level::Ok,
-                    None,
-                )
-            })
-            .collect::<Vec<_>>(),
-    )
+    let by = d.by.iter().map(|(name, t, prs)| {
+        row(
+            name.clone(),
+            crate::phone::Done::said(t, *prs),
+            Level::Ok,
+            None,
+        )
+    });
+    c.list("By project", by.collect::<Vec<_>>())
+        .list("Deploys today", deployed)
+}
+
+/// The Done card's big number and its Shipped and Checks parts: the queue's `done_today`, or a
+/// dash and a Nodata level when the list was unread.
+fn done_items(
+    mut c: Card,
+    items: Option<crate::queue::DoneToday>,
+    unread: &mut Vec<&'static str>,
+) -> Card {
+    c.level = Level::Ok;
+    let (big, shipped, checks, level) = match items {
+        Some(t) => (
+            t.shipped.to_string(),
+            t.shipped.to_string(),
+            t.checks.to_string(),
+            Level::Ok,
+        ),
+        None => {
+            unread.push("agent-queue list could not be read");
+            c.level = Level::Nodata;
+            let dash = crate::reading::NOT_READ;
+            (
+                "-".to_string(),
+                dash.to_string(),
+                dash.to_string(),
+                Level::Nodata,
+            )
+        }
+    };
+    c.big = big;
+    c.part("Shipped", shipped, level)
+        .part("Checks", checks, level)
+}
+
+/// The Deploys part and the "Deploys today" rows. A failed releases read is a dash on its own
+/// part, never the card's `error`, which would blank the shipped and checks figures the queue
+/// read fine; still reading (None) adds nothing.
+fn done_deploys(
+    c: Card,
+    deploys: Option<Result<Vec<(String, usize)>, &str>>,
+) -> (Card, Vec<First>) {
+    match deploys {
+        Some(Ok(by)) => {
+            let total: usize = by.iter().map(|(_, n)| n).sum();
+            let rows = by
+                .iter()
+                .map(|(app, n)| {
+                    let noun = if *n == 1 { "deploy" } else { "deploys" };
+                    row(app.clone(), format!("{n} {noun}"), Level::Ok, None)
+                })
+                .collect();
+            (c.part("Deploys", total, Level::Ok), rows)
+        }
+        Some(Err(_)) => (
+            c.part("Deploys", crate::reading::NOT_READ, Level::Nodata),
+            vec![],
+        ),
+        None => (c, vec![]),
+    }
 }
 
 /// Health: the machines Prometheus reads, the System domains (`cc:domain_status`,
@@ -1311,7 +1365,11 @@ pub fn grid(r: &Reads) -> Vec<Card> {
     // queue that failed leaves the PRs.
     let done_today = match r.queue {
         None => Card::reading("done", "Done today"),
-        Some(q) => done(crate::phone::Done::read(q.ok(), r.merged, r.now).as_ref()),
+        Some(q) => done(
+            crate::phone::Done::read(q.ok(), r.merged, r.now).as_ref(),
+            r.releases
+                .map(|g| g.map(|rel| rel.deploys_today(crate::text::local_day_start(r.now)))),
+        ),
     };
     vec![
         done_today,

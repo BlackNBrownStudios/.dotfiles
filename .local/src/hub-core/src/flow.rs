@@ -1,5 +1,5 @@
 //! The flow strip: where work sits between a captured thought and a landed PR, as one row of
-//! chips (`inbox | intake | agent backlog | promote | up next | dispatch | running | on a PR | waiting | land | done 24h | drain`).
+//! chips (`inbox | intake | agent backlog | promote | up next | dispatch | running | on a PR | waiting | land | done today | drain`).
 //! The chips are the stage registry's (`stage_switch::Stages`): a chip per state in its order and
 //! words, and a chip per stage just before the state it moves work to, which reads stopped while its
 //! hold stands (plan lib-caller-sh-69-caller-hand-breezy-prism P4). Only the drain is the strip's own.
@@ -8,9 +8,9 @@
 //! word or count it differently.
 //!
 //! Where each number comes from: the queue's own chips (up next, running, on a PR, waiting) are the live
-//! queue, the count of the state (the Home and waybar number), so the section under running or on a PR can hold fewer: its stuck rows sit under Stuck (done 24h is agent-queue's rolling count,
+//! queue, the count of the state (the Home and waybar number), so the section under running or on a PR can hold fewer: its stuck rows sit under Stuck (done is the items shipped since local midnight, `Queue::done_today`,
 //! and its chip opens Log, which owns finished work); inbox and agent backlog are fleet-bench's
-//! snapshot (`pipeline`), the only owner of those two; done 24h and the drain are
+//! snapshot (`pipeline`), the only owner of those two; the drain is
 //! agent-queue's `stats.recent`; a stage's count is the snapshot's stage of that id (promote, dispatch),
 //! the same registry ids as the chips. A number
 //! its source did not give reads `-`, never 0. A step past its bound is amber (`hot`); a held stage, and
@@ -112,15 +112,12 @@ pub fn drain(r: &Recent) -> String {
 
 /// A state's live count and the view it opens, by its registry id. inbox and agent backlog wait for
 /// the snapshot (`set_pipeline`); a state this strip has no source for reads `-` and opens nothing.
-fn state_chip(id: &str, label: &str, queue: Option<&Queue>) -> Chip {
+fn state_chip(id: &str, label: &str, queue: Option<&Queue>, now: i64) -> Chip {
     let n = |s: State| {
         queue
             .filter(|q| q.list_read())
             .map(|q| q.count(s).to_string())
     };
-    let recent = queue
-        .and_then(|q| q.stats.as_ref())
-        .and_then(|s| s.recent.as_ref());
     let (value, to) = match id {
         // Agent rows no item has picked up yet: a slice of Board, not Board's count, on
         // its `agents` chip (Board opens on `mine`).
@@ -146,9 +143,13 @@ fn state_chip(id: &str, label: &str, queue: Option<&Queue>) -> Chip {
                 section: "",
             }),
         ),
-        // Finished work is Log's, not a section of the Queue tab.
+        // Finished work is Log's, not a section of the Queue tab. The count is the items shipped
+        // since local midnight (`Queue::done_today`), the one done everywhere, never the runs
+        // agent-queue's rolling `done_24h` counts.
         "done" => (
-            recent.map(|r| r.done_24h.to_string()),
+            queue
+                .and_then(|q| q.done_today(now))
+                .map(|d| d.shipped.to_string()),
             Some(Target {
                 tab: "log",
                 state: "",
@@ -163,7 +164,7 @@ fn state_chip(id: &str, label: &str, queue: Option<&Queue>) -> Chip {
 impl Strip {
     /// The strip from the registry and the queue; inbox, agent backlog and the stages' counts wait for
     /// `set_pipeline`. With no queue read the queue chips read `-`.
-    pub fn build(queue: Option<&Queue>, stages: &Stages) -> Strip {
+    pub fn build(queue: Option<&Queue>, stages: &Stages, now: i64) -> Strip {
         let recent = queue
             .and_then(|q| q.stats.as_ref())
             .and_then(|s| s.recent.as_ref());
@@ -179,7 +180,7 @@ impl Strip {
                 c.stop = stages.stop(&sw.stage);
                 chips.push(c);
             }
-            chips.push(state_chip(&st.id, &st.label, queue));
+            chips.push(state_chip(&st.id, &st.label, queue, now));
         }
         chips.push(chip("drain", "drain", recent.map(drain), queue_to("")));
         Strip {
@@ -296,7 +297,7 @@ pub struct Node {
     pub label: String,
     /// The live count; None reads `-`.
     pub count: Option<String>,
-    /// `p90 2.8d`, `ok` for an empty step, `24h` on done.
+    /// `p90 2.8d`, `ok` for an empty step, `shipped today` on done.
     pub sub: String,
     /// Past its age bound: amber.
     pub hot: bool,
@@ -443,7 +444,7 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
     let count = c.value.clone();
     let score = s.and_then(|s| s.score);
     let sub = match (c.key.as_str(), score) {
-        ("done", _) => "24h".to_string(),
+        ("done", _) => "shipped today".to_string(),
         (_, Some(x)) => format!("{}%", (x * 100.0).round()),
         _ => "-".to_string(),
     };
@@ -631,6 +632,13 @@ fn queue_facts(nodes: &mut [Node], q: &Queue, now: i64) {
         match n.key.as_str() {
             "waiting" => n.facts.extend(why(q, State::Waiting, "Why waiting")),
             "review" => n.facts.extend(why(q, State::Review, "Why on a PR")),
+            "done" => {
+                if let Some(d) = q.done_today(now) {
+                    let noun = if d.checks == 1 { "check" } else { "checks" };
+                    n.facts
+                        .push(format!("{} {noun} closed with no merge", d.checks));
+                }
+            }
             "queued" => part(n, q.queued_counts().ready, "ready"),
             "running" => part(n, Some(q.stuck_running(at) as u64), "stuck"),
             _ => {}
@@ -677,7 +685,7 @@ impl Rail {
         stages: &Stages,
         now: i64,
     ) -> Rail {
-        let mut strip = Strip::build(queue, stages);
+        let mut strip = Strip::build(queue, stages, now);
         if let Some(r) = read {
             strip.set_pipeline(r);
         }
@@ -781,13 +789,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// `q` plus three runs of one item (cancelled, failed, shipped) and a check that closed with no
+    /// merge, all finished at `at`: shipped 1 and checks 1, against the 280 runs `recent.done_24h`
+    /// counts, so a read of the rolling count fails every assert on the done node.
+    pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
+        let stamp = chrono::DateTime::from_timestamp(at, 0)
+            .unwrap()
+            .to_rfc3339();
+        let run = |slug: &str, status: &str, outcome: Option<&str>| Item {
+            slug: slug.into(),
+            state: State::Done,
+            status: Some(status.into()),
+            outcome: outcome.map(Into::into),
+            finished: Some(stamp.clone()),
+            ..Item::default()
+        };
+        q.items.extend([
+            run("s", "cancelled", None),
+            run("s", "failed", None),
+            run("s", "ok", Some("landed")),
+            run("chk", "ok", Some("no-pr")),
+        ]);
+        q
+    }
+
     #[test]
     fn the_strip_is_the_mockup_and_each_chip_opens_its_view() {
-        let mut st = Strip::build(Some(&queue()), &stages());
+        let mut st = Strip::build(Some(&shipped(queue(), 0)), &stages(), 0);
         st.set_pipeline(&Ok(Some(pipe(0.5))));
         assert_eq!(
             st.line(),
-            "inbox 4 | intake - | agent backlog 312 | promote 0 | up next 2 | dispatch 21 | running 1 | on a PR 1 | waiting 1 | land - | done 24h 280 | drain 6h +41/-52 shrinking"
+            "inbox 4 | intake - | agent backlog 312 | promote 0 | up next 2 | dispatch 21 | running 1 | on a PR 1 | waiting 1 | land - | done today 1 | drain 6h +41/-52 shrinking"
         );
         let to: Vec<_> = st
             .chips
@@ -822,7 +854,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_step_past_its_bound_is_hot_and_the_snapshot_names_it() {
-        let mut st = Strip::build(Some(&queue()), &stages());
+        let mut st = Strip::build(Some(&shipped(queue(), 0)), &stages(), 0);
         st.set_pipeline(&Ok(Some(pipe(2.25))));
         let hot: Vec<_> = st
             .chips
@@ -844,13 +876,13 @@ pub(crate) mod tests {
 
     #[test]
     fn negative_control_nothing_read_is_dash_never_zero() {
-        let mut st = Strip::build(None, &stages());
+        let mut st = Strip::build(None, &stages(), 0);
         assert_eq!(
             st.line(),
-            "inbox - | intake - | agent backlog - | promote - | up next - | dispatch - | running - | on a PR - | waiting - | land - | done 24h - | drain -"
+            "inbox - | intake - | agent backlog - | promote - | up next - | dispatch - | running - | on a PR - | waiting - | land - | done today - | drain -"
         );
         // No snapshot: the queue's chips stand and inbox and agent backlog stay `-`.
-        let mut q = Strip::build(Some(&queue()), &stages());
+        let mut q = Strip::build(Some(&shipped(queue(), 0)), &stages(), 0);
         q.set_pipeline(&Ok(None));
         assert!(q.absent);
         assert!(q.line().starts_with(
@@ -863,9 +895,9 @@ pub(crate) mod tests {
         // An agent-queue with no `recent` says so with `-`; up next counts the list itself.
         let mut old = queue();
         old.stats = Some(Stats::default());
-        let l = Strip::build(Some(&old), &stages()).line();
+        let l = Strip::build(Some(&old), &stages(), 0).line();
         assert!(
-            l.contains("up next 2 |") && l.ends_with("done 24h - | drain -"),
+            l.contains("up next 2 |") && l.ends_with("done today 0 | drain -"),
             "{l}"
         );
         assert!(!l.contains("queued"), "the strip never says queued: {l}");
@@ -883,7 +915,7 @@ pub(crate) mod tests {
     #[test]
     fn a_chip_per_registry_state_and_one_per_stage_before_the_state_it_feeds() {
         let reg = agent_core::stages::fixture();
-        let st = Strip::build(Some(&queue()), &stages());
+        let st = Strip::build(Some(&shipped(queue(), 0)), &stages(), 0);
         let states: Vec<_> = reg.states.iter().map(|s| s.id.clone()).collect();
         assert_eq!(
             keys(&st, |c| !c.stage && c.key != "drain"),
@@ -929,14 +961,14 @@ pub(crate) mod tests {
             ..Holds::default()
         };
         let unread = Stages::of(Ok(agent_core::stages::fixture()), &holds);
-        let st = Strip::build(None, &unread);
+        let st = Strip::build(None, &unread, 0);
         assert!(st
             .chips
             .iter()
             .filter(|c| c.stage)
             .all(|c| c.stop.is_some()));
         let none = Stages::of(Err("gone".into()), &Holds::default());
-        assert_eq!(Strip::build(None, &none).line(), "drain -");
+        assert_eq!(Strip::build(None, &none, 0).line(), "drain -");
         let r = Rail::build(None, None, &none, 0);
         assert_eq!(r.stages_error.as_deref(), Some("gone"));
     }
@@ -997,7 +1029,12 @@ pub(crate) mod tests {
         let now = 1_794_010_893;
         let mut p = stuck();
         p.as_of = Some(now - 60);
-        let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), now);
+        let r = Rail::build(
+            Some(&shipped(queue(), now)),
+            Some(&Ok(Some(p))),
+            &stages(),
+            now,
+        );
         let keys: Vec<_> = r.nodes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(
             keys,
@@ -1020,8 +1057,15 @@ pub(crate) mod tests {
         assert_eq!(node_at(&r, "promote").label, "promote");
         assert_eq!(keys[r.worst], "dispatch", "the headline's step starts open");
         assert!(!r.stale);
-        assert_eq!(node_at(&r, "done").sub, "24h");
-        assert_eq!(node_at(&r, "done").count.as_deref(), Some("280"));
+        // Done is the items shipped since midnight (3 runs of one item and a check make 1), not the
+        // 280 runs the rolling `recent.done_24h` counts.
+        let d = node_at(&r, "done");
+        assert_eq!(
+            (d.label.as_str(), d.sub.as_str()),
+            ("done today", "shipped today")
+        );
+        assert_eq!(d.count.as_deref(), Some("1"));
+        assert_eq!(d.facts, ["1 check closed with no merge"]);
     }
 
     #[test]
