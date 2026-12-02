@@ -944,9 +944,13 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # host keys), which only this machine has: one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig). host_agent keeps it off every worker, so it starts here or waits here.
+# kubeconfig), or a step agent-land leaves after a merge (slug after-merge- or after-deploy-, agent-land
+# lib/item.sh): an ansible apply or a live step needs rbw, the SOPS age key and the fleet ssh aliases, and
+# three ran on razer-laptop, which has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; ar-7354).
+# host_agent keeps it off every worker, so it starts here or waits here.
 cluster_login_item() {
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:cluster "* ]] && return 0
+  [[ "$(jq -r '.slug // ""' <<<"$1")" =~ ^after-(merge|deploy)- ]] && return 0
   [[ "$(jq -r '.from // ""' <<<"$1")" == research:* ]] && cluster_item "$1"
 }
 

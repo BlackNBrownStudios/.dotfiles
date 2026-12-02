@@ -243,6 +243,32 @@ case "$1" in log) echo run-9 ;; classify)
   assert_output --partial 'started queue item res-cl on razer-laptop'
 }
 
+# 2026-11-28: three ansible applies agent-land left ran on razer-laptop, which has no ansible, age key or fleet ssh
+# (asks lwG1vz and TFs3Mt, after-merge; hc-1300, after-deploy-1750-9d37d57-home-config, untagged) (ar-7354).
+@test "an agent-land after-merge or after-deploy step stays off every worker by its slug, with no needs:cluster tag" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug after-deploy-7-abc1234-game --priority urgent "chore(deploy): apply the role (left by o/game#7)" >/dev/null
+  agent-queue add --project game --slug after-merge-abc1234-7-game --priority urgent "chore(after-merge): apply ansible (left by o/game#7)" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item after-deploy-7-abc1234-game on razer-laptop'
+  refute_output --partial 'started queue item after-merge-abc1234-7-game on razer-laptop'
+  [ -n "$(qitem queued after-deploy-7-abc1234-game)" ] || fail "the after-deploy item left the queue: $output"
+  [ -n "$(qitem queued after-merge-abc1234-7-game)" ] || fail "the after-merge item left the queue: $output"
+  # A hand start on the worker is refused too, and the item stays queued.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item after-deploy-7-abc1234-game --host razer-laptop
+  assert_output --partial 'after-deploy-7-abc1234-game needs the cluster login'
+  [ -n "$(qitem queued after-deploy-7-abc1234-game)" ] || fail "the refused hand start moved the item: $output"
+  # Negative control: a plain item in the same pass shape starts.
+  agent-queue add --project game --slug deploy-docs --priority urgent "Fix the deploy docs" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item deploy-docs'
+}
+
 @test "fleet_harnesses: an older fleet-dispatch on the worker, or a name that is no harness name, leaves the worker reachable and says why" {
   worker '2.0 16 1 50' true '[]' '[ocfree, Bad_Name]'
   # The probe runs for real here; the worker's fleet-dispatch predates harness-ready (its usage exit).

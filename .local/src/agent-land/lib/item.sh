@@ -315,7 +315,8 @@ deploy_steps() {
   project=$(jq -r '.project // empty' <<<"$it")
   for step in "${steps[@]}"; do
     rc=0
-    # the repo last: agent-queue cuts a slug at 40 characters
+    # the repo last: agent-queue cuts a slug at 40 characters. The after-deploy- prefix keeps the item on
+    # the workstation (fleet-dispatch cluster_login_item): hc-1300 ran an ansible apply on razer-laptop (ar-7354).
     slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
     out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
       "chore(deploy): $step (left by $pr_ref)"$'\n\n'"$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." 2>&1) || rc=$?
@@ -408,11 +409,13 @@ after_merge_steps() {
 
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
+# The after-merge- slug keeps the item on the workstation, where rbw, SOPS and the host keys are
+# (fleet-dispatch cluster_login_item; hc-1337, ar-7354), as deploy_steps' after-deploy- slug does.
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2" out rc=0
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
+  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
     "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
   case "$rc" in
     0) echo "after-merge: added $slug: $step" ;;
