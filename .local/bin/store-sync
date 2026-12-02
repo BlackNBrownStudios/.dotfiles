@@ -1193,6 +1193,25 @@ record_conflict() {
   mv -f "$1.new" "$1"
 }
 
+# paths_to_commit <ref>: the dirty paths to commit before merging <ref>, one a line. Every file the
+# remote changed since the merge base that is dirty here goes into a commit first, so the merge sees
+# both sides instead of refusing to touch the working tree.
+paths_to_commit() {
+  local dirty files=()
+  dirty=$(g status -z --porcelain=v1 -uall --no-renames | tr '\0' '\n' | cut -c4- | sort -u)
+  mapfile -t files < <(comm -12 <(g diff -z --no-renames --name-only "HEAD...$1" | tr '\0' '\n' | sort -u) <(printf '%s\n' "$dirty"))
+  [ "${#files[@]}" -eq 0 ] || printf '%s\n' "${files[@]}"
+  # A queue item moved here since the last commit (a move mid-fetch) is dirty at both paths, and the
+  # remote changed only the old one: its new path goes in too, so the merge reads a move, not a bare
+  # delete, and the item driver keeps the close (razer-laptop 2026-11-23 18:05, ar-5087). Only a
+  # path HEAD does not track (ls-tree, not the index: a path staged by a failed commit is still new) is
+  # such a new path, so a tracked item of the same name stays out.
+  awk '
+    NR == FNR { if ($0 ~ /^queue\//) { n = $0; sub(/.*\//, "", n); want[n] = 1; have[$0] = 1 } next }
+    /^queue\// { n = $0; sub(/.*\//, "", n); if ((n in want) && !($0 in have)) print }' \
+    <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
+}
+
 # 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push
 # failed (rejected because another machine pushed first, or a transient error).
 sync_one() {
@@ -1209,20 +1228,7 @@ sync_one() {
   # The tip being merged, for the board driver: it picks a renumbered id from this and HEAD alone.
   export STORE_SYNC_MERGE_REF="$ref"
   if [ -n "$ref" ] && ! g merge-base --is-ancestor "$ref" HEAD; then
-    # Every file the remote changed since the merge base that is dirty here goes into a commit
-    # first, so the merge sees both sides instead of refusing to touch the working tree.
-    local dirty
-    dirty=$(g status -z --porcelain=v1 -uall --no-renames | tr '\0' '\n' | cut -c4- | sort -u)
-    mapfile -t files < <(comm -12 <(g diff -z --no-renames --name-only "HEAD...$ref" | tr '\0' '\n' | sort -u) <(printf '%s\n' "$dirty"))
-    # A queue item moved here since the last commit (a move mid-fetch) is dirty at both paths, and the
-    # remote changed only the old one: its new path goes in too, so the merge reads a move, not a bare
-    # delete, and the item driver keeps the close (razer-laptop 2026-11-23 18:05, ar-5087). Only a
-    # path HEAD does not track (ls-tree, not the index: a path staged by a failed commit is still new) is
-    # such a new path, so a tracked item of the same name stays out.
-    mapfile -t -O "${#files[@]}" files < <(awk '
-      NR == FNR { if ($0 ~ /^queue\//) { n = $0; sub(/.*\//, "", n); want[n] = 1; have[$0] = 1 } next }
-      /^queue\// { n = $0; sub(/.*\//, "", n); if ((n in want) && !($0 in have)) print }' \
-      <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u)))
+    mapfile -t files < <(paths_to_commit "$ref")
     if [ "${#files[@]}" -gt 0 ]; then
       commit_paths "$HOST_TAG store-sync: local edits before merging $r $(date '+%Y-%m-%d_%H:%M:%S')" "${files[@]}" || return 3
     fi
