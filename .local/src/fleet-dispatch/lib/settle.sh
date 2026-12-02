@@ -904,8 +904,9 @@ settle_sessionless() {
 # with the PR that landed it, `- [x] ... (#N)` as agent-land ticks or `(<owner>/<repo>#N)`, each one merged, closes
 # ok with no ask: pr: and merged: from those lines, `end_reason: landed_by_other` (an unrated end: a run it had did
 # not do the work), and its board row, started or not, closes on merge proof. A bare #N is the project's origin repo.
-# A closing parenthesis that lists more, `(#N, private #M)` or `(#N; a note)`, counts when its first element is a ref:
-# each element that is a ref must be merged, and the rest (a note, a name before #M) are read as words, not PRs.
+# A closing parenthesis that lists more, split on `,` or `;`, counts when its first element is a bare ref: every bare
+# ref element must be merged, and an element with words in it is a note, never checked: `(#N, #M; not deployed)`
+# reads #N and #M, while `private #M` names no repo it can read, and `(#N reverted)` or `(#N / #M)` reads nothing.
 # Why: 591 of about 6000 ticked lines read that way, and a done phase item sat queued 8.5h, the oldest
 # item when queue-age tripped on 2026-12-01 (ar-4554).
 # A line ticked with a PR not merged, or one its forge cannot read, closes nothing and is logged once a verdict
@@ -926,7 +927,7 @@ settle_landed() {
     refs=$(jq -r --arg ph "$phases" '. as $l | [$ph | split(" ")[] | select(. != "") as $n | [$l[] | select((.n | tostring) == $n)]
       | if length == 1 and .[0].state == "done" then
           ((.[0].name | capture("\\((?<p>[^()]*)\\)\\s*$") | .p | [splits("\\s*[,;]\\s*") | sub("^\\s+"; "")]
-            | map((capture("^(?<r>([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)(\\s|$)") | .r) // null)
+            | map((capture("^(?<r>([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)\\s*$") | .r) // null)
             | if .[0] == null then null else map(strings) end) // ["?"])
         else ["?"] end]
       | flatten | select(length > 0 and all(. != "?")) | unique | join(" ")' <<<"${lists[$plan]:-[]}" 2>/dev/null)

@@ -391,24 +391,29 @@ load 'common'
 }
 
 # ar-4554: a hand tick that lists more than one ref, `(#N, unity-core #M)`, read as no PR, so a done phase sat queued
-# 8.5h and set the queued age p90. NEGATIVE CONTROL: a parenthesis that opens with words, `(see #12)`, still closes nothing.
-@test "reap: a phase ticked with a list, (#12, other #34; note), closes on its leading refs; (see #12) does not (ar-4554)" {
+# 8.5h and set the queued age p90. NEGATIVE CONTROLS: words first `(see #12)`, a ref with a caveat `(#12 reverted)`,
+# and a second bare ref not merged `(#12, #34)` each close nothing.
+@test "reap: a phase ticked with a list closes on its bare refs; words first, a caveat or an unmerged second ref does not (ar-4554)" {
   pr_item MERGED
   rm "$(qitem running fix-crash)"
   plan="$SANDBOX/list-plan.md"
-  printf '# p\n\n## Phases\n\n- [x] P1 one (#12, unity-core #34; a note)\n- [x] P2 two (see #12)\n' > "$plan"
-  for s in ll-p1:1 ll-p2:2; do
+  printf '# p\n\n## Phases\n\n- [x] P1 one (#12, unity-core #77; a note)\n- [x] P2 two (see #12)\n- [x] P3 three (#12 reverted)\n- [x] P4 four (#12, #34)\n' > "$plan"
+  for s in ll-p1:1 ll-p2:2 ll-p3:3 ll-p4:4; do
     agent-queue add --project game --slug "${s%%:*}" "phase ${s#*:}" >/dev/null
     agent-queue set "${s%%:*}" plan="$plan" phases="${s#*:}" >/dev/null
   done
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  # #12 is merged and #34 is open: only P4 reads #34, and it must wait on it.
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case " $* " in *" view 34 "*) echo "OPEN -";; *) cat "$NOTES_FIXTURE/pr.state";; esac'
   run cmd_reap
   assert_success
   assert_output --partial 'closed queue item ll-p1 (landed by '
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-ll-p1.md)
   assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)" "ok|landed_by_other"
   [[ "$(qfield "$f" pr)" == *'#12' ]] || fail "pr is not #12: $(qfield "$f" pr)"
-  [ -n "$(qitem queued ll-p2)" ] || fail "a parenthesis that opens with words closed its item"
+  grep -q 'view 77 ' "$NOTES_FIXTURE/calls.log" && fail "a ref after a name was read as a PR"
+  for s in ll-p2 ll-p3 ll-p4; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
+  grep -q 'queue item ll-p4: .*PR o/game#34 OPEN, not merged' "$FLEET_DISPATCH_DIR/log.md" || fail "ll-p4 did not wait on #34"
 }
 
 @test "reap leaves an item with no session alone inside its start grace" {
