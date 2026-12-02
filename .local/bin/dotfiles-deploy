@@ -596,7 +596,9 @@ classify_all() {
     fi
 
     local detail
-    if cmp -s -- "$src" "$real_tgt" 2>/dev/null; then
+    if stow_unfold "$real_tgt" "$src"; then
+      detail="served by ${real_tgt/#$HOME/\~}, a directory of per-file links to it, as stow lays out a submodule (its .git link is broken)"
+    elif cmp -s -- "$src" "$real_tgt" 2>/dev/null; then
       # Identical today. This is the LATENT half of the bug and the reason --check is
       # noisier than dotfiles-drift on purpose: nothing is wrong yet, and nothing will
       # report it on the day the tracked source is edited and this copy is not.
@@ -632,6 +634,25 @@ tracked_somewhere() {
   return 1
 }
 
+# stow_unfold <dir> <source-dir> - is <dir> a real directory holding only directories and, at
+# each path, the link stow writes to the same path under <source-dir>? That is how
+# `stow --no-folding` lays out a submodule (a gitlink, one deploy path): its .git link is a
+# gitfile resolved from the wrong place, and a file the submodule drops leaves a dangling link.
+# It holds no content of its own, so one directory link replaces it. A link stow did not write,
+# or any real file, answers no.
+stow_unfold() {
+  local d="$1" src="$2" base l rel r up
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -d "$src" ] || return 1
+  [ -z "$(find "$d" -mindepth 1 ! -type d ! -type l -print -quit)" ] || return 1
+  base="$(stow_link_text "$d" "$src")" || return 1
+  while IFS= read -r -d '' l; do
+    rel="${l#"$d"/}" r="${l#"$d"/}" up="../"
+    while [ "$r" != "${r#*/}" ]; do up="../$up"; r="${r#*/}"; done
+    [ "$(readlink -- "$l")" = "$up$base/$rel" ] || return 1
+  done < <(find "$d" -type l -print0)
+  return 0
+}
+
 APPLIED=0
 FAILED=0
 STAMP="$(date +%Y%m%dT%H%M%S)"
@@ -641,8 +662,15 @@ convert() {
   local phys="$1" src="$2" path="$3" backup
 
   if [ -d "$phys" ]; then
-    printf '  SKIP  %s - the deployed thing is a DIRECTORY, not a file\n' "$path" >&2
-    FAILED=$((FAILED + 1)); return 1
+    if ! stow_unfold "$phys" "$src"; then
+      printf '  SKIP  %s - the deployed thing is a DIRECTORY holding files of its own\n' "$path" >&2
+      FAILED=$((FAILED + 1)); return 1
+    fi
+    # Only links and directories, so nothing to back up: removing them loses no content.
+    find "$phys" -type l -delete && find "$phys" -depth -type d -empty -delete \
+      && [ ! -e "$phys" ] && stow_link "$phys" "$src" || { FAILED=$((FAILED + 1)); return 1; }
+    printf '  linked    %s -> %s (was a link per file)\n' "${phys/#$HOME/\~}" "${src/#$HOME/\~}"
+    APPLIED=$((APPLIED + 1)); return 0
   fi
   if tracked_somewhere "$phys"; then
     printf '  SKIP  %s - the deployed copy at %s is TRACKED; refusing to delete repo source\n' "$path" "$phys" >&2
