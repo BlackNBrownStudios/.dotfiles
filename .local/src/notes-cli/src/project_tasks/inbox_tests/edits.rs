@@ -203,7 +203,7 @@ fn a_rolled_off_sheet_row_reopens_from_the_agent_note() {
     );
     let s = fs::read_to_string(&sheet).unwrap();
     assert!(
-        s.contains("- [ ] feat(ui): one #high <!-- id:sc-1 -->"),
+        s.contains("- [ ] feat(ui): one #high <!-- id:sc-1 reopened:"),
         "{s}"
     );
     assert!(!fs::read_to_string(&note).unwrap().contains("sc-1"));
