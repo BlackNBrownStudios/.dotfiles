@@ -1372,16 +1372,8 @@ pub(super) fn link_standing(
             Some(id) => id,
             None => {
                 let cur = version_in(proj_dir, &content);
-                let block = new_rows(
-                    p,
-                    name,
-                    proj_dir,
-                    &[crate::standing::title(system)],
-                    None,
-                    cur,
-                    &[],
-                    &[],
-                )?;
+                let title = [crate::standing::title(system)];
+                let block = new_rows(p, name, proj_dir, &title, None, cur, &[], &[])?;
                 let id = md::row_id(&block[0]).context("a new standing epic got no id")?;
                 write_sheet(
                     &sheet,

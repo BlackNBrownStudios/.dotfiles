@@ -657,8 +657,8 @@ pub fn reopen(
 /// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
 /// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
 /// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
-/// parent, or loses the tag when none is open. A parent that is no row of this project's tree
-/// (another project's) is left as written: this tree cannot judge it.
+/// parent, or loses the tag when none is open. Another project's parent is judged in that
+/// project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
 /// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
 pub(super) fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
     if let Err(e) = settle_parent(p, log, name, row) {
@@ -784,14 +784,14 @@ pub fn tag(
     Ok(rc)
 }
 
-/// `line` moved under each move's open row and off the closed parent, should it carry that link
-/// already, unless the open row is `line` itself: a row tagged under its own closed child would
-/// name itself. Why: tagging a row with the closed parent it already named kept both links
-/// (ar-6522).
+/// `line` moved under each move's open row, or unlinked when none is open, and off the closed
+/// parent should it carry that link already, unless the open row is `line` itself: a row tagged
+/// under its own closed child would name itself. Why: tagging a row with the closed parent it
+/// already named kept both links (ar-6522).
 fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     moves.iter().fold(line.to_string(), |l, m| match &m.onto {
-        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => m.apply(&l),
-        _ => l,
+        Some(q) if md::row_id(&l).as_deref() == Some(q.as_str()) => l,
+        _ => m.apply(&l),
     })
 }
 

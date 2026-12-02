@@ -82,7 +82,9 @@ impl Relink {
 /// holds that row, looked for in `p`'s projects and then every profile's (a row id is unique
 /// across them). Why: a row's parent may sit in another project, and judged only in its own tree
 /// such a link was left as written, so rows were still filed under another project's closed
-/// parent after #4340 (ar-6522: hc-1484 under agent-runtime's ar-6357).
+/// parent after #4340 (ar-6522: hc-1484 under agent-runtime's ar-6357). A chain is judged in
+/// the one tree holding the parent: one that climbs out of it is left as written
+/// ([`Index::open_above`]).
 pub(crate) struct Parents(Vec<Index>);
 
 impl Parents {
@@ -95,14 +97,15 @@ impl Parents {
             .collect();
         let mut trees = vec![own];
         let mut seen = HashSet::from([dir.to_path_buf()]);
-        let mine: Vec<_> = crate::daily::discover_project_dirs(p)
-            .into_iter()
-            .filter_map(|(_, s)| s.parent().map(Path::to_path_buf))
-            .collect();
         for every in [false, true] {
-            let dirs = match every {
-                false => mine.clone(),
-                true if lost.is_empty() => break,
+            if lost.is_empty() {
+                break;
+            }
+            let dirs: Vec<_> = match every {
+                false => crate::daily::discover_project_dirs(p)
+                    .into_iter()
+                    .filter_map(|(_, s)| s.parent().map(Path::to_path_buf))
+                    .collect(),
                 true => crate::daily::all_project_dirs()
                     .into_iter()
                     .map(|(_, d)| d)

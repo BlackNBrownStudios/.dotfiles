@@ -523,16 +523,8 @@ pub(crate) fn add_via(
         }
         return Ok(3);
     }
-    let mut block = new_rows(
-        p,
-        name,
-        &proj_dir,
-        &[text.to_string()],
-        to,
-        cur,
-        &[],
-        &row_details,
-    )?;
+    let texts = [text.to_string()];
+    let mut block = new_rows(p, name, &proj_dir, &texts, to, cur, &[], &row_details)?;
     if want.is_some() && lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
     }

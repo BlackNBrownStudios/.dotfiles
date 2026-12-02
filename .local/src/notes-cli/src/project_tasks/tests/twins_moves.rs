@@ -562,7 +562,8 @@ fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
              - [ ] feat(b): another open row #size/s <!-- id:dm-7 -->\n\
              - [x] feat(c): lone and closed #size/m <!-- id:dm-4 done:2026-11-30 pr:x#1 -->\n\
              - [x] feat(f): closed under dm-7 #size/s #of/dm-7 <!-- id:dm-8 done:2026-11-30 pr:x#3 -->\n\
-             - [ ] feat(g): left under the closed plan row #size/s #of/dm-2 <!-- id:dm-11 -->\n",
+             - [ ] feat(g): left under the closed plan row #size/s #of/dm-2 <!-- id:dm-11 -->\n\
+             - [ ] feat(h): left under the lone closed one #size/s #of/dm-4 <!-- id:dm-12 -->\n",
         ),
         (
             dir.join("agent/versions/v0.1.0.md"),
@@ -651,6 +652,26 @@ fn tag_never_links_a_row_under_a_closed_parent() {
     };
     assert_eq!(tag_row("dm-7", "of/dm-2"), 0);
     assert_eq!(tag_row("dm-11", "of/dm-2"), 0, "its own closed parent");
+    let tag_two = |id: &str| {
+        let pick = Pick::new(id, false).unwrap();
+        let add = ["of/dm-4".to_string(), "go".to_string()];
+        tag(
+            &p,
+            &log,
+            "demo",
+            &pick,
+            &add,
+            &[],
+            Lane::Agent,
+            &Writer::human(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        tag_two("dm-12"),
+        0,
+        "its own lone closed parent, beside a tag"
+    );
     let sheet = || fs::read_to_string(dir.join("agent/README.md")).unwrap();
     let before = sheet();
     assert_eq!(tag_row("dm-6", "of/dm-4"), 1, "nothing to tag");
@@ -676,6 +697,10 @@ fn tag_never_links_a_row_under_a_closed_parent() {
     assert!(
         row("dm-11").contains("#of/dm-1") && !row("dm-11").contains("#of/dm-2"),
         "tagged with the closed parent it named, it keeps one link: {board}"
+    );
+    assert!(
+        !row("dm-12").contains("#of/") && row("dm-12").contains("#go"),
+        "tagged with the lone closed parent it named, it loses the link: {board}"
     );
     assert!(
         row("dm-6").contains("#of/dm-1") && !row("dm-6").contains("#of/dm-4"),
