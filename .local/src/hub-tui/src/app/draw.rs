@@ -519,8 +519,7 @@ impl App {
             .map(|q| hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now));
         let l = hometab::page(
             &home,
-            chain.as_ref(),
-            &grid,
+            (chain.as_ref(), &grid),
             &self.hv,
             &night,
             self.p,
