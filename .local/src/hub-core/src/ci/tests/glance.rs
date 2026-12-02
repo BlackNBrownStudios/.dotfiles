@@ -616,79 +616,88 @@ fn work_folds_a_runs_shards_on_one_machine_the_most_first() {
     assert_eq!(by["tuf-b550"][0].n, 1);
 }
 
-/// ar-6081: the Unity line is each Unity scale set's jobs of its maxRunners, the fixed build
-/// slots added to build, busy or idle; an offline slot is no capacity.
-#[test]
-fn the_unity_pool_is_its_scale_sets_running_of_max_plus_the_fixed_build_slots() {
+/// A tree resource's series, named as kube-state-metrics names `<domain>/unity-tree`.
+fn tree(r: &str, v: &'static str) -> (Value, &'static str) {
+    (json!({"resource": format!("example_com_{r}")}), v)
+}
+
+/// The Unity sets as the cluster runs them (test 12, build 4, wide 4 maxRunners, a light set
+/// beside them) on 10 test trees and 4 build trees, two test jobs and one build job running.
+fn unity_pool() -> Infra {
     let mut i = Infra {
         ok: true,
         ..Default::default()
     };
-    let build = "self-hosted,linux,unity-build,unity-full";
     i.instant.insert(
         "pools",
         series(vec![
-            pool("arc-unity-test", "unity,arc-unity-test", "11"),
-            pool("arc-unity-build", "arc-unity-build", "5"),
+            pool("arc-unity-test", "unity,arc-unity-test", "12"),
+            pool("arc-unity-build", "arc-unity-build", "4"),
+            pool("arc-unity-wide", "arc-unity-wide", "4"),
             pool("arc-org-light", "light", "23"),
         ]),
     );
+    let trees = vec![tree("unity_tree", "10"), tree("unity_build_tree", "4")];
+    i.instant.insert("unity_trees", series(trees));
     let job = |j: &str| json!({"repo": "game", "job_name": j});
-    i.instant.insert(
-        "runners",
-        series(vec![
-            runner(
-                "arc",
-                "arc-unity-test-runner-a1",
-                "running",
-                "600",
-                "",
-                job("PlayMode 1"),
-            ),
-            runner(
-                "arc",
-                "arc-unity-test-runner-a2",
-                "running",
-                "600",
-                "",
-                job("PlayMode 2"),
-            ),
-            runner(
-                "ms-a2",
-                "ms-a2-unity-pool-1",
-                "running",
-                "60",
-                build,
-                job("Build"),
-            ),
-            runner(
-                "tuf-b550",
-                "tuf-b550-unity-pool-1",
-                "idle",
-                "0",
-                build,
-                json!({}),
-            ),
-            runner(
-                "deskslim-1",
-                "deskslim-1-unity-pool-1",
-                "offline",
-                "0",
-                build,
-                json!({}),
-            ),
-        ]),
-    );
+    let run = |name: &str, j: &str| runner("arc", name, "running", "600", "", job(j));
+    let runners = vec![
+        run("arc-unity-test-runner-a1", "PlayMode 1"),
+        run("arc-unity-test-runner-a2", "PlayMode 2"),
+        run("arc-unity-build-runner-b1", "Build"),
+    ];
+    i.instant.insert("runners", series(runners));
     i.derive();
-    let u = i.ci.glance.unity.clone().unwrap();
+    i
+}
+
+/// The Unity pool runs at most the warm trees its pods request, whatever the maxRunners: test 12
+/// on 10 trees runs 10, and build and wide share the build trees (2026-12-02: "11 of 20 max"
+/// while the trees let 14 run).
+#[test]
+fn the_unity_pool_ceiling_is_its_trees_not_its_max_runners_summed() {
+    let u = unity_pool().ci.glance.unity.unwrap();
     let sets: Vec<(&str, u32, u32)> = u
         .sets
         .iter()
         .map(|s| (s.name.as_str(), s.running, s.max))
         .collect();
-    assert_eq!(sets, [("build", 1, 7), ("test", 2, 11)]);
-    assert_eq!((u.running, u.max), (3, 18));
+    assert_eq!(sets, [("build", 1, 4), ("test", 2, 12), ("wide", 0, 4)]);
+    assert_eq!((u.running, u.ceiling), (3, Some(14)));
+    assert_eq!(
+        u.line,
+        "Unity 3 running of 14: build+wide 1/4 build trees (maxRunners 8), test 2/10 trees (maxRunners 12)"
+    );
     assert!(Infra::default().ci.glance.unity.is_none());
+}
+
+/// Unread trees give no ceiling, and the line says so rather than print the maxRunners.
+#[test]
+fn unread_unity_trees_give_no_ceiling_never_the_max_runners() {
+    let mut i = unity_pool();
+    i.unread.push(("unity_trees", "timeout".into()));
+    i.derive();
+    let u = i.ci.glance.unity.unwrap();
+    assert_eq!(u.ceiling, None);
+    assert_eq!(
+        u.line,
+        "Unity 3 running of -: build+wide 1/- build trees unread (maxRunners 8), test 2/- trees unread (maxRunners 12)"
+    );
+}
+
+/// A read that returns no series for a tree resource is unread too, never zero trees.
+#[test]
+fn a_unity_tree_resource_with_no_series_is_unread_not_zero() {
+    let mut i = unity_pool();
+    let trees = vec![tree("unity_build_tree", "4")];
+    i.instant.insert("unity_trees", series(trees));
+    i.derive();
+    let u = i.ci.glance.unity.unwrap();
+    assert_eq!(u.ceiling, None);
+    assert_eq!(
+        u.line,
+        "Unity 3 running of -: build+wide 1/4 build trees (maxRunners 8), test 2/- trees unread (maxRunners 12)"
+    );
 }
 
 /// ar-6081: the 1h and 5h pass rates are each kind's weighed by its count in the window, as
