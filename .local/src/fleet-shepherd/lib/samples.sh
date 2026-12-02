@@ -599,7 +599,7 @@ shared_board_owner() {
 }
 
 shared_sample() {
-  local fact test reason cm cls active quarantine slug out keep rows now board="" board_read=""
+  local fact test reason cm cls active quarantine slug out why keep rows now board="" board_read=""
   touch "$SHARED_ITEMS" 2>/dev/null || return 0
   active="$(agent-queue list --json --state active 2>/dev/null)" || return 0
   # One read of the board (every open row, every profile) a sample, only while a row owns a red.
@@ -644,15 +644,16 @@ shared_sample() {
       # `held <slug> -> <board>:<id>`, and that row owns the test until dispatch starts it. An `inboxed <slug>
       # -> inbox` add filed its row to the outbox and queued nothing, so it owns nothing: read as an item, it
       # told every branch to wait on an item that never existed (5h STALLED, 2026-12-01, ar-5878).
-      slug="$(sed -n '/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//board:\1/p;q;};/^[a-z]* \([^ ]*\) -> \/.*/{s//\1/p;q;}' <<<"$out")"
-      ! grep -q '^inboxed ' <<<"$out" || out="its row went to the outbox, not the queue, so no item owns it until inbox-triage files that row"
+      slug="$(sed -n '/^inboxed /q;/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//board:\1/p;q;};/^[a-z]* \([^ ]*\) -> .*/{s//\1/p;q;}' <<<"$out")"
+      why="${out##*: }"
+      ! grep -q '^inboxed ' <<<"$out" || why="its row went to the outbox, not the queue, so no item owns it until inbox-triage files that row"
       if [ -z "$slug" ]; then
         # taken, slugs being cut to 40 characters: another test's item, or this one's at low
         slug="$(sed -n '/.*already in the queue: /{s///p;q;}' <<<"$out")"
         [ -z "$slug" ] || shared_owners "$test" | grep -qxF -- "$slug" || slug=""
       fi
     fi
-    [ -n "$slug" ] || { cmd_log "shared red: could not file an owner for $test: ${out##*: }" >/dev/null; continue; }
+    [ -n "$slug" ] || { cmd_log "shared red: could not file an owner for $test: $why" >/dev/null; continue; }
     printf '%s\t%s\n' "$fact" "$slug" >> "$SHARED_ITEMS"
     cmd_log "shared red: $reason; owned by $(shared_owner_name "$slug")" >/dev/null
   done <<<"$rows"

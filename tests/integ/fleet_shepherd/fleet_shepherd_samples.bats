@@ -214,7 +214,10 @@ esac'
   refute_output --partial 'owned by queue item'
   [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
   grep -q 'could not file an owner for P.Tests.FooTests.Bar("x"): its row went to the outbox, not the queue' "$FLEET_SHEPHERD_DIR/log.md"
-  refute grep -q 'owned by queue item shared-red' "$FLEET_SHEPHERD_DIR/log.md"
+  # the next sample still finds no owner: it files to the outbox again and records nothing, until the pass escalates it
+  run checked
+  assert_line --partial 'shared red: P.Tests.FooTests.Bar("x") red on 3 branches'
+  [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
 }
 
 # class_doc <test>...: one shared red on three branches per test, each with sid-1 in it
