@@ -421,6 +421,21 @@ EOF
   assert_line 'fleet_run_units_max 23'
 }
 
+@test "run units: a dispatching machine in the roster (every lease peer is) publishes its pass, not its row; a stale pass reads its row" {
+  run_units_fixture
+  FLEET_HOST=razer-laptop
+  echo '{"live_runs": 7, "max_live": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  write_textfile "$OUT"
+  run cat "$OUT/fleet_local.prom"
+  assert_line 'fleet_run_units 7'
+  assert_line 'fleet_run_units_max 23'
+  touch -d '2 hours ago' "$FLEET_DISPATCH_DIR/headroom.json"
+  write_textfile "$OUT"
+  run cat "$OUT/fleet_local.prom"
+  assert_line 'fleet_run_units 14'
+  assert_line 'fleet_run_units_max 5'
+}
+
 @test "run units: no pass reading, a stale one or a machine that is no fleet host publishes no series" {
   run_units_fixture
   FLEET_HOST=workstation
