@@ -147,7 +147,10 @@ pub(crate) fn dated(epoch: i64) -> String {
 impl Pipeline {
     /// The step or stage with this registry id.
     pub fn step(&self, name: &str) -> Option<&Step> {
-        self.steps.iter().chain(&self.stages).find(|s| s.step == name)
+        self.steps
+            .iter()
+            .chain(&self.stages)
+            .find(|s| s.step == name)
     }
 
     /// The headline as one line, `Bottleneck: needs you, age p90 9h (137% of 4h): ...`, with the
@@ -174,7 +177,12 @@ pub(crate) mod tests {
     /// score is the ratio, the verdict follows it, and the headline is the step furthest over. A
     /// fixture-registry stage id (promote, dispatch) is a stage row.
     pub(crate) fn snapshot(rows: &[(&str, u64, f64, f64)]) -> Pipeline {
-        let is_stage = |id: &str| agent_core::stages::fixture().stages.iter().any(|g| g.id == id);
+        let is_stage = |id: &str| {
+            agent_core::stages::fixture()
+                .stages
+                .iter()
+                .any(|g| g.id == id)
+        };
         let (stages, steps): (Vec<_>, Vec<_>) = rows
             .iter()
             .map(|(step, wip, p90, ratio)| {
