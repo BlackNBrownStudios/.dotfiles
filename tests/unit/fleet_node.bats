@@ -529,17 +529,17 @@ tools_all() {
   stub_store_sync
   mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
   "$FLEET_NODE" publish
-  run jq -r .headroom "$HOME/.agent/lease-ready/node1"
-  assert_output 12
+  # Compared as numbers: jq 1.7 keeps the literal 12.0, older ones print 12.
+  jq -e '.headroom == 12' "$HOME/.agent/lease-ready/node1"
   # 1.5 cores less: inside the step, so the record and its reading stay as they were.
   echo '1.00 2.00 5.50 1/100 100' >"$SANDBOX/loadavg"
   "$FLEET_NODE" publish
-  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" 12
+  jq -e '.headroom == 12' "$HOME/.agent/lease-ready/node1"
   assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 1
   # 2 cores from the published 12: rewritten at once.
   echo '1.00 2.00 6.00 1/100 100' >"$SANDBOX/loadavg"
   "$FLEET_NODE" publish
-  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" 10
+  jq -e '.headroom == 10' "$HOME/.agent/lease-ready/node1"
   assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 2
   # A load it cannot read is recorded as null, and is a change too.
   FLEET_LOADAVG="$SANDBOX/none" "$FLEET_NODE" publish
