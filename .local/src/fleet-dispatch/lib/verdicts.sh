@@ -579,6 +579,92 @@ ask_stale_skips() {
   return 0
 }
 
+# drain_rows <notes board --json> -> cmd_drain's candidates, a tab line each (profile, project, lane, id, verdict line
+# and dsig, details json, details joined, tags, raw): open agent or human rows, not an epic, a parent, a plan, a keyed
+# or a #requested row, in a project exits_eligible covers, whose latest usable verdict is a skip with exit hold and,
+# on the human lane, a rule that names no person.
+drain_rows() {
+  jq -r --argjson elig "$(exits_eligible)" --argjson n "$DISPATCH_DETAIL_CHARS" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
+      --arg hrules " $DISPATCH_HUMAN_RULES kind human-merge " "$ROW_JQ"'
+    ($v | map(select(.verdict == "skip" and .exit == "hold" and usable($prules)
+        and (.lane == "agent" or (.rule as $r | $hrules | contains(" \($r) ") | not))))
+      | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
+    | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
+    | .rows[]? | select(.state == "open" and .id != null and (.lane == "agent" or .lane == "human") and (.type // "") != "epic"
+        and ($parents[.id] | not) and (plan_tagged | not) and (bench_keyed | not) and (.requested != true)
+        and (.project as $pj | $elig | index($pj)) != null)
+    | $by["\(.project)\t\(.lane)\t\(.id)"] as $d | select($d != null)
+    | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\((.tags_cased // .tags // []) | if length > 0 then join(" ") else "-" end)\t\(.raw)"' <<<"$1"
+}
+
+# cmd_drain [--dry-run] -- send each row dispatch has judged and holds back to intake: the board's own
+# reset, so a row nobody will start does not sit open on a lane (ar-7226). A row is drained when its latest
+# verdict still holds for its text and details, is a skip, and carries the exit `hold` (so `exits` has run:
+# a skip with no exit yet, a plan tag or an exit to the sheet is not the drain's), in a project the judge
+# covers (exits_eligible: a game is off, a draft is not judged), and the row is open, not an epic or a
+# parent, carrying no gate tag of any form (GATE_ST: #after/, #pr/, #ask/, #hold/ ...; a failed gate read drains nothing), not a keyed triage row.
+# A human-lane row drains only when its rule names no person (DISPATCH_HUMAN_RULES, kind, human-merge): a human-lane skip
+# takes `hold` whatever its rule (skip_exit_pick), and a row a person must do belongs on their sheet. Each is dropped with `--why "moved: inbox"`,
+# then its text goes to the outbox as `#p:<project> <text> (was <id>)` with no `#agent`, so inbox-triage
+# files it again on whichever lane fits and the judge reads it new. The drop goes first: a row both open and
+# in the outbox would read as a twin, and a failed outbox line reopens the row. Every row moved is a line of
+# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest. `notes ptask <p> reopen --why <why> <id>` only reopens the dropped row: the outbox line and the manifest line stay, so a reopened row is never drained again and its outbox line files a twin unless `notes outbox drop` cancels it first.
+# Its detail lines ride on the outbox line after ` | ` and in the manifest. A text already in the manifest is
+# not drained twice (a trailing ` (was <id>)` from an earlier drain is stripped first, as triage files the row back with it), and a `#requested` row is the person's own want: both stay where they are, so a row
+# triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
+# judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
+cmd_drain() {
+  local tab=$'\t' key m g dry='' board rows prof p lane id raw line dsig dj body det tags moved=0 failed=0
+  local -a flag
+  local -A seen=()
+  case "${1:-}" in
+    '') ;;
+    --dry-run) dry=1 ;;
+    *) say "usage: fleet-dispatch drain [--dry-run]"; return 2 ;;
+  esac
+  load_gates
+  [ -z "$GATES_FAILED" ] || { say "drain: $GATES_FAILED, so no row is drained"; return 1; }
+  board=$(notes board --json 2>/dev/null) || { say "drain: notes board --json failed"; return 1; }
+  rows=$(drain_rows "$board") || return 1
+  while IFS=$'\t' read -r prof p lane id line dsig dj det tags raw; do
+    [ -n "$id" ] || continue
+    # a gate of any form is something the row waits on, as ask_stale_skips reads it
+    for g in $tags; do [ -z "${GATE_ST[$g]+x}" ] || continue 2; done
+    [ "$line" = - ] || [ "$(row_sig "$raw")" = "$line" ] || continue
+    [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
+    body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
+    body=$(sheet_body "$body"); body=${body//$tab/ }
+    while [[ $body =~ ^(.*[^[:space:]])[[:space:]]+\(was\ [^\)\ ]+\)$ ]]; do body=${BASH_REMATCH[1]}; done
+    key=$p$tab$body
+    [ -z "${seen["$key"]:-}" ] || continue
+    if [ -f "$DIR/drain.tsv" ]; then
+      m=0; P="$p" B="$body" awk -F'\t' '$2 == ENVIRON["P"] && ("" $6) == ("" ENVIRON["B"]) { f = 1 } END { exit !f }' "$DIR/drain.tsv" 2>/dev/null || m=$?
+      [ "$m" != 0 ] || continue
+      [ "$m" = 1 ] || { say "drain: cannot read $DIR/drain.tsv; $p $id left as it is"; failed=$(( failed + 1 )); continue; }
+    fi
+    if [ -n "$dry" ]; then seen["$key"]=1; printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
+    flag=(); [ "$lane" = human ] || flag=(--agent)
+    if ! np "$prof" ptask "$p" "${flag[@]}" drop "$id" --why "moved: inbox" </dev/null >/dev/null 2>&1; then
+      say "drain: could not drop $p $lane row $id; left as it is"; failed=$(( failed + 1 )); continue
+    fi
+    if ! np "$prof" outbox add "#p:$p $body (was $id)$([ "$det" = - ] || printf ' | %s' "$det")" </dev/null >/dev/null 2>&1; then
+      np "$prof" ptask "$p" reopen --why "drain: the outbox line failed" "$id" </dev/null >/dev/null 2>&1 ||
+        say "drain: $p $id is dropped and not in the outbox, and would not reopen: $raw"
+      failed=$(( failed + 1 )); continue
+    fi
+    mkdir -p "$DIR"
+    seen["$key"]=1
+    if printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$p" "$lane" "$id" "$raw" "$body" "$det" >> "$DIR/drain.tsv"; then
+      moved=$(( moved + 1 ))
+    else
+      say "drain: $p $id is in the outbox and not in drain.tsv, so triage may send it back: $raw"; failed=$(( failed + 1 ))
+    fi
+  done <<<"$rows"
+  if [ -n "$dry" ]; then printf 'drain: %s\n' "$moved"; return 0; fi
+  say "drain: $moved row(s) back to intake, $failed refused"
+  [ "$failed" = 0 ]
+}
+
 # suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
 # of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in RANK_JQ order. Each
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);

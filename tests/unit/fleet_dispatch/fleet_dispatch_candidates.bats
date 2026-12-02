@@ -1188,3 +1188,125 @@ exits: sheet 1'
   run grep -cE 'tag --add|improve|ptask game add|drop' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
+
+@test "drain: a held skip goes back to intake (dropped, text in the outbox, manifest line); a picked, unjudged, gated, plan, epic or edited row stays (ar-7226)" {
+  exits_fixture
+  row game human gh-1 "- [ ] feat(game): a human row #high <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] feat(game): another human row <!-- id:gh-2 -->"
+  row game agent ga-1 "- [ ] feat(game): a held agent row <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] feat(game): gated row #after/gx-9 <!-- id:ga-2 -->"
+  row game agent ga-3 "- [ ] feat(game): picked row <!-- id:ga-3 -->"
+  row game agent ga-4 "- [ ] feat(game): unjudged row <!-- id:ga-4 -->"
+  row game agent ga-5 "- [ ] feat(game): edited since <!-- id:ga-5 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game human gh-1 '["high"]' '[]'; board_row game human gh-2 '[]' '[]'
+  board_row game agent ga-1 '[]' '[]'; board_row game agent ga-2 '["after/gx-9"]' '[]'
+  board_row game agent ga-3 '[]' '[]'; board_row game agent ga-4 '[]' '[]'; board_row game agent ga-5 '[]' '[]'
+  local k lane
+  for k in gh-1:human gh-2:human ga-1:agent ga-2:agent ga-3:agent ga-5:agent; do
+    lane=${k#*:}; k=${k%:*}
+    verdict game "$lane" "$k" skip
+    jq -c --arg k "$k" 'if .key == $k then .rule = "unclear" | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  done
+  verdict game agent ga-3 dispatch
+  # ga-5's verdict is for other text
+  jq -c 'if .key == "ga-5" then .line = "stale" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  row game human gh-6 "- [ ] feat(game): the person asked #requested <!-- id:gh-6 -->"
+  board_row game human gh-6 '["requested"]' '[]'
+  jq -c 'if .id == "gh-6" then .requested = true elif .id == "gh-2" then .details = ["goal: a brief", "second line"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  verdict game human gh-6 skip
+  jq -c 'if .key == "gh-6" then .rule = "unclear" | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_drain --dry-run
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd,)" 'drain	game	agent	ga-1,drain	game	human	gh-1,drain	game	human	gh-2,drain: 3'
+  run grep -E 'drop|outbox' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  cmd_drain
+  grep -q 'id:gh-1 dropped: moved: inbox' "$NOTES_FIXTURE/rows.game.human" || fail "gh-1 not dropped"
+  grep -q 'id:ga-1 dropped: moved: inbox' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-1 not dropped"
+  grep -q 'id:ga-2 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-2 (gated) moved"
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/outbox.log")" 3
+  grep -qxF '#p:game feat(game): another human row (was gh-2) | goal: a brief | second line' "$NOTES_FIXTURE/outbox.log" || fail "details not carried: $(cat "$NOTES_FIXTURE/outbox.log")"
+  # a text already drained is not drained again (triage filed it back, the judge held it again), and #requested stays
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_drain --dry-run
+  assert_output 'drain: 0'
+  grep -qxF '#p:game feat(game): a human row #high (was gh-1)' "$NOTES_FIXTURE/outbox.log" || fail "$(cat "$NOTES_FIXTURE/outbox.log")"
+  assert_equal "$(cut -f2-4 "$FLEET_DISPATCH_DIR/drain.tsv" | sort | paste -sd,)" 'game	agent	ga-1,game	human	gh-1,game	human	gh-2'
+}
+
+@test "drain: an outbox line that fails reopens the row and fails the drain (ar-7226)" {
+  exits_fixture
+  touch "$NOTES_FIXTURE/outbox.fail"
+  row game human gh-1 "- [ ] feat(game): a human row <!-- id:gh-1 -->"
+  : > "$NOTES_FIXTURE/board.rows"; board_row game human gh-1 '[]' '[]'
+  verdict game human gh-1 skip
+  jq -c '.rule = "unclear" | .exit = "hold"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_drain
+  assert_failure
+  assert_output --partial 'drain: 0 row(s) back to intake, 1 refused'
+  [ ! -f "$FLEET_DISPATCH_DIR/drain.tsv" ] || fail "manifest written for a refused row"
+  grep -q 'ptask game reopen --why .* gh-1' "$NOTES_FIXTURE/calls.log" || fail "no reopen"
+  grep -q '	- \[ \] .*id:gh-1 ' "$NOTES_FIXTURE/rows.game.human" || fail "the row is still dropped"
+}
+
+@test "drain: a body with a backslash is matched in the manifest, and twin texts in one pass count once (ar-7226)" {
+  exits_fixture
+  row game human gh-1 '- [ ] feat(game): fix C:\temp\new path <!-- id:gh-1 -->'
+  row game human gh-2 '- [ ] feat(game): fix C:\temp\new path <!-- id:gh-2 -->'
+  : > "$NOTES_FIXTURE/board.rows"; board_row game human gh-1 '[]' '[]'; board_row game human gh-2 '[]' '[]'
+  local k
+  for k in gh-1 gh-2; do
+    verdict game human "$k" skip
+  done
+  jq -c '.rule = "unclear" | .exit = "hold"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_drain --dry-run
+  assert_output --partial 'drain: 1'
+  cmd_drain
+  assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/drain.tsv")" 1
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/outbox.log")" 1
+  grep -q 'id:gh-2 -->$' "$NOTES_FIXTURE/rows.game.human" || fail "the twin gh-2 was moved"
+  run cmd_drain --dry-run
+  assert_output 'drain: 0'
+}
+
+@test "drain: a refiled row, whose text triage kept with ' (was <id>)', matches its manifest line and is not drained again (ar-7226)" {
+  exits_fixture
+  row game human gh-1 '- [ ] feat(game): fix the door (was gh-0) (was gh-00) <!-- id:gh-1 -->'
+  : > "$NOTES_FIXTURE/board.rows"; board_row game human gh-1 '[]' '[]'
+  verdict game human gh-1 skip
+  jq -c '.rule = "unclear" | .exit = "hold"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  printf '2026-12-01\tgame\thuman\tgh-0\tx\tfeat(game): fix the door\t-\n' > "$FLEET_DISPATCH_DIR/drain.tsv"
+  run cmd_drain --dry-run
+  assert_output 'drain: 0'
+  rm "$FLEET_DISPATCH_DIR/drain.tsv"
+  run cmd_drain --dry-run
+  assert_output --partial 'drain: 1'
+}
+
+@test "drain: a human-lane row whose rule names a person stays on the sheet, and a row on a #hold/ gate keeps it (ar-7226)" {
+  exits_fixture
+  row game human gh-1 "- [ ] feat(game): playtest the door <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] feat(game): merge the release PR <!-- id:gh-2 -->"
+  row game human gh-3 "- [ ] feat(game): an unclear human row <!-- id:gh-3 -->"
+  row game agent ga-1 "- [ ] feat(game): held by a stale ask #hold/row-ga-1 <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] feat(game): an unclear agent row <!-- id:ga-2 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game human gh-1 '[]' '[]'; board_row game human gh-2 '[]' '[]'; board_row game human gh-3 '[]' '[]'
+  board_row game agent ga-1 '["hold/row-ga-1"]' '[]'; board_row game agent ga-2 '[]' '[]'
+  local k lane rule
+  for k in gh-1:human:needs-person gh-2:human:human-merge gh-3:human:unclear ga-1:agent:unclear ga-2:agent:unclear; do
+    rule=${k##*:}; k=${k%:*}; lane=${k#*:}; k=${k%:*}
+    verdict game "$lane" "$k" skip
+    jq -c --arg k "$k" --arg r "$rule" 'if .key == $k then .rule = $r | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  done
+  printf '%s\n' '- (human-merge) a merge' >> "$DISPATCH_POLICY"
+  run cmd_drain --dry-run
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd,)" 'drain	game	agent	ga-2,drain	game	human	gh-3,drain: 2'
+  # NEGATIVE CONTROL: with no gate read for #hold/row-ga-1, it drains as before the fix
+  GATES_LOADED=1 GATES_FAILED=''; declare -gA GATE_ST=()
+  run cmd_drain --dry-run
+  assert_output --partial "drain	game	agent	ga-1"
+}

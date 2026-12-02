@@ -62,10 +62,18 @@ setup() {
 # A test names release-state, not the store-auth.sh it sources (ar-2508).
 @test "a changed .local/lib script picks the tests of the scripts that source it, to any depth" {
   local f
+  # One pick of store-auth.sh answers all four sourcers and the two refutes below: a pick scans
+  # every test file, about 20 s each, and this test ran it six times for one input.
+  PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
   for f in store_sales release_state store_reviews sentry_issues; do
-    PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
     assert_line "unit/$f.bats"
   done
+  # A test that names neither the lib nor a script that sources it stays out.
+  refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
+  # The scripts count as changed files, not as changed .local/bin/ directories: fleet_lease.bats
+  # names that directory and no store script.
+  refute_line unit/fleet_lease.bats
   # A lib a lib sources: agent-queue sources session-outcomes.sh, which sources origin-repo.sh,
   # and agent_queue/agent_queue_admission.bats names agent-queue only.
   run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue/agent_queue_admission.bats"
@@ -73,12 +81,6 @@ setup() {
   PICK_CHANGED=.local/lib/origin-repo.sh run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
   assert_line unit/agent_queue/agent_queue_admission.bats
-  # A test that names neither the lib nor a script that sources it stays out.
-  PICK_CHANGED=.local/lib/store-auth.sh run --separate-stderr "$SUBJECT" unit HEAD
-  refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
-  # The scripts count as changed files, not as changed .local/bin/ directories: fleet_lease.bats
-  # names that directory and no store script.
-  refute_line unit/fleet_lease.bats
 }
 
 # A tool-folder lib (ar-6689): agentctl-run sources lib/role.sh, and agent_run_stdin.bats names
