@@ -234,6 +234,8 @@ bar_here() { command -v hub >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1;
 # watches_here -> rc 0 when this machine sends the watch states: it holds Sentinel's lease, so its
 # watch-companion state is live. A machine Sentinel left keeps the states it last wrote, and every
 # agentctl status write here republished them as live reds (razer-laptop, 64 of them, 2026-12-02).
+# Read once a run into WATCH_RC: 1 means another machine holds it, so the states sent here are
+# retracted; 2 means no holder is known here (no lease record yet), so they are kept as sent.
 watches_here() { fleet-lease held --lane sentinel >/dev/null 2>&1; }
 
 # overview_lines <fd> -> the HA sensor lines for `hub phone --json` read from <fd>, the phone widget's
@@ -353,9 +355,9 @@ snapshot() {
     done
 
     # Watches: the registry is the manifest dir; a paused manifest stays visible as paused. Only where
-    # Sentinel runs (watches_here); anywhere else none are sent, so the ones sent before are retracted.
+    # Sentinel runs (watches_here); anywhere else none are sent, and main retracts the ones sent before.
     local qnow wfiles=(); qnow="$(date +%s)"
-    if watches_here; then
+    if [ "$WATCH_RC" = 0 ]; then
         load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
         wfiles=("$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused)
     fi
@@ -511,6 +513,7 @@ publish() {
 
 main() {
     local snap topic payload f
+    WATCH_RC=0; watches_here || WATCH_RC=$?
 
     if [ "$mode" = dry ]; then
         snapshot; feed_lines
@@ -555,6 +558,7 @@ main() {
         [ -f "$f" ] || continue
         topic="$(basename "$f")"; topic="${topic//%//}"
         [ -n "${want[$topic]:-}" ] && continue
+        [ "$WATCH_RC" = 2 ] && case "$topic" in agents/"$HOST_ID"/watch/*|homeassistant/sensor/agent_"$HOST_ID"_watch_*/config) continue ;; esac
         publish "$topic" "" || { say "publish failed ($MQTT_HOST:$MQTT_PORT)"; return 1; }
         rm -f "$f"
         sent=$((sent + 1))

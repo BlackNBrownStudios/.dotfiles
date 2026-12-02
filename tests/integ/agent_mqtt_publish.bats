@@ -191,6 +191,18 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   grep -q "^agents/testhost/runner/alpha"$'\t' "$PUBLOG"
 }
 
+# A machine with no lease record yet (rc 2) cannot tell whether it runs Sentinel, so it keeps the
+# watch states it sent instead of clearing every watch entity until its next renew.
+@test "a machine that knows no holder of Sentinel's lease keeps the watches it sent" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  FLEET_LEASE_SENTINEL_RC=2 run "$PUB" --quiet
+  assert_success
+  run grep -q "watch" "$PUBLOG"
+  assert_failure
+  [ -f "$HOME/.local/state/agent-mqtt/sent/agents%testhost%watch%skill_drift" ]
+}
+
 # ar-4306: a peer that does not hold the lease (its store clone may be days stale) sends no
 # summary/dispatch, so the chip's max over hosts reads only the holder's queue.
 @test "a machine that does not hold the fleet lease sends no dispatch summary" {
