@@ -26,11 +26,6 @@ timebox|Timebox|custom/timebox
 storage|Disk usage|custom/storage
 machines|Machines (pin only)|custom/machines
 
-# Keys renamed by the work chain (plan jsut-vectorized-crown): modules.sh answers the old key
-# with its new one. One `old>new` per line after `#>`.
-#> projects>board
-#> agents>session
-
 # Not listed: the custom/act-* pin buttons. They are static icons with no exec, and
 # the toggle works by gating an exec, so there is nothing to hide without spawning a
 # process per button per interval.

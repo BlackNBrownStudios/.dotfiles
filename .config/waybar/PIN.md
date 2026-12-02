@@ -114,8 +114,6 @@ may own several ids), wrap that module's `exec` in `modules.sh gate <id>` and gi
 `"signal": 10` (or a number of its own) plus `"hide-empty-text": true`, then add a leaf to `pinbar-settings` in
 `leader.lua` with a description (it is the legend entry).
 
-**Rename a key:** add `#> old>new` under the registry's rows; `modules.sh` answers the old key with `renamed: old is now new` and exit 2 (the work chain renamed `projects` to `board` and `agents` to `session`).
-
 Only **custom** modules can be toggled. Built-ins (memory, clock, tray...) have
 no `exec` to gate; hiding those would mean generating the config and restarting the
 bar on every toggle, which is why they are out of scope.

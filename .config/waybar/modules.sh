@@ -62,9 +62,6 @@ ids_of() { rows | awk -F'|' -v k="$1" '$1==k{print $3}' | tr ' ' '\n' | grep -v 
 
 require_key() {
     keys | grep -qxF -- "$1" && return 0
-    local now
-    now="$(sed -n "s/^#> $1>\(.*\)/\1/p" "$REGISTRY")"
-    [[ -n "$now" ]] && { echo "renamed: $1 is now $now" >&2; exit 2; }
     echo "unknown module: $1 (try: $(keys | tr '\n' ' '))" >&2
     exit 2
 }
