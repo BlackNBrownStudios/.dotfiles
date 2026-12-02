@@ -643,6 +643,33 @@ EOF
   assert_failure
 }
 
+@test "a phase one host reworded shorter keeps the rewording when the other ticked it or the phase beside it, from either side, and a CRLF plan settles (ar-7188 validate)" {
+  cd "$SANDBOX"
+  plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
+  base='- [ ] P1 the long original description\n- [ ] P2 two\n'
+  # The validator's repro: a tick tie on P1 once took the longer line, the base text.
+  plan "$base" '- [ ] P1 short\n- [ ] P2 two\n' '- [ ] P1 the long original description\n- [x] P2 two (#2)\n'
+  assert_output "$(printf -- '- [ ] P1 short\n- [x] P2 two (#2)')"
+  plan "$base" '- [ ] P1 the long original description\n- [x] P2 two (#2)\n' '- [ ] P1 short\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [ ] P1 short\n- [x] P2 two (#2)')"
+  # One side ticked P1 with its text unchanged: the tick and the rewording both stay.
+  plan "$base" '- [ ] P1 short\n- [ ] P2 two\n' '- [x] P1 the long original description\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [x] P1 short\n- [ ] P2 two')"
+  plan "$base" '- [x] P1 the long original description\n- [ ] P2 two\n' '- [ ] P1 short\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [x] P1 short\n- [ ] P2 two')"
+  # Both changed the text: the furthest tick's line, its proof, wins as before.
+  plan "$base" '- [ ] P1 short\n- [ ] P2 two\n' '- [x] P1 the long original description (#1)\n- [ ] P2 two\n'
+  assert_output "$(printf -- '- [x] P1 the long original description (#1)\n- [ ] P2 two')"
+  # A CRLF plan: the separator line ends in CR and still closes the hunk.
+  plan '- [ ] P1 a\r\n- [ ] P2 b\r\n' '- [x] P1 a (#1)\r\n- [ ] P2 b\r\n' '- [ ] P1 a\r\n- [x] P2 b (#2)\r\n'
+  assert_output "$(printf -- '- [x] P1 a (#1)\r\n- [x] P2 b (#2)\r')"
+  # A CRLF phase with no P<n> still pairs by prefix, and a CRLF rewording keeps its CR.
+  plan '- [ ] fix x\r\n' '- [x] fix x (#5)\r\n' '- [-] fix x: running\r\n'
+  assert_output "$(printf -- '- [x] fix x (#5)\r')"
+  plan '- [ ] P1 long words\r\n' '- [ ] P1 short\r\n' '- [x] P1 long words\r\n'
+  assert_output "$(printf -- '- [x] P1 short\r')"
+}
+
 @test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
   peer a; peer b
   ovr a 'pace.A|1|100||hand' 'pace.W|9|200|900|hand'
