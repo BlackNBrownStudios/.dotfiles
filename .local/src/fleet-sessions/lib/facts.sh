@@ -43,6 +43,19 @@ held_asks() {
   grep -xF -f <(cut -f2 <<<"${PENDING_ASKS-$(pending_asks)}" | grep .) <<<"$ids" | sort -u || true
 }
 
+# handed_asks <qheld: "<ask id>\t<the holding item's sessions>" lines> <this session id> -> the asks a live item took
+# over from this session (ar-764), one id per line: every held ask but one this session joined after its poster
+# (a later claude_session line, agent-ask attach_session) without running the holding item. That joiner still waits
+# on it: 2026-12-02 razer ucp-3993 joined Qk1a5F, a queued home-config item held it, and the session read STALLED
+# 4.5h on a pending ask (ar-5878). A sibling's or an earlier run's ask (item_asks), or a row with no id, hands over.
+handed_asks() {
+  [ -n "$1" ] || return 0
+  awk -F'\t' -v me="$2" '
+    FNR == NR { if ($2 == "") next; seen[$2]++; if (me != "" && $1 == me && seen[$2] > 1) joined[$2] = 1; next }
+    $1 != "" { ran = 0; n = split($2, s, " "); for (i = 1; i <= n; i++) if (s[i] == me) ran = 1; if (ran || !($1 in joined)) print $1 }' \
+    <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") <(printf '%s\n' "$1") | sort -u
+}
+
 # pending_asks -> "<claude session>\t<ask id>" per pending ask, per owner line (a blocker ask names
 # every session it stops). agent-ask decides which asks are pending: a parked one (`parked_until`
 # still ahead) waits on the human's later step, so it holds no session in NEEDS. A failed read
@@ -531,6 +544,8 @@ parked_lines() {
 # is the match for an item that records them. session: (the tmux session) counts only for one that
 # records none, when one claude lives there, and a done item by it only when it finished after this
 # claude started: worktree names are recycled (fleet-dispatch claude_gone reads the same rule).
+# A fleet worker's row is <host>@<server>:<session>, while its item records the bare <server>:<session>: with its
+# sessions: id it is here too (ar-5878: every razer row read moved:, so its item's asks and plan went unread).
 # An item still running or waiting here wins over one that moved on; an item that recorded no
 # session: (added by hand, `add --running`) is here when it names this Claude session, and
 # here:<slug> is one waiting here, which decides no bucket but names the item on the row.
@@ -542,10 +557,11 @@ parked_lines() {
 item_of() {
   awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" '
     function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }
+    BEGIN { bare = me; sub(/^[^@:]*@/, "", bare) }
     {
       bysid = (sid != "" && mine_sid($3)); bysess = (solo == 1 && $2 == me && $3 == "-")
       if (!bysid && !bysess) next
-      if (($1 == "running" || $1 == "waiting" || $1 == "review") && ($2 == me || ($2 == "-" && bysid))) {
+      if (($1 == "running" || $1 == "waiting" || $1 == "review") && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
         if ($1 == "running") own = own (own == "" ? "" : ",") $4
         else if ($1 == "review") { if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6); next }
         if (hereslug == "") hereslug = $4
