@@ -441,6 +441,7 @@ EOF2
 @test "end to end: a promoted row closes by id after its text was edited" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   sheet="$HOME/.notes/lab/projects/current/game/README.md"
   mkdir -p "${sheet%/*}" "$HOME/.config/notes"
   : >"${sheet%/*}/summary.md"

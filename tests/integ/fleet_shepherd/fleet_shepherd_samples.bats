@@ -195,6 +195,31 @@ esac'
   assert_output 2
 }
 
+@test "an add that only reached the outbox owns no shared red, so it is escalated, never told to sessions as a queue item (ar-5878)" {
+  # since #4298 a runner's board-only add prints `inboxed <slug> -> inbox`; check read that slug as a live item, and
+  # every branch waited on an item that never existed (unity-core-playground-agent-7 STALLED 5h, 2026-12-01)
+  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+case "$1" in
+  list) echo "{\"slug\":\"other\",\"task\":\"x\"}" ;;
+  add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
+       echo "agent-queue: a session'"'"'s follow-up is no board row: it is in the outbox, and inbox-triage files it or joins its twin" >&2
+       echo "inboxed shared-red-FooTests.Bar -> inbox"
+       exit 5 ;;
+esac'
+  shared_doc '["sid-1"]'
+  run checked
+  assert_success
+  assert_line 'shared red: P.Tests.FooTests.Bar("x") red on 3 branches in 2h: a, b, c; then: fleet-sessions escalate shared-P_Tests "SHARED P.Tests.FooTests.Bar("x") @100"'
+  refute_output --partial 'nudge SHARED'
+  refute_output --partial 'owned by queue item'
+  [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
+  grep -q 'could not file an owner for P.Tests.FooTests.Bar("x"): its row went to the outbox, not the queue' "$FLEET_SHEPHERD_DIR/log.md"
+  # the next sample still finds no owner: it files to the outbox again and records nothing, until the pass escalates it
+  run checked
+  assert_line --partial 'shared red: P.Tests.FooTests.Bar("x") red on 3 branches'
+  [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
+}
+
 # class_doc <test>...: one shared red on three branches per test, each with sid-1 in it
 class_doc() {
   printf '%s\n' "$@" | jq -Rn '{schema: 1, sessions: [], main: [], shared: [inputs | {test: ., id: ("shared-" + .),

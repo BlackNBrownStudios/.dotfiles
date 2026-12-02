@@ -17,7 +17,7 @@ setup() {
   MM="$REPO_ROOT/.local/bin/machine-mode"
   STATE="$HOME/.agent/machine-mode.env"
   export FX="$BATS_TEST_TMPDIR" AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds"
-  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  ln -s "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   # Never a real waybar: the switch goes through desk, which signals it by process name.
   mkdir -p "$HOME/.local/bin" && ln -s "$REPO_ROOT/.local/bin/desk" "$HOME/.local/bin/desk"
   # The default bar is noctalia; record waybar so the signal goes to the pkill stub.

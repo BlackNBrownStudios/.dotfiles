@@ -951,3 +951,21 @@ load 'common'
   assert_called 'tmux -L default set-option -w -t %42 @dispatch game: fix-crash'
   assert_not_called 'set-option -t =dotfiles: @dispatch'
 }
+
+# ar-7240: one door from board to queue. `agent-queue add --row` without --running queues nothing and names
+# this form, so a row is queued by its id through the same promote as the Board tab's Start (--raw).
+@test "promote --row queues a row by its id as --raw does; an id not on the board, or both forms, is refused" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row GM-1
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "gm-1 was not queued"
+  # NEGATIVE CONTROL: an id the board does not have queues nothing.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row gm-9
+  assert_failure
+  assert_output --partial 'gm-9 is not on the game agent board'
+  [ -z "$(qitem queued gm-9)" ] || fail "an id not on the board was queued"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --agent --row gm-1 --raw '- [ ] tidy the loader <!-- id:gm-1 -->'
+  assert_failure 2
+  assert_output --partial 'not both'
+}

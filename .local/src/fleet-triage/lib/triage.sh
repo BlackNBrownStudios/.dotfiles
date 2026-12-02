@@ -18,22 +18,41 @@ upsert_why() {
   esac
 }
 
+# upsert_split <key> <text> -> the row's title, a tab, and its detail line.
+# The agent board holds an open row's title to the grammar's 80 chars (notes-cli projects::TITLE_MAX)
+# and refuses a session's add of a longer one, so the whole finding as the title failed every row of
+# a triage run from a session (2026-12-01). The title is the text up to its first ", " (the key and
+# its state: `check(watch): links tripped since 2026-12-01`) and the detail the rest; a head over the
+# limit is cut at a word by `notes ptask propose`, the board's one cut, and the detail is then the
+# whole text, as propose's other filers keep it. Status 1 when notes proposes none, or one the key is
+# no longer a prefix of, since board_upsert finds a row by its key.
+upsert_split() {
+  local head=${2%%, *} title
+  title=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent propose -- "$head") && [ -n "$title" ] || return 1
+  [[ "${title,,}" == "${1,,}"* ]] || return 1
+  if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
+}
+
 # board_upsert <rows: key TAB text TAB priority, one a line> keeps exactly one open agent-board row
 # per key, matched as a lowercase title prefix (each key's shape is in lib/board-keys.sh, so the
-# backlog triager leaves the row's prefix alone): a row whose text moved is edited in place, and one
-# that matches writes nothing. An add runs only for a key with no open row, and passes the key
-# (`ptask add --key`), so the writer takes no other key's row for its near twin (ar-4296: two alerts
-# on one label, or one alert on two hosts, were twins, and the second had no row for days); an exit
-# 3 that still comes is a red with no row, and no item, since triage_promote queues a key's own row:
-# a failed write, never filed. A key with no open row but one closed in
-# the board feed's window (upsert_closed) has that row reopened and its text refreshed, never a new
-# row: a cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
-# 2026-11-18). A row whose condition cleared is triage_retire's. Every row is #size/s. A reopen that
-# fails is said and the key is filed as a new row, and a row whose add or edit fails is said and
-# skipped, so one stuck row never stops the pass (ar-4064: one failed add skipped every red fix
-# promotion after it). An add the board's daily cap refuses (exit 6) is said, counted in
-# UPSERT_CAPPED and tried again next pass; a firing alert's row and a red marked urgent pass the
-# cap.
+# backlog triager leaves the row's prefix alone). Each row is its title, the rest of the finding on
+# a detail line (upsert_split), written by the add or the reopen that files the trip. A row whose
+# title moved, or that takes its reason, is edited in place, and one whose title matches writes
+# nothing, so a change in the rest alone is not written. The edit adds the rest as a detail line
+# only when the row's old title held it, a ", " that no title upsert_split gives has (a row filed
+# before titles were cut), so refreshes never pile up lines. An add runs only for a key with no open row, and passes the key (`ptask add
+# --key`), so the writer takes no other key's row for its near twin (ar-4296: two alerts on one
+# label, or one alert on two hosts, were twins, and the second had no row for days); an exit 3 that
+# still comes is a red with no row, and no item, since triage_promote queues a key's own row: a
+# failed write, never filed. A key with no open row but one closed in the board feed's window
+# (upsert_closed) has that row reopened and its text refreshed, never a new row: a cause that is red
+# again is the same work (alertmanager-fleet was filed 27 times in 7 days, 2026-11-18). A row whose
+# condition cleared is triage_retire's. Every row is #size/s. A key upsert_split finds no title for
+# is a failed write. A reopen that fails is said and the key is filed as a new row, and a row whose
+# add or edit fails is said and skipped, so one stuck row never stops the pass (ar-4064: one failed
+# add skipped every red fix promotion after it). An add the board's daily cap refuses (exit 6) is
+# said, counted in UPSERT_CAPPED and tried again next pass; a firing alert's row and a red marked
+# urgent pass the cap.
 # Each write names its row by id, since `notes ptask edit` refuses a query two open rows match: the
 # key's row is its first open row with an id marker, and only a key whose one row has none (written
 # by hand) is named by its prefix. A twin a race left open on the key (ar-5690) is dropped as a dup
@@ -48,14 +67,15 @@ upsert_why() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=()
+  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri; do
-    row_size_default text
+    split=$(upsert_split "$p" "$text") || { say "$p: notes gave no title of the board's length that keeps its key, so it has no row"; failed+=("$p"); continue; }
+    text=${split%%$'\t'*} split=${split#*$'\t'}; detail=(${split:+--detail "$split"}); row_size_default text
     # each open row on this key, board order: "id TAB doing TAB lowercased text", id empty when it
     # has no marker
     mapfile -t twins < <(awk -F'\t' -v p="${p,,}" 'index($3, p) == 1 {
@@ -89,7 +109,7 @@ board_upsert() {
     if [ -n "$id" ]; then
       trip=(--detail "$(date -d "@$(now)" +%F) red again after it closed")
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${trip[@]}" >/dev/null; then
+        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${trip[@]}" >/dev/null; then
           reopened=$((reopened + 1))
         else
           say "edit failed for reopened $p ($id)"; failed+=("$p")
@@ -100,7 +120,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" ${why:+--why "$why"} --origin fleet-bench --key "$p" >/dev/null || rc=$?
+      $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p" >/dev/null || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
@@ -110,11 +130,9 @@ board_upsert() {
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text$tag" >/dev/null; then
-        edited=$((edited + 1))
-      else
-        say "edit failed for $p"; failed+=("$p")
-      fi
+      [[ "$have" == *", "* ]] || detail=()   # a title upsert_split gave holds no ", ", so this row's rest is on its detail line
+      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "${hid:-$p}" --text "$text$tag" "${detail[@]}" >/dev/null; then edited=$((edited + 1))
+      else say "edit failed for $p"; failed+=("$p"); fi
     fi
   done <<<"$1"
   upsert_lock_drop
