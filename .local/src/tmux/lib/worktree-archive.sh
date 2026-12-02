@@ -204,15 +204,15 @@ wt_revive_bundle() {
     panel_die "$file holds no archive commit"
   mkdir -p "$WT_ROOT" || panel_die "cannot create $WT_ROOT"
   if [ -z "$branch" ]; then
-    git -C "$main" worktree add --quiet --detach "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
+    wt_host_creds git -C "$main" worktree add --quiet --detach "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
   elif git -C "$main" show-ref --verify --quiet "refs/heads/$branch"; then
     [ "$(git -C "$main" rev-parse "refs/heads/$branch")" = "$base" ] ||
       panel_die "branch $branch exists here at another commit; revive it by hand from $file"
-    git -C "$main" worktree add --quiet "$path" "$branch" >&2 || panel_die "git worktree add failed: $path"
+    wt_host_creds git -C "$main" worktree add --quiet "$path" "$branch" >&2 || panel_die "git worktree add failed: $path"
   else
-    git -C "$main" worktree add --quiet -b "$branch" "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
+    wt_host_creds git -C "$main" worktree add --quiet -b "$branch" "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
   fi
-  git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
+  wt_host_creds git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
   touch -- "$file"
   wt_heal_submodule_urls "$path"
   wt_hold "$path"

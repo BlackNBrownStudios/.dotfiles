@@ -471,6 +471,40 @@ make_unfillable_submodule() {
   assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the fetch's subshell
 }
 
+@test "a recycle in a partial clone fetches the blobs it lacks over the host's own credentials (ar-3218)" {
+  # 2026-12-02 15:28: unity-core-playground on the workstation is a blob:none clone, so the
+  # recycle's switch onto the new trunk fetched missing blobs from origin over ssh, where no agent
+  # holds the key: "could not fetch <sha> from promisor remote", and no session started.
+  make_repo
+  git -C "$ORIGIN" config uploadpack.allowFilter true
+  git -C "$ORIGIN" config uploadpack.allowAnySHA1InWant true
+  rm -rf "$MAIN"
+  git clone --quiet --filter=blob:none "file://$ORIGIN" "$MAIN"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b old origin/main
+  git clone --quiet "$ORIGIN" "$SANDBOX/other"
+  printf 'landed elsewhere\n' >"$SANDBOX/other/file.txt"
+  git -C "$SANDBOX/other" commit --quiet -am landed-elsewhere
+  git -C "$SANDBOX/other" push --quiet origin main
+  git -C "$MAIN" fetch --quiet origin
+  tip=$(git -C "$ORIGIN" rev-parse main)
+  blob=$(git -C "$ORIGIN" rev-parse main:file.txt)
+  git -C "$MAIN" rev-list --objects --missing=print origin/main | grep -qx "?$blob" || fail "the fixture already holds the new blob"
+  git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
+  export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.file://$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { true; }
+  before=${GIT_CONFIG_COUNT:-0}
+  wt_recycle "$WT_ROOT/repo-agent-1" 1 origin/main
+  assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
+  assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" 'landed elsewhere'
+  assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the switch's subshell
+}
+
 @test "wt_prepare refetches once after a ref-lock race, and a fetch that still fails names git's cause (ar-3220)" {
   # 2026-12-01 22:08: a session's own fetch moved origin/main while dispatch's wt ran its fetch in
   # the same repo: "cannot lock ref ... is at X but expected Y", and the session was cut off the

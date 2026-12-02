@@ -327,7 +327,9 @@ wt_gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>
 # was cut off a stale local trunk (ar-3218). GitHub goes over HTTPS with gh's token
 # (github_over_https) where gh holds one (hp-victus has none, and its ssh stays as it was); a listed
 # Forgejo host gets the worker's bot token (so_forgejo_git_env). Every network git call in wt goes
-# through this.
+# through this, and so does every checkout (switch, worktree add, restore): in a partial clone
+# (unity-core-playground on the workstation is blob:none) a checkout fetches the blobs it lacks from
+# the promisor remote, and over ssh with no agent the recycle failed (ar-3218, 2026-12-02).
 wt_host_creds() { (! wt_gh_has_token || github_over_https; so_forgejo_git_env; "$@"); }
 
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
