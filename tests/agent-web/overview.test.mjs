@@ -1,7 +1,7 @@
 // Unit tests for the Overview tab (.local/src/agent-web/static/overview.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. The read itself is hub_core::vitals, tested in Rust;
-// this checks how /api/vitals' answer is drawn and that the tab reads only while it shows.
+// this checks how /api/vitals' and /api/money's answers are drawn and that the tab reads only while it shows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,6 +17,7 @@ const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll:
 const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const reads = [];
 let vitalsNow = null;
+let moneyNow = null;
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -26,10 +27,10 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/money" ? moneyNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "overview.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "cards.js", "overview.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx);
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
@@ -39,8 +40,11 @@ const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off targe
   { question: "Outcome", tone: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
 ], ...o });
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
-const draw = async (d) => {
-  vitalsNow = d; reads.length = 0;
+const card = (o = {}) => ({ tab: "money", title: "Money", big: "+$1.20", unit: "made yesterday", tone: "ok", bar: [], parts: [
+  { label: "Stores", value: "+$0.00", tone: "ok" }, { label: "Trader", value: "+$1.20", tone: "ok" },
+], lists: [{ head: "Yesterday", rows: [{ text: "Alpaca (paper): made $1.20 yesterday.", sub: "", tone: "ok", link: null }] }], counted: "what was made", error: null, link: "#daily", ...o });
+const draw = async (d, m = card()) => {
+  vitalsNow = d; moneyNow = m; reads.length = 0;
   run("st.tab = 'kblab'");
   run("TABS.kblab").show();
   await settled(); await settled();
@@ -77,4 +81,20 @@ test("a failed read says so before any answer, and an unanswered one says it is 
   assert.match(box.innerHTML, /boom/);
   run("ovst.data = null; ovst.err = null; drawOverview()");
   assert.match(box.innerHTML, /Reading\.\.\./);
+});
+
+test("Money draws its card under the vitals, from its own read", async () => {
+  const h = await draw(answer(vitals()));
+  assert.ok(reads.includes("/api/money"), reads.join(" "));
+  assert.match(h, /id="sec-money">Money<\/h2><div class="kgrid"><section class="kcard" data-card="money">/);
+  assert.match(h, /\+\$1\.20<span class="ku">made yesterday<\/span>/);
+  assert.match(h, /Alpaca \(paper\): made \$1\.20 yesterday\./);
+  assert.ok(h.indexOf("sec-vitals") < h.indexOf("sec-money"), "Vitals lead");
+});
+
+test("a Money that no source answered says NO DATA and why, never a $0 card", async () => {
+  const h = await draw(answer(vitals()), card({ big: "NO DATA", unit: "", tone: "neutral", parts: [], lists: [], error: "store-sales: not found; Alpaca (paper): no data" }));
+  assert.match(h, /NO DATA/);
+  assert.match(h, /store-sales: not found/);
+  assert.doesNotMatch(h, /\$0\.00/);
 });
