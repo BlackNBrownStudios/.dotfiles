@@ -10,19 +10,26 @@
 # `modules.sh gate <id>` and given a "signal" in config.base / config.pin-full (10, unless it owns one).
 
 needs|Needs you: what only you can do|custom/needs
-agents|Agent sessions by world|custom/ai-agents
+inbox|Chain In: inbox lines per project|custom/chain-inbox
+board|Chain Board: open agent rows and next to promote|custom/chain-backlog
+queue|Chain Q: up next and held|custom/chain-queued
+session|Chain sessions: working and stuck|custom/chain-running
+ci|Chain CI: agent PRs by check state|custom/chain-review
+done|Chain Done: shipped today|custom/chain-done
 health|System health|custom/health
-projects|Projects: progress per project|custom/projects
-queue|Queue: whether agent work flows, and what to fix|custom/queue
 fleet|Fleet health|custom/fleet
 load|CPU and load (fleet on hover)|custom/load
-ci|CI runners|custom/ci
 printer|3D printers|custom/printer
 caffeine|Caffeine: keep this machine awake|custom/caffeine
 mode|Machine mode|custom/machine-mode
 timebox|Timebox|custom/timebox
 storage|Disk usage|custom/storage
 machines|Machines (pin only)|custom/machines
+
+# Keys renamed by the work chain (plan jsut-vectorized-crown): modules.sh answers the old key
+# with its new one. One `old>new` per line after `#>`.
+#> projects>board
+#> agents>session
 
 # Not listed: the custom/act-* pin buttons. They are static icons with no exec, and
 # the toggle works by gating an exec, so there is nothing to hide without spawning a

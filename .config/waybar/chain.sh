@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Waybar module: one stage of the work chain, custom/chain-<state> (plan jsut-vectorized-crown P3).
+# Six of these follow the heart and Needs on the bar, in flow.json order:
+#   In 1.4k | Board 13 | Q 49 | <robot> 27 x2 | CI 18 | Done 10
+# It lays out one node of `hub bar --json` .chain (hub-core chain.rs), which the fleet lease
+# holder's agent-mqtt-publish sends retained as agents/<host>/summary/bar, and counts nothing
+# (dashboards.md rule 8): the count, its sub-count, its tone, why and the dropdown rows are hub-core's.
+# Bar: the node's chip word in the label colour and its count, amber past its age bound, red when
+# stopped or unread, plain otherwise; a count over 999 is shortened (1.4k), and a sub-count of
+# stuck runs shows as xN. A count hub-core could not read is `-`, never 0. No document, or one
+# older than LATE_SECS, reads `?` in amber with why (rule 6).
+# Hover: the stage and its count, why when not ok, the node's rows (worst first, at most 8, then
+# +N more), what hub-core could not read, and when the document was built.
+#
+# Usage: chain.sh <state>    a flow.json state id with a chip (inbox backlog queued running review done)
+#
+# Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FLOW_FILE (the chip
+# word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.
+
+set -u
+here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+# shellcheck source=pango.sh
+. "$here/pango.sh"
+
+key="${1:?usage: chain.sh <state>}"
+now="${CHAIN_NOW:-$(date +%s)}"
+
+# The publisher resends the document every minute with a new as_of, so five missed runs is a
+# stopped publisher, not a slow one.
+LATE_SECS=300
+# How long mosquitto_sub listens at most once subscribed; --retained-only ends it sooner. Retained
+# copies arrive with the subscribe, so 1s reads them all (2.0s a read from the workstation, 1.0s of it the connect, 2026-11-21).
+WAIT_SECS=1
+# The six chips tick together: the first takes the broker read under the lock and the rest take its
+# copy while it is this young, so a tick is one read, not six.
+SHARE_SECS=10
+# A chip waits this long for another chip's read before it reads on its own.
+LOCK_SECS=5
+CACHE="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/waybar-chain.$(id -u)}"
+
+# The hover's caps: the comms-lint bar channel's max_lines and max_line (comms-standard rule 12),
+# the shipped numbers when channels.toml cannot be read.
+LINES='' WIDTH=''
+while IFS='=' read -r k v; do
+  case "${k// /}" in
+    max_lines) v="${v%%#*}"; LINES="${v//[!0-9]/}" ;;
+    max_line) v="${v%%#*}"; WIDTH="${v//[!0-9]/}" ;;
+  esac
+done < <(sed -n '/^\[channel\.bar\]/,/^\[/{/^max_line/p}' \
+  "${COMMS_CHANNELS:-$here/../comms-lint/channels.toml}" 2>/dev/null)
+LINES="${LINES:-45}" WIDTH="${WIDTH:-120}"
+
+# broker_read: "ok <as_of>" then the newest retained summary/bar document, or "no <why>". Only the
+# lease holder sends it, but a former holder switched off keeps its retained copy, so the newest
+# as_of wins. mosquitto_sub exits 27 when -W ends, and 1 when it cannot connect.
+broker_read() {
+  local conf="${AGENT_MQTT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agent-mqtt.env}" host port raw rc best
+  host="${AGENT_MQTT_HOST:-$(sed -n 's/^AGENT_MQTT_HOST=//p' "$conf" 2>/dev/null)}"
+  port="${AGENT_MQTT_PORT:-$(sed -n 's/^AGENT_MQTT_PORT=//p' "$conf" 2>/dev/null)}"
+  [ -n "$host" ] || { echo "no no broker: set AGENT_MQTT_HOST in $conf"; return; }
+  command -v mosquitto_sub >/dev/null 2>&1 || { echo "no mosquitto_sub is not installed"; return; }
+  raw="$(timeout $((WAIT_SECS + 3)) mosquitto_sub -h "$host" -p "${port:-1883}" -v \
+    -t 'agents/+/summary/bar' --retained-only -W "$WAIT_SECS" 2>/dev/null)"
+  rc=$?
+  if [ -z "$raw" ] && ((rc != 0 && rc != 27)); then echo "no cannot reach the broker $host:${port:-1883}"; return; fi
+  best="$(jq -cnR '[inputs | capture("^agents/[^/ ]+/summary/bar (?<m>.*)$")? | .m | fromjson? | objects
+    | select(.as_of | type == "number")] | max_by(.as_of) // empty' <<< "$raw")"
+  if [ -z "$best" ]; then echo "no no summary/bar on $host"; return; fi
+  printf 'ok %s\n%s\n' "$(jq -r '.as_of | floor' <<< "$best")" "$best"
+}
+
+# The shared copy: read under the lock, so the chips that start with this one wait for its read.
+exec 9>"$CACHE.lock"
+flock -w "$LOCK_SECS" 9 || true
+age=$(($(date +%s) - $(stat -c %Y "$CACHE" 2>/dev/null || echo 0)))
+if ((age > SHARE_SECS)); then
+  broker_read > "$CACHE.tmp.$$" && mv -f "$CACHE.tmp.$$" "$CACHE"
+fi
+{ read -r status at_or_why; doc="$(cat)"; } < "$CACHE"
+exec 9>&-
+
+# The chip word with no document: the registry's, else the state id.
+word() {
+  local w
+  w="$(jq -r --arg k "$key" '.states[]? | select(.id == $k) | .chip // empty' \
+    "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}" 2>/dev/null)"
+  printf '%s' "${w:-$key}"
+}
+# unread <why>: the chip as `<word> ?` in amber, the hover why; exit 0 so the bar shows it.
+unread() {
+  emit "$(paint "$(label_colour)" "$(pango_esc "$(word)")") $(paint "$C_YEL" '?')" \
+    "<b>$(pango_esc "$(word)")</b>  not read: $(pango_esc "$1")" warn
+  exit 0
+}
+[ "$status" = ok ] || unread "$at_or_why"
+at="$at_or_why"
+((now - at > LATE_SECS)) && unread "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
+
+# The node and what is around it, a line each on the unit separator (it is not IFS whitespace, so
+# an empty field keeps its place): node, row, err.
+JQ='
+def clean: tostring | gsub("[\n\t\u001f]"; " ") | gsub("[^ -~]"; "?");
+def fit($n): if length > $n then .[:([$n - 3, 0] | max)] + "..." else . end;
+def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+(.chain.nodes // [] | map(select(.key == $k)) | first) as $n
+| (if $n then
+    (["node", $n.chip, $n.label, ($n.count // ""), ($n.sub // ""), $n.tone, ($n.why // "" | clean),
+      ($n.more | tostring)] | join("\u001f")),
+    ($n.rows[] | "row\u001f" + (clean | fit($w - 2) | esc))
+  else empty end),
+  (if $n and ($k == "inbox" or $k == "backlog") and .chain.stale then
+    "row\u001f" + ("From the fleet-bench snapshot of " + (.chain.as_of // "an unknown time") | clean | fit($w) | esc)
+  else empty end),
+  ((.chain.error // empty), .errors[]? | "err\u001f" + (clean | fit($w - 14) | esc))'
+node='' rows=() errs=()
+while IFS=$'\x1f' read -r kind a b c d e f g; do
+  case "$kind" in
+    node) node=1 chip="$a" label="$b" count="$c" sub="$d" tone="$e" why="$f" more="$g" ;;
+    row) rows+=("$a") ;;
+    err) errs+=("$a") ;;
+  esac
+done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$doc")
+[ -n "$node" ] || unread "summary/bar has no $key node in .chain${errs[0]:+: ${errs[0]}}"
+
+case "$tone" in warn) lv=1 ;; bad) lv=2 ;; *) lv=0 ;; esac
+# The count as drawn: - when unread, 1.4k past 999 (a shorter number, not a new one).
+n="${count:--}"
+if [[ "$n" =~ ^[0-9]+$ ]] && ((n > 9999)); then n="$((n / 1000))k"
+elif [[ "$n" =~ ^[0-9]+$ ]] && ((n > 999)); then n="$((n / 1000)).$((n % 1000 / 100))k"
+fi
+[[ "$sub" =~ ^([0-9]+)\ stuck$ ]] && n+=" x${BASH_REMATCH[1]}"
+shown="$(pango_esc "$n")"
+((lv > 0)) && shown="$(paint "${LEVEL_COLOUR[$lv]}" "$shown")"
+text="$(paint "$(label_colour)" "$(pango_esc "$chip")") $shown"
+
+tip="<b>$(pango_esc "${label^}")</b>  ${count:--}${sub:+, $(pango_esc "$sub")}"
+((lv > 0)) && [ -n "$why" ] && tip+=$'\n'"$(paint "${LEVEL_COLOUR[$lv]}" "$(pango_esc "${why^}.")")"
+# The rows, as many as the channel's line cap leaves: the hover is the head's lines, a blank, the
+# rows, +N more, the errors, a blank and the as-of line.
+nl="${tip//[!$'\n']/}"
+room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]} - 2))
+((room < 0)) && room=0
+cut=$((${#rows[@]} > room ? ${#rows[@]} - room : 0))
+((${#rows[@]} > 0)) && tip+=$'\n'
+for r in "${rows[@]:0:room}"; do tip+=$'\n'"$r"; done
+more=$((${more:-0} + cut))
+((more > 0)) && tip+=$'\n'"+$more more: click for the hub"
+for e in "${errs[@]}"; do tip+=$'\n'"$(paint "$C_YEL" "Not all read: $e")"; done
+tip+=$'\n\n'"$(paint "$C_DIM" "As of $(date -d "@$at" +%H:%M), hub bar on the lease holder")"
+
+emit "$text" "$tip" "${LEVEL_CLASS[$lv]}"
