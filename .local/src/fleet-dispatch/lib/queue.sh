@@ -177,6 +177,30 @@ start_failed_end() {
   return 1
 }
 
+# held_pass_why <units alone 0|1> <findings> <cluster> <load> <share> <causes> <list> -> pick_item's
+# PICK_WHY for a pass that held every item: the counts are the items each kind held, <causes> one line
+# per held item naming its cause. The lead names the kind that held the most, a tally follows when more
+# than one cause held any, and <list> (the first items with their whys) closes it. On 2026-12-01 two
+# NotReady k3s nodes held every home-config item (cluster work) from 15:00 to 16:46 while starved pools
+# held the Unity ones, and the line read "finding firing: hc-1453, db-423, db-463, 24 more", so the
+# Stopped line said a finding would clear what the cluster held (ar-7272). Units alone are a full fleet
+# (NOOP), and the share names the pass only when no finding, cluster or load held the rest: a pass read
+# "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450). A tie keeps
+# the order finding, cluster, load.
+held_pass_why() {
+  local lead='machine pace' top tally
+  tally=$(awk 'NF { if (!($0 in n)) o[++k] = $0; n[$0]++ } END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] }' <<<"$6" \
+    | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
+  if [ "$1" = 1 ]; then lead='run units'
+  elif [ $(( $2 + $3 + $4 )) = 0 ]; then [ "$5" = 0 ] || lead='project share full'
+  else
+    lead='finding firing' top=$2
+    [ "$3" -le "$top" ] || lead=cluster top=$3
+    [ "$4" -le "$top" ] || lead='machine pace'
+  fi
+  echo "$lead: ${tally:+$tally; }$7"
+}
+
 # pick_item <item json lines> -- PICKED is the first item that has a place and no firing finding
 # holds, except that the first urgent item or fresh ask (runs_now) waiting only on run units (PICK_RESERVED, which
 # preempt_pick may make room for) keeps the free ones: a later item that would use them waits too. Rc 1 with the reason in PICK_WHY when every one is held, or the findings cannot be read.
@@ -196,8 +220,7 @@ start_failed_end() {
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
   local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare=''
-  local cause lead list tally corder=() kind
-  local -A ncause=()
+  local cause causes=''
   share_state   # in this shell, so every share_why reads one count
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
@@ -266,8 +289,7 @@ pick_item() {
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
     held+=("$(jq -r .slug <<<"$it") ($why)")
-    [ -n "${ncause[$cause]+set}" ] || corder+=("$cause")
-    ncause[$cause]=$(( ${ncause[$cause]:-0} + 1 ))
+    causes+="$cause"$'\n'
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
   # it had, unless the free units wait for a reserved item or one the share does not hold (uheld); a
@@ -279,34 +301,14 @@ pick_item() {
       return 0
     fi
     # A wait for units is a full fleet (NOOP), as when units alone hold every item; with a finding or
-    # load holding another item the ladder below names that instead (ar-4450).
+    # load holding another item held_pass_why names that instead (ar-4450).
     if [ -n "$uheld" ] && [ "$fhit$mhit" = 00 ]; then
       PICK_FULL=1 PICK_WHY="run units: $uheld needs $uneed, $free free, so the project share cap does not let $(jq -r .slug <<<"$sfirst") go to them; $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
       return 1
     fi
   fi
-  # The lead names what held the most items, a tally follows it when more than one cause held any, and
-  # the first three items close it. On 2026-12-01 two NotReady k3s nodes held every home-config item
-  # (cluster work) from 15:00 to 16:46 while starved pools held the Unity ones, and the line read
-  # "finding firing: hc-1453, db-423, db-463, 24 more", so the Stopped line said a finding would clear
-  # what the cluster held (ar-7272). Units alone are a full fleet (NOOP), and the share names the pass
-  # only when no finding, cluster or load held the rest: a pass read "project share full" and settled
-  # NOOP while load held 22 other items (2026-11-21, ar-4450).
-  list="$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
-  if [ ${#corder[@]} -gt 1 ]; then
-    tally=$(for cause in "${corder[@]}"; do printf '%s\t%s\n' "${ncause[$cause]}" "$cause"; done \
-      | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
-    list="$tally; $list"
-  fi
-  if [ "$PICK_FULL" = 1 ]; then lead='run units'
-  elif [ $(( fhit + chit + mhit )) = 0 ]; then
-    if [ "$shold" -gt 0 ]; then lead='project share full'; else lead='machine pace'; fi
-  else
-    lead='finding firing' kind=$fhit
-    [ "$chit" -le "$kind" ] || lead=cluster kind=$chit
-    [ "$mhit" -le "$kind" ] || lead='machine pace'
-  fi
-  PICK_WHY="$lead: $list"
+  PICK_WHY=$(held_pass_why "$PICK_FULL" "$fhit" "$chit" "$mhit" "$shold" "$causes" \
+    "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits")
   return 1
 }
 
