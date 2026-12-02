@@ -521,7 +521,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
      (with its level word, so a state never rests on colour alone); the rest is the tab a tap opens. */
   .chain { gap: 0 8px; margin-bottom: 4px; }  /* six nodes on one line, so the strip costs the first screen one row */
   .chain .carrow, .chain .csub { display: none; }
-  .chain + .cline { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 4px; }
+  .chain + .cline { display: none; }  /* the worst node already wears its hue; its words cost the Needs you head the first screen (phone/render.mjs) */
   .kgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
   .kgrid.packed { row-gap: 0; margin-bottom: 4px; }
   .kcard { padding: 6px 10px; }
