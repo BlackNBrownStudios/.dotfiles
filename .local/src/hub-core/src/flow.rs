@@ -346,7 +346,7 @@ fn why_line(key: &str, s: &Step) -> Option<String> {
 /// What a step with no age scored: admission's held rows, dispatch's hold, each against its bound.
 fn measure_fact(key: &str, s: &Step) -> Option<String> {
     let (m, b) = (s.measure?, s.measure_bound?);
-    let dur = |x: f64| crate::display::fmt::age_min(x);
+    let dur = |x: f64| agent_core::fmt::age_min(x);
     match key {
         "admission" => Some(format!("{m} rows held in 24h, bound {b}")),
         "dispatch" if m <= 0.0 => Some(format!("not held, starved after {}", dur(b))),
@@ -368,17 +368,14 @@ fn step_facts(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Vec<String> {
     if let Some(s) = s {
         line.extend(
             s.age_p90_min
-                .map(|m| format!("p90 {}", crate::display::fmt::age_min(m))),
+                .map(|m| format!("p90 {}", agent_core::fmt::age_min(m))),
         );
         line.extend(
             s.oldest_min
-                .map(|m| format!("oldest {}", crate::display::fmt::age_min(m))),
+                .map(|m| format!("oldest {}", agent_core::fmt::age_min(m))),
         );
         if let (Some(b), Some(r)) = (s.bound, s.ratio) {
-            line.push(format!(
-                "bound {} ({r:.1}x)",
-                crate::display::fmt::age_min(b)
-            ));
+            line.push(format!("bound {} ({r:.1}x)", agent_core::fmt::age_min(b)));
         }
         if let (Some(i), Some(o)) = (s.in_24h, s.out_24h) {
             line.push(format!("24h +{i}/-{o}"));

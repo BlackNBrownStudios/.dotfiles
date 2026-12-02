@@ -479,6 +479,7 @@ promote() {
         ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then
+    promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
     # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
     # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
     # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_HOURS. A human row goes back now with a failed verdict naming why, marked
@@ -514,9 +515,18 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
+  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"
+  echo "queued $project: $id"
+}
+
+# promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
+# stage's step on the chain log (stages.json; P5's pipeline view counts promotions there) and the activity line.
+# A chain that filed every phase on its own row queued nothing (no slug), so it promoted nothing here.
+promoted_log() {
+  local project=$1 lane=$2 id=$3 slug=$4 title=$5 tags=$6 plan=${7-}
+  [ -z "$slug" ] || promote_event promoted "$project" "$title" --id "$id" --item "$slug" --to queued ${plan:+--why "the chain of $(basename "$plan")"}
   if [ -n "$plan" ]; then logline "filed the chain of $(basename "$plan") from $project $lane row${tags:+ ($tags)}: $id${slug:+, first item $slug}"
   else logline "filled queue item $slug from $project $lane row${tags:+ ($tags)}: $id"; fi
-  echo "queued $project: $id"
 }
 
 # cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] (--raw LINE | --row ID) -- queue one row as the

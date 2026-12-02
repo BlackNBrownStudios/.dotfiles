@@ -36,23 +36,16 @@ wt_trunk_remote() {
 # not where work lands. bnb/platform defaults to `main` (production manifests) but merges
 # into `develop`: cutting from main put every agent on a stale base, and judging reap against
 # main kept any worktree whose work had landed on develop but not been released yet.
+# A repo with no remote ref to read (a local-only one) takes its local branch of a conventional name
+# (merge_proof_local_branch), so its worktrees are still cut and reaped.
 wt_default_branch() {
   local ref
   if ref=$(git -C "$1" config --get wt.trunk 2>/dev/null) && [ -n "$ref" ]; then
     printf '%s\n' "$ref"
     return 0
   fi
-  if ref=$(MERGE_PROOF_REMOTE=$(wt_trunk_remote "$1") merge_proof_branch "$1"); then
-    printf '%s\n' "$ref"
-    return 0
-  fi
-  for ref in main master develop; do
-    if git -C "$1" show-ref --verify --quiet "refs/heads/$ref" 2>/dev/null; then
-      printf '%s\n' "$ref"
-      return 0
-    fi
-  done
-  return 1
+  ref=$(MERGE_PROOF_REMOTE=$(wt_trunk_remote "$1") merge_proof_branch "$1") || ref=$(merge_proof_local_branch "$1") || return 1
+  printf '%s\n' "$ref"
 }
 
 # wt_base_ref <main-repo> <branch> -- prefer <trunk remote>/<branch>; fall back to the local branch

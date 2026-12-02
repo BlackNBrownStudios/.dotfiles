@@ -452,7 +452,7 @@ pub fn build(
                     Some(to) => format!(
                         "{}  down {}",
                         hm(from),
-                        crate::display::fmt::dur_secs((to - from) as f64)
+                        agent_core::fmt::dur_secs((to - from) as f64)
                     ),
                     None => format!("{}  down, ongoing", hm(from)),
                 },

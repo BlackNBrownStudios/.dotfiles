@@ -318,6 +318,7 @@ pub struct Alerts {
     pub at: i64,
     /// The tab's hue: the worst row's (`Alert::hue`: a high or urgent row red, a normal one or an
     /// error amber), no data when nothing fires but a firing source could not be read, else ok.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     /// `cc:domain_status`, in Home's strip order.
     pub health: Vec<Chip>,
@@ -431,7 +432,7 @@ impl StuckRun<'_> {
     /// The age as a surface says it, `-` when the series had none.
     pub fn age_text(&self) -> String {
         self.age
-            .map_or("-".into(), |v| crate::display::fmt::age(v as i64))
+            .map_or("-".into(), |v| agent_core::fmt::age(v as i64))
     }
 
     /// `app main` for one branch, `app, 3 branches` for several.

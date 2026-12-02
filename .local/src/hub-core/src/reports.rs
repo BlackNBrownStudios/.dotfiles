@@ -8,10 +8,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::display::fmt::counted;
 use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
+use agent_core::fmt::counted;
 
 /// The archive days listed before the rest fold into "+N older days": the layout's fold.
 pub const ARCHIVE_DAYS: usize = crate::layout::FOLD_ROWS;

@@ -22,7 +22,7 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fleet;
 use crate::fmt::{clock, dash, Palette};
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// The fleet cells the detail leaves to the page's Worktree, PR and Plan parts.
 const ON_PAGE: [&str; 7] = ["SYNC", "CONFLICTS", "TREE", "PR", "PRS", "CI", "PLAN"];

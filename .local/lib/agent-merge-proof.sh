@@ -86,6 +86,21 @@ merge_proof_branch() {
   printf '%s' "${ref#*/}"
 }
 
+# The conventional trunk names, in the order both readers below try them.
+MERGE_PROOF_NAMES='develop main master'
+
+# merge_proof_local_branch REPO_DIR -> the first conventional name the repo has as a local branch,
+# for a repo with no remote ref at all (a local-only one); rc 1 for none. The caller decides a local
+# trunk is good enough: the merge proof itself never reads one.
+merge_proof_local_branch() {
+  local b
+  for b in $MERGE_PROOF_NAMES; do
+    git -C "${1:?merge_proof_local_branch: repo dir required}" show-ref --verify --quiet "refs/heads/$b" 2>/dev/null \
+      && { printf '%s' "$b"; return 0; }
+  done
+  return 1
+}
+
 # merge_proof_ref REPO_DIR -> <remote>/<branch>. A HEAD that points at another remote's
 # ref keeps that remote: home-config's origin/HEAD is forgejo/master, the tip Flux
 # syncs, while origin is a GitHub mirror that lags it.
@@ -97,7 +112,7 @@ merge_proof_ref() {
   if [ -n "$head" ] && git -C "$repo" rev-parse --verify --quiet "refs/remotes/$head" >/dev/null 2>&1; then
     printf '%s' "$head"; return 0
   fi
-  for b in develop main master; do
+  for b in $MERGE_PROOF_NAMES; do
     if git -C "$repo" rev-parse --verify --quiet "refs/remotes/$remote/$b" >/dev/null 2>&1; then
       printf '%s/%s' "$remote" "$b"; return 0
     fi

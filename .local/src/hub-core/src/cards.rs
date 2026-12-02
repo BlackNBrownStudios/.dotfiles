@@ -15,6 +15,7 @@ pub const SHOWN_FIRST: usize = 3;
 /// One run of the card's bar: how many of the counted things sit at `level`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Seg {
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub n: usize,
 }
@@ -25,6 +26,7 @@ pub struct Seg {
 pub struct Part {
     pub label: String,
     pub value: String,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
@@ -43,6 +45,7 @@ impl Part {
 pub struct First {
     pub text: String,
     pub sub: String,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub link: Option<Link>,
 }
@@ -68,6 +71,7 @@ pub struct Card {
     pub big: String,
     pub unit: String,
     /// The card's worst level: the big number wears it.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub bar: Vec<Seg>,
     pub parts: Vec<Part>,
@@ -359,7 +363,7 @@ pub fn queue(
         let sub = format!(
             "{} - {}",
             i.project.trim(),
-            crate::display::fmt::dur_min(i.timing(at).in_state)
+            agent_core::fmt::dur_min(i.timing(at).in_state)
         );
         row(i.title(), sub, Level::Ok, item_link(i))
     });
@@ -377,7 +381,7 @@ pub fn queue(
             "{} - {} - {}",
             i.priority,
             i.project.trim(),
-            crate::display::fmt::dur_min(i.ready_min)
+            agent_core::fmt::dur_min(i.ready_min)
         );
         let link = Link::to(crate::links::Kind::Queue, i.slug.clone());
         let what = match (i.kind.as_str(), i.area.as_str()) {
@@ -739,11 +743,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     let oldest = g.next.first().map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
-            format!(
-                "oldest queued, {} x{}",
-                crate::display::fmt::age(q.wait),
-                q.n
-            ),
+            format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
             Level::Ok,
             None,
         )
@@ -1014,13 +1014,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, the feed's `totals` (`tasks::Totals`, the waybar hover's `all lanes`
-/// count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
+/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
+/// the waybar hover's `all lanes` count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.open_rows(None);
+    let open = f.unheld_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1052,7 +1052,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human, agent and playtest (notes board), never an epic; requested is asked \
+        "open tasks on every sheet, human, agent and playtest (notes board), never an epic or a row held to a later date; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1172,7 +1172,7 @@ pub fn needs(home: &crate::home::Home, now: i64) -> Card {
         old.into_iter().map(|n| {
             let waited = n
                 .since
-                .map(|t| crate::display::fmt::age(now - t))
+                .map(|t| agent_core::fmt::age(now - t))
                 .unwrap_or_default();
             let sub = [waited.as_str(), n.project.trim_start_matches('.')]
                 .iter()

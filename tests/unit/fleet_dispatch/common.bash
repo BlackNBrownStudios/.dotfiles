@@ -10,7 +10,8 @@
 # sentence when there is none. reasons is ok, or every refusal joined by commas (pace, reserve,
 # five_hour, committed, capped, unread); why is the first refusal's words, a stock sentence when not
 # given. Each ask is counted in room.n, and acct.<n>.json, when present, answers ask n (from 0).
-# Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0.
+# Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0. The same accounts,
+# `<name> <dir>` a line, are the accounts file (CLAUDE_ACCT_CONFIG) the account= a start records is read from.
 acct() {
   local spec name reasons dir why rank=0 rows='[]'
   for spec in "$@"; do
@@ -31,6 +32,7 @@ acct() {
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
              elif $c == null then "no account has room under its weekly pace and after its live sessions"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
+  jq -r '.[] | "\(.name) \(if .dir == "" then "-" else .dir end)"' <<<"$rows" > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
   stub claude-acct 'if [ "$1 ${2:-}" = "room --source" ]; then
   echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"
@@ -134,6 +136,7 @@ setup() {
   stub fleet-bench 'exit 0'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
+  export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
@@ -422,7 +425,7 @@ kinds_match() {
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
     and (.rung | IN("build", "propose", "human")) and (.exit | type) == "string"
-    and (.enabled | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
+    and (.enabled | type) == "boolean" and (.human_only // false | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
   # The project's stage decides where a row dispatches (dispatchable), so no kind repeats it.
   jq -e 'to_entries | all(.value | has("stages") or has("off") | not)' "$1" >/dev/null || { echo "an entry has stages or off: the stage is dispatchable's"; return 1; }
 }

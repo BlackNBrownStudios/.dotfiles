@@ -17,7 +17,7 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, Cell, Table};
 use crate::fmt::{clock, Palette};
 use crate::jobs::LogPane;
-use hub_core::display::fmt::dur_secs;
+use agent_core::fmt::dur_secs;
 
 /// `Run::COLUMNS` in capitals, in its order, the sort mark placed by that index. `forge`, `event`,
 /// `title`, `id`, `pr` and `cost` filter without a column: the log pane's heading says what they

@@ -1302,3 +1302,33 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
 }
+
+#[test]
+fn the_human_only_kinds_come_from_kinds_json() {
+    for kind in ["run", "decide", "check"] {
+        assert!(human_only(kind), "{kind}");
+    }
+    for kind in ["fix", "feat", "epic", "nope"] {
+        assert!(!human_only(kind), "{kind}");
+    }
+}
+
+/// Each level word sends its tone beside it, the word agent-web colours a chip by.
+#[test]
+fn a_chip_sends_its_level_and_the_tone_of_that_level() {
+    for (level, word, tone) in [
+        (Level::Ok, "ok", "ok"),
+        (Level::Warn, "warn", "warn"),
+        (Level::Red, "red", "bad"),
+        (Level::Nodata, "nodata", "neutral"),
+    ] {
+        let c = Chip {
+            name: "ci".into(),
+            level,
+        };
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            json!({"name": "ci", "level": word, "tone": tone})
+        );
+    }
+}

@@ -898,7 +898,9 @@ OUT
   # Its row (from: board:) is marked too; that write failing warns and the move stands (mark_row).
   run "$AQ" move sturdy running
   assert_success
-  assert_line --index 0 "sturdy: queued -> running"
+  assert_line "sturdy: queued -> running"
+  # The event it could not record is said, never dropped silently (chain_event, ar-7246).
+  assert_line "chain_event: queue item-moved not recorded: notes ingest record failed"
   assert_output --partial "board row lv-2 on level not marked run"
   [ -n "$(item running sturdy)" ]
 }

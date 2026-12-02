@@ -304,6 +304,53 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(c.lists[0].rows[0].text, "row db-2");
 }
 
+// A row held to a future `#at/` date is no place to look: it stays off the Board card's late and
+// requested counts and its lists until its date, when the feed stops carrying `held_until`.
+#[test]
+fn board_leaves_a_held_row_out_of_the_places_to_look() {
+    use crate::tasks::{Feed, Row};
+    let r = |id: &str| Row {
+        profile: "bnb".into(),
+        project: Some("db".into()),
+        lane: "agent".into(),
+        state: "open".into(),
+        id: Some(id.into()),
+        title: crate::display::Shown::name(&format!("row {id}")),
+        section: Some("next".into()),
+        requested: true,
+        due: Some("2026-11-17".into()),
+        ..Default::default()
+    };
+    let mut f = Feed {
+        today: "2026-11-18".into(),
+        totals: Some(crate::tasks::Totals {
+            open: 1,
+            ..Default::default()
+        }),
+        rows: vec![r("db-1"), r("db-2")],
+        ..Default::default()
+    };
+    f.rows[1].due = None;
+    f.rows[1].held_until = Some("2026-12-08T12:15".into());
+    let c = board(&f);
+    let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.as_str()).collect();
+    assert_eq!(texts, ["row db-1"], "the held row is not listed");
+    let part = |c: &Card, l: &str| {
+        c.parts
+            .iter()
+            .find(|p| p.label == l)
+            .map(|p| p.value.clone())
+    };
+    assert_eq!(part(&c, "Late").as_deref(), Some("1"));
+    assert_eq!(part(&c, "Requested").as_deref(), Some("0"));
+    // Negative control: once its date has passed the feed drops `held_until`, and the row is back.
+    f.rows[1].held_until = None;
+    let c = board(&f);
+    assert_eq!(part(&c, "Late").as_deref(), Some("1"));
+    assert_eq!(part(&c, "Requested").as_deref(), Some("1"));
+    assert_eq!(c.lists[0].rows.len(), 2);
+}
+
 #[test]
 fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     use crate::flow::tests::{pipe, queue as q};
@@ -1136,4 +1183,30 @@ fn a_drawn_card_leaves_out_a_counted_zero_but_never_an_unread_part() {
     assert_eq!(labels, ["Ready", "Shipped", "Checks"]);
     assert_eq!(d.big, "0", "the headline stays at zero");
     assert_eq!(d.parts[1].value, crate::reading::NOT_READ);
+}
+
+/// Every coloured piece of a card sends its tone: the card, each bar run, each part, each row.
+#[test]
+fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
+    let mut c = Card::new("alerts", "Alerts", "");
+    c.bar = vec![Seg {
+        level: Level::Red,
+        n: 1,
+    }];
+    c.parts = vec![Part {
+        label: "Firing".into(),
+        value: "1".into(),
+        level: Level::Warn,
+        link: None,
+    }];
+    c.lists = vec![Rows {
+        head: FIRST_HEAD.into(),
+        rows: vec![row("k3s", "", Level::Ok, None)],
+    }];
+    let v = serde_json::to_value(&c).unwrap();
+    assert_eq!(v["level"], "nodata");
+    assert_eq!(v["tone"], "neutral");
+    assert_eq!(v["bar"][0]["tone"], "bad");
+    assert_eq!(v["parts"][0]["tone"], "warn");
+    assert_eq!(v["lists"][0]["rows"][0]["tone"], "ok");
 }

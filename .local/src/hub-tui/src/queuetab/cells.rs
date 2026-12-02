@@ -1,6 +1,6 @@
 //! The Queue table's cells: one row's columns, in hub-core `QueueRow::COLUMNS` order.
 
-use hub_core::display::fmt::dur_min;
+use agent_core::fmt::dur_min;
 use hub_core::queue::{QueueRow, State};
 use hub_core::table::Row;
 

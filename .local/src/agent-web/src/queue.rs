@@ -175,7 +175,7 @@ pub async fn list(
     let flow: Vec<serde_json::Value> = worst_first(lines, BANNER_LINES)
         .iter()
         .map(
-            |l| serde_json::json!({ "line": l.said(), "level": l.level, "to": l.to, "run": l.run }),
+            |l| serde_json::json!({ "line": l.said(), "level": l.level, "tone": hub_core::vocab::Level::from(l.level), "to": l.to, "run": l.run }),
         )
         .collect();
     let mut v = render(hq.items, &q, now);
@@ -319,7 +319,7 @@ fn item_view(i: &Item, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value 
     v["harness"] = i.harness_label().into();
     if let Some(c) = i.cost() {
         v["cost"] = c.into();
-        v["cost_label"] = hub_core::display::fmt::usd(c).into();
+        v["cost_label"] = agent_core::fmt::usd(c).into();
     }
     if let Some((label, url)) = i.pr_link() {
         v["pr_label"] = label.into();

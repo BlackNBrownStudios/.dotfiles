@@ -2,14 +2,15 @@
 # fleet-shepherd lib/samples.sh: The checks' acting samples: budget, PR park, takeover, close and shared-row samples, the pane helpers, settle, and the say and budget subcommands.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# item_budget <item json>: print its `<size> <usd>`, by the `#size/` tag of its task
+# item_budget <item json>: print its `<size> <usd>`, by the `#size/` tag of its task (row_size_set);
+# an xl item has no budget of its own, so it gets the unsized one
 item_budget() {
-  local size
-  size="$(jq -r '(.task // "" | capture("#size/(?<s>[sml])\\b") | .s) // ""' <<<"$1")"
-  case "$size" in
-    s) echo "s $FLEET_SHEPHERD_BUDGET_S" ;;
-    m) echo "m $FLEET_SHEPHERD_BUDGET_M" ;;
-    l) echo "l $FLEET_SHEPHERD_BUDGET_L" ;;
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in
+    S) echo "s $FLEET_SHEPHERD_BUDGET_S" ;;
+    M) echo "m $FLEET_SHEPHERD_BUDGET_M" ;;
+    L) echo "l $FLEET_SHEPHERD_BUDGET_L" ;;
     *) echo "unsized $FLEET_SHEPHERD_BUDGET_USD" ;;
   esac
 }
@@ -44,11 +45,11 @@ budget_sample() {
     fi
     if out="$(claude-acct park "$target" --why budget 2>&1)"; then
       budget_mark "$slug" "$n" parked "budget: parked $target ($why, $bucket)"
-      [ "$st" = pending ] || budget_page "$target parked at its budget" "$why, $bucket. Resume it with claude-acct unpark $target; it runs one more budget before the next checkpoint."
+      [ "$st" = pending ] || budget_page "Session parked at its budget: $target" "$why, $bucket. Resume it with claude-acct unpark $target; it runs one more budget before the next checkpoint."
     elif [[ "$out" == *"busy mid-turn"* || "$out" == *"background shells"* ]]; then
       [ "$st" = pending ] && continue
       budget_mark "$slug" "$n" pending "budget: $target ($why, $bucket) parks once its turn ends"
-      budget_page "$target is past its budget" "$why, $bucket. It parks once its turn ends; claude-acct unpark $target resumes it."
+      budget_page "Session past its budget: $target" "$why, $bucket. It parks once its turn ends; claude-acct unpark $target resumes it."
     else
       budget_mark "$slug" "$n" left "budget: could not park $target ($why): ${out##*: }"
     fi

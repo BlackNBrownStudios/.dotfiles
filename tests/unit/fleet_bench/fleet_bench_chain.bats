@@ -530,6 +530,23 @@ LIB
   # a started row no active item names
   jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
+  # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
+  # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
+  plan_row='{project: "game", lane: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],
+             details: ["Run the open phases of the approved plan /p/x.md in order, one PR each."]}'
+  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"doing\", id: \"g-7\", type: \"fix\", tags: [\"of/g-0\"]}]" "$BJSON.ok" > "$BJSON"
+  item x-p2 queued normal auto:plan-row '{"plan": "/p/x.md", "row": "game:g-8", "takes": "game:g-7"}' >> "$SANDBOX/items.jsonl"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  # a gated board row holding a phase of that plan (plan_gated_rows) owns it too
+  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"open\", id: \"g-9\", type: \"fix\", tags: [\"of/g-0\", \"after/g-6\"],
+                   details: [\"Phase 3 of the plan /p/x.md: the last step.\"]}]" "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  jq -c ".rows += [$plan_row]" "$BJSON.ok" > "$BJSON"
+  check 'board_orphan_started 1 (max 0)'
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'

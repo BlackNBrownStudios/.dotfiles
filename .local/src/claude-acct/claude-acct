@@ -140,8 +140,9 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../src/claude-acct/park-ci.sh
 . "$ACCT_BIN/../src/claude-acct/park-ci.sh"   # pr_park_ok, park_cancel_ci, cmd_cancel_ci
 
-CONF="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
-SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$CONF")/sources}"
+# shellcheck source=../lib/accounts.sh
+. "$ACCT_BIN/../lib/accounts.sh"   # ACCOUNTS_FILE, accounts, name_of, dir_of
+SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 # The gateway's url and the harness -> source map (harnesses.json `source`).
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
@@ -214,6 +215,8 @@ plans-store|token|token-prefix|setup-token|link|trust|-h|--help) ;;
     SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as sources() reads them
     ;;
 esac
+# shellcheck source=../lib/fmt.sh
+. "$ACCT_BIN/../lib/fmt.sh"   # JQ_EPOCH: usage reads five_hour.resets_at with its offset
 # BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn
 # before room calls an account committed, and the allowance dispatch's spare reads. The one jq
 # prefix room and FLEET_JQ share.

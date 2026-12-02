@@ -13,9 +13,9 @@
 //! them, and a key for a section on another one switches to it. Budget is the one cash view
 //! (`hub_core::budget`); every other figure here is list price.
 
+use agent_core::fmt::usd_est;
 use hub_core::burn::{self, Account, Burn};
 use hub_core::costs::{self, Board, Costs};
-use hub_core::display::fmt::usd_est;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
@@ -574,7 +574,7 @@ impl CostsView {
                 if st.is_empty() { "" } else { "    " },
                 b.table.shown,
                 b.table.total,
-                hub_core::display::fmt::usd_opt(b.unpriced.is_none().then_some(b.shown_usd))
+                agent_core::fmt::usd_opt(b.unpriced.is_none().then_some(b.shown_usd))
             ),
             p.dim(),
         ));
@@ -1105,7 +1105,7 @@ fn tiles(b: &Board, p: Palette) -> Vec<Span<'static>> {
         }
         s.push(Span::raw(format!(
             "{} ",
-            hub_core::display::fmt::usd_opt(Some(t.usd))
+            agent_core::fmt::usd_opt(Some(t.usd))
         )));
         let through = t.through.get(5..).unwrap_or(&t.through);
         s.push(Span::styled(
@@ -1122,7 +1122,7 @@ fn direct(b: &Board, p: Palette) -> Vec<Span<'static>> {
     let d = &b.direct;
     let mut s = vec![
         Span::styled("DIRECT ", p.dim()),
-        Span::raw(hub_core::display::fmt::usd_opt(Some(d.usd))),
+        Span::raw(agent_core::fmt::usd_opt(Some(d.usd))),
     ];
     if d.unpriced > 0 {
         s.push(Span::styled(format!(" +{} unpriced", d.unpriced), p.warn()));
@@ -1159,9 +1159,9 @@ fn text(v: Val) -> String {
 pub fn show(l: &costs::Line, col: &str) -> String {
     use hub_core::table::Row;
     match col {
-        "cost" => hub_core::display::fmt::usd_opt(Some(l.cost)),
-        "per_pr" => hub_core::display::fmt::usd_opt(l.per_pr),
-        "tokens" => hub_core::display::fmt::tokens(l.tokens),
+        "cost" => agent_core::fmt::usd_opt(Some(l.cost)),
+        "per_pr" => agent_core::fmt::usd_opt(l.per_pr),
+        "tokens" => agent_core::fmt::tokens(l.tokens),
         "share" => format!("{:.0}%", l.share * 100.0),
         "landed" => l.landed.map_or("-".into(), |x| format!("{x:.2}")),
         "session" => l

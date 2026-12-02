@@ -4,9 +4,9 @@
 //! under a fold (`F`), then its changelog. The page is the layout's inner tabs (Apps and Release
 //! runs, `hub_core::layout`), switched with Left/Right.
 
+use agent_core::fmt::{age, counted, dur_secs};
 use hub_core::app_status::AppStatus;
 use hub_core::builds::Builds;
-use hub_core::display::fmt::{age, counted, dur_secs};
 use hub_core::lanes::Flow;
 use hub_core::layout;
 use hub_core::releases::{App, Changelog, Deploy, Level, Release, Releases, STALE_SECS};

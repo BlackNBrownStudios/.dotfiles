@@ -345,6 +345,21 @@ load 'main'
   assert_output 1
 }
 
+@test "promote: a queued row writes the promote stage's promoted step; a row that waits writes none (ar-7246)" {
+  project game beta "$SANDBOX/repos/game"
+  gate_rbw
+  # NEGATIVE CONTROL: a row its gate holds is not promoted, so the chain log has no promote step for it.
+  run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T #rbw/infra/x <!-- id:ga-1 -->"
+  assert_failure
+  run grep -c 'ingest record --stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  row game agent ga-2 "- [ ] fix(game): the door $T <!-- id:ga-2 -->"
+  GATES_LOADED=''; load_gates
+  promote "$(jq -cn '{profile: "bnb", project: "game", lane: "agent", key: "ga-2"}')" '' 'fix(game): the door' >/dev/null
+  run grep -F 'ingest record --stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ingest record --stage promote --action promoted --from game --id ga-2 --item ga-2 --to queued --by fleet-dispatch -- fix(game): the door'
+}
+
 @test "row gates: a gate's value keeps its case: #rbw/infra/Key waits on Key, not key, and its item holds rbw:infra/Key" {
   # notes lower-cases .tags; read from there, every #ask/<id> gate named no ask (2026-11-18).
   project game beta "$SANDBOX/repos/game"
