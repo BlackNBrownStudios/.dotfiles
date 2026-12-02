@@ -258,26 +258,26 @@ gates_reread() {
 }
 
 # load_extras -- fill the caller's `local -A DET PLN PAR RNK RLD GAT` from one board read, by "<project>\t<lane>\t<id>":
-# DET the row's "<planned 0|1>\t<details json>", PLN 1 when the row is tagged #plan, RNK its feed `rank`
+# DET the row's "<planned 0|1>\t<unbriefed 0|1>\t<details json>" (unbriefed: no brief, with DISPATCH_UNBRIEFED_UNCLEAR on, so the judge is never asked), PLN 1 when the row is tagged #plan, RNK its feed `rank`
 # (RANK_JQ's `frank`), RLD its feed `release_due` (the project's Target: day the rank read, RANK_JQ's why), GAT its gate tags (load_gates); PAR by id alone (a child may sit on another
 # project's board), 1 for a parent: an open row names it in `#of/`, in any release (the feed's `open_of`; its
 # `rows` hold the open release alone, so a parent whose children were aimed later read as a leaf and ran
 # empty, ar-1836 twice on 2026-11-30).
 load_extras() {
-  local board p l i r t g d rd
+  local board p l i r t g d rd u
   load_gates
   board=$(notes board --json 2>/dev/null) && load_sprints "$board"
-  while IFS=$'\t' read -r p l i r rd t g d; do
-    DET["$p"$'\t'"$l"$'\t'"$i"]="$g"$'\t'"$d"
+  while IFS=$'\t' read -r p l i r rd t g u d; do
+    DET["$p"$'\t'"$l"$'\t'"$i"]="$g"$'\t'"$u"$'\t'"$d"
     [ "$rd" = - ] || RLD["$p"$'\t'"$l"$'\t'"$i"]=$rd
     [ "$t" = 1 ] && PLN["$p"$'\t'"$l"$'\t'"$i"]=1
     [ "$r" = - ] || RNK["$p"$'\t'"$l"$'\t'"$i"]=$r
-  done < <(jq -r --argjson n "$DISPATCH_DETAIL_CHARS" "$ROW_JQ"'
+  done < <(jq -r --argjson n "$DISPATCH_DETAIL_CHARS" --argjson on "$DISPATCH_UNBRIEFED_UNCLEAR" "$ROW_JQ"'
     .rows[]? | select(.id != null)
-    | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
+    | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(if $on == 1 and unbriefed then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
   # Every row's dsig in one batch, so a walk hashes no details row by row (ar-4512).
   local -a ds=()
-  for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
+  for d in "${DET[@]}"; do d=${d#*$'\t'}; d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
   sigs_load "${ds[@]+"${ds[@]}"}"
   # A feed with no open_of (a notes built before it) knows no parent: its key `-` (no row id) holds
   # every row off in row_off_set, since a parent read as a leaf runs empty.
@@ -537,7 +537,7 @@ judged_keys() {
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged table prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
-  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
+  local x planned unb dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
   table=$(workers)
@@ -595,8 +595,7 @@ cmd_candidates() {
             rank=$W_RANK worker=$W_NAME tier=$W_TIER
           fi
           row_sig_set "$text"; line=$SIG
-          x=${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t""'}
-          planned=${x%%$'\t'*} dj=${x#*$'\t'}
+          x=${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t0\t""'}; IFS=$'\t' read -r planned unb dj <<<"$x"
           detail_sig_set "$dj"; dsig=$DSIG
           held "$name" "$lane" "$key" "$line" "$dsig" && continue
           prio_text_rank_set "$text"; prio=$PRIO
@@ -607,7 +606,7 @@ cmd_candidates() {
           recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$plan$ROW_US$line$ROW_US$prio$ROW_US"
           recs+="$priority$ROW_US$tier$ROW_US$worker$ROW_US$rank$ROW_US$cleanup$ROW_US$sprint$ROW_US$uncommitted$ROW_US$nobody$ROW_US"
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${KIND_LABEL[${kind:-_}]:-}$ROW_US$rsize$ROW_US$off$ROW_US"
-          recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_RS"
+          recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$unb$ROW_RS"
         done <<<"$board"
         [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
           --arg lane "$lane" --arg repo "$repo" --arg today "$today" \
@@ -617,7 +616,7 @@ cmd_candidates() {
             | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
             | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
             | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | .[18] as $klabel | .[19] as $rsize
-            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue
+            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | (.[25] | fromjson) as $unb
             | {profile: $profile, project: $project, stage: $stage, lane: $lane, key: $key,
               text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
               worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
@@ -625,6 +624,7 @@ cmd_candidates() {
               + (if $plan == 1 then {plan: true} else {} end)
               + (if $off != "" then {off: $off} else {} end)
               + (if $rdue != "" then {release_due: $rdue} else {} end)
+              + (if $unb == 1 and $gates == "" then {unbriefed: true} else {} end)
               + (if $pidle != "" then {pool_idle: $pidle} else {} end)
               + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $lane == "agent" then {gated: true, gates: $gates} else {} end)
               + (if $nobody != "" then {nobody: $nobody, active: $active} else {} end) | rank_fields($today))' <<<"$recs"

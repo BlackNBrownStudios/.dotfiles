@@ -17,6 +17,7 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
+  [[ $DISPATCH_UNBRIEFED_UNCLEAR =~ ^[01]$ ]] || { printf 'fleet-dispatch: DISPATCH_UNBRIEFED_UNCLEAR is "%s", not 0 or 1\n' "$DISPATCH_UNBRIEFED_UNCLEAR" >&2; exit "$EX_CONFIG"; }
   # DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless the environment or the
   # conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
   if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then

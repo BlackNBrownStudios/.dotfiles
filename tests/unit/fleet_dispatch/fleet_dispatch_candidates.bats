@@ -1310,3 +1310,93 @@ exits: sheet 1'
   run cmd_drain --dry-run
   assert_output --partial "drain	game	agent	ga-1"
 }
+
+# unbriefed_fixture -- agent rows for DISPATCH_UNBRIEFED_UNCLEAR: ub-1 no details, ub-2 a goal and a check, ub-3 an epic, ub-4 an
+# ask row, ub-5 a story row (item: line), ub-6 no details behind an #after/ gate, ub-7 a goal and no check, ub-8 a parent
+# with no details of ub-9 (briefed), ub-10 a triage red
+unbriefed_fixture() {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ub-1 "- [ ] feat(game): no brief $T <!-- id:ub-1 -->"
+  row game agent ub-2 "- [ ] fix(game): a brief $T <!-- id:ub-2 -->"
+  row game agent ub-3 "- [ ] epic(game): the season $T <!-- id:ub-3 -->"
+  row game agent ub-4 "- [ ] fix(game): an ask row $T <!-- id:ub-4 ask:q1 -->"
+  row game agent ub-5 "- [ ] feat(game): a story $T <!-- id:ub-5 -->"
+  row game agent ub-6 "- [ ] feat(game): behind a gate $T #after/ub-1 <!-- id:ub-6 -->"
+  row game agent ub-7 "- [ ] feat(game): a goal only $T <!-- id:ub-7 -->"
+  row game agent ub-8 "- [ ] feat(game): a parent $T <!-- id:ub-8 -->"
+  row game agent ub-9 "- [ ] fix(game): its child $T #of/ub-8 <!-- id:ub-9 -->"
+  row game agent ub-10 "- [ ] check(alert): disk is full $T <!-- id:ub-10 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  local k
+  for k in ub-1 ub-3 ub-4 ub-7 ub-8 ub-10; do board_row game agent "$k" '[]' '[]'; done
+  board_row game agent ub-2 '[]' '["goal: g", "check: c"]'; board_row game agent ub-5 '[]' '["item: some-item"]'
+  board_row game agent ub-6 '["after/ub-1"]' '[]'; board_row game agent ub-9 '["of/ub-8"]' '["goal: g", "check: c"]'
+  jq -c '.type = (.raw | capture("^- \\[ \\] (?<t>[a-z]+)\\(").t) | if .id == "ub-7" then .details = ["goal: only a goal"] else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b"
+  mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+}
+
+@test "unbriefed: with the setting off no row is flagged and the judge reads them all" {
+  unbriefed_fixture
+  assert_equal "$DISPATCH_UNBRIEFED_UNCLEAR" 0
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r 'select(.unbriefed) | .key' <<<"$output" | paste -sd,)" ''
+  run unjudged_rows
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'ub-1,ub-10,ub-2,ub-4,ub-5,ub-7,ub-9'
+  run skip_exits --dry-run
+  assert_output --regexp '^exits: *$'
+}
+
+@test "unbriefed: with the setting on a row with no goal and check is flagged, unjudged and never picked; an epic, ask, story, gated, parent and triage row are not" {
+  unbriefed_fixture
+  DISPATCH_UNBRIEFED_UNCLEAR=1
+  run cmd_candidates
+  assert_success
+  assert_equal "$(jq -r 'select(.unbriefed) | .key' <<<"$output" | paste -sd,)" 'ub-1,ub-7'
+  run unjudged_rows
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'ub-10,ub-2,ub-4,ub-5,ub-9'
+  # a verdict on record does not let an unbriefed row start: the brief rule holds before the judge's word
+  verdict game agent ub-1 dispatch S 1 a1
+  verdict game agent ub-2 dispatch S 1 a2
+  run picks "$(all_open)" 5
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'ub-2'
+  DISPATCH_UNBRIEFED_UNCLEAR=0   # control: the same verdicts start both rows with the setting off
+  run picks "$(all_open)" 5
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'ub-1,ub-2'
+  DISPATCH_UNBRIEFED_UNCLEAR=1
+  run --separate-stderr cmd_suggest --json
+  assert_equal "$(jq -r 'select(.key == "ub-1" or .key == "ub-2") | "\(.key)=\(.blocked | map(select(startswith("no brief"))) | length)"' <<<"$output" | sort | paste -sd,)" 'ub-1=1,ub-2=0'
+}
+
+@test "unbriefed: skip_exits sends an unbriefed row to a plan once, holds one a plan left with a goal and no check, and reads a briefed row again" {
+  unbriefed_fixture
+  DISPATCH_UNBRIEFED_UNCLEAR=1
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  run skip_exits --dry-run
+  assert_success
+  assert_output 'plan	game	ub-1	unclear
+plan	game	ub-7	unclear
+exits: plan 2'
+  : > "$NOTES_FIXTURE/calls.log"
+  skip_exits
+  assert_equal "$PLAN_TAGGED" 2
+  run grep -o 'tag --add plan ub-[0-9]*' "$NOTES_FIXTURE/calls.log"
+  assert_output 'tag --add plan ub-1
+tag --add plan ub-7'
+  # the verdict is on record as a skip with its exit, tied to the row and its details
+  run jq -r 'select(.key == "ub-1") | "\(.rule) \(.exit) \(.clear) \(.line != null) \(.dsig != null)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  assert_output 'unclear plan false true true'
+  # the plan ran and left ub-7 with its goal and no check: held, not planned twice; ub-1 had no goal written and waits
+  run skip_exits --dry-run
+  assert_output 'hold	game	ub-7	unclear
+exits: hold 1'
+  skip_exits
+  assert_equal "$EXITS_HELD" 1
+  run skip_exits --dry-run
+  assert_output --regexp '^exits: *$'
+  # a brief written to ub-1 makes it the judge's again
+  jq -c 'if .id == "ub-1" then .details = ["goal: g", "check: c"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  run unjudged_rows
+  assert_output --partial '"key":"ub-1"'
+}

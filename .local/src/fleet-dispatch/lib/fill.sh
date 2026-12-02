@@ -32,7 +32,7 @@ picks() {
           select(($d == null or $d.verdict != "failed") and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
         else
           ($c | triage_red) as $red
-          | select($d != null and ($d.verdict == "dispatch" or ($d | red_unclear($c)))
+          | select($c.unbriefed != true and $d != null and ($d.verdict == "dispatch" or ($d | red_unclear($c)))
               and (eff_size($d) | IN("S", "M"))
               and ($d.clear == true or $red) and $d.agent_only == true and ($d | usable($prules)) and ($d | holds($c))
               and ($d.tier | type) == "number" and $d.tier <= $c.tier and $c.tier <= $max
@@ -71,8 +71,10 @@ board_fresh() {
 # unjudged_rows ->the open rows no verdict covers yet, tier-3 rows and day candidates, once each. A
 # row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
 # judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
-# A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work.
-unjudged_rows() { { t3_rows "$(judged_keys)"; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .lane, .key])[]'; }
+# A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work. Nor is an
+# `unbriefed` row (DISPATCH_UNBRIEFED_UNCLEAR): it has no brief, so it is unclear without a judge call
+# (skip_exits gives it the plan exit).
+unjudged_rows() { { t3_rows "$(judged_keys)"; cmd_candidates; } | jq -sc 'map(select((.gated | not) and (.unbriefed | not))) | unique_by([.project, .lane, .key])[]'; }
 
 # fill_now <room> -- `fill` by hand: up to <room> day picks (fill_day).
 fill_now() { fill_day "$1"; }
@@ -690,7 +692,7 @@ cmd_fill() {
 # A row with a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
-  local judged="$1" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
+  local judged="$1" prof name sheet _v stage draft scope repo key text body t line n x planned unb dj dsig board gates pidle recs
   local prio priority cleanup sprint uncommitted rsize
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
@@ -734,8 +736,7 @@ t3_rows() {
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
         ! floor_pass || floor_row "$name" "$text" "$gates" "$key" || continue
         row_sig_set "$text"; line=$SIG
-        x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
-        planned=${x%%$'\t'*} dj=${x#*$'\t'}
+        x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t0\t""'}; IFS=$'\t' read -r planned unb dj <<<"$x"
         detail_sig_set "$dj"; dsig=$DSIG
         held "$name" agent "$key" "$line" "$dsig" && continue
         prio_text_rank_set "$text"; prio=$PRIO
@@ -744,7 +745,7 @@ t3_rows() {
         row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
         row_size_set "$text"; rsize=$SIZE
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
-        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_RS"
+        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_US$unb$ROW_RS"
       done <<<"$board"
       [ -z "$recs" ] || jq -Rsc --arg project "$name" --arg stage "$stage" --arg repo "$repo" \
         --arg obs "$DISPATCH_T3_OBSERVER" --arg profile "$prof" --arg pidle "$pidle" \
@@ -752,13 +753,14 @@ t3_rows() {
           .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig | (.[4] | fromjson) as $planned
           | .[5] as $body | .[6] as $line | (.[7] | fromjson) as $prio | .[8] as $priority | (.[9] | fromjson) as $order
           | .[10] as $rsize | (.[11] | fromjson) as $cleanup | (.[12] | fromjson) as $frank | (.[13] | fromjson) as $sprint
-          | (.[14] | fromjson) as $uncommitted | .[15] as $gates | .[16] as $rtier
+          | (.[14] | fromjson) as $uncommitted | .[15] as $gates | .[16] as $rtier | (.[17] | fromjson) as $unb
           | {profile: $profile, project: $project, stage: $stage, lane: "agent", key: $key,
             text: $text, repo: $repo, prio: $prio, priority: $priority, tier: 3, row_tier: (if $rtier == "" then null else ($rtier | tonumber) end), line: $line, order: $order, wrank: 0, frank: $frank, row_size: $rsize,
             cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted,
             details: $details, dsig: $dsig, planned: ($planned == 1),
             rank: (if ($body | test("(^| )#requested( |$)")) then -1 elif ($body | test($obs; "i")) then 0 else 1 end)}
             + (if $pidle != "" then {pool_idle: $pidle} else {} end)
+            + (if $unb == 1 and $gates == "" then {unbriefed: true} else {} end)
             + (if $gates != "" then {gated: true, gates: $gates} else {} end))' <<<"$recs"
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
@@ -777,7 +779,7 @@ t3_ready() {
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
     | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}
       else
-        select($d != null and $d.verdict == "dispatch" and ($d.tier == 3 or $c.row_tier == 3)
+        select($c.unbriefed != true and $d != null and $d.verdict == "dispatch" and ($d.tier == 3 or $c.row_tier == 3)
           and (eff_size($d) | IN("S", "M")) and $d.clear == true and $d.agent_only == true
           and ($d | usable($prules)) and ($d | holds($c))
           and ($d.area | type) == "string" and $d.area != "")

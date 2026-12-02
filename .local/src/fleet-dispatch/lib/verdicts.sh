@@ -216,6 +216,15 @@ human_merge_set() {
 HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
   "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" end;
 '
+# PLAN_EXIT_JQ: plan_exit_row($parents; $elig; $ss) -> this agent row takes a synthetic plan exit with no verdict (rules too-big and
+# unclear): not an epic or a parent, in a project the judge covers, no failed session, no #after/ or #pr/ gate, and no exit on record
+# but a spent plan (the row now has its goal, the `planned` of ROW_JQ).
+PLAN_EXIT_JQ='def plan_exit_row($parents; $elig; $ss): (.type // "") != "epic" and ($parents[.id] | not)
+  and (.project as $pj | $elig | index($pj)) != null
+  and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
+  and (any((.tags_cased // .tags // [])[]?; startswith("after/") or startswith("pr/")) | not)
+  and (($ss.rows["\(.project)\t\(.id)"].exit == null) or ($ss.rows["\(.project)\t\(.id)"].exit == "plan" and planned));
+'
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row.
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
@@ -255,6 +264,10 @@ HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
 #    on record for its id) that is still L takes the hold exit, as a planned too-big skip does, whatever
 #    verdict or rehome came after that plan: the planner only wrote the same plan again (ar-5230: 15 of 46
 #    inbox-plan misses in a week). A goal a person wrote, with no plan exit on record, still plans.
+#  - unbriefed (DISPATCH_UNBRIEFED_UNCLEAR on): an agent row with no brief (row-facts' `unbriefed`: no `goal:` and `check:` detail
+#    line, and no epic, triage red, ask row or story row) is never judged: with no verdict it takes the plan exit as rule `unclear`, as
+#    the judge would have said it. Not a parent, a failed row, one in a project the judge does not cover, one with a gate tag (GATE_ST),
+#    or one with a spent plan exit (a plan the row still lacks a check after, tagged once: a `goal:` row held).
 #  - human-merge: a row no worker takes whose text names a DISPATCH_T3_SKIP word (nobody_why's "tier3
 #    skip") is never judged, since t3_rows leaves it out, so with no verdict it takes the human exit as rule
 #    `human-merge`: the human-merge list never starts unattended, and on the agent lane such a row stalled
@@ -301,9 +314,9 @@ skip_exits() {
   # exit and failure from the raw verdicts (exits_size_state).
   local elig ss; elig=$(exits_eligible); ss=$(exits_size_state)
   rows=$(jq -r --argjson prules "$(policy_rules)" --argjson n "$DISPATCH_DETAIL_CHARS" \
-      --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
+      --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --argjson unb "$DISPATCH_UNBRIEFED_UNCLEAR" --argjson gt "$(printf '%s\n' "${!GATE_ST[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" --slurpfile ssf <(printf '%s\n' "$ss") \
       --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ"'
+      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ$PLAN_EXIT_JQ"'
     ($v | map(select((.lane == "agent" or .lane == "human") and .verdict == "skip" and .exit == null and usable($prules)))
        | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | ($v | map(select(.lane == "agent" and .exit != null))
@@ -323,12 +336,10 @@ skip_exits() {
         "\(.profile)\t\(.project)\t\(.id)\t\($d.line)\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\t\(planned)\t\($d | tojson)\t\(.raw)"
       elif $off[.type // ""] and ($parents[.id] | not) and ($gone["\(.project)\t\(.id)"] | not) then
         "\(.profile)\t\(.project)\t\(.id)\t-\t-\t\(details_json($n))\tkind\t\(.requested == true)\tfalse\t\({project, lane: "agent", key: .id, verdict: "skip", rule: "kind", reason: "kind \(.type) is off", at: $at, policy: $sig} | tojson)\t\(.raw)"
-      elif ((.size // "") | ascii_downcase | IN("l", "xl")) and (.type // "") != "epic" and ($parents[.id] | not)
-          and (.project as $pj | $elig | index($pj)) != null
-          and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
-          and (any((.tags_cased // .tags // [])[]?; startswith("after/") or startswith("pr/")) | not)
-          and (($ss.rows["\(.project)\t\(.id)"].exit == null) or ($ss.rows["\(.project)\t\(.id)"].exit == "plan" and planned)) then
+      elif ((.size // "") | ascii_downcase | IN("l", "xl")) and plan_exit_row($parents; $elig; $ss) then
         "\(.profile)\t\(.project)\t\(.id)\t-\t-\t\(details_json($n))\ttoo-big\t\(.requested == true)\t\(planned and $ss.sent[.id] == true)\t\({project, lane: "agent", key: .id, verdict: "skip", size: (.size | ascii_upcase), rule: "too-big", reason: "row is size \(.size | ascii_upcase)", at: $at, policy: $sig} | tojson)\t\(.raw)"
+      elif $unb == 1 and unbriefed and plan_exit_row($parents; $elig; $ss) and (any((.tags_cased // .tags // [])[]?; . as $t | $gt | index($t)) | not) then
+        "\(.profile)\t\(.project)\t\(.id)\t-\t-\t\(details_json($n))\tunclear\t\(.requested == true)\t\(planned and $ss.sent[.id] == true)\t\({project, lane: "agent", key: .id, verdict: "skip", clear: false, rule: "unclear", reason: "no brief: no goal and check detail lines (DISPATCH_UNBRIEFED_UNCLEAR)", at: $at, policy: $sig} | tojson)\t\(.raw)"
       else empty end' <<<"$board")
   # raw last: read hands it the rest of the line; details_json and the verdict are JSON, with no bare
   # tab. No field is empty: a tab is IFS whitespace, so read would fold an empty one into its neighbour
@@ -384,8 +395,9 @@ skip_exits() {
     esac
     [ "$e" = hold ] || EXITS_TAKEN=$(( EXITS_TAKEN + 1 ))
     mkdir -p "$DIR"   # a kind exit can be the first verdict on record
-    # a sized row's verdict holds for the row as it reads now, as a judge's does
-    [ "$rule" != too-big ] || [ "$line" != - ] || d=$(jq -c --arg l "$(row_sig "$raw")" '. + {line: $l}' <<<"$d")
+    # a sized or unbriefed row's verdict holds for the row as it reads now, as a judge's does (an unbriefed one's also for its details)
+    [[ ! $rule =~ ^(too-big|unclear)$ ]] || [ "$line" != - ] || d=$(jq -c --arg l "$(row_sig "$raw")" '. + {line: $l}' <<<"$d")
+    [ "$rule" != unclear ] || [ "$dsig" != - ] || [[ $d != *'"reason":"no brief:'* ]] || d=$(jq -c --arg s "$(detail_sig "$dj")" '. + {dsig: $s}' <<<"$d")
     jq -c --arg e "$e" --arg at "$(date -Iseconds)" '. + {exit: $e, exit_at: $at}' <<<"$d" >> "$VERDICTS"
   done <<<"$rows"
   if [ -n "$dry" ]; then
@@ -691,6 +703,7 @@ cmd_suggest() {
              size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
         (if triage_queued then "fleet-bench triage queues it" else empty end),
+        (if .unbriefed then "no brief: unclear without a judge call (DISPATCH_UNBRIEFED_UNCLEAR)" else empty end),
         (if (.gated | not) and (.size | IN("L", "XL")) then "size/l: too big for a pick" else empty end),
         (if ((.gated | not) and .verdict == "skip") or .verdict == "failed" then "judge: \(.verdict)\(if .reason != "" then ", \(.reason)" else "" end)" else empty end),
         (if .held then "area held by a queue item" else empty end)]})
