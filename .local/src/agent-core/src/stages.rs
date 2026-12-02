@@ -172,7 +172,8 @@ mod tests {
         assert!(exits.contains(&"dropped") && exits.contains(&"cancelled"));
         assert!(r.exits.iter().all(|m| m.to.is_none() && !m.from.is_empty()));
         assert!(r.arrows.iter().all(|a| !a.owner.is_empty()));
-        let no_id = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [], "loops": [{"id": ""}]}"#;
+        let no_id =
+            r#"{"states": [{"id": "done", "label": "done"}], "arrows": [], "loops": [{"id": ""}]}"#;
         assert!(parse(no_id).is_err());
     }
 

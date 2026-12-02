@@ -28,7 +28,11 @@ fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(resolve("waiting").map(|t| t.id), Some("home"));
     assert_eq!(resolve("Overview").map(|t| t.id), Some("home"));
     assert_eq!(resolve("numbers").map(|t| t.id), Some("home"));
-    assert_eq!(resolve("QUEUE").map(|t| t.id), Some("flow"), "the Queue tab is Flow");
+    assert_eq!(
+        resolve("QUEUE").map(|t| t.id),
+        Some("flow"),
+        "the Queue tab is Flow"
+    );
     assert_eq!(resolve("Flow").map(|t| t.id), Some("flow"));
     assert_eq!(resolve("focus").map(|t| t.id), Some("daily"));
     assert_eq!(resolve("Outbox").map(|t| t.id), Some("daily"));

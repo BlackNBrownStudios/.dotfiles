@@ -561,14 +561,19 @@ fn arrow_moves(n: &mut Node, moves: Option<u64>, stages: &Stages) {
         (None, Some(m)) => format!("switch: open, 24h: {m} moves"),
         (None, None) => "switch: open, 24h: not counted".to_string(),
     };
-    n.facts
-        .splice(0..0, [format!("{}, owner: {}", row.path, row.owner), switch]);
+    n.facts.splice(
+        0..0,
+        [format!("{}, owner: {}", row.path, row.owner), switch],
+    );
 }
 
 /// The note under the loops and exits when the snapshot could not count one of them.
 fn moves_note(p: Option<&Pipeline>, has_lines: bool) -> Option<String> {
     p.filter(|p| (p.loops.is_none() || p.exits.is_none()) && has_lines)?;
-    Some("loops and exits: the snapshot could not count them (the ledger was unreadable)".to_string())
+    Some(
+        "loops and exits: the snapshot could not count them (the ledger was unreadable)"
+            .to_string(),
+    )
 }
 
 impl Rail {
@@ -612,8 +617,18 @@ impl Rail {
         for n in nodes.iter_mut().filter(|n| n.kind == "arrow") {
             arrow_moves(n, step_of(p, &n.key).and_then(|s| s.moves_24h), stages);
         }
-        let loops = lanes("loop", &stages.loops, p.and_then(|p| p.loops.as_ref()), stages);
-        let exits = lanes("exit", &stages.exits, p.and_then(|p| p.exits.as_ref()), stages);
+        let loops = lanes(
+            "loop",
+            &stages.loops,
+            p.and_then(|p| p.loops.as_ref()),
+            stages,
+        );
+        let exits = lanes(
+            "exit",
+            &stages.exits,
+            p.and_then(|p| p.exits.as_ref()),
+            stages,
+        );
         let moves_note = moves_note(p, !(loops.is_empty() && exits.is_empty()));
         let most = nodes
             .iter()
@@ -983,7 +998,10 @@ pub(crate) mod tests {
         }];
         let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), 0);
         let n = node_at(&r, "promote");
-        assert_eq!((n.count.as_deref(), n.sub.as_str()), (Some("12/24h"), "14%"));
+        assert_eq!(
+            (n.count.as_deref(), n.sub.as_str()),
+            (Some("12/24h"), "14%")
+        );
         assert_eq!(
             n.facts,
             [
@@ -1155,23 +1173,38 @@ pub(crate) mod tests {
         let r = Rail::build(Some(&queue()), Some(&Ok(Some(p))), &stages(), 0);
         let ids = |v: &[Node]| v.iter().map(|n| n.key.clone()).collect::<Vec<_>>();
         let want = |k: &str, v: &[agent_core::stages::MoveDef]| {
-            v.iter().map(|m| format!("{k}:{}", m.id)).collect::<Vec<_>>()
+            v.iter()
+                .map(|m| format!("{k}:{}", m.id))
+                .collect::<Vec<_>>()
         };
         assert_eq!(ids(&r.loops), want("loop", &reg.loops));
         assert_eq!(ids(&r.exits), want("exit", &reg.exits));
-        let back = r.loops.iter().find(|n| n.key == "loop:back-to-queue").unwrap();
+        let back = r
+            .loops
+            .iter()
+            .find(|n| n.key == "loop:back-to-queue")
+            .unwrap();
         assert_eq!(
             (back.label.as_str(), back.count.as_deref(), back.kind),
             ("back to queue", Some("41"), "loop")
         );
         assert_eq!(back.facts[0], "on a PR -> up next");
         assert!(back.facts.contains(&"24h: 41".to_string()));
-        assert!(back.facts.iter().any(|f| f.starts_with("causes: land land-failed")));
+        assert!(back
+            .facts
+            .iter()
+            .any(|f| f.starts_with("causes: land land-failed")));
         let cancelled = r.exits.iter().find(|n| n.key == "exit:cancelled").unwrap();
-        assert_eq!(cancelled.facts[0], "leaves from up next or running or on a PR or needs you");
+        assert_eq!(
+            cancelled.facts[0],
+            "leaves from up next or running or on a PR or needs you"
+        );
         assert_eq!(r.moves_note, None);
         // The entries open in one walk: steps, loops, exits.
-        assert_eq!(r.all().count(), r.nodes.len() + r.loops.len() + r.exits.len());
+        assert_eq!(
+            r.all().count(),
+            r.nodes.len() + r.loops.len() + r.exits.len()
+        );
     }
 
     #[test]

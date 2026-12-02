@@ -203,13 +203,7 @@ fn pad(text: String, w: usize) -> String {
 
 /// The line across the page: labels joined by arrows, each step's count and age under its label.
 /// `at` is the open step, None while a loop or an exit is the open entry.
-fn wide(
-    r: &Rail,
-    at: Option<usize>,
-    widths: &[usize],
-    p: Palette,
-    out: &mut Vec<Line<'static>>,
-) {
+fn wide(r: &Rail, at: Option<usize>, widths: &[usize], p: Palette, out: &mut Vec<Line<'static>>) {
     let mut labels = vec![];
     let mut counts = vec![];
     let mut subs = vec![];
@@ -394,10 +388,7 @@ mod tests {
     #[test]
     fn at_80_columns_it_is_the_mockup_with_the_worst_step_open() {
         let t = text(&rail(), &LineView::default(), 80);
-        assert_eq!(
-            t[0],
-            "FLOW  as of 09:41  [ ] step  { } problem  o graph"
-        );
+        assert_eq!(t[0], "FLOW  as of 09:41  [ ] step  { } problem  o graph");
         assert_eq!(
             t[1],
             "inbox -> agent backlog -> QUEUED   -> running -> needs you -> done 24h"
@@ -498,7 +489,12 @@ mod tests {
         assert_eq!(r.nodes[v.at(&r)].key, "inbox");
     }
 
-    fn moved(kind: &'static str, id: &'static str, label: &'static str, count: Option<&str>) -> Node {
+    fn moved(
+        kind: &'static str,
+        id: &'static str,
+        label: &'static str,
+        count: Option<&str>,
+    ) -> Node {
         let mut n = node(id, label, "", "24h");
         n.key = format!("{kind}:{id}");
         n.kind = kind;
@@ -524,15 +520,25 @@ mod tests {
         let t = text(&with_moves(), &LineView::default(), 80);
         let at = t.iter().position(|l| l.starts_with("loops 24h")).unwrap();
         assert_eq!(t[at], "loops 24h  back to queue 41  requeue 3");
-        assert_eq!(t[at + 1], "exits 24h  dropped 2  capped -", "a ledger it could not read is `-`, never 0");
+        assert_eq!(
+            t[at + 1],
+            "exits 24h  dropped 2  capped -",
+            "a ledger it could not read is `-`, never 0"
+        );
         // Negative control: a registry with no loops or exits draws neither line.
         let bare = text(&rail(), &LineView::default(), 80);
-        assert!(bare.iter().all(|l| !l.starts_with("loops") && !l.starts_with("exits")));
+        assert!(bare
+            .iter()
+            .all(|l| !l.starts_with("loops") && !l.starts_with("exits")));
         // A planted loop is one more entry on its line.
         let mut r = with_moves();
         r.loops.push(moved("loop", "planted", "planted", Some("9")));
         let t = text(&r, &LineView::default(), 80);
-        assert!(t.iter().any(|l| l == "loops 24h  back to queue 41  requeue 3  planted 9"), "{t:?}");
+        assert!(
+            t.iter()
+                .any(|l| l == "loops 24h  back to queue 41  requeue 3  planted 9"),
+            "{t:?}"
+        );
     }
 
     #[test]
@@ -546,20 +552,38 @@ mod tests {
         // worst is queued (2): four steps on is the first loop, past the six steps' end.
         assert_eq!(r.all().nth(v.at(&r)).unwrap().key, "loop:back-to-queue");
         let t = text(&r, &v, 80);
-        assert!(t.iter().any(|l| l.starts_with("loops 24h  BACK TO QUEUE 41")), "{t:?}");
+        assert!(
+            t.iter()
+                .any(|l| l.starts_with("loops 24h  BACK TO QUEUE 41")),
+            "{t:?}"
+        );
         assert!(t.iter().any(|l| l == "  review -> queued"), "{t:?}");
-        assert!(t.iter().all(|l| !l.starts_with("STOPPED queued")), "the step's detail is shut: {t:?}");
+        assert!(
+            t.iter().all(|l| !l.starts_with("STOPPED queued")),
+            "the step's detail is shut: {t:?}"
+        );
         for _ in 0..9 {
             v.key(KeyCode::Char(']'), &r);
         }
-        assert_eq!(r.all().nth(v.at(&r)).unwrap().key, "exit:capped", "stops at the last exit");
-        assert_eq!(v.key(KeyCode::Char('}'), &r), Took::No, "a loop has no problems to walk");
+        assert_eq!(
+            r.all().nth(v.at(&r)).unwrap().key,
+            "exit:capped",
+            "stops at the last exit"
+        );
+        assert_eq!(
+            v.key(KeyCode::Char('}'), &r),
+            Took::No,
+            "a loop has no problems to walk"
+        );
     }
 
     #[test]
     fn at_phone_width_a_long_loops_line_wraps_under_its_head() {
         let t = text(&with_moves(), &LineView::default(), 30);
-        assert!(t.iter().any(|l| l == "loops 24h  back to queue 41"), "{t:?}");
+        assert!(
+            t.iter().any(|l| l == "loops 24h  back to queue 41"),
+            "{t:?}"
+        );
         assert!(t.iter().any(|l| l == "           requeue 3"), "{t:?}");
         assert!(t.iter().all(|l| l.chars().count() <= 30), "{t:?}");
     }

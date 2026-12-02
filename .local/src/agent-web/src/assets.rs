@@ -460,7 +460,9 @@ mod tests {
         assert!(include_str!("../src/index.html").contains("<section id=\"flow\""));
         // The rail is a header, never a fold, and draws the registry's loops and exits.
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("railMoves(\"Loops, 24h\"") && flow.contains("railMoves(\"Exits, 24h\""));
+        assert!(
+            flow.contains("railMoves(\"Loops, 24h\"") && flow.contains("railMoves(\"Exits, 24h\"")
+        );
         assert!(!flow.contains("pfold"));
     }
 
