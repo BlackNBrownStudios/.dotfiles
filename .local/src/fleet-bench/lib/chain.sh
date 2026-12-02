@@ -356,10 +356,12 @@ inbox_lines() {
 # ingest_flow <now> [<flow>] -> {doors, out, arrows, loops, exits} over the 24h of the notes ingest record before <now>;
 # fails when the record cannot be read. <flow> is pipeline_registry's `flow`: the registry's arrows, loops and exits
 # with their ledger specs. loops and exits are {<id>: n}, the events each one's ledger names (flow.json: stage and
-# action, and `where`, `has` and `unless` on other fields), in the registry's order. arrows is {<id>: n}, the events
-# of the arrow's ledger stage and actions that no loop or exit names and that no loop lists among its `causes` (a
-# cause "<stage> <action>" is the dispatch or land record of a move the loop already counts), so a forward count
-# is forward moves only: a reap or failed land that moved the item back shows once, as its loop (plan expressive-conjuring-twilight P3). doors: one {door, rows, lines} per writer (door: human, a runner by its
+# action, and `where`, `has` and `unless` on other fields), in the registry's order. arrows is {<id>: n}, the
+# arrow's forward moves only: the events its ledger `forward` list names (each an action with the same `where`, `has`
+# and `unless`, the arrow's ledger stage), counted once per `distinct` field when the ledger names one (dispatch
+# starts an item more than once: 659 starts were 491 items on 2026-12-02). A capture that only reached the inbox,
+# a held or refused promote, a reap, a failed land and a settle are no forward move, so they are not listed
+# (plan we-ned-to-sclen-lexical-rossum P0). doors: one {door, rows, lines} per writer (door: human, a runner by its
 # conf NAME in LEDGER_CONF_DIR, else session), most first. rows are the rows it put on a board (an
 # added row, or an inbox line it filed); lines are what it put in an inbox, which triage later files
 # under its own door. out: {merged, done, dup, moved, dropped}, each event counted by out_kind.
@@ -389,26 +391,32 @@ ingest_flow() {
                | sort_by([-(.rows + .lines), .door])),
        out: (reduce ($ev[] | out_kind) as $k ({merged: 0, done: 0, dup: 0, moved: 0, dropped: 0}; .[$k] += 1)),
        loops: counts($flow.loops; $ev), exits: counts($flow.exits; $ev),
-       arrows: (($flow.loops // [] | map(.causes[]?)) as $causes | ([$flow.loops[]?, $flow.exits[]?] | map(.ledger)) as $moves
-         | [$flow.arrows[]? | . as $a | {key: $a.id, value: ([$ev[] | select(.stage == $a.stage and (.action | IN($a.actions[]?))
-              and ("\(.stage) \(.action)" | IN($causes[]) | not)
-              and (. as $e | any($moves[]; . as $m | $e | hit($m)) | not))] | length)}] | from_entries)}' "$BENCH_INGEST"
+       arrows: ([$flow.arrows[]? | . as $a
+         | [$ev[] | select(.stage == $a.stage) | . as $e | select(any($a.forward[]; . as $m | $e | hit($m + {stage: $a.stage})))] as $moved
+         | {key: $a.id, value: (if $a.distinct == null then $moved | length
+              else [$moved[] | (.[$a.distinct] // "") as $k | if $k == "" then "ts:\(.ts)" else "id:\($k)" end] | unique | length end)}]
+         | from_entries)}' "$BENCH_INGEST"
 }
 
 # pipeline_registry -> {states: [<id>], stages: [{id, from, to}], flow: {arrows, loops, exits}} from the flow registry,
 # in its order; says so and fails when it cannot be read, names no state, has a state or arrow with no id, or a
-# loop or exit whose ledger is not a stage and an action or whose where, unless or has is not lists of strings, or two
-# arrows, loops or exits with one id (ingest_flow counts them by it; an arrow with no ledger stage and actions has no count). The registry's `arrows`
+# loop or exit whose ledger is not a stage and an action or an arrow whose ledger forward is not a list of actions,
+# or whose where, unless or has is not lists of strings, or two
+# arrows, loops or exits with one id (ingest_flow counts them by it; an arrow with no ledger stage and a non-empty forward list has no count, and flow_registry.bats requires one). The registry's `arrows`
 # go out under `stages` on purpose: pipeline.json and its readers keep that key until the Flow tab phases
 # (plan expressive-conjuring-twilight P4, P5) rename it with them. `flow` is what ingest_flow counts.
 pipeline_registry() {
   jq -ce '{states: [.states[].id], stages: [.arrows[] | {id, from, to}],
-      flow: {arrows: [.arrows[] | select((.ledger.stage | type) == "string" and (.ledger.actions | type) == "array") | {id, stage: .ledger.stage, actions: .ledger.actions}],
-             loops: [(.loops // [])[] | {id, causes, ledger}], exits: [(.exits // [])[] | {id, ledger}]}}
+      flow: {arrows: [.arrows[] | select((.ledger.stage | type) == "string" and (.ledger.forward | type) == "array" and .ledger.forward != []) | {id, stage: .ledger.stage, forward: .ledger.forward, distinct: .ledger.distinct}],
+             loops: [(.loops // [])[] | {id, ledger}], exits: [(.exits // [])[] | {id, ledger}]}}
     | select(.states != [] and all(.states[], .stages[].id; type == "string")
         and all(.flow.loops[], .flow.exits[]; (.id | type == "string") and (.ledger.stage | type == "string") and (.ledger.action | type == "string")
           and all([.ledger.where, .ledger.unless][]; . == null or (type == "object" and all(.[]; type == "array" and all(.[]; type == "string"))))
           and (.ledger.has == null or (.ledger.has | type == "array" and all(.[]; type == "string"))))
+        and all(.flow.arrows[]; (.distinct == null or (.distinct | type == "string"))
+          and all(.forward[]; (.action | type == "string")
+            and all([.where, .unless][]; . == null or (type == "object" and all(.[]; type == "array" and all(.[]; type == "string"))))
+            and (.has == null or (.has | type == "array" and all(.[]; type == "string")))))
         and all(.flow.arrows, .flow.loops, .flow.exits; ([.[].id] | length) == ([.[].id] | unique | length)))' "$(stage_file)" 2>/dev/null ||
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }

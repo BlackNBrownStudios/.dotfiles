@@ -103,6 +103,13 @@ check_schema() {
     (.arrows[]? | select((.folds | type) != "array") | "arrow \(.id // "?"): folds is not a list"),
     (.arrows[]? | select((.ledger.stage | type) != "string" or (.ledger.actions | type) != "array" or (.ledger.actions | length) == 0)
       | "arrow \(.id // "?"): ledger needs a stage and a non-empty actions list"),
+    (.arrows[]? | . as $a | (.ledger.forward // null) as $f
+      | (if ($f | type) == "array" and ($f | length) > 0 and all($f[]; type == "object" and (.action | type) == "string"
+            and fields("where") and fields("unless") and ((has("has") | not) or (.has | strs))) then empty
+         else "arrow \($a.id // "?"): ledger forward needs a non-empty list of actions, each with where, unless and has as field lists" end),
+        (($f | if type == "array" then .[] else empty end) | select(type == "object" and (.action | type) == "string") | . as $m | select(($a.ledger.actions // []) | index($m.action) | not)
+          | "arrow \($a.id // "?"): forward \(.action) is no action of its ledger"),
+        (if ($a.ledger.distinct == null) or ($a.ledger.distinct | type) == "string" then empty else "arrow \($a.id // "?"): ledger distinct is not a field name" end)),
     ((.states // []) | map(.id)) as $ids | (.points // []) as $pts
     | (.arrows[]? | select(([.from, .to] - $ids - $pts | length) > 0) | "arrow \(.id // "?"): from or to is no state or point"),
     (([(.arrows[]?.ledger, .ledger_other[]?) | .stage as $st | .actions[]? | "\($st) \(.)"]) as $takes
@@ -112,8 +119,7 @@ check_schema() {
         (($m.from // []) - $ids - $pts | select(length > 0) | "\($m.kind) \($m.id // "?"): from \(join(" ")) is no state or point"),
         (if $m.kind == "loop" then
            (if ($m.to | strs) and ($m.to | length) > 0 then empty else "loop \($m.id // "?"): to is not a non-empty list" end),
-           (($m.to // []) - $ids | select(length > 0) | "loop \($m.id // "?"): to \(join(" ")) is no state"),
-           (if $m.causes | strs then empty else "loop \($m.id // "?"): causes is not a list of strings" end)
+           (($m.to // []) - $ids | select(length > 0) | "loop \($m.id // "?"): to \(join(" ")) is no state")
          elif has("to") then "exit \($m.id // "?"): has a to, but an exit leaves the flow" else empty end),
         (if ($m.ledger.stage | type) == "string" and ($m.ledger.action | type) == "string" then
            (if $takes | index("\($m.ledger.stage) \($m.ledger.action)") then empty
@@ -150,6 +156,16 @@ check_schema() {
   assert_output --partial 'ledger action land merged is listed twice'
 }
 
+@test "negative control: an arrow with no forward list, a forward action its ledger does not take, a distinct that is no name are reported" {
+  jq '.arrows[0].ledger |= del(.forward) | .arrows[1].ledger.forward += [{"action": "vanished"}] | .arrows[2].ledger.distinct = 7
+      | .arrows[3].ledger.forward[0].where = {"lane": "agent"}' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_schema "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'arrow intake: ledger forward needs a non-empty list of actions'
+  assert_output --partial 'arrow promote: forward vanished is no action of its ledger'
+  assert_output --partial 'arrow dispatch: ledger distinct is not a field name'
+  assert_output --partial 'arrow land: ledger forward needs a non-empty list of actions'
+}
+
 @test "negative control: an arrow with no tag key, a non-string action, a not_arrows row with no why, a state with no store are reported" {
   jq '.arrows[1] |= del(.tag) | .arrows[2].ledger.actions += [7] | .not_arrows += [{"id": "x"}] | .states[2] |= del(.store)' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
   run check_schema "$BATS_TEST_TMPDIR/t.json"
@@ -167,7 +183,7 @@ check_schema() {
 }
 
 @test "negative control: a loop over an unknown state and an exit counted by an action no ledger stage takes are reported" {
-  jq '.loops += [{"id": "planted", "from": ["running"], "to": ["limbo"], "owner": "x", "causes": [],
+  jq '.loops += [{"id": "planted", "from": ["running"], "to": ["limbo"], "owner": "x",
         "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["running -> limbo"]}}}]
       | .exits += [{"id": "vanished", "from": ["inbox"], "owner": "x", "ledger": {"stage": "intake", "action": "vanished"}}]' \
     "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
