@@ -645,6 +645,56 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
 }
 
+@test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over takes it only from its poster (ar-5878)" {
+  # 2026-12-02: razer ucp-3993 joined Qk1a5F (agent-ask attach_session), which home-config-agent-2 posted and its queued
+  # item held through ask:Qk1a5F=ssh+token; the ar-764 hand-over took the ask from every waiter, so it read STALLED 4.5h.
+  landed_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/home-config" "$HOME/.agent/queue/queued"
+  local hold="$HOME/.agent/queue/queued/20261202-100000-hc-p2.md"
+  # hold_item <sessions>: the poster's next phase, queued behind Jn1
+  hold_item() {
+    printf 'slug: hc-p2\nproject: home-config\nmode: oneshot\npriority: high\ntags: ask:Jn1=ssh+token\nfrom: human\nagent: claude\nqueued: 2026-12-02T10:00:00Z\nsessions: %s\n---\nland PR 1922\n' "$1" > "$hold"
+  }
+  printf 'id: Jn1\nstatus: pending\nsession: hc-agent-2\nclaude_session: sid-poster\nclaude_session: sid-9\n' > "$ASK_ROOT/home-config/Jn1.md"
+  hold_item sid-poster
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r .asks <<<"$output")" = 1 ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Jn1' ]
+  # negative control: this session posted it, so the queued item took it over
+  printf 'id: Jn1\nstatus: pending\nsession: s1\nclaude_session: sid-9\nclaude_session: sid-late\n' > "$ASK_ROOT/home-config/Jn1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .asks <<<"$output")" = 0 ]
+  [ "$(jq -r .own_asks <<<"$output")" = 1 ]
+  # negative control: a joiner whose own run is a session of the holding item handed it over too
+  printf 'id: Jn1\nstatus: pending\nsession: hc-agent-2\nclaude_session: sid-poster\nclaude_session: sid-9\n' > "$ASK_ROOT/home-config/Jn1.md"
+  hold_item 'sid-poster sid-9'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .asks <<<"$output")" = 0 ]
+}
+
+@test "end to end: a fleet worker's row joins its running item, which records the bare server:session, by session id (ar-5878)" {
+  # 2026-12-02: every razer row read moved: on its own running item (session: lab:unity-core-playground-agent-3 against
+  # the row's razer-laptop@lab:...), so the asks and plan of that item went unread.
+  landed_fixture
+  worker_ssh
+  queue_item running lab:s1
+  local f="$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  sed -i '/^---$/i sessions: sid-9' "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  local w; w="$(jq -c 'select(.host == "razer-laptop")' <<<"$output")"
+  [ -n "$w" ]
+  assert_equal "$(jq -r '.item | if type == "object" then .is else . end' <<<"$w" | cut -d: -f1)" own
+  # negative control: an item whose sessions: lack this id is not the worker's, though its server:session matches
+  sed -i 's/^sessions: .*/sessions: sid-other/' "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  w="$(jq -c 'select(.host == "razer-laptop")' <<<"$output")"
+  refute [ "$(jq -r '.item | if type == "object" then .is else . end' <<<"$w" | cut -d: -f1)" = own ]
+}
+
 @test "end to end: a red PR on a red base that another live item claims waits on that item, not STALLED CI red (ar-1513)" {
   # platform#1493 sat red behind develop's Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it.
   landed_fixture
