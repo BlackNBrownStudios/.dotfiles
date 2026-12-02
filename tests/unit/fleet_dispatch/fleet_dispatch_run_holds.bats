@@ -51,6 +51,13 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
   run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
   assert_output '["",true,null]'
+  # Marked again, stats holds it too, and once it starts before a pass clears the mark it is ready at its start.
+  agent-queue set fix-hc outside_hold="cluster infra: k3s nodes red" >/dev/null
+  run bash -c "agent-queue stats --json 2>/dev/null | jq -c '.sitting | [.runnable, .held_by.cluster]'"
+  assert_output '[0,1]'
+  agent-queue move fix-hc running >/dev/null
+  run bash -c "agent-queue list --json --state running 2>/dev/null | jq -r 'select(.slug == \"fix-hc\") | .ready == .started'"
+  assert_output true
 }
 
 # ar-5793 (ask wkvV3B): ar-5373 waited 114m at 34-49 live against a target of 25, and tripped chain-lag (ar-4436).

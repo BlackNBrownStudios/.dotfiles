@@ -303,7 +303,8 @@ cmd_stats() {
     (map(select(.state == "done"))) as $done
     | (map(select(.state == "queued"))) as $queued
     # An item with no queued: stamp is named, never a bare "strptime/1 requires string inputs" (ar-1405).
-    | ($queued | map(select(.hold == null) | {slug, project, minutes: (if (.queued | type) == "string" then .queued | age
+    # An item another red holds (outside_hold, ITEM_JQ) is held here too, so "can start" agrees with the queued age.
+    | ($queued | map(select(.hold == null and (.outside_hold // "") == "") | {slug, project, minutes: (if (.queued | type) == "string" then .queued | age
         else error("queued item \(.slug // .file) has no queued: stamp") end)}) | sort_by(-.minutes)) as $runnable
     | {since: $since,
        active: (map(select(.state != "done")) | count_by(.state)),
@@ -314,8 +315,8 @@ cmd_stats() {
        chain: {by_priority: (handoffs | by_priority),
          h24: (handoffs | map(select((.at | fromdateiso8601) >= now - 86400)) | by_priority)},
        sitting: {queued: ($queued | length), runnable: ($runnable | length),
-         held: ($queued | map(select(.hold)) | length),
-         held_by: ($queued | map(select(.hold)) | count_by(.hold | hold_kind)),
+         held: ($queued | map(select(.hold or (.outside_hold // "") != "")) | length),
+         held_by: ($queued | map(select(.hold or (.outside_hold // "") != "") | .hold //= .outside_hold) | count_by(.hold | hold_kind)),
          runnable_age_minutes_median: ($runnable | map(.minutes) | median),
          oldest_runnable: $runnable[:3]},
        added_per_day: (map(select((.queued // "")[:10] >= $since)) | count_by(.queued[:10])),
