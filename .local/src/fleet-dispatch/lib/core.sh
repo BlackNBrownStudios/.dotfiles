@@ -450,11 +450,13 @@ queue_headroom() {
 # low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
 # when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
 # so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
-# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). Unreadable, it is DISPATCH_LOW_WATER.
+# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). The cap is read as agent-queue's aq_cap reads it
+# (AGENT_QUEUE_CAP, else the setting queue.cap; 0 is no cap), not by `agent-queue admission`, which takes 0.8s
+# against 0.04s and held CI shards past their 10 minutes. Unreadable or 0, it is DISPATCH_LOW_WATER.
 low_water() {
   local cap
-  cap=$(agent-queue admission --json 2>/dev/null | jq -er 'if .on then .limit else empty end' 2>/dev/null) || cap=''
-  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
+  cap=${AGENT_QUEUE_CAP:-$(settings get queue.cap 2>/dev/null)}
+  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
