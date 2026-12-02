@@ -795,16 +795,19 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
     assert!(node_at(&r, "queued").subs.is_empty());
 }
 
-#[test]
-fn each_verdict_line_rides_its_node_or_link_and_a_verdict_about_itself_rides_the_rail() {
-    let line = |level, text: &str, node: &'static str| Line {
+fn line(level: crate::home::Level, text: &str, node: &'static str) -> Line {
+    Line {
         level,
         text: text.into(),
         act: String::new(),
         to: crate::queue_verdict::UP_NEXT.into(),
         run: "",
         node,
-    };
+    }
+}
+
+#[test]
+fn each_verdict_line_rides_its_node_or_link() {
     let mut q = queue();
     q.verdict = Some(Verdict {
         exceptions: vec![
@@ -830,6 +833,11 @@ fn each_verdict_line_rides_its_node_or_link_and_a_verdict_about_itself_rides_the
         crate::queue_verdict::UP_NEXT
     );
     assert!(r.unplaced.is_empty());
+}
+
+#[test]
+fn a_verdict_about_itself_or_an_unknown_node_rides_the_rail() {
+    let mut q = queue();
     // NEGATIVE CONTROL: a flowing verdict says nothing anywhere, and one that could not be read
     // rides the rail as a line of its own, under no node.
     q.verdict = Some(Verdict::default());

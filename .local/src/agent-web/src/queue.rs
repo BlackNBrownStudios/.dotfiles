@@ -644,6 +644,25 @@ mod tests {
             v["needs_you"], 1,
             "the badge counts waiting whatever the view"
         );
+        // NEGATIVE CONTROL: a chip the table does not list (waiting is Home's, done Log's)
+        // falls back to up next, never to an empty or a mixed table.
+        for s in ["done", "needs%20you", "all", "nonsense"] {
+            let v = render(mixed(), &qs(&format!("s={s}")), now);
+            assert_eq!(
+                (&v["state"], slugs(&v)),
+                (&"ready".into(), vec!["q1".into()]),
+                "{s}"
+            );
+        }
+        let none = render(vec![], &QueueQuery::default(), now);
+        assert_eq!(none["table"]["shown"], 0);
+        assert!(none["table"].get("pager").is_none());
+        assert_eq!((&none["needs_you"], &none["stuck"]), (&0.into(), &0.into()));
+    }
+
+    #[test]
+    fn the_bar_has_no_state_chips_and_the_old_counts_are_gone() {
+        let v = render(mixed(), &QueueQuery::default(), at("2026-11-06T12:00:00Z"));
         // The state is the rail's pick: the bar keeps search and the dropdowns, no chips.
         assert!(v["table"]["states"].as_array().unwrap().is_empty());
         assert!(
@@ -665,20 +684,6 @@ mod tests {
         ] {
             assert!(v.get(gone).is_none(), "{gone}");
         }
-        // NEGATIVE CONTROL: a chip the table does not list (waiting is Home's, done Log's)
-        // falls back to up next, never to an empty or a mixed table.
-        for s in ["done", "needs%20you", "all", "nonsense"] {
-            let v = render(mixed(), &qs(&format!("s={s}")), now);
-            assert_eq!(
-                (&v["state"], slugs(&v)),
-                (&"ready".into(), vec!["q1".into()]),
-                "{s}"
-            );
-        }
-        let none = render(vec![], &QueueQuery::default(), now);
-        assert_eq!(none["table"]["shown"], 0);
-        assert!(none["table"].get("pager").is_none());
-        assert_eq!((&none["needs_you"], &none["stuck"]), (&0.into(), &0.into()));
     }
 
     #[test]

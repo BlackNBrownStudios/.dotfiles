@@ -138,6 +138,10 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
         };
         assert!(states.contains(chip), "{old}: {chip}");
     }
+}
+
+#[test]
+fn fleet_and_releases_old_links_open_their_inner_tabs() {
     // Fleet is Sessions now: `#fleet` and `hub --tab fleet` open Runners, its `fleet` section.
     let sessions = resolve("fleet").unwrap();
     assert_eq!(sessions.id, "sessions");
@@ -593,6 +597,10 @@ fn the_inner_tab_a_word_opens() {
     assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("models"));
     // a tab with no inner tabs has none
     assert_eq!(inner_tab(resolve("flow").unwrap(), Some("state")), None);
+}
+
+#[test]
+fn the_queue_and_flow_old_ids_land_on_the_one_table_or_home() {
     // the Queue's old table and state ids, and the Flow tab's sections per state, still land:
     // a state on the one table under its chip, what waits on the human on Home
     for (tab0, old, tab, sec, chip) in [
@@ -614,6 +622,11 @@ fn the_inner_tab_a_word_opens() {
         );
         assert_eq!(moved_chip(tab0, old).map(|m| m.1), chip, "{old}");
     }
+}
+
+#[test]
+fn releases_and_costs_inner_tabs_and_home_has_no_spend() {
+    let costs = resolve("costs").unwrap();
     // Releases: the apps and an opened one, then Flow; its old Release runs tab is Infra's.
     let rel = resolve("releases").unwrap();
     let at = |w: Option<&str>| inner_tab(rel, w).map(|i| i.id);

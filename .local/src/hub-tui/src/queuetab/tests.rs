@@ -182,7 +182,14 @@ fn the_table_opens_exceptions_first_with_every_column() {
         !open.contains("Landed") && open.contains("Sweep"),
         "it opens on active work, done one chip away\n{open}"
     );
-    // The window's line left the heading: each median sits on the rail state it measures.
+    let empty = text(&Queue::default(), &QueueView::default(), 120);
+    assert!(empty.contains("Nothing in the queue."), "{empty}");
+}
+
+#[test]
+fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
+    let q = fixture();
+    let s = text(&q, &all(), 160);
     assert!(
         !s.contains("done since") && !s.contains("to PR median"),
         "{s}"
@@ -206,8 +213,6 @@ fn the_table_opens_exceptions_first_with_every_column() {
         "{}",
         facts("queued")
     );
-    let empty = text(&Queue::default(), &QueueView::default(), 120);
-    assert!(empty.contains("Nothing in the queue."), "{empty}");
 }
 
 #[test]

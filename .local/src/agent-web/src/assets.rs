@@ -546,6 +546,35 @@ mod tests {
         }
     }
 
+    /// The view a moved section opens under: a chip opens its table under that state
+    /// (`ms=cloud`), a query under that search (`bq=release:*`): the table's view prefix, then
+    /// `s` or `q`. Runs is ci.js's `b`. The Flow tab's one table keeps the plain keys.
+    fn moved_view(tab: &str, old: &str) -> Option<String> {
+        let chip = hub_core::layout::MOVED_CHIPS
+            .iter()
+            .find(|m| m.0 == tab && m.1 == old)
+            .map(|m| {
+                let pre = if m.2 == hub_core::flow::STATE_TABLE {
+                    ""
+                } else {
+                    crate::infra::TABLES
+                        .iter()
+                        .find(|t| t.0 == m.2)
+                        .unwrap_or_else(|| panic!("no table {}", m.2))
+                        .1
+                };
+                format!("{pre}s={}", m.3.replace(' ', "%20"))
+            });
+        let query = hub_core::layout::MOVED_QUERIES
+            .iter()
+            .find(|m| m.0 == tab && m.1 == old)
+            .map(|m| {
+                assert_eq!(m.2, "runs", "{}: only ci.js's runs table is searched", m.1);
+                format!("bq={}", m.3)
+            });
+        chip.or(query)
+    }
+
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
     /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
     /// the link shapes are written once, in hub_core, and these are what it writes.
@@ -565,33 +594,7 @@ mod tests {
         let moved = hub_core::layout::MOVED
             .iter()
             .map(|(tab, old, to, sec)| {
-                // A chip opens its table under that state (`ms=cloud`), a query under that search
-                // (`bq=release:*`): the table's view prefix, then `s` or `q`. Runs is ci.js's `b`.
-                let chip = hub_core::layout::MOVED_CHIPS
-                    .iter()
-                    .find(|m| m.0 == *tab && m.1 == *old)
-                    .map(|m| {
-                        // The Flow tab's one table keeps the plain keys; Infra's carry a prefix.
-                        let pre = if m.2 == hub_core::flow::STATE_TABLE {
-                            ""
-                        } else {
-                            crate::infra::TABLES
-                                .iter()
-                                .find(|t| t.0 == m.2)
-                                .unwrap_or_else(|| panic!("no table {}", m.2))
-                                .1
-                        };
-                        format!("{pre}s={}", m.3.replace(' ', "%20"))
-                    });
-                let query = hub_core::layout::MOVED_QUERIES
-                    .iter()
-                    .find(|m| m.0 == *tab && m.1 == *old)
-                    .map(|m| {
-                        assert_eq!(m.2, "runs", "{}: only ci.js's runs table is searched", m.1);
-                        format!("bq={}", m.3)
-                    });
-                let view = chip
-                    .or(query)
+                let view = moved_view(tab, old)
                     .map(|v| format!(", \"{v}\""))
                     .unwrap_or_default();
                 format!("  \"{tab}/{old}\": [\"{to}\", \"{sec}\"{view}],\n")
