@@ -141,7 +141,6 @@ finding_rows() {
             | ($a["cc:pool_match_slots"][$pool]) as $ms | ($a["cc:pool_match_busy"][$pool]) as $mu | ($a["cc:pool_match_runners"][$pool]) as $mr
             | ([($a["cc:pool_match_labels"] // {}) | keys[] | select(startswith($pool + "/")) | ltrimstr($pool + "/")] | first) as $want
             | ($ms == null and $a["cc:pool_match_unread"] != null) as $unread
-            # No labels read: own_slots. A matching-slots read wins over it.
             | ($ps[$pool]) as $s | own_slots($a; $pool; $fu) as $own
             | ($s == 0) as $off | (if ($off | not) and $ms != null and $mu != null then {u: $mu, s: $ms} else $own end) as $k
             # A pool or fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
