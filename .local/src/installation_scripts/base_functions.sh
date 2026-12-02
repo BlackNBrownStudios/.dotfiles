@@ -647,11 +647,18 @@ apply_dotfiles() {
         # A submodule deploys as ONE directory link. stow lays it out file by file, its .git
         # link then reads the gitfile from the wrong place, and dotfiles-deploy reports MIRROR
         # (ar-6981). Link each before stow runs: stow leaves a directory link it owns alone.
-        local sub only=()
-        while read -r _ sub; do only+=(--only "$sub"); done \
-            < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
-        [ "${#only[@]}" -eq 0 ] || ./.local/bin/dotfiles-deploy --apply "${only[@]}" >/dev/null \
-            || log_warn "a submodule is not one directory link: run 'dotfiles-deploy --check'"
+        # One whose $HOME parent is reached through a link is skipped: --only also repairs the
+        # fold above a path, and an unfold moves files, which is a hand step, never this one.
+        local sub up home only=()
+        home="$(cd -P -- "$HOME" && pwd -P)"
+        while read -r _ sub; do
+            up="${sub%/*}"
+            if [ ! -e "$HOME/$up" ] || [ "$(cd -P -- "$HOME/$up" && pwd -P)" = "$home/$up" ]; then
+                only+=(--only "$sub")
+            fi
+        done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
+        [ "${#only[@]}" -eq 0 ] || ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+            || log_warn "a submodule is not one directory link (see the SKIP line above)"
     fi
 
     # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
