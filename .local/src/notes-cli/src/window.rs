@@ -1143,7 +1143,7 @@ pub(crate) struct Cut {
 
 /// What a window's line needs beyond its [`Sprint`]: the days it opened and is due, and what the
 /// last cut carried into it.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Frame {
     pub opened: NaiveDate,
     pub due: Option<NaiveDate>,

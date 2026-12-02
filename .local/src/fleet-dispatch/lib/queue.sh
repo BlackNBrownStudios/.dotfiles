@@ -102,9 +102,9 @@ start_items() {
       # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
       if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
       elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
-      # A full project share holds by design: cmd_run goes on to the board for another project's
+      # A full project share or sprint's slots hold by design: cmd_run goes on to the board for another project's
       # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-      elif [ "${PICK_WHY#project share full}" != "$PICK_WHY" ]; then
+      elif [ "${PICK_WHY#project share full}" != "$PICK_WHY" ] || [ "${PICK_WHY#sprint slots full}" != "$PICK_WHY" ]; then
         if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
       # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
       elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ] && [ "${FIRING+set}" = set ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
@@ -126,7 +126,6 @@ start_items() {
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
     [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
-    if [ "$rc" -eq 0 ]; then local sp; sp=$(sprint_slot_project "$PICKED"); [ -z "$sp" ] || SLOTS_LIVE["$sp"]=$(( ${SLOTS_LIVE[$sp]:-0} + 1 )); fi
     [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
     [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
     [ "$rc" -eq 0 ] && [ "${CHAIN_PASS:-0}" = 1 ] && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
@@ -178,6 +177,19 @@ start_failed_end() {
   return 1
 }
 
+# pick_why_head <fhit> <chit> <shold> <mhit> <slhit> -> what PICK_WHY names first when every item is held:
+# run units when they alone held them all (PICK_FULL), else a firing finding, the cluster, the project share
+# cap or a sprint's slots, else machine pace. The share and the slots name the pass only when load held none
+# of the rest: a pass read "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450).
+pick_why_head() {
+  if [ "$PICK_FULL" = 1 ]; then echo "run units"
+  elif [ "$1" = 1 ]; then echo "finding firing"
+  elif [ "$2" = 1 ] && [ "$3$4" = 00 ]; then echo cluster
+  elif [ "$3" -gt 0 ] && [ "$4" = 0 ]; then echo "project share full"
+  elif [ "$5" = 1 ] && [ "$4" = 0 ]; then echo "sprint slots full"
+  else echo "machine pace"; fi
+}
+
 # pick_item <item json lines> -- PICKED is the first item that has a place and no firing finding
 # holds, except that the first urgent item or fresh ask (runs_now) waiting only on run units (PICK_RESERVED, which
 # preempt_pick may make room for) keeps the free ones: a later item that would use them waits too. Rc 1 with the reason in PICK_WHY when every one is held, or the findings cannot be read.
@@ -196,9 +208,9 @@ start_failed_end() {
 # project while the other 40 waited on account pace, which the message never named.
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
-  local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare=''
+  local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare='' sfull slhit=0
   share_state   # in this shell, so every share_why reads one count
-  sprint_slots_load   # and every sprint_slots_why one live count
+  sprint_rows_ready; sfull=$(sprint_slots_full)   # the sprints once a process, their live slots once a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
@@ -237,8 +249,8 @@ pick_item() {
       [ -z "$why" ] || { PICK_FULL=0; fhit=1; }
     fi
     if [ -z "$why" ]; then
-      why=$(sprint_slots_why "$it")
-      [ -z "$why" ] || PICK_FULL=0
+      why=$(sprint_slots_why "$it" "$sfull")
+      [ -z "$why" ] || { PICK_FULL=0 slhit=1; }
     fi
     if [ -z "$why" ]; then
       why=$(share_why "$it")
@@ -287,13 +299,7 @@ pick_item() {
       return 1
     fi
   fi
-  if [ "$PICK_FULL" = 1 ]; then PICK_WHY="run units: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
-  elif [ "$fhit" = 1 ]; then PICK_WHY="finding firing: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
-  elif [ "$chit" = 1 ] && [ "$shold$mhit" = 00 ]; then PICK_WHY="cluster: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
-  # The share names the pass only when load held none of the rest: a pass read "project share full" and
-  # settled NOOP while load held 22 other items (2026-11-21, ar-4450).
-  elif [ "$shold" -gt 0 ] && [ "$mhit" = 0 ]; then PICK_WHY="project share full: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
-  else PICK_WHY="machine pace: $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"; fi
+  PICK_WHY="$(pick_why_head "$fhit" "$chit" "$shold" "$mhit" "$slhit"): $(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits"
   return 1
 }
 

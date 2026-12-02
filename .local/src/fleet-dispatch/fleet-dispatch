@@ -452,10 +452,9 @@ def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_do
 # SPRINT_PROJECT[<project>]: a project one of whose open sprint's rows nobody has started yet (`open` or
 # `uncommitted`, not `doing`), the projects the sprint floor's board scan reads (sprint_top_up).
 # SPRINT_SLOTS[<project>]: the slots its open sprint was locked with (`notes projects --commit --hours H --slots N`,
-# the feed's `slots`), the sessions its sprint items may run in at once (sprint_slots_why); a sprint locked
-# without them has none, and its items start as before. SLOTS_LIVE[<project>]: how many of them run, read once a
-# process (sprint_slots_load) and counted up by each start of this one (start_items).
-declare -gA SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_SLOTS=() SLOTS_LIVE=()
+# the feed's `slots`): how many of its sprint items may run at once (sprint_slots_why). A sprint locked without
+# them has none, and its items start as before.
+declare -gA SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_SLOTS=()
 SPRINT_LOADED=''
 
 # POOL_IDLE["<repo>"]=<pool>: each repo whose CI gates on an idle pool, read once a pass (its entry point

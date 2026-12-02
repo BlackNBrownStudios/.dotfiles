@@ -163,13 +163,13 @@ share_floor() {
 }
 
 # share_why <item json> -> why the project share cap holds the item, or nothing: share_held (which passes an
-# item that already holds work: a PR, a handoff or a requeue, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, a sprint item under its sprint's slots (sprint_slot_open), and outside the
+# item that already holds work: a PR, a handoff or a requeue, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, a sprint item its sprint's slots hold instead (sprint_slots_why), and outside the
 # trainee floor (TRAINEE_PASS), whose start runs on a free trainee key and spends no session the cap
 # guards. A Claude canary waits like any other item of its project. pick_item lets the first held item go when nothing
 # else can start, so the cap never leaves a slot idle.
 share_why() {
   [ -z "$(share_floor)" ] || return 0
-  ! sprint_slot_open "$1" || return 0
+  [ -z "$(sprint_slot_project "$1")" ] || return 0
   share_state
   jq -r --argjson s "$SHARE_STATE" --argjson h "$DISPATCH_PROJECT_SHARE_H" "$SHARE_JQ"'
     select(share_held($s)) | (.project // "") as $p | $s.projects[$p] as $x
@@ -353,34 +353,26 @@ sprint_slot_project() {
   return 0
 }
 
-# sprint_slots_load -- SLOTS_LIVE for each project whose open sprint has slots, once a process: the live
-# sessions dispatch started of its `sprint` items, on any harness. Run in the pass's own shell (pick_item),
-# not a $( ), so every check of the pass reads one count and start_items counts its own starts into it.
-sprint_slots_load() {
-  local p
-  sprint_rows_ready
+# sprint_slots_full -> "<project>\t<live>\t<slots>", one line per project whose open sprint runs as many of its
+# `sprint` items as its slots: the live sessions dispatch started of them, on any harness. pick_item reads it
+# once a pick, after sprint_rows_ready in its own shell, so a start earlier in the pass counts.
+sprint_slots_full() {
+  local p n
   for p in "${!SPRINT_SLOTS[@]}"; do
-    [ -z "${SLOTS_LIVE[$p]+x}" ] || continue
-    SLOTS_LIVE["$p"]=$(live_where "(.project // \"\") == $(jq -cn --arg p "$p" '$p') and ((\" \" + (.tags // \"\") + \" \") | contains(\" sprint \"))" | grep -c . || true)
+    n=$(live_where "(.project // \"\") == $(jq -cn --arg p "$p" '$p') and ((\" \" + (.tags // \"\") + \" \") | contains(\" sprint \"))" | grep -c . || true)
+    [ "$n" -lt "${SPRINT_SLOTS[$p]}" ] || printf '%s\t%s\t%s\n' "$p" "$n" "${SPRINT_SLOTS[$p]}"
   done
+  return 0
 }
 
-# sprint_slots_why <item json> -> why a sprint's slots hold the item, or nothing: a `sprint` item of a project
-# whose open sprint runs as many as its slots (`--slots N`), so the next waits for one to end. Slots are the
-# sprint's share of the pace target, never more: the item still needs room under the target and its account's.
-# A sprint locked without slots holds nothing here.
+# sprint_slots_why <item json> <sprint_slots_full> -> why a sprint's slots hold the item, or nothing: a `sprint`
+# item of a project whose open sprint runs its N slots (`--slots N`) waits for one to end. The slots are the
+# sprint's share of the pace target, never more: an item under them still needs room under the target and its
+# account's, and the project share cap does not hold it (share_why). No floor or let-go passes this hold.
 sprint_slots_why() {
   local p; p=$(sprint_slot_project "$1")
   [ -n "$p" ] || return 0
-  [ "${SLOTS_LIVE[$p]:-0}" -lt "${SPRINT_SLOTS[$p]}" ] ||
-    echo "sprint slots: $p's open sprint runs ${SLOTS_LIVE[$p]:-0} of its ${SPRINT_SLOTS[$p]} (notes projects --commit --slots)"
-}
-
-# sprint_slot_open <item json> -- rc 0 for a `sprint` item under its sprint's slots: the project share cap
-# (share_why) does not hold it, as the slots reserve its sessions inside the target.
-sprint_slot_open() {
-  local p; p=$(sprint_slot_project "$1")
-  [ -n "$p" ] && [ "${SLOTS_LIVE[$p]:-0}" -lt "${SPRINT_SLOTS[$p]}" ]
+  awk -F'\t' -v p="$p" '$1 == p { printf "sprint slots: the open sprint of %s runs %s of its %s (notes projects --commit --slots)\n", p, $2, $3 }' <<<"$2"
 }
 
 # sync_sprint_tags -- keep each queued board item's `sprint` tag in step with row_sprint so an item

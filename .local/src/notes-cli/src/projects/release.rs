@@ -998,12 +998,12 @@ pub fn commit_window(
                 anyhow::anyhow!("--queue takes a version like v0.5.6, not {v:?}")
             })?),
         };
-        if let Some(n) = slots {
-            // The version being relocked holds none of its old slots: the open one, or the one named.
-            let except = if queue.is_none() { Some(cur) } else { target };
-            let mine = n.max(crate::window::slots_held(&dir, except, now));
-            crate::window::slots_fit(others_slots(&dir, now)?, mine, live_target()?)?;
-        }
+        slots_room(
+            &dir,
+            slots,
+            if queue.is_none() { Some(cur) } else { target },
+            now,
+        )?;
         let l = if queue.is_some() {
             if let Some(t) = target {
                 crate::window::refuse_relock(&dir, t, writer)?;
@@ -1057,6 +1057,20 @@ pub fn commit_window(
         None => println!("{name} {v} already has its window snapshot"),
     }
     Ok(())
+}
+
+/// Refuse a `--slots` lock that would pass the live target, before anything is written: the slots
+/// every other project's sprints hold plus this one's, where `relock` (the open version, or the one
+/// `--queue` names) holds none of its old ones.
+fn slots_room(
+    dir: &Path,
+    slots: Option<u32>,
+    relock: Option<V>,
+    now: chrono::NaiveDateTime,
+) -> Result<()> {
+    let Some(n) = slots else { return Ok(()) };
+    let mine = n.max(crate::window::slots_held(dir, relock, now));
+    crate::window::slots_fit(others_slots(dir, now)?, mine, live_target()?)
 }
 
 /// The slots every other project's sprints hold ([`crate::window::slots_held`]), across every

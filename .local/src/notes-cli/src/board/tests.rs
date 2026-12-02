@@ -1427,12 +1427,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
     let frame = crate::window::Frame {
         opened: chrono::NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
         due: Some(today),
-        locked: None,
-        cut: None,
-        start: None,
-        slots: None,
-        queued: false,
-        carried: None,
+        ..Default::default()
     };
     let at = |h| today.and_hms_opt(h, 0, 0).unwrap();
     let build = |now, rows: &[FeedRow], done: &[FeedRow]| {
