@@ -274,10 +274,18 @@ bats_require_minimum_version 1.5.0
   rm "$BENCH_INGEST"
   run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '[.loops, .exits, .stages[0].moves_24h]' <<<"$output")" '[null,null,null]'
-  # a loop with no ledger action fails the rollup, as an unreadable registry does
-  jq '.loops[0].ledger |= del(.action)' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
-  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
-  assert_failure 1
+  # a loop with no ledger action, a where that is not lists of strings and a repeated id each fail the rollup, as an unreadable registry does
+  for bad in '.loops[0].ledger |= del(.action)' '.loops[0].ledger.where.why = "running -> queued"' '.exits[0].ledger.has = "item"' '.exits[1].id = .exits[0].id'; do
+    jq "$bad" "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
+    AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+    assert_failure 1
+  done
+  # an empty loops list prints no dangling line
+  : > "$BENCH_INGEST"
+  jq 'del(.loops, .exits)' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
+  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline
+  assert_success
+  refute_output --partial 'loops 24h'
 }
 
 # pipeline_flow_fixture: pipeline_fixture plus the admission cap and the class mix, canned in $ADM

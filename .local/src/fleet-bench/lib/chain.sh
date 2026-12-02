@@ -359,7 +359,7 @@ inbox_lines() {
 # action, and `where`, `has` and `unless` on other fields), in the registry's order. arrows is {<id>: n}, the events
 # of the arrow's ledger stage and actions that no loop or exit names and that no loop lists among its `causes` (a
 # cause "<stage> <action>" is the dispatch or land record of a move the loop already counts), so a forward count
-# is forward moves only (plan expressive-conjuring-twilight P3). doors: one {door, rows, lines} per writer (door: human, a runner by its
+# is forward moves only: a reap or failed land that moved the item back shows once, as its loop (plan expressive-conjuring-twilight P3). doors: one {door, rows, lines} per writer (door: human, a runner by its
 # conf NAME in LEDGER_CONF_DIR, else session), most first. rows are the rows it put on a board (an
 # added row, or an inbox line it filed); lines are what it put in an inbox, which triage later files
 # under its own door. out: {merged, done, dup, moved, dropped}, each event counted by out_kind.
@@ -397,8 +397,8 @@ ingest_flow() {
 
 # pipeline_registry -> {states: [<id>], stages: [{id, from, to}], flow: {arrows, loops, exits}} from the flow registry,
 # in its order; says so and fails when it cannot be read, names no state, has a state or arrow with no id, or a
-# loop or exit whose ledger is not a stage and an action (ingest_flow counts them by it; an arrow with no ledger
-# stage and actions has no count). The registry's `arrows`
+# loop or exit whose ledger is not a stage and an action or whose where, unless or has is not lists of strings, or two
+# arrows, loops or exits with one id (ingest_flow counts them by it; an arrow with no ledger stage and actions has no count). The registry's `arrows`
 # go out under `stages` on purpose: pipeline.json and its readers keep that key until the Flow tab phases
 # (plan expressive-conjuring-twilight P4, P5) rename it with them. `flow` is what ingest_flow counts.
 pipeline_registry() {
@@ -406,7 +406,10 @@ pipeline_registry() {
       flow: {arrows: [.arrows[] | select((.ledger.stage | type) == "string" and (.ledger.actions | type) == "array") | {id, stage: .ledger.stage, actions: .ledger.actions}],
              loops: [(.loops // [])[] | {id, causes, ledger}], exits: [(.exits // [])[] | {id, ledger}]}}
     | select(.states != [] and all(.states[], .stages[].id; type == "string")
-        and all(.flow.loops[], .flow.exits[]; (.id | type == "string") and (.ledger.stage | type == "string") and (.ledger.action | type == "string")))' "$(stage_file)" 2>/dev/null ||
+        and all(.flow.loops[], .flow.exits[]; (.id | type == "string") and (.ledger.stage | type == "string") and (.ledger.action | type == "string")
+          and all([.ledger.where, .ledger.unless][]; . == null or (type == "object" and all(.[]; type == "array" and all(.[]; type == "string"))))
+          and (.ledger.has == null or (.ledger.has | type == "array" and all(.[]; type == "string"))))
+        and all(.flow.arrows, .flow.loops, .flow.exits; ([.[].id] | length) == ([.[].id] | unique | length)))' "$(stage_file)" 2>/dev/null ||
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }
 
@@ -624,8 +627,8 @@ cmd_pipeline() {
       else "doors 24h (rows filed, + inbox lines): \(map("\(.door) \(.rows)\(if .lines > 0 then " +\(.lines)" else "" end)") | join(", "))" end),
     (.out_24h | if . == null then empty
       else "out 24h: merged \(.merged), done \(.done), dup \(.dup), moved \(.moved), dropped \(.dropped)" end),
-    (.loops | if . == null then empty else "loops 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
-    (.exits | if . == null then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
+    (.loops | if . == null or . == {} then empty else "loops 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
+    (.exits | if . == null or . == {} then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
     (.admission | if . == null then "cap: unreadable" elif .on | not then "cap: off, \(.runnable) runnable"
       else "cap: \(.runnable) runnable against a cap of \(.limit)\(if .runnable > .limit then ", over by \(.runnable - .limit)" else "" end)" end),
     (.mix | if . == null then "mix: unreadable"
