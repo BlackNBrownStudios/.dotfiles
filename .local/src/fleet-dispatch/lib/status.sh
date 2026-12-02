@@ -531,7 +531,7 @@ kick_lag() {
 # the agent board's open rows (`notes board --json` totals: board_agent, the agent board (Today)), left out when the board
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
-# not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
+# not hold, which dispatch ranks as its own), rows_out (done), opened, due, slots (`--slots`, null without) and days_left (due minus
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
@@ -559,7 +559,7 @@ dispatch_stats() {
       + (if (.sprints | type) == "array" then
           {sprints: [.sprints[] | select(.queued != true) | . as $s
             | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),
-               rows_out: $s.done, opened: $s.opened, due: $s.due,
+               rows_out: $s.done, opened: $s.opened, due: $s.due, slots: $s.slots,
                days_left: (try (if $s.due == null then null else (($s.due | day) - $today) / 86400 end) catch null)}]}
          else {} end) + board_projects' 2>/dev/null)
   load_focus

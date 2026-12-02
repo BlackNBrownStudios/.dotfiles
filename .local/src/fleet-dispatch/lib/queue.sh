@@ -126,6 +126,7 @@ start_items() {
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
     [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
+    if [ "$rc" -eq 0 ]; then local sp; sp=$(sprint_slot_project "$PICKED"); [ -z "$sp" ] || SLOTS_LIVE["$sp"]=$(( ${SLOTS_LIVE[$sp]:-0} + 1 )); fi
     [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
     [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
     [ "$rc" -eq 0 ] && [ "${CHAIN_PASS:-0}" = 1 ] && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
@@ -197,6 +198,7 @@ pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
   local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare=''
   share_state   # in this shell, so every share_why reads one count
+  sprint_slots_load   # and every sprint_slots_why one live count
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
@@ -233,6 +235,10 @@ pick_item() {
       why=$(held_by "$it" "$FIRING")
       if pool_pass "$it" "$why"; then ppass=$why why=''; fi
       [ -z "$why" ] || { PICK_FULL=0; fhit=1; }
+    fi
+    if [ -z "$why" ]; then
+      why=$(sprint_slots_why "$it")
+      [ -z "$why" ] || PICK_FULL=0
     fi
     if [ -z "$why" ]; then
       why=$(share_why "$it")

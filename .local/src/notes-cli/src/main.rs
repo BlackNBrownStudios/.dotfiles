@@ -617,8 +617,9 @@ struct ProjectsArgs {
     target: Option<String>,
     /// Record the rows the open version commits to (its release window: the rows that fit its
     /// capacity), once, in the `## Committed` section of its `sprints/<version>.md`. A cut records the next
-    /// window itself; this is for a window already open. On a focus project a later add then
-    /// goes to the next window unless it is an interrupt (stages.md, "Release windows")
+    /// window itself; this is for a window already open. On a focus project, or one whose sprint
+    /// lock runs, a later add then goes to the next window unless it is an interrupt (stages.md,
+    /// "Release windows")
     #[arg(long, value_name = "NAME")]
     commit: Option<String>,
     /// With --commit: lock the window as a sprint of this many hours from now. It replaces an
@@ -629,6 +630,13 @@ struct ProjectsArgs {
     /// end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     hours: Option<f64>,
+    /// With --commit --hours: the sessions dispatch may run the sprint's rows in at once (`slots=N`
+    /// on its head). Dispatch starts them first, inside the pace target and each account's room,
+    /// never past them, and holds the next sprint row while N run. Refused when the open sprints'
+    /// slots would pass the live target (`fleet-dispatch headroom`). Without it, dispatch starts the
+    /// sprint's rows as before
+    #[arg(long, value_name = "N", requires = "hours")]
+    slots: Option<u32>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
     /// the last sprint already queued, so any number chain, or the version named
     /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts

@@ -1430,6 +1430,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
         locked: None,
         cut: None,
         start: None,
+        slots: None,
         queued: false,
         carried: None,
     };

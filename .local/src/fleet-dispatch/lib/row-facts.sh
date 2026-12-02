@@ -297,7 +297,7 @@ load_extras() {
 load_sprints() {
   local p i st
   [ -n "$1" ] || return 0   # an empty read (exit 0, no output) is a failed one: sync_sprint_tags must not strip on it
-  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_LOADED=1
+  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_SLOTS=() SPRINT_LOADED=1
   while IFS=$'\t' read -r p i st; do
     [ -n "$p" ] || continue
     if [ "$st" != uncommitted ]; then SPRINT_ROW["$p"$'\t'"$i"]=1
@@ -307,6 +307,10 @@ load_sprints() {
   done < <(jq -r '.sprints[]? | select(.queued != true) | .project as $p
     | ((.tasks[]? | select((.state == "open" or .state == "doing") and .id != null) | "\($p)\t\(.id)\t\(.state)"),
        (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"))' <<<"$1" 2>/dev/null)
+  while IFS=$'\t' read -r p i; do
+    [ -n "$p" ] && [[ "$i" =~ ^[1-9][0-9]*$ ]] && SPRINT_SLOTS["$p"]=$i
+  done < <(jq -r '.sprints[]? | select(.queued != true and (.slots | type) == "number") | "\(.project)\t\(.slots)"' <<<"$1" 2>/dev/null)
+  return 0
 }
 
 # promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote

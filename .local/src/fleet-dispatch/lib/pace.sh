@@ -163,12 +163,13 @@ share_floor() {
 }
 
 # share_why <item json> -> why the project share cap holds the item, or nothing: share_held (which passes an
-# item that already holds work: a PR, a handoff or a requeue, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, and outside the
+# item that already holds work: a PR, a handoff or a requeue, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, a sprint item under its sprint's slots (sprint_slot_open), and outside the
 # trainee floor (TRAINEE_PASS), whose start runs on a free trainee key and spends no session the cap
 # guards. A Claude canary waits like any other item of its project. pick_item lets the first held item go when nothing
 # else can start, so the cap never leaves a slot idle.
 share_why() {
   [ -z "$(share_floor)" ] || return 0
+  ! sprint_slot_open "$1" || return 0
   share_state
   jq -r --argjson s "$SHARE_STATE" --argjson h "$DISPATCH_PROJECT_SHARE_H" "$SHARE_JQ"'
     select(share_held($s)) | (.project // "") as $p | $s.projects[$p] as $x
@@ -341,6 +342,46 @@ human_plan_phases() {
 # live_sprints -> the sessions of the urgent sprint items (tag `sprint`) the runner started that are live:
 # the sprint floor's count.
 live_sprints() { live_where '((" " + (.tags // "") + " ") | contains(" sprint ")) and .priority == "urgent"'; }
+
+# sprint_slot_project <item json> -> the project of a `sprint` item whose open sprint has slots (SPRINT_SLOTS),
+# else nothing.
+sprint_slot_project() {
+  local p
+  [ "${#SPRINT_SLOTS[@]}" -gt 0 ] || return 0
+  p=$(jq -r 'select((" " + (.tags // "") + " ") | contains(" sprint ")) | .project // empty' <<<"$1" 2>/dev/null)
+  [ -z "$p" ] || [ -z "${SPRINT_SLOTS[$p]:-}" ] || echo "$p"
+  return 0
+}
+
+# sprint_slots_load -- SLOTS_LIVE for each project whose open sprint has slots, once a process: the live
+# sessions dispatch started of its `sprint` items, on any harness. Run in the pass's own shell (pick_item),
+# not a $( ), so every check of the pass reads one count and start_items counts its own starts into it.
+sprint_slots_load() {
+  local p
+  sprint_rows_ready
+  for p in "${!SPRINT_SLOTS[@]}"; do
+    [ -z "${SLOTS_LIVE[$p]+x}" ] || continue
+    SLOTS_LIVE["$p"]=$(live_where "(.project // \"\") == $(jq -cn --arg p "$p" '$p') and ((\" \" + (.tags // \"\") + \" \") | contains(\" sprint \"))" | grep -c . || true)
+  done
+}
+
+# sprint_slots_why <item json> -> why a sprint's slots hold the item, or nothing: a `sprint` item of a project
+# whose open sprint runs as many as its slots (`--slots N`), so the next waits for one to end. Slots are the
+# sprint's share of the pace target, never more: the item still needs room under the target and its account's.
+# A sprint locked without slots holds nothing here.
+sprint_slots_why() {
+  local p; p=$(sprint_slot_project "$1")
+  [ -n "$p" ] || return 0
+  [ "${SLOTS_LIVE[$p]:-0}" -lt "${SPRINT_SLOTS[$p]}" ] ||
+    echo "sprint slots: $p's open sprint runs ${SLOTS_LIVE[$p]:-0} of its ${SPRINT_SLOTS[$p]} (notes projects --commit --slots)"
+}
+
+# sprint_slot_open <item json> -- rc 0 for a `sprint` item under its sprint's slots: the project share cap
+# (share_why) does not hold it, as the slots reserve its sessions inside the target.
+sprint_slot_open() {
+  local p; p=$(sprint_slot_project "$1")
+  [ -n "$p" ] && [ "${SLOTS_LIVE[$p]:-0}" -lt "${SPRINT_SLOTS[$p]}" ]
+}
 
 # sync_sprint_tags -- keep each queued board item's `sprint` tag in step with row_sprint so an item
 # promoted during an open sprint loses `sprint` when the sprint closes or its row leaves it, and one
