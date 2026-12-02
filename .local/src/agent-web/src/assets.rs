@@ -174,7 +174,7 @@ fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let mut site = "";
     for t in &hub_core::layout::TABS {
-        let shown = only.map_or(true, |o| o == t.site);
+        let shown = only.is_none_or(|o| o == t.site);
         if t.site != site {
             site = t.site;
             if let Some(h) = site_heading(site).filter(|_| shown) {
@@ -273,6 +273,8 @@ fn esc(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        // A `{{` in a title is text, never a placeholder a later replace in `page` fills.
+        .replace('{', "&#123;")
 }
 
 /// One asset. Only a request naming the current version may be cached for good; any other
@@ -327,6 +329,16 @@ pub async fn headers(mut res: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_title_with_a_placeholder_in_it_stays_text() {
+        let text =
+            crate::sites::TEST_LIST.replace(r#""title": "Work""#, r#""title": "{{nav}}{{apps}}""#);
+        let list = crate::sites::SiteList::parse(&text, "https").unwrap();
+        let page = index_for(&list, "ops", None);
+        assert!(!page.contains("{{"), "a placeholder was left in the page");
+        assert_eq!(page.matches("id=\"tab-infra\"").count(), 1);
+    }
 
     /// The phone render harness (tests/agent-web/phone/render.mjs) serves exactly this page and CSP.
     #[test]

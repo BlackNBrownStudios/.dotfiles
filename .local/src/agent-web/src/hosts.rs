@@ -52,25 +52,35 @@ async fn by_host(State(s): State<Shared>, mut req: Request, next: Next) -> Respo
         .or_else(|| req.uri().authority().map(|a| a.as_str()))
         .unwrap_or("")
         .to_string();
-    let here = match s.sites.current() {
-        None => legacy(),
-        Some(list) => match list.site_for(&host) {
-            Some(site) => Here {
-                origin: list.origin(site),
-                site: Some(site.id.clone()),
-            },
-            None if sites::host_only(&host) == sites::host_only(base_host(base)) => legacy(),
-            None if MACHINE_PATHS
-                .iter()
-                .any(|p| req.uri().path().starts_with(p)) =>
-            {
-                legacy()
-            }
-            None => return (StatusCode::NOT_FOUND, "not found").into_response(),
+    // A URL is set but no list has been read (first boot, no copy): closed, not open, so an
+    // unread list never serves every tab to any Host. Only the exemptions below pass.
+    let list = s.sites.current();
+    let here = match list
+        .as_deref()
+        .and_then(|l| l.site_for(&host).map(|site| (l, site)))
+    {
+        Some((list, site)) => Here {
+            origin: list.origin(site),
+            site: Some(site.id.clone()),
         },
+        None if list.is_none() && !s.sites.configured() => legacy(),
+        None if sites::host_only(&host) == sites::host_only(base_host(base)) => legacy(),
+        None if is_machine_path(req.uri().path()) => legacy(),
+        None => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
     req.extensions_mut().insert(here);
     next.run(req).await
+}
+
+/// A machine route, exactly or under a `/`: `/api/phone/x` is one, `/api/phonebook` is not. The
+/// widget push routes are a prefix by name (`/widget/push-register`, `/widget/push-send`).
+fn is_machine_path(path: &str) -> bool {
+    MACHINE_PATHS.iter().any(|p| {
+        path == *p
+            || path
+                .strip_prefix(p)
+                .is_some_and(|r| r.starts_with('/') || p.ends_with('-'))
+    })
 }
 
 /// The authority of a base URL (`https://agents.example` -> `agents.example`).

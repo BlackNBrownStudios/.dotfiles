@@ -1197,6 +1197,24 @@ mod hosts {
     }
 
     #[tokio::test]
+    async fn a_list_that_was_never_read_fails_closed_not_open() {
+        let copy =
+            std::env::temp_dir().join(format!("no-sites-{}.json", auth::random_hex(6).unwrap()));
+        let sites = sites::Sites::load(Some("http://127.0.0.1:9/sites.json".into()), "https", copy);
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites));
+        for host in ["hass.example", "ops.example"] {
+            let (code, ..) = send(&app, "GET", Some(host), "/", &[("cookie", &cookie)]).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{host}");
+        }
+        // A machine route still answers: it needs no site.
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+        // Its prefix is a path boundary, not a string prefix.
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5"), "/healthzx", &[]).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
     async fn a_host_not_in_the_list_is_a_404_and_builds_nothing() {
         let (app, cookie) = app();
         for host in [Some("hass.example"), Some("ops.example.evil"), None] {

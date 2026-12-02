@@ -191,8 +191,13 @@ pub struct App {
 /// A `Host` header without its port, lowercased.
 pub fn host_only(host: &str) -> String {
     let h = match host.rsplit_once(':') {
-        // `[::1]:8799` and a bare `::1` keep their brackets' colons; only a port is cut.
-        Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => h,
+        // `[::1]:8799` keeps its brackets' colons and only the port is cut; a bare `::1` has no
+        // port to cut.
+        Some((h, p))
+            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && !h.ends_with(':') =>
+        {
+            h
+        }
         _ => host,
     };
     h.trim_end_matches('.').to_ascii_lowercase()
@@ -237,6 +242,7 @@ impl Sites {
     }
 
     /// No list and no place to read one: the app as it was before the split.
+    #[cfg(test)]
     pub fn none() -> Self {
         Self {
             url: None,
@@ -252,6 +258,11 @@ impl Sites {
         let s = Self::none();
         s.state.write().unwrap().list = Some(Arc::new(SiteList::parse(text, scheme).unwrap()));
         s
+    }
+
+    /// True when a list is meant to be read (a URL is set), whether or not one has been yet.
+    pub fn configured(&self) -> bool {
+        self.url.is_some()
     }
 
     pub fn current(&self) -> Option<Arc<SiteList>> {
@@ -431,6 +442,7 @@ mod tests {
         assert_eq!(host_only("A.b:443"), "a.b");
         assert_eq!(host_only("a.b."), "a.b");
         assert_eq!(host_only("[::1]:8799"), "[::1]");
+        assert_eq!(host_only("::1"), "::1");
         assert_eq!(host_only("a.b"), "a.b");
     }
 }
