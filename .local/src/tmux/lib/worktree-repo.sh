@@ -203,22 +203,37 @@ wt_nothing_only_here() {
   return 0
 }
 
+# wt_fetch <main> <fetch-arg>... -- one fetch in <main> over the host's own credentials, bounded by
+# WT_FETCH_TIMEOUT. A fetch that lost a ref-lock race ("cannot lock ref ... is at X but expected Y":
+# another fetch in the same repo, a session's own or a second wt, moved the ref while this one ran)
+# runs once more, which reads the new value and fetches the rest (ar-3220). On a failure it prints
+# git's cause, its first fatal: line (else its last line: a refused key, a 401, no route), and
+# returns 1, so the caller's warning tells an auth fault from a network one.
+wt_fetch() {
+  local main="$1" err
+  shift
+  for _ in 1 2; do
+    err=$(wt_host_creds timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null) && return 0
+    case "$err" in *'cannot lock ref'*) ;; *) break ;; esac
+  done
+  printf '%s\n' "$err" | awk '/^fatal:/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
+  return 1
+}
+
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
 # each repo tried goes on WT_FETCHED_REPOS, each that fetched cleanly on WT_PRUNED_REPOS (both
 # exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
 # stays off the second list, so its trees are judged without the remote-branch rule: offline only
 # ever keeps a tree, and the fetch is not retried for every tree of that repo.
 wt_fetch_pruned() {
-  local main err
+  local main cause
   for main in "$@"; do
     printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    # git's first fatal: line (else its last line) names the cause (a refused key, a 401, no route),
-    # so the warning tells an auth fault from a network one
-    if err=$(wt_host_creds timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch --all --prune --quiet 2>&1 >/dev/null); then
+    if cause=$(wt_fetch "$main" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
-      panel_warn "fetch --prune failed in $main${err:+ ($(printf '%s\n' "$err" | awk '/^fatal:/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'))}; its pushed-branch trees stay held this run"
+      panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"
     fi
   done
   export WT_FETCHED_REPOS WT_PRUNED_REPOS
