@@ -416,3 +416,31 @@ load 'fleet_dispatch_run_harness'
   jq -e '.[0].stuck == null' "$snap" >/dev/null || fail "the snapshot counted stuck items: $(cat "$snap")"
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }
+
+# ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
+# whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
+@test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  stub store-sync-age 'echo "store sync stuck: a merge conflict with origin has stopped every sync since 2026-12-01 09:58"; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial "razer-laptop: this machine's store has not reached origin (store sync stuck: a merge conflict with origin"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "an item started on a worker while this store was split: $output"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  assert_failure
+  assert_output --partial "start: razer-laptop: this machine's store has not reached origin"
+  assert_output --partial 'fix-menu stays queued'
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
+  # Negative control: once the store is current, the same pass places it there.
+  stub store-sync-age 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  refute_output --partial "has not reached origin"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item fix-menu on razer-laptop'
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
+}
