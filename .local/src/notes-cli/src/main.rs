@@ -797,7 +797,8 @@ enum PtaskCmd {
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
         /// counted only when the process vouches for it: it labels the row's origin and spares a
         /// hand session's tool triage's checks. It files nothing directly: an automated add other
-        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4)
+        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4),
+        /// or, while inbox-triage is off, files itself under triage's gate and cap
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// The shortlist ids a hand session read and found to be other work (comma-separated or
@@ -1085,6 +1086,15 @@ enum OutboxCmd {
         why: Option<String>,
         #[arg(required = true, num_args = 1..)]
         raw: Vec<String>,
+    },
+    /// While inbox-triage is off, file each automated line waiting (`#p:` plus `#from/` or
+    /// `#agent`, a typed row) on its board through `ptask add`'s path, dropping each line once its
+    /// row is on the board or joined a twin; a line the gate, the cap or the add refuses stays,
+    /// and so do the human's own words
+    File {
+        /// Print each line it would file, writing nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// The intake tags a line may carry and what each does (TSV `tag<TAB>does`, `--json`:
     /// `[{tag, does}]`), the table the outbox header and agent-web's legend print

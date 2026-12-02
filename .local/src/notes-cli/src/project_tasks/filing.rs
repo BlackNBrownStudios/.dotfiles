@@ -113,7 +113,11 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   row keyed `check(watch): <w>` for a watch on `ingest_bypass` now, uncapped: that red says
 ///   ingest itself is broken;
 /// - every other writer (a queue item, a dispatched or headless session, any other runner) leaves
-///   its row, on either lane, in the outbox.
+///   its row, on either lane, in the outbox, while inbox-triage reads it. With inbox-triage off
+///   (`agentctl enabled inbox-triage` exits 1, [`crate::stages::triage_off`]) nothing would file
+///   that line, so the writer files its row itself ([`Writer::self_files`]) under the checks
+///   triage gives a follow-up: the twin refusal, the evidence gate and the daily cap, and a
+///   session's [`self_check`] too (the human's ask, 2026-12-02, ar-7321).
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
@@ -146,6 +150,30 @@ pub struct Writer {
     /// may move or relock an open sprint's rows (`is_person`); a frozen window routes a new row by
     /// its tags alone (`window::route`), whoever writes it.
     pub(super) person: bool,
+    /// A claude session writes (the derived caller has a claude ancestor): one that can read a
+    /// shortlist, so it runs [`self_check`] when it files its own row ([`Writer::self_files`]).
+    pub(super) session: bool,
+    /// Whether inbox-triage reads the outbox, so a row may wait there.
+    pub(super) triage: Triage,
+}
+
+/// Whether inbox-triage reads the outbox: `Probe` asks its switch once a process (only when a row
+/// would wait there), and a test names the answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Triage {
+    Probe,
+    On,
+    Off,
+}
+
+impl Triage {
+    fn on(self) -> bool {
+        match self {
+            Triage::Probe => !crate::stages::triage_off(),
+            Triage::On => true,
+            Triage::Off => false,
+        }
+    }
 }
 
 impl Writer {
@@ -167,6 +195,7 @@ impl Writer {
         Writer {
             checked,
             ingest: Self::ingest_unit(&caller),
+            triage: Triage::Probe,
             ..Writer::of(item, session, runner, origin, &parent, plan)
         }
     }
@@ -209,7 +238,8 @@ impl Writer {
 
     /// [`Writer::from_env`] from its parts: the queue item, the session, the runner name, the
     /// `--origin`, the parent's argv and whether a plan's row is being filed. No ingest runner:
-    /// only the derived caller's unit makes one ([`Writer::ingest_unit`]).
+    /// only the derived caller's unit makes one ([`Writer::ingest_unit`]). Triage reads on: only
+    /// `from_env` asks its switch.
     pub(super) fn of(
         item: Option<String>,
         session: Option<String>,
@@ -243,8 +273,36 @@ impl Writer {
             checked: Vec::new(),
             key: None,
             person: !automated && origin.is_none(),
+            session: session.is_some(),
+            triage: Triage::On,
             name,
             refused,
+        }
+    }
+
+    /// This writer as if inbox-triage were off (or on): a test of either branch.
+    #[cfg(test)]
+    pub(crate) fn triage(self, triage: Triage) -> Writer {
+        Writer { triage, ..self }
+    }
+
+    /// The writer of an automated outbox line `notes outbox file` files while inbox-triage is off:
+    /// the writer that left it is gone, so it files as a runner filing its own row (gated and
+    /// capped, no shortlist), carrying the line's origin (`#origin/`, written only by
+    /// [`inbox_followup`] for a vouched writer).
+    pub(crate) fn outbox_line(origin: Option<&str>) -> Writer {
+        Writer {
+            automated: true,
+            hand: false,
+            ingest: false,
+            runner: true,
+            checked: Vec::new(),
+            key: None,
+            name: origin.map(str::to_string),
+            refused: None,
+            person: false,
+            session: false,
+            triage: Triage::Off,
         }
     }
 
@@ -268,6 +326,8 @@ impl Writer {
             checked: Vec::new(),
             key: None,
             person: false,
+            session: false,
+            triage: Triage::On,
             name: None,
             refused: None,
         }
@@ -281,15 +341,37 @@ impl Writer {
     }
 
     /// An automated writer that is no hand session's own add or vouched tool, no ingest runner and
-    /// no ingest-bypass red: its row goes to the outbox. A hand session running any other script
+    /// no ingest-bypass red: its row is triage's to file. A hand session running any other script
     /// that vouches for its name is that script's row, automated, so it waits for triage too.
-    pub(super) fn inboxes(&self) -> bool {
+    fn triages(&self) -> bool {
         let hand = self.hand
             && self
                 .name
                 .as_deref()
                 .is_none_or(|n| CARRIED_ORIGINS.contains(&n));
         self.automated && !hand && !self.ingest && self.bypass().is_none()
+    }
+
+    /// A row triage files ([`Writer::triages`]) while inbox-triage reads the outbox: it goes there.
+    pub(super) fn inboxes(&self) -> bool {
+        self.triages() && self.triage.on()
+    }
+
+    /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer
+    /// files it on its board itself, gated and capped as triage gates a follow-up
+    /// ([`Writer::gated`], [`Writer::capped`]), and a claude session self-checks it too
+    /// ([`Writer::self_checks`]).
+    pub(super) fn self_files(&self) -> bool {
+        self.triages() && !self.triage.on()
+    }
+
+    /// The writer vouched for a carried origin: a plan's phases (`--origin plan`) or agent-queue's
+    /// story row (`--origin agent-queue`). A hand session files it directly, and a queue session's
+    /// waits in the outbox carrying it ([`CARRIED_ORIGINS`]) while triage reads it.
+    fn carried(&self) -> bool {
+        self.name
+            .as_deref()
+            .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
     }
 
     /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only
@@ -310,46 +392,43 @@ impl Writer {
             .find(|w| w == watch)
     }
 
-    /// The `why` of this writer's `added` event: a hand session's self-check, or the watch an
-    /// ingest-bypass red names (the two never meet: a runner is no hand session).
+    /// The `why` of this writer's `added` event: a self-check, a row filed while triage was off,
+    /// or the watch an ingest-bypass red names (a runner's red never self-files: it bypasses).
     pub(super) fn added_why(&self) -> Option<String> {
         if self.self_checks() {
             return Some(SELF_CHECK.into());
         }
+        if self.self_files() {
+            return Some(TRIAGE_OFF.into());
+        }
         self.bypass().map(|w| format!("ingest-bypass:{w}"))
     }
 
-    /// A hand session's own tool, vouched for by the process: a plan's phases (`--origin plan`) or
-    /// agent-queue's story row (`--origin agent-queue`). The same writer in a queue session sends
-    /// its row to the outbox carrying the origin ([`CARRIED_ORIGINS`]).
-    fn hand_tool(&self) -> bool {
-        self.hand
-            && self
-                .name
-                .as_deref()
-                .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
-    }
-
-    /// The writers the evidence gate holds: a hand session, and its own tool once its
-    /// `notes-gate-hand-tool` row is off. A person is never gated (`--want` is the gate's own row).
+    /// The writers the evidence gate holds: a hand session and a writer filing its own row while
+    /// triage is off (triage gates every follow-up, `followup_refusal`), and either's carried
+    /// origin once its `notes-gate-hand-tool` row is off. A person is never gated (`--want` is
+    /// the gate's own row).
     pub(super) fn gated(&self) -> bool {
-        if self.hand_tool() {
+        let files = self.hand || self.self_files();
+        if files && self.carried() {
             return !admission::exempt(admission::GATE_HAND_TOOL);
         }
-        self.hand
+        files
     }
 
     /// The writers that run [`self_check`] (the similar-row shortlist, the board's grammar) before
-    /// they write: a hand session, and a person or a hand session's own tool once its
-    /// `notes-similar-*` row is off.
+    /// they write: a hand session and a claude session filing its own row while triage is off,
+    /// and a person or either's carried origin once its `notes-similar-*` row is off. A runner
+    /// filing its own row reads no shortlist, so triage's other checks hold it.
     pub(super) fn self_checks(&self) -> bool {
         if self.person {
             return !admission::exempt(admission::SIMILAR_PERSON);
         }
-        if self.hand_tool() {
+        let files = self.hand || (self.session && self.self_files());
+        if files && self.carried() {
             return !admission::exempt(admission::SIMILAR_HAND_TOOL);
         }
-        self.hand
+        files
     }
 
     /// Whether the daily intake cap refuses this writer's agent-lane row past the day's cap: every

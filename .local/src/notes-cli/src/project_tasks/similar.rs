@@ -113,6 +113,9 @@ pub const EXIT_SHORTLIST: i32 = 5;
 /// The `why` of a row a hand session filed after its own [`self_check`].
 pub(super) const SELF_CHECK: &str = "self-check";
 
+/// The `why` of a row a runner filed itself while inbox-triage was off ([`Writer::self_files`]).
+pub(super) const TRIAGE_OFF: &str = "triage-off";
+
 /// How many rows the shortlist shows, as many as triage shows its model.
 pub(super) const SHORTLIST_TOP: usize = 5;
 

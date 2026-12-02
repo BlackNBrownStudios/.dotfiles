@@ -429,7 +429,8 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 /// A typed add by any automated writer but a hand session, an ingest runner (inbox-triage,
 /// inbox-plan) or a runner's ingest-bypass red ([`Writer`]) is no row, on either lane and an epic
 /// too: it goes to the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the
-/// command exits [`EXIT_INBOXED`], whatever `--origin` it passes. A hand session files only after
+/// command exits [`EXIT_INBOXED`], whatever `--origin` it passes, while inbox-triage reads the
+/// outbox; with it off the writer files the row itself ([`Writer::self_files`]). A hand session files only after
 /// [`self_check`], exiting [`EXIT_SHORTLIST`] until it names every similar row it is shown, unless it
 /// runs a tool the process vouches for (`agent-queue add`, a plan's phases).
 /// Twin refusals (exit 3) come first; a hand session's or triage's epic names a system.

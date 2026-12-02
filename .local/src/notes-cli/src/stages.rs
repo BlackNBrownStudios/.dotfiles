@@ -203,6 +203,29 @@ pub fn intake_held() -> anyhow::Result<Option<String>> {
     Ok(HELD.get_or_init(|| held).clone())
 }
 
+/// The runner that files the outbox's automated lines, whose switch [`triage_off`] reads.
+const TRIAGE_RUNNER: &str = "inbox-triage";
+
+/// Whether inbox-triage is switched off (`agentctl enabled inbox-triage` exits 1), so nothing files an
+/// outbox line: an automated add then files its row itself (`Writer::self_files`), and fleet-dispatch's
+/// drain, which asks the same switch (`triage_off`, verdicts.sh), does not run. Any other answer, an
+/// agentctl that cannot run included, reads it on: the outbox is the intake path, and this only turns a
+/// row aside while nobody reads it (ar-7321). Read once a process. A unit test reads it on.
+pub fn triage_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        if cfg!(test) {
+            return false;
+        }
+        std::process::Command::new("agentctl")
+            .args(["enabled", TRIAGE_RUNNER])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.code() == Some(1))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

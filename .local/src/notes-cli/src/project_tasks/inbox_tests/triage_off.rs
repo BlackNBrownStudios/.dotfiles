@@ -1,0 +1,158 @@
+//! While inbox-triage is off (`agentctl enabled inbox-triage` exits 1), nothing files an outbox line:
+//! a writer whose row would wait there files it on its board itself, under the checks triage gives a
+//! follow-up, and `notes outbox file` files the lines already waiting (ar-7321).
+
+use super::*;
+
+fn s(v: &str) -> Option<String> {
+    Some(v.to_string())
+}
+
+/// fleet-dispatch's own shell, the runner `file_row` writes as.
+fn runner() -> Writer {
+    Writer::of(None, None, s("fleet-dispatch"), None, &[], false)
+}
+
+/// A dispatched session on a queue item.
+fn queue_session() -> Writer {
+    Writer::of(s("q1"), s("c1"), None, None, &[], false)
+}
+
+#[test]
+fn with_triage_off_a_runner_and_a_queue_session_file_their_own_rows_and_with_it_on_they_wait() {
+    for w in [runner, queue_session] {
+        let on = w().triage(Triage::On);
+        assert!(on.inboxes() && !on.self_files() && !on.gated() && !on.self_checks());
+        let off = w().triage(Triage::Off);
+        assert!(!off.inboxes() && off.self_files() && off.gated() && off.capped());
+        assert_eq!(
+            off.added_why().as_deref(),
+            Some(if off.session { SELF_CHECK } else { TRIAGE_OFF })
+        );
+    }
+    // A claude session reads a shortlist, so it self-checks; a runner's shell does not.
+    assert!(queue_session().triage(Triage::Off).self_checks());
+    assert!(!runner().triage(Triage::Off).self_checks());
+    // NEGATIVE CONTROL: who files directly already is the same either way.
+    let hand = || Writer::of(None, s("c1"), None, None, &[], false);
+    let person = || Writer::of(None, None, None, None, &[], false);
+    for w in [hand, person] {
+        for t in [Triage::On, Triage::Off] {
+            let w = w().triage(t);
+            assert!(!w.inboxes() && !w.self_files(), "{t:?}");
+        }
+    }
+}
+
+#[test]
+fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to_the_outbox() {
+    let v = vault("triage-off-add", "", "");
+    let add = |w: &Writer, text: &str| {
+        add_via(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Agent,
+            w,
+            None,
+        )
+        .unwrap()
+    };
+    let board =
+        || fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+    assert_eq!(
+        add(
+            &runner().triage(Triage::On),
+            "fix(red): an on-branch row #size/s"
+        ),
+        EXIT_INBOXED
+    );
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 1);
+    assert!(!board().contains("on-branch"), "{}", board());
+    assert_eq!(
+        add(
+            &runner().triage(Triage::Off),
+            "fix(red): an off-branch row #size/s"
+        ),
+        0
+    );
+    assert!(
+        board().contains("- [ ] fix(red): an off-branch row #size/s"),
+        "{}",
+        board()
+    );
+    assert_eq!(
+        crate::outbox::lines(&v.p).unwrap().len(),
+        1,
+        "the off branch wrote no outbox line"
+    );
+    // Its own checks still hold it: the same row again is a twin (exit 3), not a second row.
+    assert_eq!(
+        add(
+            &runner().triage(Triage::Off),
+            "fix(red): an off-branch row #size/s"
+        ),
+        3
+    );
+    assert_eq!(board().matches("off-branch").count(), 1, "{}", board());
+}
+
+#[test]
+fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
+    let v = vault("triage-off-pass", "", "## Tasks\n");
+    for line in [
+        "#agent #p:scratch #from/ar-1 fix(cli): a waiting row #size/s",
+        "#p:scratch #agent #from/fleet-dispatch #want/outbox fix(cli): a second row #size/s",
+        "#agent #p:scratch #from/ar-2 fix(cli): a waiting row #size/s",
+        "#p:scratch fix(cli): the human typed this #high",
+        "Dialogue is important #urgent",
+        "#agent #p:scratch #from/ar-3 not a typed row",
+    ] {
+        crate::outbox::add(&v.p, &v.log, line).unwrap();
+    }
+    assert_eq!(crate::outbox::file_lines(&v.p, &v.log, true).unwrap(), 0);
+    assert_eq!(
+        crate::outbox::lines(&v.p).unwrap().len(),
+        6,
+        "a dry run writes nothing"
+    );
+    assert_eq!(crate::outbox::file_lines(&v.p, &v.log, false).unwrap(), 0);
+    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
+    assert_eq!(
+        board
+            .matches("- [ ] fix(cli): a waiting row #size/s")
+            .count(),
+        1,
+        "{board}"
+    );
+    assert!(
+        board.contains("- [ ] fix(cli): a second row #size/s #c"),
+        "{board}"
+    );
+    assert!(
+        board.contains("#requested"),
+        "a #want/ line's row is the human's ask: {board}"
+    );
+    assert!(
+        !board.contains("#from/") && !board.contains("#p:"),
+        "{board}"
+    );
+    let left: Vec<String> = crate::outbox::lines(&v.p)
+        .unwrap()
+        .into_iter()
+        .map(|l| l.text)
+        .collect();
+    assert_eq!(
+        left,
+        [
+            "#p:scratch fix(cli): the human typed this #high",
+            "Dialogue is important #urgent",
+            "#agent #p:scratch #from/ar-3 not a typed row",
+        ],
+        "filed and twin lines dropped, the human's words and an untyped line left"
+    );
+}
