@@ -404,6 +404,10 @@ REOPEN_RESUME='run: agent-ask reopen'
 # replies like these.
 AGENT_ASK_YES_WORDS='yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation'
 AGENT_ASK_YES_FILLER='it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship'
+# AGENT_ASK_YES_VETO: a word that keeps a longer reply from agreeing (agrees), however many yes
+# phrases it holds: "do it, keep it" or "go ahead but wait" is not a yes. `don` is "don't" typed
+# with a curly apostrophe, which splits the word.
+AGENT_ASK_YES_VETO='no not dont don wait keep hold stop'
 
 # --- dispatch --------------------------------------------------------------
 

@@ -372,14 +372,36 @@ bare_yes() {
     }'
 }
 
+# agrees <message>: true when a reply agrees with a recommendation: the whole message is a bare yes
+# (bare_yes), or one clause of two or more words is (a yes phrase: "do it", "go ahead") and no word
+# is a veto (AGENT_ASK_YES_VETO). A clause ends at . , ; : ! or a line, and a ? stays with its own
+# clause, which bare_yes then refuses. One word alone is not a phrase, so "ok, added the login"
+# and "yes, i have two ryzen 9s" still agree with nothing. 2026-11-30: "why ask me, do it" missed
+# the bare yes, its ask closed unanswered, and the session asked the same drop again (ar-7267).
+agrees() {
+  bare_yes "$1" && return 0
+  local m="${1,,}" c w words=()
+  m="${m//\'/}"
+  for w in $AGENT_ASK_YES_VETO; do
+    [[ " ${m//[^[:alnum:]]/ } " == *" $w "* ]] && return 1
+  done
+  while IFS= read -r c; do
+    read -ra words <<<"${c//[^[:alnum:]]/ }"
+    [ "${#words[@]}" -ge 2 ] && bare_yes "$c" && return 0
+  done < <(sed 's/?/?\n/g; s/[.,;:!]/\n/g' <<<"$m")
+  return 1
+}
+
 # settle-session <claude_session> answered [text...]: the human typed into the session (the
 # UserPromptSubmit hook), so every pending ask it owns leaves the human's list: the conversation
 # now holds the question. A message naming exactly one option answers with that option; an ask
 # with no options takes the message as its answer unless it is a question or a slash command
-# (not_an_answer); a bare yes (bare_yes) to the session's only pending ask, one with a recommend
-# and no other session on it, answers the recommend; any other message cancels it, recording no
-# answer, prints one line per ask cancelled (ask-settle.sh returns it to the session as context), and the session asks again if it
-# still needs one (88-ask-filed.sh makes it file that). 2026-11-03 "were you going to post
+# (not_an_answer); a reply that agrees (agrees: a bare yes, or a yes phrase with no veto word) and
+# names no option, to the session's only pending ask, one with a recommend and no other session on
+# it, answers the recommend; any other message cancels it, recording no answer, and prints one
+# line per ask cancelled (ask-settle.sh returns it to the session as context) telling the session
+# to answer the human in chat and post again only when a later step changes the question: the
+# old "ask again" line had sessions re-post the same drop three times (ar-7267). 2026-11-03 "were you going to post
 # which ones i could close out" was recorded as the answer to a free-text ask about a runner pool.
 # 2026-11-04 any message answered every ask, so "whats going on here?" closed three go|later
 # cleanup asks as answered; then from #876 such a message left the ask pending, so a reply like
@@ -401,8 +423,9 @@ cmd_settle_session() {
   fleet_typed "$*" && return 0
   [ $? -eq 1 ] || return 1
   local full text f opts pick yes=""; full="$(oneline "$*")"; text="$(cut -c1-200 <<<"$full")"
-  # A bare yes answers only the one question on screen: the session's only pending ask.
-  if bare_yes "$full" && [ "$(ask_files --all | xargs -r -d '\n' grep -lxF "claude_session: $owner" |
+  # A yes answers only the one question on screen: the session's only pending ask. agrees reads
+  # the raw text, whose lines are clauses.
+  if agrees "$*" && [ "$(ask_files --all | xargs -r -d '\n' grep -lxF "claude_session: $owner" |
         ask_open_files | wc -l)" -eq 1 ]; then yes=1; fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -417,11 +440,11 @@ cmd_settle_session() {
       # Parked: only a named option settles it; other talk in the session leaves it until its date.
       continue
     elif [ -n "$yes" ] && [ -n "$opts" ] && pick="$(field "$f" recommend)" && [ -n "$pick" ] &&
-         [ "$(ask_sessions "$f" | wc -l)" -eq 1 ]; then
-      # "yes" to a card that marks a recommendation takes it (bare_yes), unless other sessions
-      # share the ask; a cancel here left a drain the human approved waiting 12 hours
-      # (2026-11-18, ar-3091).
-      fm_set "$f" answer_note "in session: $text (a bare yes: the recommendation)"
+         [ "$(ask_sessions "$f" | wc -l)" -eq 1 ] && [ -z "$(named_options "$opts" "$full")" ]; then
+      # "yes" to a card that marks a recommendation takes it (agrees), unless other sessions
+      # share the ask or the reply names two options; a cancel here left a drain the human
+      # approved waiting 12 hours (2026-11-18, ar-3091).
+      fm_set "$f" answer_note "in session: $text (a yes: the recommendation)"
       record_answer "$f" human "$pick"
     elif [ -z "$opts" ] && ! not_an_answer "$full"; then
       fm_set "$f" answer_note "in session: $text"
@@ -431,14 +454,14 @@ cmd_settle_session() {
     elif [ "$(ask_sessions "$f" | wc -l)" -gt 1 ]; then
       # A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
       detach_session "$f" "$owner"
-      echo "agent-ask: this session no longer waits on blocker ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\"); it stays pending for the other sessions on it. If you still need its answer here, post it again with the same --blocker."
+      echo "agent-ask: this session no longer waits on blocker ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\"); it stays pending for the other sessions on it. Answer the human's message in chat; post it again with the same --blocker only when a later step changes what you need."
     else
       # stdout is what ask-settle.sh hands the session: without it the session keeps saying "this
       # is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
       close_ask cancelled "$(field "$f" id)" "replied in session: ${text:-(no text)}" 2>/dev/null
       local why="is not an answer to it"
       [ -z "$opts" ] || why="names none of its options"
-      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") was cancelled: the message just sent $why, so nothing waits on it. If you still need an answer, ask again with agent-ask post; do not say it is still pending."
+      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") was cancelled: the message just sent $why, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again."
     fi
   done < <(ask_files --all)
   return 0
