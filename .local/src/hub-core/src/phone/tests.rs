@@ -318,11 +318,7 @@ fn disagree(
     };
     let head = |h: &str| texts(p, h).first().cloned().unwrap_or_default();
     // The chain line is the Home head's, not the Queue card's: its Done count is the Done card's.
-    let chain = head("queue");
-    let done = format!("Done {}", part("done", "Shipped"));
-    if !chain.starts_with("Chain: ") || !chain.ends_with(&done) {
-        bad.push(format!("phone queue: {chain:?}, the Done card says {done:?}"));
-    }
+    bad.extend(chain_miss(&head("queue"), &part("done", "Shipped")));
     let mut says = |what: &str, got: String, want: String| {
         // The figures lead the head; what may follow is more text, never more digits, so
         // "of 2" does not pass for "of 20".
@@ -384,6 +380,13 @@ fn read_costs() -> crate::costs::Costs {
 /// agent-web draw it as is), the widget document (`/widget.json`, Tilecast), `figures` (the
 /// publisher's summary/cards, so the waybar chips and Home Assistant) and the phone's heads
 /// (`hub phone --json`). The publisher sends the document unchanged (agent_mqtt_publish.bats).
+/// The queue head must be the chain line, whose Done count is the Done card's shipped.
+fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
+    let done = format!("Done {shipped}");
+    (!chain.starts_with("Chain: ") || !chain.ends_with(&done))
+        .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
+}
+
 #[test]
 fn every_card_figure_reads_the_same_on_every_surface() {
     let s = state();

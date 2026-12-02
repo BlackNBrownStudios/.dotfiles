@@ -415,6 +415,19 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
     out
 }
 
+/// Home's errors, then the chain, then a card per tab, each its tab's own read (dashboards rule 3, Tile pattern).
+fn head(h: &Home, chain: Option<&Chain>, grid: &[Card], p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out: Vec<_> = h
+        .errors
+        .iter()
+        .map(|e| clip_line(Line::styled(e.clone(), p.warn()), w))
+        .collect();
+    out.extend(chain_lines(chain, p, w));
+    out.push(Line::raw(""));
+    out.extend(cards(grid, p, w));
+    out
+}
+
 /// Home as lines.
 pub fn page(
     h: &Home,
@@ -426,15 +439,7 @@ pub fn page(
     now: i64,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    for e in &h.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
-    }
-
-    // The chain heads the page, then a card per tab, each its tab's own read (dashboards rule 3, Tile pattern).
-    out.extend(chain_lines(chain, p, w));
-    out.push(Line::raw(""));
-    out.extend(cards(grid, p, w));
+    let mut out = head(h, chain, grid, p, w);
     if let Some(v) = &h.vitals {
         out.extend(vitals(v, p, w));
     }

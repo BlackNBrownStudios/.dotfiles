@@ -288,8 +288,7 @@ fn router(state: Shared) -> Router {
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
-        .route("/api/home/cards", get(cards::get))
-        .route("/api/home/chain", get(home_chain))
+        .merge(home_head_routes())
         .route("/api/briefing", get(briefing_night))
         .route("/api/proposals/accept", post(proposals::accept))
         .route("/api/proposals/reject", post(proposals::reject))
@@ -1162,6 +1161,13 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// The two reads that head Home: the chain strip and the card grid.
+fn home_head_routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/home/chain", get(home_chain))
+        .route("/api/home/cards", get(cards::get))
 }
 
 /// Home's head strip: the work chain (`hub_core::chain::Chain`, the document `hub bar --json` publishes as
