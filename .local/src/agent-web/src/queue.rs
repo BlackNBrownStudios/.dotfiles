@@ -700,8 +700,7 @@ mod tests {
         }
         assert_eq!(
             (&v["done_today"], &v["checks_today"]),
-            (&1.into(), &1.into()),
-            "one shipped (hub-core's rule), one check, the cancelled run counts for neither"
+            (&1.into(), &1.into())
         );
         assert_eq!(v["needs_you"], 1);
         assert_eq!(
