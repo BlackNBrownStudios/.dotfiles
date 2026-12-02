@@ -63,9 +63,8 @@ _plan_sup() { if plan_superseded "$1"; then echo 1; else echo 0; fi; }
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (plan_pointer).
 plan_open() {
-  local f="$1" canon p
-  IFS=$'\t' read -r canon _ < <(plan_pointer "$f") || true
-  f="${canon:-$f}"
+  local f p
+  f=$(plan_canon "$1")
   [ -f "$f" ] && ! plan_superseded "$f" || return 1
   p=$(plan_phases "$f")
   case "$p" in
@@ -158,6 +157,13 @@ plan_pointer() {
   path="${path/#\~/$HOME}"
   [ -f "$path" ] || return 0
   printf '%s\t%s\n' "$(realpath -q -- "$path" || printf '%s' "$path")" "$((10#$n))"
+}
+
+# plan_canon <plan file> -> the plan a pointer stub names (plan_pointer), else the file itself.
+plan_canon() {
+  local canon
+  IFS=$'\t' read -r canon _ < <(plan_pointer "$1") || true
+  printf '%s\n' "${canon:-$1}"
 }
 
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the
@@ -329,11 +335,23 @@ epic_plans() {
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
-# open rows the plan answers (a request row like ucp-134), which agent-land closes once the plan's
-# last phase lands, so the row the human filed closes with the work and not by hand.
+# open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
+# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() {
   [ -f "$1" ] || return 0
   sed -nE '/^rows: *(.*)$/{s//\1/p;q;}' "$1" | tr -cs 'A-Za-z0-9-' '\n' | { grep -xiE '[a-z0-9]+-[0-9]+' || true; } | tr 'A-Z' 'a-z' | sort -u
+}
+
+# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
+# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
+# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
+# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
+plan_rows_due() {
+  local ids
+  ids=$(plan_rows "$1") && [ -n "$ids" ] && [ "$(plan_left "$1")" = 0 ] || return 1
+  ! plan_superseded "$1" || return 2
+  ! plan_phase_list "$1" | jq -e 'any(.[]; .state == "deferred")' >/dev/null || return 3
+  printf '%s\n' "$ids"
 }
 
 # phase_takes <phase text> -> each board row the phase line says it takes (`takes ucp-2701`, `takes board

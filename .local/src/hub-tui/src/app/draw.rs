@@ -602,7 +602,7 @@ impl App {
         match &self.queue {
             None => self.reading("agent-queue"),
             Some(q) => {
-                let rail = hub_core::flow::Rail::build(Some(q), self.pipeline.as_ref(), now);
+                let rail = self.rail(q, now);
                 let (l, at) = queuetab::page(
                     q,
                     &self.qv,

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The one list of the work flow's states and stages (plan lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). A state is where work sits; a stage is a fleet-owned arrow between two. Each stage names its owner, its switch (one agent-hold resource), its ledger stage and actions, and the arrows it folds in. The code-facing fields (hold, ledger) are the targets the readers adopt in P2 (ledger) and P3 (holds); until then nothing reads them. The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/stages_registry.bats pins this file against its public fixture tests/fixtures/stages/stages.json.",
+  "about": "The one list of the work flow's states and stages (plan lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). A state is where work sits; a stage is a fleet-owned arrow between two. Each stage names its owner, its switch (one agent-hold resource), its ledger stage and actions, and the arrows it folds in. Each stage's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every stage (docs/settings.md, Stage switches). The ledger fields are what notes ingest record accepts. The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/stages_registry.bats pins this file against its public fixture tests/fixtures/stages/stages.json.",
   "states": [
     {"id": "inbox", "label": "inbox"},
     {"id": "backlog", "label": "agent backlog"},
@@ -31,6 +31,7 @@
       "code": "fleet-dispatch promote",
       "hold": "promote",
       "tag": null,
+      "lanes": "the agent board, and a human-sheet row only when the judge picks it for the board worker (a row it skips stays on the sheet, exit hold); the human's own Start passes this hold",
       "ledger": {"stage": "promote", "actions": ["promoted", "held", "refused"]},
       "folds": ["fill", "pull-after", "take_epic", "trainee floor", "admission"]
     },

@@ -43,15 +43,15 @@ const node = (key, label, o = {}) => ({ key, label, count: "4", sub: "p90 2h", h
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", sub: "ok" }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
-  node("admission", "promote", { count: "0", sub: "0%" }),
+  node("promote", "promote", { count: "0", sub: "0%" }),
   node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
   node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "queue", state: "", section: "" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "queue", state: "running", section: "running" } }),
-  node("needs", "needs you", { count: "2", hot: true }),
+  node("waiting", "needs you", { count: "2", hot: true }),
   node("done", "done 24h", { count: "9" }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots. Clears when a session ends.";
-const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, ...o });
+const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
 const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qStrip()`, ctx);
 
 test("the line draws a point per step and opens no detail until one is picked", () => {
@@ -75,7 +75,7 @@ test("the line draws a point per step and opens no detail until one is picked", 
 
 test("amber is a step past its bound, red one nothing can leave, and a problem alone is neither", () => {
   const html = drawStrip(rail());
-  assert.match(html, /class="rnode hot" data-rail="needs"/);
+  assert.match(html, /class="rnode hot" data-rail="waiting"/);
   assert.match(html, /class="rnode stopped" data-rail="dispatch"/);
   assert.match(html, /class="rnode" data-rail="running"/);
 });
@@ -91,9 +91,9 @@ test("a picked step opens its problems, five at most behind a count, and one tha
   assert.equal((many.match(/class="rprob"/g) || []).length, 5);
   assert.match(many, /and 3 more/);
   assert.doesNotMatch(drawStrip(rail({ nodes: { running: { problems_n: 5, problems: long.slice(0, 5) } } }), null, "running"), /more</, "the control: five problems say nothing more");
-  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "needs" } } : null) } });
-  assert.equal(run("qfl.node"), "needs");
-  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "needs" } } : null) } });
+  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "waiting" } } : null) } });
+  assert.equal(run("qfl.node"), "waiting");
+  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "waiting" } } : null) } });
   assert.equal(run("qfl.node"), "", "the same step again shuts it");
   assert.equal((drawStrip(rail(), null, "gone").match(/rdetail/g) || []).length, 0, "a step no longer there opens nothing");
 });
@@ -110,6 +110,10 @@ test("a stale or ageless snapshot is red, a failed read says why, and no data ye
   assert.match(drawStrip(rail({ stale: true })), /<span class="rstop">as of 10:20 \(stale\)<\/span>/);
   assert.match(drawStrip(rail({ stale: true, as_of: null })), /<span class="rstop">age unknown<\/span>/);
   assert.match(drawStrip(rail({ error: "snapshot cannot be read", as_of: null })), /inbox, agent backlog: snapshot cannot be read/);
+  // A stage registry or hold store that cannot be read is said under the line, beside a snapshot error.
+  const both = drawStrip(rail({ error: "snapshot cannot be read", stages_error: "holds: denied" }));
+  assert.match(both, /<div class="rstop">inbox, agent backlog: snapshot cannot be read<\/div><div class="rstop">stages: holds: denied<\/div>/);
+  assert.doesNotMatch(drawStrip(rail()), /stages:/);
   assert.match(drawStrip(null), /class="flow muted">reading</);
 });
 

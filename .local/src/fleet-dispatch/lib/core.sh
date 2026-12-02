@@ -286,22 +286,26 @@ cmd_item_tier() {
   item_tier "$it"
 }
 
-# rows <profile> <project> <lane> -> "<key>\t<raw line>" for each OPEN row on the open version. The
-# key is the row's id, which outlives an edit to its text; a row with no id yet goes by its text
-# until promote starts it, which stamps one.
+# rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
+# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
-  local flag=()
+  local flag=() all=()
   [ "$3" = agent ] && flag=(--agent)
-  np "$1" ptask "$2" "${flag[@]}" list 2>/dev/null | cut -f3- |
+  [ "${4:-}" != all ] || all=(--all)
+  np "$1" ptask "$2" "${flag[@]}" list "${all[@]}" 2>/dev/null | cut -f3,4 |
     sed -E 's/^[^\t]*\t(.*<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*)$/\3\t\1/'
 }
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. The board is read whole first: piped into something that stops early, a large board dies
-# of SIGPIPE and pipefail reads the 141 as "not there".
+# of SIGPIPE and pipefail reads the 141 as "not there". It reads every release, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
+# every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() {
   local board
-  board=$(rows "$1" "$2" "$3")
+  board=$(rows "$1" "$2" "$3" all)
   K="$4" awk -F'\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2); exit }' <<<"$board"
 }
 
@@ -481,15 +485,15 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || held_return
       pass_mark share
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || ! adopt_due || cmd_adopt_prs >/dev/null || true
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || { load_pool_idle; judge_once; } || true
+      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Under the dispatch hold its fill tops the queue up first (held_fill).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; held_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }

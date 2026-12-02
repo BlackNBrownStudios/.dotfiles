@@ -53,7 +53,7 @@
 # item (land the first with --partial, the last without). If the session ends first, reap requeues the
 # item and the next run makes that final landing; one whose item holds a pending ask waits on it
 # instead, and the answer requeues it (fleet-dispatch settle_partial).
-# A full landing is refused, before anything is touched, while another open PR on GitHub names the item
+# A full landing is refused, before anything is touched, while another open PR on GitHub or Forgejo (searched from a landing on either) names the item
 # on its first "Item:" line, recorded on the item or not: that PR's landing closes it (split_gate).
 # A PR on Forgejo (a checkout that commits the mirror marker, forge_canonical, or whose origin is on a
 # host SO_FORGEJO_HOSTS lists: home-config, bnb-game-servers) runs the same steps through that host's
@@ -120,6 +120,8 @@ ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}" # mechanism: a gu
 # Only the last attempt's stderr is passed on, so a failed attempt's lock line never reaches a caller.
 # shellcheck source=../lib/exit-codes.sh
 . "$LAND_BIN/../lib/exit-codes.sh"
+# shellcheck source=../lib/stage-hold.sh
+. "$LAND_BIN/../lib/stage-hold.sh"   # stage_held land: the land stage's switch (hold_gate)
 QUEUE_BUSY=$EX_TEMPFAIL
 QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}" # mechanism: retries of a lock wait that wrote nothing
 

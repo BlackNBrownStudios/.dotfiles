@@ -121,6 +121,27 @@ finding_held_rows() {
     $holds[item_view($askers).k] as $h | if ($h // "") == "" then . else . + {held_by: $h} end' <<<"$1"
 }
 
+# held_fill -- while the dispatch hold stops starts (stage_held dispatch), top the queue up to the low water as a pass's fill would, so
+# the release finds the work queued: the dispatch stage's hold stops starts only, and the promote hold stops this
+# fill (fill_day). The run verb calls it after the pass, under its lock, just before the judge (main); the gates that pace starts are not read.
+held_fill() {
+  local want qroom
+  stage_held dispatch >/dev/null || return 0
+  want=$(( DISPATCH_LOW_WATER - $(queue_depth) )); qroom=$(queue_headroom)
+  [ "$want" -le "$qroom" ] || want=$qroom
+  [ "$want" -gt 0 ] || return 0
+  say "held fill: dispatch is held, so the queue is topped up to the low water $DISPATCH_LOW_WATER and nothing starts"
+  fill_day "$want"
+}
+
+# fill_promote_held -> rc 0 and why on stdout while the promote stage's hold (stage_held promote) stops a fill:
+# fill_day reads it before the judge's model calls, and promote() reads it again for each row (promote_held).
+fill_promote_held() {
+  local held
+  held=$(stage_held promote) || return 1
+  echo "promote is held, so no row is promoted (${held#held: })"
+}
+
 # fill_day <room> [floors] [cap room] -- promote up to <room> day_picks into the queue, `from: board:`;
 # with <cap room> (a run pass's queue headroom) every committed (`gated`) pick goes too, ahead of the
 # <room> others and up to <cap room> in all, since its gates clearing is its start. A cleanup
@@ -138,10 +159,10 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 FILL_HELD='' ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
-  # A real fill reads a board brought up to origin first; a dry run names what the board says. The human's fresh
-  # asks (the `ask` floor) run now and never wait on a sync; promote still reads the gates on their row's own line.
-  [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || { FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"; say "fill: $FILL_HELD"; return 0; }
+  FILLED=0 ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
+  # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells
   [ "${2:-}" = gated ] || judge_once || return 1
@@ -355,6 +376,22 @@ parent_gate() {
   logline "human start past a parent: $1 $2 ($kids open child row(s))"
 }
 
+# promote_held <project> <row id> [title] -> rc 0 when the promote stage's hold (stage_held promote) stops this
+# promote, with why on stderr. It sits at promote()'s top, so it stops every automatic path: a pass's fill,
+# pull-after, triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes
+# it and the log says so: cmd_start or cmd_promote (PROMOTE_HAND) run by the human (caller_start, as the Board
+# tab's Start runs from agent-web). Each refusal writes the ledger's promote `held` for the row.
+promote_held() {
+  local why
+  why=$(stage_held promote) || return 1
+  if [ -n "${PROMOTE_HAND:-}" ] && caller_start; then
+    logline "human start past the promote hold: $1 row $2 (${why#held: })"; return 1
+  fi
+  say "skip $1: promote is held, so $2 stays on the board (${why#held: })"
+  promote_event held "$1" "${3:-$2}" --id "$2" --why "${why#held: }"
+  return 0
+}
+
 # row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
 # project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
 # tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
@@ -385,7 +422,7 @@ promote() {
   local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=()
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
-  [ "$lane" = agent ] && flag=(--agent)
+  ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
@@ -553,7 +590,7 @@ promoted_log() {
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
 cmd_promote() {
-  local project='' prof='' lane=human raw='' id='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART=''   # promote() reads them; local, so they hold for this call alone
+  local project='' prof='' lane=human raw='' id='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART='' PROMOTE_HAND=1   # promote() reads them; local, so they hold for this call alone
   while [ $# -gt 0 ]; do
     case "$1" in
       --agent) lane=agent; shift; continue ;;
@@ -570,7 +607,7 @@ cmd_promote() {
     raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
     [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
   else
-    board=$(rows "$prof" "$project" "$lane")
+    board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read
     key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
     [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
   fi
@@ -586,7 +623,8 @@ cmd_promote() {
 # queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
 # pass in its turn (agent-queue waits_turn). The row it waited on may still read open (an item with a PR
 # closes its row at the merge, after this move), so its after/ counts clear here: the ok close is the
-# proof. Under the dispatch hold (agent-hold) nothing is pulled; the pass after the release does it.
+# proof. Under the promote hold (stage_held) nothing is pulled; under the dispatch hold the rows are queued
+# and none started, as --queue-only does.
 # --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
@@ -599,7 +637,10 @@ cmd_pull_after() {
     esac
   done
   [ -n "$id" ] || { say "usage: fleet-dispatch pull-after [--queue-only] <row id>"; return 2; }
-  agent-hold check dispatch >/dev/null 2>&1 || { say "pull-after $id: dispatch is held, so the rows after it wait for a pass"; return 0; }
+  local held
+  if held=$(stage_held promote); then say "pull-after $id: promote is held, so the rows after it stay on the board (${held#held: })"; return 0; fi
+  # The dispatch hold stops starts only: the rows are queued and the pass after its release starts them.
+  ! stage_held dispatch >/dev/null || queue_only=1
   board=$(notes board --json 2>/dev/null) || { say "pull-after $id: notes board --json failed, so a pass promotes the rows after it"; return 1; }
   load_gates
   GATE_ST[after/$id]=clear
@@ -669,6 +710,8 @@ cmd_fill() {
   fi
   ready=$(day_picks 999)
   unj=$(unjudged_rows)
+  local held
+  [ -n "$json" ] || ! held=$(stage_held promote) || echo "fill: promote is held, so a fill would promote none of these (${held#held: })"
   if [ -n "$json" ]; then
     { [ -z "$ready" ] || jq -c '. + {state: "ready"}' <<<"$ready"
       [ -z "$unj" ] || jq -c '. + {state: "unjudged"}' <<<"$unj"; }

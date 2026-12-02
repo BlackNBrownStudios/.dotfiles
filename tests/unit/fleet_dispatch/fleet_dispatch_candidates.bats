@@ -443,15 +443,23 @@ load 'main'
   assert_output 0
   run grep -c 'ptask game --agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  # Negative controls: no id is usage, and under the dispatch hold nothing is pulled.
+  # Negative controls: no id is usage; under the dispatch hold (it stops starts only) a high row is queued
+  # and not started; under the promote hold nothing is pulled.
   run cmd_pull_after
   assert_failure 2
-  row game agent ga-6 "- [ ] feat(game): the roof $T #after/ga-1 <!-- id:ga-6 -->"
-  stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
+  row game agent ga-6 "- [ ] feat(game): the roof $T #high #after/ga-1 <!-- id:ga-6 -->"
+  : > "$NOTES_FIXTURE/started"
+  stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run cmd_pull_after ga-1
   assert_success
-  assert_output --partial "dispatch is held"
-  [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-6") | .slug')" ]
+  assert_equal "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-6") | .slug')" ga-6
+  assert_equal "$(cat "$NOTES_FIXTURE/started")" ''
+  row game agent ga-8 "- [ ] feat(game): the porch $T #high #after/ga-1 <!-- id:ga-8 -->"
+  stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
+  run cmd_pull_after ga-1
+  assert_success
+  assert_output --partial "pull-after ga-1: promote is held, so the rows after it stay on the board (promote since 2026-12-01T09:00 by human: audit)"
+  [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-8") | .slug')" ]
 }
 
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
@@ -514,6 +522,28 @@ load 'main'
   DISPATCH_OFF_PROJECTS='' run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
   assert_success
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+}
+
+@test "promote --raw finds a row aimed past the open release, as triage's every-release board read does (ar-7282)" {
+  # store-sync-fresh's red row carried #v0.3.1 past the open v0.3.0: triage read it on every release, promote
+  # only on the open one, so each pass refused it as changed and the trip sat 7h paged with no item (2026-12-01).
+  project game beta "$SANDBOX/repos/game"
+  echo v2.0.0 > "$NOTES_FIXTURE/later.version"
+  row game agent ga-1 "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  # NEGATIVE CONTROL: the open-release listing (what candidates read) leaves the later row out.
+  run rows bnb game agent
+  assert_output ''
+  run row_line bnb game agent ga-1
+  assert_output "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  run cmd_promote --project game --agent --raw "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  assert_success
+  refute_output --partial 'not on the game agent board as given'
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+  # --row goes through the same row_line, so a later row given by its id promotes too.
+  row game agent ga-2 "- [ ] fix(game): the other watch $T #v2.0.0 <!-- id:ga-2 -->"
+  run cmd_promote --project game --agent --row ga-2
+  assert_success
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" ga-1,ga-2
 }
 
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {
