@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Where work sits, with the words a chip shows for it (`waiting` reads "needs you").
+/// Where work sits, with the words a chip shows for it (`waiting` reads "waiting").
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct StateDef {
     pub id: String,
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(states.first(), Some(&"inbox"));
         assert_eq!(states.last(), Some(&"done"));
         assert!(r.arrows.iter().all(|s| !s.hold.is_empty()));
-        assert_eq!(r.label("waiting"), "needs you");
+        assert_eq!(r.label("waiting"), "waiting");
         assert_eq!(r.label("want"), "want");
     }
 

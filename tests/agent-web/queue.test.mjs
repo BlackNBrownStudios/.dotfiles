@@ -47,11 +47,11 @@ const nodes = (over = {}) => [
   node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "flow", state: "ready", section: "next" } }),
   node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "flow", state: "", section: "" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "flow", state: "running", section: "running" } }),
-  node("waiting", "needs you", { count: "2", hot: true }),
+  node("waiting", "waiting", { count: "2", hot: true, to: { tab: "home", state: "", section: "" } }),
   node("done", "done 24h", { count: "9" }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots. Clears when a session ends.";
-const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
+const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), unplaced: [], worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
 const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qStrip()`, ctx);
 
 test("the line draws a point per step and opens no detail until one is picked", () => {
@@ -145,7 +145,7 @@ const answer = (list, { over, rest } = {}) => ({ ...data, sections: sections(lis
 // `load({ items })` seats the sections these rows fall in; a finished row a link opened is `opened`.
 const load = (d = data, over = {}) => {
   run("st.tab = 'flow'; st.arg = ''; st.views.flow = ''; Object.assign(qcd, { data: null, err: null, msg: '', promoting: null })");
-  Object.assign(run("qst"), { sections: d.items ? sections(d.items, d.over) : d.sections, table: d.table || table, needs: d.needs_you ?? 1, done: d.done_today ?? 9, cancelled: d.cancelled_today ?? 2, finishedAt: "#log/work", sel: "", selRow: null, err: null, stats: {}, flow: [], open: {}, hist: {}, candCounts: null, candErr: null, ...over });
+  Object.assign(run("qst"), { sections: d.items ? sections(d.items, d.over) : d.sections, table: d.table || table, needs: d.needs_you ?? 1, done: d.done_today ?? 9, cancelled: d.cancelled_today ?? 2, finishedAt: "#log/work", sel: "", selRow: null, err: null, stats: {}, open: {}, hist: {}, candCounts: null, candErr: null, ...over });
 };
 const opened = (i) => load({ items: [] }, { sel: i.slug, selRow: i });
 const draw = () => { run("qst.render()"); return parts["q-list"].innerHTML; };
@@ -320,17 +320,15 @@ test("Candidates heads the counts read's total until its rows are read; a failed
   run("qcd.err = null; qst.candErr = null; qst.candCounts = null");
 });
 
-test("the rail says its worst step once, as a line over the rail, and a calm rail has no line", () => {
+test("Flow is said once: the worst step is a line over the rail, the node's own state the fallback, and nothing past its bound no line", () => {
   load();
   try {
     const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
-    assert.equal(h.match(/Bottleneck/g).length, 1, h);
-    assert.doesNotMatch(h, /id="sec-flow"/, "the page head owns that id");
-    assert.match(h, /^<div class="flowrail"><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div>/, "the snapshot's headline, red while its step is stopped");
+    assert.match(h, /^<div id="sec-flow"><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div><div class="flow">/, "the snapshot's headline");
     const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, worst: 3, nodes: { dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
     assert.match(hot, /<div class="cline warn">queued past its bound<\/div>/, "no headline: the node's own state words it");
     const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, nodes: { queued: { hot: false }, dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
-    assert.match(calm, /^<div class="flowrail"><div class="flow/, "the control: nothing past its bound, no line");
+    assert.match(calm, /^<div id="sec-flow"><div class="flow">/, "the control: nothing past its bound, no line");
   } finally { run("qfl.data = null"); }
 });
 
@@ -836,29 +834,32 @@ test("an opened item links its session, project, row, PR and the PR's CI runs; t
   fire("click", { type: "click", target: target({}, "w1") });
 });
 
-test("a row carries its start place and priority, a needs-you row its need, and the head carries the flow verdict lines, each linked", () => {
+test("a row carries its start place and priority, and a needs-you row its need", () => {
   const rows = [
     item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }),
     item("q2", { priority: "low", state: "waiting", waits_for: "ask OBAJTo", source: "human" }),
   ];
-  const lines = [
-    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/next" },
-    { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad" },
-  ];
-  load({ items: rows }, { flow: lines });
+  load({ items: rows });
   const h = draw();
   assert.match(h, /<tr class="qr" data-slug="q1"><td class="n">1<\/td><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td>/, "# then the title, one line");
   assert.match(h, /data-slug="q1">.*?<td class="warn">urgent<\/td>/, "urgent reads amber");
   // NEGATIVE CONTROL: a waiting item has no start place, and its title says what it needs.
   assert.match(h, /data-slug="q2"><td class="btitle"><div class="c1" title="title q2"><span class="bt">title q2<\/span><\/div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo<\/div>/);
-  assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
-  load({ items: rows }, { flow: [{ line: "Flowing.", tone: "ok" }] });
-  assert.match(draw(), /<div class="cline qverdict ok">Flowing\.<\/div>/, "a flowing line carries the ok tone, which no rule paints: no warn or bad hue");
-  // A line whose Do is a runner's pass carries that runner's Run now.
+  assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
+});
+
+test("each flow verdict line is drawn under the node it names, linked, and a runner's line carries its Run now", () => {
+  const said = [{ line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/next", run: "" }];
+  const html = drawStrip(rail({ nodes: { dispatch: { said } } }));
+  assert.match(html, /<div class="cline qverdict warn"><b>dispatch<\/b> Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/next">open<\/a><\/div>/, "named by its node, its page linked");
+  // NEGATIVE CONTROL: a node with no line, and a verdict with nothing wrong, draw none.
+  assert.doesNotMatch(drawStrip(rail()), /qverdict/);
+  const nowhere = drawStrip(rail({ unplaced: [{ line: "No flow verdict: prometheus is down.", tone: "warn", to: "", run: "" }] }));
+  assert.match(nowhere, /<div class="cline qverdict warn">No flow verdict: prometheus is down\.<\/div>/, "a line that names no node says only itself");
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
-    load({ items: rows }, { flow: [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad", run: "fleet-dispatch" }] });
-    assert.match(draw(), /qverdict bad">Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
+    const hold = [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad", to: "", run: "fleet-dispatch" }];
+    assert.match(drawStrip(rail({ nodes: { dispatch: { said: hold } } })), /qverdict bad"><b>dispatch<\/b> Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
   } finally { run("AB.rows = null"); }
 });
 

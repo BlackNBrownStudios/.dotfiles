@@ -213,6 +213,77 @@ fn a_stuck_run_or_pr_leaves_its_state_for_stuck_and_a_finished_item_has_no_secti
 }
 
 #[test]
+fn stuck_is_a_sub_count_of_running_and_never_of_a_pr() {
+    let q = stuck_queue();
+    // `stuck` and `gone` are running and marked; `red` is a stuck PR, which is review's, not running's.
+    assert_eq!(q.stuck_running(at("2026-11-06T12:00:00Z")), 2);
+    // NEGATIVE CONTROL: the stuck rows are still counted in the running state itself.
+    assert_eq!(q.count(State::Running), 4);
+    assert_eq!(
+        Queue::default().stuck_running(at("2026-11-06T12:00:00Z")),
+        0
+    );
+}
+
+#[test]
+fn the_queued_state_is_one_count_whole_ready_and_held() {
+    let queued = |n: usize| -> Vec<Item> {
+        (0..n)
+            .map(|i| Item {
+                slug: format!("q{i}"),
+                state: State::Queued,
+                ..Item::default()
+            })
+            .collect()
+    };
+    let sitting = |queued, runnable| Stats {
+        sitting: Some(Sitting {
+            queued,
+            runnable,
+            ..Sitting::default()
+        }),
+        ..Stats::default()
+    };
+    let q = Queue {
+        items: queued(5),
+        stats: Some(sitting(5, 3)),
+        ..Queue::default()
+    };
+    assert_eq!(
+        q.queued_counts(),
+        Queued {
+            all: 5,
+            ready: Some(3),
+            held: Some(2)
+        }
+    );
+    assert_eq!(q.counts_line(), "0 running, 3 on deck");
+    // NEGATIVE CONTROL: an agent-queue with no sitting stats has no ready or held count, never 0.
+    let old = Queue {
+        items: queued(5),
+        ..Queue::default()
+    };
+    assert_eq!(
+        old.queued_counts(),
+        Queued {
+            all: 5,
+            ready: None,
+            held: None
+        }
+    );
+    assert_eq!(old.counts_line(), "0 running, 5 queued");
+}
+
+#[test]
+fn a_section_names_itself_by_the_registry_label_of_its_state() {
+    assert_eq!(Section::Needs.title(), "Waiting");
+    assert_eq!(Section::Next.title(), "Up next");
+    assert_eq!(Section::Pr.title(), "On a PR");
+    // NEGATIVE CONTROL: stuck is no registry state, so it keeps its own word.
+    assert_eq!(Section::Stuck.title(), "Stuck");
+}
+
+#[test]
 fn a_section_word_is_its_id_an_old_section_id_or_a_state_chip() {
     for (word, want) in [
         ("needs", Some("needs")),

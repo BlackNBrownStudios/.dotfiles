@@ -135,14 +135,22 @@ impl Section {
         }
     }
 
-    pub fn title(self) -> &'static str {
-        match self {
-            Section::Needs => "Needs you",
-            Section::Stuck => "Stuck",
-            Section::Running => "Running",
-            Section::Pr => "On a PR",
-            Section::Next => "Up next",
-        }
+    /// The section's title: its state's label in `flow.json`, first letter up (`Waiting`, `Up next`),
+    /// so a renamed state is renamed here by its one registry edit; the words below only stand when
+    /// the registry cannot be read. Stuck is no state: a word within running and on a PR.
+    pub fn title(self) -> String {
+        let (state, said) = match self {
+            Section::Needs => ("waiting", "Waiting"),
+            Section::Stuck => return "Stuck".into(),
+            Section::Running => ("running", "Running"),
+            Section::Pr => ("review", "On a PR"),
+            Section::Next => ("queued", "Up next"),
+        };
+        let label = crate::stage_switch::registry()
+            .map_or(said.to_string(), |r| r.label(state).to_string());
+        let mut c = label.chars();
+        c.next()
+            .map_or(label.clone(), |f| f.to_uppercase().chain(c).collect())
     }
 
     /// The state chip the hub TUI's one table opens on for this section; Stuck has none (it is a
@@ -349,6 +357,16 @@ fn stamp(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
             chrono::NaiveDateTime::parse_from_str(s.trim(), "%Y-%m-%dT%H:%M").map(|t| t.and_utc())
         })
         .ok()
+}
+
+/// The queued state counted once (`Queue::queued_counts`): every queued item, and of them how many
+/// are ready to start and how many a gate holds. `ready` and `held` are None from an agent-queue
+/// older than the stats field, so a caller says `-`, never zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Queued {
+    pub all: usize,
+    pub ready: Option<u64>,
+    pub held: Option<u64>,
 }
 
 /// How long an item took at each stage, in whole minutes, from its stamps and an injected `now`
@@ -1312,25 +1330,36 @@ impl Queue {
         self.in_state(s).count()
     }
 
-    /// The queued items that could start now, agent-queue's own count (`stats.sitting.runnable`);
-    /// None from an agent-queue older than the field, so a caller says nothing, not zero.
-    pub fn on_deck(&self) -> Option<u64> {
-        Some(self.stats.as_ref()?.sitting.as_ref()?.runnable)
+    /// The queued state's one count (the table in the flow plan, section 4): every queued item, and
+    /// of them the ready ones (agent-queue's own `stats.sitting.runnable`) and the held ones. The
+    /// rail's queued box, the Queue card (its On deck and Held parts and so waybar's Q:) and the
+    /// phone line all read this, so no surface counts the queue its own way.
+    pub fn queued_counts(&self) -> Queued {
+        let sitting = self.stats.as_ref().and_then(|s| s.sitting.as_ref());
+        Queued {
+            all: self.count(State::Queued),
+            ready: sitting.map(|s| s.runnable),
+            held: sitting.map(|s| s.queued.saturating_sub(s.runnable)),
+        }
     }
 
-    /// The queued items a gate holds (`queued - runnable`), the part of the queue that is not on deck.
-    pub fn held(&self) -> Option<u64> {
-        let s = self.stats.as_ref()?.sitting.as_ref()?;
-        Some(s.queued.saturating_sub(s.runnable))
+    /// The running items a stuck state word marks (`rows`), the sub-count of the running state:
+    /// the running count includes them, and the Stuck section lists them.
+    pub fn stuck_running(&self, at: chrono::DateTime<chrono::Utc>) -> usize {
+        self.rows(at)
+            .iter()
+            .filter(|r| r.item.state == State::Running && r.stuck.is_some())
+            .count()
     }
 
     /// `1 running, 2 on deck`: the phone widget's queue line, on deck as the Queue card counts it.
     /// Without the stats it says `queued` and the item count, so the label never claims a runnable count.
     pub fn counts_line(&self) -> String {
         let running = self.count(State::Running);
-        match self.on_deck() {
+        let q = self.queued_counts();
+        match q.ready {
             Some(n) => format!("{running} running, {n} on deck"),
-            None => format!("{running} running, {} queued", self.count(State::Queued)),
+            None => format!("{running} running, {} queued", q.all),
         }
     }
 }

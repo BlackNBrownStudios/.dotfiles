@@ -646,7 +646,6 @@
 .local/src/hub-core/src/queue/memo.rs DONE_DAYS
 .local/src/hub-core/src/queue/memo.rs MEMO_SECS
 .local/src/hub-core/src/queue/write.rs HELD
-.local/src/hub-core/src/queue_verdict.rs BANNER_LINES
 .local/src/hub-core/src/queue_verdict.rs PASS_LATE_SECS
 .local/src/hub-core/src/queue_verdict.rs ROOM_LATE_SECS
 .local/src/hub-core/src/reds.rs DAYS

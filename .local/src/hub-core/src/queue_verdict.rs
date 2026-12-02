@@ -78,6 +78,15 @@ fn to(key: &str) -> &'static str {
     }
 }
 
+/// The rail node each exception is drawn under (`flow.json` state or arrow id): the pass and its gates
+/// are dispatch's, the shepherd's triage is the running sessions'. Content, like `act`.
+fn node(key: &str) -> &'static str {
+    match key {
+        "shepherd" => "running",
+        _ => "dispatch",
+    }
+}
+
 /// The one instant query: the live topics' series, and the accounts' room reasons from a textfile
 /// written in the last `ROOM_LATE_SECS`.
 pub fn query() -> String {
@@ -115,6 +124,9 @@ pub struct Line {
     pub to: String,
     /// The runner whose Run now answers the line ([`run`]); empty for none.
     pub run: &'static str,
+    /// The rail node (a `flow.json` state or arrow id) the Flow tab draws the line under; empty for
+    /// a line about the verdict itself (it could not be read, or nothing is wrong).
+    pub node: &'static str,
 }
 
 /// Red over amber over the rest, for picking the worst of some levels.
@@ -135,6 +147,7 @@ impl Line {
             act: act(key).into(),
             to: to(key).into(),
             run: run(key),
+            node: node(key),
         }
     }
 
@@ -146,6 +159,7 @@ impl Line {
             act: String::new(),
             to: String::new(),
             run: "",
+            node: "",
         }
     }
 
@@ -156,18 +170,6 @@ impl Line {
             act => format!("{}. {act}.", self.text),
         }
     }
-}
-
-/// How many banners a tab with one line per banner draws (agent-web's Queue and the hub's).
-pub const BANNER_LINES: usize = 3;
-
-/// At most `n` of the verdict's lines, red over amber over the rest, each group in the order
-/// raised: what a tab with one line per banner draws, so a long verdict does not push the rows
-/// down.
-pub fn worst_first(mut lines: Vec<Line>, n: usize) -> Vec<Line> {
-    lines.sort_by_key(|l| std::cmp::Reverse(rank(l.level)));
-    lines.truncate(n);
-    lines
 }
 
 impl Verdict {
@@ -373,6 +375,7 @@ impl Verdict {
             let level = if starved { Level::Red } else { Level::Warn };
             out.extend(self.waiting(ready().borrow(), starved).map(|text| Line {
                 to: "#flow/next".into(),
+                node: "dispatch",
                 ..Line::plain(level, text)
             }));
         }
@@ -388,6 +391,7 @@ impl Verdict {
             if self.held() == 0 && !self.blocked() {
                 out.push(Line {
                     to: "#flow/next".into(),
+                    node: "dispatch",
                     ..Line::plain(Level::Warn, format!("Paused: {p}"))
                 });
             }
@@ -395,6 +399,7 @@ impl Verdict {
         // An account name stays as it is written.
         out.extend(self.accounts.iter().map(|(a, why)| Line {
             to: "#costs/limits".into(),
+            node: "dispatch",
             ..Line::plain(Level::Nodata, format!("{a}: no room, {why}"))
         }));
         out
@@ -785,20 +790,22 @@ mod tests {
     }
 
     #[test]
-    fn worst_first_keeps_red_over_amber_over_the_rest_and_cuts_to_n() {
-        let l = |level, t: &str| Line::plain(level, t.into());
-        let got = worst_first(
-            vec![
-                l(Level::Nodata, "a: no room"),
-                l(Level::Warn, "paused"),
-                l(Level::Red, "failed"),
-                l(Level::Warn, "held"),
-            ],
-            3,
-        );
-        let said: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(said, ["failed", "paused", "held"]);
-        // NEGATIVE CONTROL: fewer lines than n are all kept, a lone line stays.
-        assert_eq!(worst_first(vec![l(Level::Ok, "Flowing")], 3).len(), 1);
+    fn each_line_names_the_rail_node_it_is_drawn_under_and_a_verdict_about_itself_names_none() {
+        let v = judge(&[
+            "summary_dispatch.held_s=600",
+            "watch_queue_starved.tripped=1",
+        ]);
+        let l = v.lines(|| ready(&[("high", "art", 135)]));
+        assert!(l.len() > 1);
+        assert!(l.iter().all(|l| l.node == "dispatch"), "{l:?}");
+        // NEGATIVE CONTROL: the shepherd's triage is the running sessions', and an unread or
+        // quiet verdict belongs to no node.
+        assert_eq!(node("shepherd"), "running");
+        assert_eq!(judge(&[]).lines(Ready::default)[0].node, "");
+        let unread = Verdict {
+            error: Some("down".into()),
+            ..Verdict::default()
+        };
+        assert_eq!(unread.lines(Ready::default)[0].node, "");
     }
 }

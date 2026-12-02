@@ -11,7 +11,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use hub_core::layout;
 use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow, Section, Stats};
-use hub_core::queue_verdict::{worst_first, BANNER_LINES};
 use hub_core::session_actions::System;
 use hub_core::table::{self, View};
 use serde::Deserialize;
@@ -158,29 +157,20 @@ pub(crate) async fn verdict() -> hub_core::queue_verdict::Verdict {
 
 /// Every active item plus those finished in the last `DONE_DAYS` days, read through hub-core,
 /// then filtered, sorted and cut into sections by `hub_core::table` so the page only draws
-/// (`render`), and the flow verdict's worst three lines (`flow`: each its sentence, level and the
-/// page that shows the cause) over them. The Candidates counts are their own read
+/// (`render`). The flow verdict is not here: the Flow tab's rail draws each line under its node
+/// (`/api/flow`). The Candidates counts are their own read
 /// (`candidates?counts=1`), so the items never wait on the snapshot's parse.
 pub async fn list(
     State(s): State<Shared>,
     Query(q): Query<QueueQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let now = chrono::Utc::now();
-    let (items, verdict) = tokio::join!(s.queue.recent(), verdict());
+    let items = s.queue.recent().await;
     let hq = hub_queue::Queue {
         items: items.map_err(|e| bad(StatusCode::BAD_REQUEST, e))?,
         ..Default::default()
     };
-    let lines = verdict.lines(|| hub_core::bar::ready(&hq, now.timestamp()));
-    let flow: Vec<serde_json::Value> = worst_first(lines, BANNER_LINES)
-        .iter()
-        .map(
-            |l| serde_json::json!({ "line": l.said(), "level": l.level, "tone": hub_core::vocab::Level::from(l.level), "to": l.to, "run": l.run }),
-        )
-        .collect();
-    let mut v = render(hq.items, &q, now);
-    v["flow"] = flow.into();
-    Ok(Json(v))
+    Ok(Json(render(hq.items, &q, now)))
 }
 
 /// The tab's rows in sections (`Section::ALL`, worst first): each the rows its state holds under

@@ -252,6 +252,19 @@ fn narrow(r: &Rail, at: Option<usize>, v: &LineView, p: Palette, out: &mut Vec<L
     }
 }
 
+/// What the flow verdict says, each line under the step it names: that step's label first, a line
+/// about the verdict itself (it could not be read) with none.
+fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
+    let named = r
+        .nodes
+        .iter()
+        .flat_map(|n| n.said.iter().map(move |s| (Some(n.label.as_str()), s)));
+    for (who, s) in r.unplaced.iter().map(|s| (None, s)).chain(named) {
+        let text = who.map_or(s.line.clone(), |w| format!("{w}: {}", s.line));
+        out.push(Line::styled(text, p.hue(s.tone)));
+    }
+}
+
 /// One line of the rail's loops or exits: its head, then each entry's words and 24h count in the
 /// registry's order, wrapped under the head at `w` columns (0 for no limit). Nothing for a
 /// registry that lists none.
@@ -301,6 +314,7 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
             narrow(r, step, v, p, &mut out);
         }
     }
+    said(r, p, &mut out);
     let on_move = !r.nodes.is_empty() && step.is_none();
     let picked = r.all().nth(at).map(|n| n.key.as_str()).filter(|_| on_move);
     moves("loops 24h", &r.loops, picked, p, w, &mut out);
@@ -320,7 +334,7 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
 mod tests {
     use super::*;
     use crate::fit::plain;
-    use hub_core::flow::{Target, Trouble};
+    use hub_core::flow::{Said, Target, Trouble};
 
     const P: Palette = Palette { no_color: true };
 
@@ -343,6 +357,7 @@ mod tests {
             problems_n: 0,
             problems: vec![],
             elsewhere: None,
+            said: vec![],
         }
     }
 
@@ -429,6 +444,43 @@ mod tests {
         // The control: a snapshot with no headline adds no line.
         r.headline = None;
         assert!(text(&r, &LineView::default(), 120)[1].starts_with("inbox ->"));
+    }
+
+    #[test]
+    fn the_verdict_lines_sit_under_the_rail_each_named_by_its_step_and_a_verdict_about_itself_by_none(
+    ) {
+        let say = |line: &str| Said {
+            line: line.into(),
+            tone: hub_core::vocab::Level::Warn,
+            to: String::new(),
+            run: "",
+        };
+        let mut r = rail();
+        r.nodes[2].said = vec![say("Dispatch paused 2h00m: load 31 is over its cap of 24.")];
+        r.unplaced = vec![say("No flow verdict: prometheus is down.")];
+        let t = text(&r, &LineView::default(), 80);
+        let at = |s: &str| {
+            t.iter()
+                .position(|l| l == s)
+                .unwrap_or_else(|| panic!("{s} not in {t:?}"))
+        };
+        let tail = at("  Problems at running, 24h: 11");
+        assert!(at("No flow verdict: prometheus is down.") > tail);
+        assert!(
+            at("queued: Dispatch paused 2h00m: load 31 is over its cap of 24.")
+                > at("No flow verdict: prometheus is down.")
+        );
+        // NEGATIVE CONTROL: a rail whose verdict says nothing draws none, wide or narrow.
+        assert!(text(&rail(), &LineView::default(), 80)
+            .iter()
+            .all(|l| !l.contains("Dispatch paused")));
+        let narrow = text(&r, &LineView::default(), 44);
+        assert!(
+            narrow
+                .iter()
+                .any(|l| l.starts_with("queued: Dispatch paused")),
+            "{narrow:?}"
+        );
     }
 
     #[test]

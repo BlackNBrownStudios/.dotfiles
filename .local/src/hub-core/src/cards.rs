@@ -308,14 +308,14 @@ pub fn queue(
     now: i64,
 ) -> Card {
     use crate::queue::State;
-    let (running, review, queued) = (
-        q.count(State::Running),
-        q.count(State::Review),
-        q.count(State::Queued),
-    );
+    let (running, review) = (q.count(State::Running), q.count(State::Review));
     // On deck is the queued items nothing holds, as waybar's Q: counts them; the rest are held.
     // With no stats read the card says "queued" and counts them all, never a runnable number.
-    let (on_deck, held) = (q.on_deck(), q.held());
+    let crate::queue::Queued {
+        all: queued,
+        ready: on_deck,
+        held,
+    } = q.queued_counts();
     let mut c = Card::new(
         "queue",
         "Queue",
@@ -403,19 +403,14 @@ pub fn queue(
         .rows(
             format!(
                 "Up next: {} ready, {} urgent, {} high",
-                ready.total, ready.urgent, ready.high
+                on_deck.map_or(ready.total, |n| n as usize),
+                ready.urgent,
+                ready.high
             ),
             said(next.take(SHOWN_FIRST).collect(), "Nothing ready"),
         );
-    let mut flow = vec![];
     if let Some(v) = &q.verdict {
         c = room(c, v);
-        // Every line, uncapped: a hidden exception is one the human cannot act on.
-        flow = v
-            .lines(|| &ready)
-            .into_iter()
-            .map(|l| row(l.text, l.act, l.level, None))
-            .collect();
         let verdict = v.level();
         let rank = crate::queue_verdict::rank;
         if c.level == Level::Nodata || rank(verdict) > rank(c.level) {
@@ -423,14 +418,7 @@ pub fn queue(
         }
     }
     let read = pipeline.map(Result::as_ref);
-    if let Some(Ok(Some(p))) = read {
-        // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
-        if let Some(text) = p.headline_line(crate::flow::step_label) {
-            let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
-            let level = if stopped { Level::Red } else { Level::Warn };
-            flow.push(row(text, String::new(), level, None));
-        }
-    }
+    let flow = flow_rows(q.verdict.as_ref(), &ready, read);
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
@@ -442,6 +430,50 @@ pub fn queue(
         c.error = Some(errors.join("; "));
     }
     c
+}
+
+/// The card's Flow rows: the snapshot's headline when it names one, and how many of the verdict's
+/// lines are not fine. The lines themselves are drawn under the rail node each names
+/// (`flow::Rail`), so a card says only that they exist and where; a verdict with none and no
+/// headline reads Flowing, and one that could not be read says so.
+fn flow_rows(
+    verdict: Option<&crate::queue_verdict::Verdict>,
+    ready: &crate::bar::Ready,
+    read: Option<Result<&Option<crate::pipeline::Pipeline>, &String>>,
+) -> Vec<First> {
+    let mut flow = vec![];
+    if let Some(Ok(Some(p))) = read {
+        // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
+        if let Some(text) = p.headline_line(crate::flow::step_label) {
+            let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
+            let level = if stopped { Level::Red } else { Level::Warn };
+            flow.push(row(text, String::new(), level, None));
+        }
+    }
+    let Some(v) = verdict else {
+        return flow;
+    };
+    let rank = crate::queue_verdict::rank;
+    let lines = v.lines(|| ready);
+    let wrong: Vec<_> = lines.iter().filter(|l| l.level != Level::Ok).collect();
+    let worst = wrong.iter().map(|l| l.level).max_by_key(|l| rank(*l));
+    match (worst, &v.error) {
+        (Some(level), None) => flow.push(row(
+            format!("{} exception(s), drawn on the Flow tab", wrong.len()),
+            String::new(),
+            level,
+            None,
+        )),
+        (Some(level), Some(e)) => flow.push(row(
+            format!("No flow verdict: {e}"),
+            String::new(),
+            level,
+            None,
+        )),
+        (None, _) if flow.is_empty() => flow.push(row("Flowing", String::new(), Level::Ok, None)),
+        (None, _) => {}
+    }
+    flow
 }
 
 /// The room the last dispatch pass had, as parts: sessions against the target (amber once the run

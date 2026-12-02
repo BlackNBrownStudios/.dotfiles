@@ -36,7 +36,7 @@ const qst = tblTab({
   tab: "flow", id: "qt", el: "q-list", on: "flow", scroller: "flow", refresh: () => refreshQueue(), table: (t) => t.table,
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
-    sections: null, table: null, selRow: null, needs: 0, done: null, cancelled: 0, finishedAt: "", sel: "", flow: [],
+    sections: null, table: null, selRow: null, needs: 0, done: null, cancelled: 0, finishedAt: "", sel: "",
     stats: null, projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // candCounts: the Candidates heading's counts, read whether the fold is open or shut.
     candCounts: null, candErr: null,
@@ -46,7 +46,7 @@ const qst = tblTab({
   },
   // A change of the search opens every section on its first page.
   reset: () => qPages(),
-  head: (t) => qHead(t) + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow() + qBanners(),
+  head: (t) => qHead(t) + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow() + qDispatchBar(),
   lead: () => qHead(),
   // Candidates sit under the sections and are drawn only with the whole list.
   body: () => qBody(),
@@ -143,7 +143,7 @@ const refreshQueue = coalesce(async () => {
     if (st.tab === "flow" && st.arg && !qIsSection(st.arg)) p.set("sel", st.arg);
     const q = p.toString();
     d = await api("/api/queue" + (q ? "?" + q : ""));
-    Object.assign(qst, { sections: d.sections, table: d.table, needs: d.needs_you, done: d.done_today, cancelled: d.cancelled_today, finishedAt: d.finished_at, flow: d.flow || [], err: null });
+    Object.assign(qst, { sections: d.sections, table: d.table, needs: d.needs_you, done: d.done_today, cancelled: d.cancelled_today, finishedAt: d.finished_at, err: null });
     if (d.sel) qst.selRow = d.sel;
   } catch (e) { qst.err = e.message; }
   // A section id (`#flow/stuck`) scrolls there; an old state id was already moved to its section by app.js MOVED.
@@ -430,17 +430,12 @@ function qFlow() {
   // fallback while the snapshot names none (no snapshot, or the step is only a problem).
   const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
   const line = qst.stats?.line;
-  return `<div class="flowrail">` +
+  return `<div id="sec-flow">` +
     (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : "") + `</div>`;
 }
-// The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar
-// chip carry them), each in its tone's hue and one line, with the page that shows its cause.
-// A line whose Do is a runner's pass carries that runner (`run`): its Run now sits on the line.
-// Under them, the dispatch verbs that act on every item at once.
-const qBanners = () => qst.flow.map((l) =>
-  `<div class="cline qverdict ${toneClass(l.tone)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
-  `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`).join("") +
-  `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
+// Under the rail, the dispatch verbs that act on every item at once. The flow verdict's lines are
+// the rail's, each under its node (flow.js `railSaid`).
+const qDispatchBar = () => `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
 
 // One ranked row: rank, project, key, title, how it would start (hub-core's label) with its
 // Promote, why, and each reason nothing would start it.

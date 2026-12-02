@@ -55,6 +55,17 @@ function railMoves(head, list, picked) {
     (at >= 0 ? railDetail(list[at]) : "");
 }
 
+// The flow verdict's lines (hub-core `queue_verdict`), each under the rail in its tone's hue and named
+// by the node it is about, with the page that shows its cause. A line whose Do is a runner's pass
+// carries that runner (`run`): its Run now sits on the line. The ones that name no node (the verdict
+// could not be read) come first.
+function railSaid(r) {
+  const row = (who, l) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(l.line)}` +
+    `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+    `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
+  return (r.unplaced || []).map((l) => row("", l)).join("") + r.nodes.flatMap((n) => (n.said || []).map((l) => row(n.label, l))).join("");
+}
+
 function railHtml(r, picked, grafana) {
   // No entry opens until one is picked: the line is one row, and its detail is behind a click.
   const at = r.nodes.findIndex((n) => n.key === picked);
@@ -66,7 +77,7 @@ function railHtml(r, picked, grafana) {
   const trouble = [r.error ? `inbox, agent backlog: ${r.error}` : r.absent ? "inbox, agent backlog: no snapshot" : "",
     r.stages_error ? `stages: ${r.stages_error}` : ""].filter(Boolean);
   const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  return `<div class="flow"><div class="rail">${pts}</div>${moves}` +
+  return `<div class="flow"><div class="rail">${pts}</div>${railSaid(r)}${moves}` +
     trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") +
     (age || graph ? `<div class="muted fnote">${age}${graph}</div>` : "") + `</div>`;
 }
