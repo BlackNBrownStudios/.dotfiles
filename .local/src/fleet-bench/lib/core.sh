@@ -210,19 +210,22 @@ merge_rows() {
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
 throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
 
-# canary_tasks [id...] -> one compact task a line, by id; every listed id must exist
+# canary_tasks [id...] -> one compact task a line, by id; every listed id must exist. The set is the hand-made
+# tasks in BENCH_CANARY_DIR and the harvested ones in BENCH_CANARY_HARVEST_DIR (canary harvest); an id names the hand-made one first.
 canary_tasks() {
-  local f id
+  local f id d
+  local -a dirs=("$BENCH_CANARY_DIR") files=()
+  [ ! -d "${BENCH_CANARY_HARVEST_DIR:-}" ] || dirs+=("$BENCH_CANARY_HARVEST_DIR")
   if [ $# -eq 0 ]; then
-    compgen -G "$BENCH_CANARY_DIR/*.json" >/dev/null || return 0
-    set -- "$BENCH_CANARY_DIR"/*.json
+    for d in "${dirs[@]}"; do compgen -G "$d/*.json" >/dev/null && files+=("$d"/*.json); done
   else
     for id in "$@"; do
-      [ -f "$BENCH_CANARY_DIR/$id.json" ] || { say "canary: no task $id in $BENCH_CANARY_DIR"; return 2; }
+      f=''; for d in "${dirs[@]}"; do [ -f "$d/$id.json" ] && { f="$d/$id.json"; break; }; done
+      [ -n "$f" ] || { say "canary: no task $id in ${dirs[*]}"; return 2; }
+      files+=("$f")
     done
-    set -- "${@/#/$BENCH_CANARY_DIR/}"; set -- "${@/%/.json}"
   fi
-  for f in "$@"; do
+  for f in ${files[@]+"${files[@]}"}; do
     jq -ce 'select((.id | strings) and (.project | strings) and (.base | strings)
                    and ((.merge | type == "string") or ((.oracle.script | type == "string") and (.oracle.answer.script | type == "string") and (.oracle.answer.cmd | type == "array")))
                    and (.task | strings) and (.pts | numbers and . >= 1 and . == floor)
