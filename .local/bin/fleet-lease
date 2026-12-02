@@ -239,45 +239,55 @@ take() {
 }
 
 # busy -> the first oneshot singleton lane of the current lease running here (agentctl@<lane>), nothing when
-# none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once.
+# none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once. A unit in
+# its gate (ExecCondition) is activating, so it counts as running too.
 busy() {
   local n
   while IFS= read -r n; do
-    systemctl --user is-active -q "agentctl@$n.service" 2>/dev/null && { echo "$n"; return 0; }
+    case "$(systemctl --user is-active "agentctl@$n.service" 2>/dev/null)" in
+      active | activating | deactivating | reloading | refreshing) echo "$n"; return 0 ;;
+    esac
   done < <(lanes oneshot)
   return 0
 }
 
 # hand_over <peer>: take the lease for <peer> (take <peer>: origin decides, backup goes over), so its next
-# renew or gate renews it as its own; rc 1, the lease left as it was, when a lane started meanwhile or no
-# remote took it. This machine's record names <peer> first, so a gate
+# renew or gate renews it as its own; rc 1 when a third machine holds it (HOLDER), rc 2, the lease left as
+# it was, when a lane started meanwhile or no remote answered. This machine's record names <peer> first, so a gate
 # here stops passing before the peer can start a lane.
 hand_over() {
   local h e r rc=2
   read -r h e r 2>/dev/null < "$LOCAL" || :
+  # Named first, before busy looks: a gate that passed on the old record has its unit activating by now.
   save "$1" "$(( $(now) + TTL_S ))" origin
   if [ -z "$(busy)" ]; then take "$1"; rc=$?; fi
-  [ "$rc" != 0 ] || return 0
-  # take saved the holder it found (1); a lane that started, or no remote that answered, keeps the old record.
-  [ "$rc" = 1 ] || [ -z "${r:-}" ] || save "$h" "$e" "$r"
-  return 1
+  case "$rc" in
+    0 | 1) return "$rc" ;;   # 1: take saved the holder it found
+  esac
+  # A lane that started, or no remote that answered: the old record, or none.
+  if [ -n "${r:-}" ]; then save "$h" "$e" "$r"; else rm -f "$LOCAL"; fi
+  return 2
 }
 
-# prefer -> rc 0 when this holder handed the current lease to a peer with more headroom (PREFER_*), and
-# says so; rc 1 when it keeps it. fleet-node lead reads the peers' records; prefer-<lease> ("<since>
-# <last seen>") times the lead, and one seen again after a gap over the TTL (the renewer stopped) starts
-# its window over.
+# prefer -> rc 0 when this machine no longer holds the current lease: it handed it to a peer with more
+# headroom (PREFER_*), or found a third holder while it tried; rc 1 when it keeps it. fleet-node lead reads
+# the peers' records; prefer-<lease> ("<since> <last seen> <peer>") times one peer's lead, and a lead seen
+# again after a gap over the TTL (the renewer stopped), or by another peer, starts its window over.
 prefer() {
-  local st="$SYNC_DIR/prefer-$NAME" to theirs mine since='' last='' t
-  [ "$NAME" = fleet ] || return 1
+  local st="$SYNC_DIR/prefer-$NAME" to theirs mine since='' last='' was='' t
+  [ "$NAME" = fleet ] && [[ "$PREFER_MARGIN" =~ ^[1-9][0-9]*$ ]] || return 1
   read -r to theirs mine < <("$NODE" lead "$PREFER_MARGIN" 2>/dev/null) || :
   [ -n "${to:-}" ] || { rm -f "$st"; return 1; }
   t=$(now)
-  read -r since last 2>/dev/null < "$st" || :
-  [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] || since=$t
-  printf '%s %s\n' "$since" "$t" > "$st"
+  read -r since last was 2>/dev/null < "$st" || :
+  [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] && [ "$was" = "$to" ] || since=$t
+  printf '%s %s %s\n' "$since" "$t" "$to" > "$st"
   [ $(( t - since )) -ge "$PREFER_WINDOW_S" ] && [ -z "$(busy)" ] || return 1
-  hand_over "$to" || return 1
+  hand_over "$to"
+  case $? in
+    1) echo "fleet-lease: $HOLDER holds the $NAME lease until $(hm "$HELD_TO"), so $ME handed it to no one"; return 0 ;;
+    2) return 1 ;;
+  esac
   echo "fleet-lease: handed the $NAME lease to $to: it published $theirs cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
 }
 

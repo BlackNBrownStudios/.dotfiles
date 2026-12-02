@@ -262,9 +262,9 @@ lead() {
   for f in "$READY_DIR"/*; do
     [ -f "$f" ] || continue
     jq -c 'select(type == "object")' "$f" 2>/dev/null || :
-  done | jq -rs --arg me "$HOST" --arg mine "$mine" --argjson m "$1" --argjson now "$(date +%s)" --argjson fresh "$FLEET_READY_FRESH_S" '
+  done | jq -rs --arg me "$HOST" --arg mine "$mine" --arg m "$1" --argjson now "$(date +%s)" --argjson fresh "$FLEET_READY_FRESH_S" '
     map(select(.host != $me and (.host | type) == "string" and (.host | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) and .candidate == true and .ready == true
-      and (.headroom | type) == "number" and $now - (.at // 0) <= $fresh and .headroom >= ($mine | tonumber) + $m))
+      and (.headroom | type) == "number" and $now - (.at // 0) <= $fresh and .headroom >= ($mine | tonumber) + ($m | tonumber)))
     | max_by(.headroom) // empty | "\(.host) \(.headroom) \($mine)"'
 }
 

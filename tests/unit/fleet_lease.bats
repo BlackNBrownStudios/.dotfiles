@@ -190,7 +190,11 @@ systemctl_stub() {
 echo "\$FLEET_HOST \$*" >> "$SANDBOX/systemctl.log"
 case "\$2" in
   is-enabled) exit 0 ;;
-  is-active) [ -e "$SANDBOX/active.\$FLEET_HOST.\${@: -1}" ] ;;
+  # The file's line is the unit's state (empty: active); without -q it is printed, as systemctl does.
+  is-active) f="$SANDBOX/active.\$FLEET_HOST.\${@: -1}" s=inactive
+    [ ! -e "\$f" ] || s=\$(cat "\$f"); s=\${s:-active}
+    [ "\$3" = -q ] || echo "\$s"
+    [ "\$s" = active ] ;;
 esac
 EOS
   chmod +x "$SANDBOX/bin/systemctl"
@@ -495,10 +499,13 @@ renew_until() {
   systemctl_stub
   renew_until a 0 2000
   refute_output --partial handed
-  # A dispatch pass running here holds the handover until it ends, past the window.
+  # A dispatch pass running here, or one in its gate (activating), holds the handover until it ends.
   lead a "b 30 2.0"
   touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  renew_until a 2000 4400
+  renew_until a 2000 3800
+  refute_output --partial handed
+  echo activating > "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  renew_until a 4040 4400
   refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" a
   run on a held
@@ -520,8 +527,15 @@ renew_until() {
   lead a "b 20 2.0"
   renew_until a 1320 3060
   refute_output --partial handed
+  # Another peer that takes the lead starts the window over too.
+  lead a "c 25 2.0"
+  renew_until a 3120 4800
+  refute_output --partial handed
+  lead a "b 20 2.0"
+  renew_until a 4860 6600
+  refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" a
-  export FLEET_LEASE_NOW=$((T0 + 3120))
+  export FLEET_LEASE_NOW=$((T0 + 6660))
   run on a renew
   assert_line --partial "handed the fleet lease to b"
 }
