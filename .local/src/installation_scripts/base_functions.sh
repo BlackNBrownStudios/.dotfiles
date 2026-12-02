@@ -634,21 +634,39 @@ apply_dotfiles() {
     [[ -f ~/.bashrc ]] && rm -f ~/.bashrc
     [[ -f ~/.zshrc ]] && rm -f ~/.zshrc
 
-    # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
-    # can contribute siblings into shared dirs (.claude/skills, .config, …) without
-    # stow tree-folding a whole dir into one symlink and blocking the overlay.
-    stow --no-folding .
-
     # A tree with no git (the fleet-agent image copies one commit's files, not a clone) has no
     # submodules to check out and no hooks to run; the rest applies as it does to a clone.
     if [ -e .git ]; then
-        # Check out git submodules (.local/src/android-suite, gungan) so their symlinks
-        # don't dangle. Force HTTPS + gh credential to survive networks that block SSH:22
-        # (the submodule .gitmodules URLs are git@github.com:), cap the time, fail-soft.
+        # Check out git submodules (.local/src/android-suite, gungan, muxpoon). Force HTTPS +
+        # gh credential to survive networks that block SSH:22 (the submodule .gitmodules URLs
+        # are git@github.com:), cap the time, fail-soft.
         timeout 120 git -c url."https://github.com/".insteadOf="git@github.com:" \
             submodule update --init --recursive 2>/dev/null \
             || log_warn "submodule update failed/skipped; run 'git submodule update --init' manually"
 
+        # A submodule deploys as ONE directory link. stow lays it out file by file, its .git
+        # link then reads the gitfile from the wrong place, and dotfiles-deploy reports MIRROR
+        # (ar-6981). Link each before stow runs: stow leaves a directory link it owns alone.
+        # One whose $HOME parent is reached through a link is skipped: --only also repairs the
+        # fold above a path, and an unfold moves files, which is a hand step, never this one.
+        local sub up home only=()
+        home="$(cd -P -- "$HOME" && pwd -P)"
+        while read -r _ sub; do
+            up="${sub%/*}"
+            if [ ! -e "$HOME/$up" ] || [ "$(cd -P -- "$HOME/$up" && pwd -P)" = "$home/$up" ]; then
+                only+=(--only "$sub")
+            fi
+        done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
+        [ "${#only[@]}" -eq 0 ] || ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+            || log_warn "a submodule is not one directory link (see the SKIP line above)"
+    fi
+
+    # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
+    # can contribute siblings into shared dirs (.claude/skills, .config, ...) without
+    # stow tree-folding a whole dir into one symlink and blocking the overlay.
+    stow --no-folding .
+
+    if [ -e .git ]; then
         # Configure git to use custom hooks directory (for auto-commit of claude history, etc.)
         git config core.hooksPath .githooks
         log_info "Git hooks configured"
