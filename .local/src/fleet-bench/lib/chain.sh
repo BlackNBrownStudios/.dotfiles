@@ -99,7 +99,12 @@ chain_notes() {
   local t=$1 stats lead held
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
-  orphan_started_rows "$t" | paste -sd, - | sed 's/,/, /g; s/^./board_orphan_started: &/' | grep . || :
+  local orphans
+  if orphans=$(orphan_started_rows "$t"); then
+    [ -z "$orphans" ] || echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
+  else
+    echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+  fi
   oldest_requested "$t" | jq -r '"requested_unstarted_h: oldest is \(.project):\(.id), open since \(.since) (\(.h)h)"' 2>/dev/null
   board_links "$t" | jq -r 'def few: (.[0:8] | join(", ")) + (if length > 8 then ", \(length - 8) more" else "" end);
     (.orphans // [] | select(. != []) | "orphan_request_rows: " + (map("\(.project):\(.id) (\(.why))") | few)),
@@ -194,12 +199,12 @@ chain_counts() {
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
 }
 
-# row_last <action> -> {"<project>:<id>": <epoch of its newest <action> event>} from the ingest record; {} when
+# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the ingest record; {} when
 # it cannot be read, so the KPI reading it over-counts (merged_open_rows every reopened row, board_orphan_started
 # every row started a moment ago), never hides a lost close or an orphan
 row_last() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
-  { grep -h "\"action\":\"$1\"" "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
+  { grep -hE "\"action\":\"($1)\"" "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
     reduce (inputs | fromjson? | select((.id // "") != "" and (.from // "") != "" and (.ts | type) == "string")
         | {k: "\(.from):\(.id)", t: (.ts | epoch // empty)}) as $e ({};
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
@@ -218,7 +223,7 @@ orphan_grace() {
 # the started agent rows no owner holds (row_owned, the orphan pass's rule, so ROW_OWNED_JQ goes before it):
 # the active items, the gated rows (plan_gated_rows), and an item closed within $grace, since agent-land moves
 # an item to done and closes its row in a second write, and reap hands a cancelled item's row back on its next
-# pass. A row whose newest start ($started, row_last started) is within $grace is not one yet, as the orphan
+# pass. A row whose newest start ($started, row_last 'started|running'; add --running starts its row too) is within $grace is not one yet, as the orphan
 # pass waits $grace from its first sighting: promote starts a row before its agent-queue add, which takes
 # seconds and, when admission refuses it, un-starts the row again (ar-6517, 2026-12-02 04:23:14-04:23:17).
 ORPHAN_STARTED_JQ='
@@ -236,7 +241,7 @@ orphan_started_rows() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - grace))" +%F)" 2>/dev/null | jq -sc .) || return 1
   jq -r --argjson t "$t" --argjson grace "$grace" --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") \
-     --slurpfile g <(plan_gated_rows "$board") --slurpfile s <(row_last started) "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
+     --slurpfile g <(plan_gated_rows "$board") --slurpfile s <(row_last 'started|running') "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $d[0]; $g; $s[0]; $t; $grace)[] | "\(.project):\(.id)"' <<<"$board"
 }
 
@@ -249,7 +254,7 @@ chain_links() {
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || board=null   # the feed: .rows and open_of
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
   reopens=$(row_last reopened) || reopens='{}'
-  started=$(row_last started) || started='{}'
+  started=$(row_last 'started|running') || started='{}'
   ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson grace "$(orphan_grace)" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
