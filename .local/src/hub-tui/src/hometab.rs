@@ -399,7 +399,11 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
         if i > 0 {
             spans.push(Span::styled(" > ", p.dim()));
         }
-        let sub = n.sub.as_ref().map(|s| format!(" ({s})")).unwrap_or_default();
+        let sub = n
+            .sub
+            .as_ref()
+            .map(|s| format!(" ({s})"))
+            .unwrap_or_default();
         spans.push(Span::styled(
             format!("{} {}{sub}", n.said(), n.plain()),
             p.hue(n.tone),
@@ -416,7 +420,13 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
 }
 
 /// Home's errors, then the chain, then a card per tab, each its tab's own read (dashboards rule 3, Tile pattern).
-fn head(h: &Home, chain: Option<&Chain>, grid: &[Card], p: Palette, w: usize) -> Vec<Line<'static>> {
+fn head(
+    h: &Home,
+    chain: Option<&Chain>,
+    grid: &[Card],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out: Vec<_> = h
         .errors
         .iter()
@@ -541,11 +551,20 @@ mod tests {
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
         let v = NightView { night: n, fixes };
         let grid = hub_core::cards::grid(&Default::default());
-        page(h, None, &grid, view, &v, Palette { no_color: true }, 1_000, w)
-            .iter()
-            .map(plain)
-            .collect::<Vec<_>>()
-            .join("\n")
+        page(
+            h,
+            None,
+            &grid,
+            view,
+            &v,
+            Palette { no_color: true },
+            1_000,
+            w,
+        )
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 
     /// Three rows: a question on `dodginballs`, your turn on `hub`, a failing `repo`.
@@ -638,7 +657,13 @@ mod tests {
         assert!(out.contains("KIND") && out.contains("WHAT"), "{out}");
     }
 
-    fn node(key: &str, chip: &str, label: &str, count: Option<&str>, tone: hub_core::vocab::Level) -> hub_core::chain::ChainNode {
+    fn node(
+        key: &str,
+        chip: &str,
+        label: &str,
+        count: Option<&str>,
+        tone: hub_core::vocab::Level,
+    ) -> hub_core::chain::ChainNode {
         hub_core::chain::ChainNode {
             key: key.into(),
             chip: chip.into(),
@@ -667,13 +692,31 @@ mod tests {
             ],
             ..Default::default()
         };
-        let t: Vec<String> = chain_lines(Some(&c), Palette { no_color: true }, 100).iter().map(plain).collect();
-        assert_eq!(t[0], "CHAIN     1.4k In > - Q > 5 Running (2 stuck)", "{t:#?}");
+        let t: Vec<String> = chain_lines(Some(&c), Palette { no_color: true }, 100)
+            .iter()
+            .map(plain)
+            .collect();
+        assert_eq!(
+            t[0], "CHAIN     1.4k In > - Q > 5 Running (2 stuck)",
+            "{t:#?}"
+        );
         // The red node outranks the amber one; its words are whatever it has, here none.
         assert!(t[1].trim_start().starts_with("queued:"), "{t:#?}");
-        assert_eq!(chain_lines(None, Palette { no_color: true }, 40).iter().map(plain).collect::<Vec<_>>(), ["CHAIN     reading"]);
-        let ok = hub_core::chain::Chain { nodes: vec![node("backlog", "In", "inbox", Some("3"), L::Ok)], ..Default::default() };
-        assert_eq!(chain_lines(Some(&ok), Palette { no_color: true }, 100).len(), 1);
+        assert_eq!(
+            chain_lines(None, Palette { no_color: true }, 40)
+                .iter()
+                .map(plain)
+                .collect::<Vec<_>>(),
+            ["CHAIN     reading"]
+        );
+        let ok = hub_core::chain::Chain {
+            nodes: vec![node("backlog", "In", "inbox", Some("3"), L::Ok)],
+            ..Default::default()
+        };
+        assert_eq!(
+            chain_lines(Some(&ok), Palette { no_color: true }, 100).len(),
+            1
+        );
     }
 
     #[test]
@@ -681,7 +724,10 @@ mod tests {
         let out = text(&home());
         // The chain heads the page, then the cards, Health first, reading until each read answers; no
         // Flow or Spend line (HEALTH is now a card's title, so it is no longer a sign of the old Health line).
-        assert!(out.starts_with("CHAIN     reading\n\nHEALTH  - reading"), "{out}");
+        assert!(
+            out.starts_with("CHAIN     reading\n\nHEALTH  - reading"),
+            "{out}"
+        );
         for gone in ["FLOW", "SPEND"] {
             assert!(!out.contains(gone), "{gone}: {out}");
         }
@@ -713,9 +759,7 @@ mod tests {
         let at80 = grid_text(&all, 80);
         // Eleven cards, two across: six rows of four lines and a blank.
         assert_eq!(at80.len(), 6 * 5, "{at80:#?}");
-        assert!(
-            at80[0].starts_with("HEALTH  - reading") && at80[0].contains("BOARD  - reading")
-        );
+        assert!(at80[0].starts_with("HEALTH  - reading") && at80[0].contains("BOARD  - reading"));
         assert_eq!(at80[0].find("BOARD"), Some(39 + 2), "{:?}", at80[0]);
         assert!(at80[20].starts_with("RELEASES") && at80[20].contains("SCHEDULES"));
         assert!(at80[25].starts_with("PROJECTS"));

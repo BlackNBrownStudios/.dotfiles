@@ -863,3 +863,11 @@ test("an unread node reads - and the strip says the chain could not be read, nev
   const none = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(null)`, ctx);
   assert.match(none, /chain: 500/);
 });
+
+test("a failed chain read keeps the last strip up and says it is the last read", async () => {
+  const html = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
+  assert.match(html, /<b>3<\/b> Inbox/);
+  assert.match(html, /chain: 500, showing the last read/);
+  const calm = vm.runInContext(`hst.chainErr = null; chainHtml(input.chain)`, ctx);
+  assert.ok(!calm.includes("showing the last read"));
+});

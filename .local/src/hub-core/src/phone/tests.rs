@@ -376,10 +376,6 @@ fn read_costs() -> crate::costs::Costs {
     costs
 }
 
-/// Every card figure from one fixture, on every surface that shows it: the card (the hub and
-/// agent-web draw it as is), the widget document (`/widget.json`, Tilecast), `figures` (the
-/// publisher's summary/cards, so the waybar chips and Home Assistant) and the phone's heads
-/// (`hub phone --json`). The publisher sends the document unchanged (agent_mqtt_publish.bats).
 /// The queue head must be the chain line, whose Done count is the Done card's shipped.
 fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
     let done = format!("Done {shipped}");
@@ -397,6 +393,10 @@ fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
     assert!(figs["needs_headline"] > 0);
 }
 
+/// Every card figure from one fixture, on every surface that shows it: the card (the hub and
+/// agent-web draw it as is), the widget document (`/widget.json`, Tilecast), `figures` (the
+/// publisher's summary/cards, so the waybar chips and Home Assistant) and the phone's heads
+/// (`hub phone --json`). The publisher sends the document unchanged (agent_mqtt_publish.bats).
 #[test]
 fn every_card_figure_reads_the_same_on_every_surface() {
     let s = state();
@@ -1021,7 +1021,10 @@ fn the_done_card_and_the_done_section_are_one_count() {
         now: NOW,
         ..Default::default()
     });
-    let c = grid.iter().find(|c| c.tab == "done").expect("the Done today card");
+    let c = grid
+        .iter()
+        .find(|c| c.tab == "done")
+        .expect("the Done today card");
     assert_eq!(
         (c.tab, c.big.as_str(), c.unit.as_str(), c.level),
         ("done", "2", "shipped", Level::Ok)

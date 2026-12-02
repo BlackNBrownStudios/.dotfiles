@@ -305,3 +305,15 @@ fn the_notice_names_the_worst_node_and_why_and_a_calm_chain_has_none() {
     assert!(said.contains("not read"), "{said}");
     assert!(said.starts_with(&c.nodes[0].label), "{said}");
 }
+
+#[test]
+fn a_neutral_node_needs_no_notice() {
+    let mut c = chain_of(&queue(), &Ok(None), &stages());
+    for n in &mut c.nodes {
+        n.tone = Level::Ok;
+    }
+    c.nodes[1].tone = Level::Neutral;
+    assert_eq!(c.notice(), None);
+    c.nodes[2].tone = Level::Warn;
+    assert!(c.notice().is_some_and(|s| s.starts_with(&c.nodes[2].label)));
+}

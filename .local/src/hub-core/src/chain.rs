@@ -327,7 +327,7 @@ impl Chain {
         let worst = self
             .nodes
             .iter()
-            .filter(|n| n.tone != Level::Ok)
+            .filter(|n| matches!(n.tone, Level::Bad | Level::Warn))
             .min_by_key(|n| n.tone)?;
         let said = [worst.why.clone(), worst.rows.first().cloned()];
         let said: Vec<String> = said.into_iter().flatten().collect();

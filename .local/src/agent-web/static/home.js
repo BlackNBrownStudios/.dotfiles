@@ -127,11 +127,12 @@ function chainNode(n) {
 
 // The strip, then a line for the worst node that is not ok: what is wrong and its first row.
 function chainHtml(c) {
-  if (!c || !Array.isArray(c.nodes)) return hst.chainErr ? `<div class="cline warn">${esc(hst.chainErr)}</div>` : "";
-  const bad = c.nodes.filter((n) => n.tone !== "ok").sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1))[0];
+  const err = hst.chainErr ? `<div class="cline warn">${esc(hst.chainErr)}${c ? ", showing the last read" : ""}</div>` : "";
+  if (!c || !Array.isArray(c.nodes)) return err;
+  const bad = c.nodes.filter((n) => n.tone === "warn" || n.tone === "bad").sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1))[0];
   const why = bad ? `<div class="cline ${toneClass(bad.tone)}">${esc(bad.label)}: ${esc(bad.why ?? "")}${bad.rows[0] ? ` ${esc(bad.rows[0])}` : ""}</div>` : "";
   return `<div class="chain">${c.nodes.map(chainNode).join('<span class="carrow" aria-hidden="true">&gt;</span>')}</div>${why}` +
-    (c.stale ? `<div class="cline muted">Chain as of ${esc(c.as_of ?? "an earlier read")}.</div>` : "") + (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "");
+    (c.stale ? `<div class="cline muted">Chain as of ${esc(c.as_of ?? "an earlier read")}.</div>` : "") + (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "") + err;
 }
 
 // A search keystroke or a sort changes only the Proposals section, so it asks for that alone:

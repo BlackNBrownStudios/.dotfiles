@@ -5,7 +5,7 @@
 # summary/cards by the fleet lease holder) and judges nothing itself: Q takes the Queue card's level
 # colour, and the hover opens with the card's Flow rows, each a sentence in its level colour with its Do
 # after the point (the snapshot's headline, or how many exceptions the Flow tab draws under their nodes). Then Up next (the rows
-# of the card's own Up next list, then the board rows dispatch takes after them), In flight, Today and
+# of the card's own Up next list, then the board rows dispatch takes after them), Today and
 # Room, and the time the card was built. The board rows and the drain are `hub bar --json` from
 # summary/bar (summary_bar.sh). No summary/cards reads Q? in amber with why; a missing part reads -,
 # never 0.
@@ -31,7 +31,7 @@ no_card() { emit "$(paint "$C_YEL" 'Q?')" "$head $(paint "$C_YEL" "$(pango_esc "
 # <lvl> <text> <do>" for each row under the Queue card's Flow head, "up <text> <sub>" for each row under
 # its Up next head and "uptotal <n>" for the ready count in that head, each cut so its line fits, and
 # "err <text>" for a row above every head, a source the card could not read. The Running and On a PR
-# lists are the card's and the chip reads their counts as pills.
+# lists are the card's and the chip reads no count of them: the work chain says them.
 declare -A PV PL
 flows=() ups=() errs=() qlevel='' uptotal=''
 while IFS=$'\t' read -r kind a b c; do
@@ -86,7 +86,7 @@ rest="$(p queue.Urgent) urgent, $(p queue.High) high"
 [ -z "${PV[queue.On focus]:-}" ] || rest+="; $(paint "$C_YEL" "$(p 'queue.On focus') project(s) on focus, running sprints")"
 tip+=$'\n\n'"<b>Up next</b>  $(p 'queue.On deck') ready ($rest)"
 # The card's rows, as many as the bar channel's line cap leaves after what is above them and the lines
-# below: +N more, the board, In flight, Today and its blank, Room, the as-of line and one spare.
+# below: +N more, the board, Today and its blank, Room, the as-of line and one spare.
 used="$(wc -l <<< "$tip")"
 room_lines=$((BAR_LINES - used - 8))
 ((room_lines < 0)) && room_lines=0
@@ -108,7 +108,6 @@ if [ -n "$BAR" ]; then
           | fit((($width - 21) / $c | floor) - 2)) | join(", ") | esc)] else [] end
     | map("\n" + .) | join("")' <<< "$BAR")"
 fi
-tip+=$'\n'"<b>In flight</b>  $(p queue.Running) running, $(p 'queue.On a PR') on a PR"
 
 # Today: shipped and closed (the Done card), failed in 24h in its level colour, and whether the queue
 # shrinks or grows, hub-core's verdict (flow::drain) from summary/bar: shrinking green, growing amber.

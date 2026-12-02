@@ -3,7 +3,7 @@
 # Q ready to start and D shipped today (merged a PR), with Q in the Queue card's level colour. The hover
 # lays out hub-core's Queue and Done cards from summary/cards: the Flow rows first ("Queue: Flowing." or
 # the worst exception and its Do, then the rest), then Up next (the rows of the card's own Up next list,
-# then the board rows after them from summary/bar), In flight, Today, Room and the card's as-of time.
+# then the board rows after them from summary/bar), Today, Room and the card's as-of time.
 # What these pin: every figure and sentence is the card's, coloured by the card's own levels, and the
 # chip reads no Prometheus; the newest retained card wins; no card, an old card or a card with no Queue
 # reads Q? in amber with why; a part the card lacks reads -, never 0; a missing summary/bar is one amber
@@ -94,7 +94,7 @@ if "queue" in cards:
     items = [{"kind": "metric", "value": "39", "unit": "on deck", "level": level},
              {"kind": "bar", "segments": [{"level": "ok", "n": 59}]}] + [pill(p) for p in pills["queue"]]
     items += [row(e, "", "warn") for e in errs]
-    # Running and On a PR are lists of the card's own, which the chip counts as pills and never reads.
+    # Running and On a PR are lists of the card's own, which the chip never reads: the work chain counts them.
     items += [{"kind": "text", "text": "Running"}, row("run item", "dotfiles - 5m", "ok"),
               {"kind": "text", "text": "On a PR"}, row("parked item", "#7", "ok")]
     head = f"Up next: {ready} ready, {sum(u[0] == 'urgent' for u in ups)} urgent, {sum(u[0] == 'high' for u in ups)} high"
@@ -169,7 +169,7 @@ PACE_DO='See the fleet-pace skill'
   assert_equal "$(class)" ok
 }
 
-@test "a queue that flows says so, then Up next by name, In flight, Today, Room and the card's time" {
+@test "a queue that flows says so, then Up next by name, Today, Room and the card's time" {
   run "$MODULE"
   run tip
   assert_output "<b>Queue:</b> $(g Flowing.)
@@ -179,7 +179,6 @@ PACE_DO='See the fleet-pace skill'
   feat(ui): chip art pass  high - playground - 2h15m</tt>
 +37 more ready: click for the Flow tab
 Then from the board: ar-4400 retire the CI governor
-<b>In flight</b>  14 running, 6 on a PR
 
 <b>Today</b>  12 shipped (merged a PR), 9 checks closed with no merge, $(y 2) failed in 24h; queue $(g '6h +18/-30 shrinking')
 <b>Room</b>  $(g 21) of 24 sessions, load $(g 27) of 36
@@ -247,18 +246,18 @@ As of 03:45, as the hub Flow tab read it then."
 }
 
 @test "the newest retained card wins: a former lease holder's old copy is ignored" {
-  cardfeed age=200 host=old pill=queue.Running=99:ok "flow=bad|$PAUSE_LINE|$PACE_DO"
+  cardfeed age=200 host=old pill=queue.Urgent=99:ok "flow=bad|$PAUSE_LINE|$PACE_DO"
   cardfeed add age=30 host=new
   run "$MODULE"
   run tip
   assert_line --index 0 "<b>Queue:</b> $(g Flowing.)"
-  assert_line --partial "<b>In flight</b>  14 running"
+  assert_line --partial "(32 urgent, 7 high)"
   # NEGATIVE CONTROL: the old copy made newest is the one read.
-  cardfeed age=30 host=old pill=queue.Running=99:ok "flow=bad|$PAUSE_LINE|$PACE_DO"
+  cardfeed age=30 host=old pill=queue.Urgent=99:ok "flow=bad|$PAUSE_LINE|$PACE_DO"
   cardfeed add age=200 host=new
   run "$MODULE"
   run tip
-  assert_line --partial "<b>In flight</b>  99 running"
+  assert_line --partial "(99 urgent, 7 high)"
 }
 
 @test "the chip reads no Prometheus, and both topics ride one subscribe" {
@@ -358,7 +357,6 @@ $(y 'No item detail: no summary/bar on mqtt.test')
 <tt>  fix(waybar): both hovers rewritten  urgent - dotfiles - 20m
   feat(ui): chip art pass  high - playground - 2h15m</tt>
 +37 more ready: click for the Flow tab
-<b>In flight</b>  14 running, 6 on a PR
 
 <b>Today</b>  12 shipped (merged a PR), 9 checks closed with no merge, $(y 2) failed in 24h
 <b>Room</b>  $(g 21) of 24 sessions, load $(g 27) of 36
