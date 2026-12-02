@@ -320,16 +320,17 @@ test("Candidates heads the counts read's total until its rows are read; a failed
   run("qcd.err = null; qst.candErr = null; qst.candCounts = null");
 });
 
-test("Pipeline is said once: the worst step hues the head and is a warn line under it", () => {
+test("the rail says its worst step once, as a line over the rail, and a calm rail has no line", () => {
   load();
   try {
     const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
-    assert.equal(h.match(/Pipeline/g).length, 1, h);
-    assert.match(h, /<summary><h2 class="sec warn" id="sec-flow">Pipeline<\/h2><\/summary><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div>/, "the snapshot's headline, red while its step is stopped");
+    assert.equal(h.match(/Bottleneck/g).length, 1, h);
+    assert.doesNotMatch(h, /id="sec-flow"/, "the page head owns that id");
+    assert.match(h, /^<div class="flowrail"><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div>/, "the snapshot's headline, red while its step is stopped");
     const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, worst: 3, nodes: { dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
     assert.match(hot, /<div class="cline warn">queued past its bound<\/div>/, "no headline: the node's own state words it");
     const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, nodes: { queued: { hot: false }, dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
-    assert.match(calm, /<summary><h2 class="sec" id="sec-flow">Pipeline<\/h2><\/summary><div class="flow">/, "the control: nothing past its bound, no line");
+    assert.match(calm, /^<div class="flowrail"><div class="flow/, "the control: nothing past its bound, no line");
   } finally { run("qfl.data = null"); }
 });
 
@@ -866,7 +867,7 @@ test("a row carries its start place and priority, a needs-you row its need, and 
 test("the head is the page head with Add to queue; the add form is the dialog's, and a refusal stays in it", async () => {
   load({ items: [item("q1", {})] }, { msg: "", bad: false });
   const h = draw();
-  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-queue">Queue <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
+  assert.match(h, /^<div id="qt-head"><div class="kb-phead"><h2 class="sec" id="sec-flow">Flow <span class="n">[^<]+<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="q-new">Add to queue<\/button><\/div><\/div>/);
   assert.doesNotMatch(h + parts["q-list"].innerHTML, /qadd|id="q-task"|q-add/, "no inline composer");
   const f = run("qst.draft = { project: '', mode: 'plan', priority: 'low', tags: 'ui', task: 'half typed' }; qFields()");
   assert.match(f, /<label>Task<textarea id="q-task"[^>]*autofocus>half typed<\/textarea><\/label>/, "the draft fills it again");

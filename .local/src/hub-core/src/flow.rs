@@ -1231,7 +1231,11 @@ pub(crate) mod tests {
         // fleet-bench writes null loops and exits when the ledger cannot be read.
         let r = Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0);
         assert!(r.loops.iter().chain(&r.exits).all(|n| n.count.is_none()));
-        assert!(r.moves_note.as_deref().unwrap().contains("could not count"));
+        assert!(r
+            .moves_note
+            .as_deref()
+            .unwrap()
+            .contains("has no counts for them"));
         // No snapshot at all: the lines read `-` and the snapshot's own absence is what is said.
         let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
         assert!(none.loops.iter().all(|n| n.count.is_none()) && none.moves_note.is_none());

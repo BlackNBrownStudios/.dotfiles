@@ -430,7 +430,7 @@ function qFlow() {
   // fallback while the snapshot names none (no snapshot, or the step is only a problem).
   const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
   const line = qst.stats?.line;
-  return `<div id="sec-flow">` +
+  return `<div class="flowrail">` +
     (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : "") + `</div>`;
 }
 // The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar

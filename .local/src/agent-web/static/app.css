@@ -214,7 +214,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
 .rmoves { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 2px 0; font-size: var(--fs-sm); }
 .rmhead { color: var(--muted); min-width: 7.5em; }
-.rmove { border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; font: inherit; padding: 0 8px; cursor: pointer; }
+.rmove { border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; color: inherit; font: inherit; padding: 0 8px; cursor: pointer; }
 .rmove.sel { outline: 2px solid var(--accent); outline-offset: 1px; } .rmove:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }
