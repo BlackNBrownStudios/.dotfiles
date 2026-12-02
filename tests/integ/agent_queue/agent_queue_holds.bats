@@ -939,11 +939,12 @@ nrun() {
   assert_output --partial "held l5 -> level:lv-9 (#after/lv-9)"
 }
 
-@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {
+@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; its plan's phase's or a validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {
   story_notes; stack_gh
   # The incident: base came from the board (no row: line), runs with an open PR recorded (a partial
   # landing leaves its other PRs so), and the human's own session adds a landing after it.
-  "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
+  printf '# P\n' > "$SANDBOX/p.md"
+  "$AQ" add --project level --slug base --from board:level:lv-1 "Phase 1 of the plan $SANDBOX/p.md: a" >/dev/null
   "$AQ" move base running >/dev/null
   "$AQ" set base pr=Org/game#7 >/dev/null
   unset AGENT_CALLER_FAKE
@@ -955,8 +956,8 @@ nrun() {
   assert_not_called '#after/'
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # NEGATIVE CONTROL: a plan phase's add with the same after: builds on base's PR, so it queues stacked.
-  printf '# P\n' > "$SANDBOX/p.md"
+  # NEGATIVE CONTROL: a phase of base's own plan with the same after: builds on base's PR, so it queues stacked
+  # (a phase after other work waits for its merge, ar-7421: agent_queue_overlap.bats).
   run env CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"

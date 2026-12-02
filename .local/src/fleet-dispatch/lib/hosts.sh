@@ -2,9 +2,10 @@
 # fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and the verbs a worker answers for the dispatcher (hosts, harness-ready, kit, harness-prep).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# ready_probe_why <ready_probe json> -> why that profile probe fails here, rc 1, or nothing: each tool on PATH, then the
-# probe command, bounded by its timeout (it runs inside every pass's ssh probe, and a login check that hangs would stall
-# it). The messages are the profile's own; `{rc}` in `failed` is the command's exit code.
+# ready_probe_why <ready_probe json> [harness] -> why that profile probe fails here, rc 1, or nothing: each tool on PATH,
+# then the probe command, bounded by its timeout (it runs inside every pass's ssh probe, and a login check that hangs
+# would stall it), then, given the harness, the probe's `models` check (probe_models_why). The messages are the
+# profile's own; `{rc}` in `failed` is the command's exit code.
 ready_probe_why() {
   local p="$1" t rc=0 cmd
   while read -r t; do
@@ -14,6 +15,33 @@ ready_probe_why() {
   timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 124 ] || { jq -r .no_answer <<<"$p"; return 1; }
   [ "$rc" -eq 0 ] || { jq -r --arg rc "$rc" '.failed | gsub("\\{rc\\}"; $rc)' <<<"$p"; return 1; }
+  [ -n "${2:-}" ] && [ "$(jq -r '.models // null | type' <<<"$p")" = object ] || return 0
+  probe_models_why "$p" "$2"
+}
+
+# probe_models_why <probe json> <harness> -> the probe's `models.unknown` message, rc 1, when its `models.cmd`
+# (bounded by the probe's timeout) lists no line for a model id the harness maps (harnesses.json `models`), or
+# nothing. A list that matches none of them says so with what the command printed, since that is more often a
+# sign-in prompt or a failed fetch than every model retired. Both sides are compared in one form (lowercased, each
+# run of other characters a dash), since agy lists "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium; an
+# id matches a line holding it between dashes or ends. A retired model then reads as one refused start with its
+# name, not a run per pass that agy refuses (ar-7425).
+probe_models_why() {
+  local p="$1" h="$2" cmd out rc=0 missing
+  mapfile -t cmd < <(jq -r '.models.cmd[]' <<<"$p")
+  out=$(timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" 2>&1) || rc=$?
+  [ "$rc" -ne 124 ] || { echo "${cmd[*]} did not answer in $(jq -r .timeout <<<"$p")s"; return 1; }
+  [ "$rc" -eq 0 ] || { echo "${cmd[*]} failed here (rc $rc): $(head -c 200 <<<"$out")"; return 1; }
+  missing=$(jq -r --arg h "$h" --arg out "$out" '
+    def norm: ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | rtrimstr("-");
+    [$out | split("\n")[] | norm | select(. != "")] as $listed
+    | [.harnesses[$h].models // {} | to_entries[] | .value | tostring] as $ids
+    | [$ids[] | . as $id | norm as $n | select([$listed[] | ("-" + . + "-") | contains("-" + $n + "-")] | any | not) | $id] | unique
+    | if length == 0 then empty elif length == ($ids | unique | length) then "NONE:" + join(", ") else join(", ") end' "$HARNESSES" 2>&1) ||
+    { echo "$HARNESSES: the model table for $h cannot be read: $missing"; return 1; }
+  [ "${missing#NONE:}" = "$missing" ] ||
+    { echo "${cmd[*]} lists none of the models $h maps (${missing#NONE:}): its list is empty or unreadable, or all of them are retired; it printed: $(head -c 200 <<<"$out" | tr '\n' ' ')"; return 1; }
+  [ -z "$missing" ] || { jq -r --arg m "$missing" --arg h "$h" '.models.unknown | gsub("\\{models\\}"; $m) | gsub("\\{harness\\}"; $h)' <<<"$p"; return 1; }
 }
 
 # harness_ready_why <harness> -> why this machine cannot run it as a fleet worker does, rc 1, or nothing.
@@ -30,7 +58,7 @@ harness_ready_why() {
   jq -e --arg h "$h" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1 || { echo "$HARNESSES has no $h"; return 1; }
   l=$(harness_launcher "$h")
   probe=$(run_type_ready_probe "$(harness_profiled "$h" || echo "$h")")
-  if [ -n "$probe" ] && [ "$(jq -r .sandboxed <<<"$probe")" = false ]; then ready_probe_why "$probe"; return; fi
+  if [ -n "$probe" ] && [ "$(jq -r .sandboxed <<<"$probe")" = false ]; then ready_probe_why "$probe" "$h"; return; fi
   [ -n "$probe" ] || run_types_ok || { echo "$DISPATCH_RUN_TYPES fails its check, so no run type's ready probe can be read"; return 1; }
   [ -n "$probe" ] || { [ "$l" = opencode ] && [ -n "$(jq -r --arg h "$h" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
     { echo "it is neither codex, agy nor an opencode harness with a config_dir, and a worker runs only those"; return 1; }
@@ -39,7 +67,7 @@ harness_ready_why() {
   prof="$SANDBOX_DIR/$sbx.json"
   jq -e "$SANDBOX_SHAPE" "$prof" >/dev/null 2>&1 || { echo "its lane sandbox $prof is missing or not a valid profile"; return 1; }
   why=$(sandbox_srt_start_refusal "$prof"); [ -z "$why" ] || { echo "lane sandbox '$sbx' cannot hold $h: $why"; return 1; }
-  if [ -n "$probe" ]; then ready_probe_why "$probe"; return; fi
+  if [ -n "$probe" ]; then ready_probe_why "$probe" "$h"; return; fi
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config // "" | sub("^~"; env.HOME)' "$HARNESSES")
   [ -n "$cfg" ] && [ -r "$cfg" ] || { echo "its config ${cfg:-(none in the map)} is not readable"; return 1; }
   key=$(harness_key_file "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
