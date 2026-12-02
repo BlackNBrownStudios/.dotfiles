@@ -717,7 +717,9 @@ final_item() {
   day=$(date -d "@$((T0 - 25200))" +%F)
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c "fix(tests): tests-x flipped red $day, expected: tests-x is healthy" "$BOARD"
+  run grep -c "fix(tests): tests-x flipped red $day" "$BOARD"
+  assert_output 1
+  run grep -c -- "--agent add fix(tests): tests-x flipped red $day .*--detail expected: tests-x is healthy" "$NLOG"
   assert_output 1
   run grep -c 'check(watch)' "$BOARD"
   assert_output 0
@@ -938,6 +940,34 @@ final_item() {
   assert_output 1
   run outcome
   refute_output --partial FAILED
+}
+
+# 2026-12-01: the agent board refuses a session's add whose title is over 80 chars, and triage added each
+# red's whole finding as its title, so every row of a pass failed. The title is now the key and its state,
+# and the rest of the finding is the row's detail line.
+@test "triage: a long finding is filed with a short title and the rest on its detail line" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  run "$SUBJECT_TRIAGE" triage
+  refute_output --partial 'board write failed'
+  run grep -E -- '--agent add check\(watch\): links tripped since [0-9-]+ #size/[a-z]+ #[a-z]+ --detail expected: ' "$NLOG"
+  assert_success
+  # the whole finding is no row's title
+  run grep -E -- '--agent add check\(watch\): links tripped since [0-9-]+, expected' "$NLOG"
+  assert_failure
+  run outcome
+  refute_output --partial FAILED
+  # negative control: a title notes cuts short of the key cannot be found by its key, so it is a failed write
+  printf '#!/usr/bin/env bash\n[ "$4" = propose ] && { echo "check(watch): li"; exit 0; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-cut"
+  chmod +x "$SANDBOX/bin/notes-cut"
+  : > "$BOARD"; : > "$NLOG"
+  BENCH_NOTES_CMD=notes-cut run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "notes gave no title of the board's length that keeps its key"
+  assert_output --partial 'board write failed for check(watch): links tripped since'
+  run grep -c -- '--agent add check(watch): links' "$NLOG"
+  assert_output 0
 }
 
 # ar-5747: a key's open row aimed at a later release is its row: read from the open release alone it was
