@@ -1026,6 +1026,15 @@ cmd_reap() {
   return "$rc"
 }
 
+# reap_settle_after -- the guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue
+# move settles them as it closes the item, so this finds only a close from before that, or a settle that did not
+# finish. Idempotent: an item already returned or asked about is left as it is.
+reap_settle_after() {
+  local settled
+  settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
+  [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
+}
+
 reap_once() {
   local s d slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
   unset REAP_PANEL REAP_LOST REAP_FRESH REAP_WATCH_BUSY; REAP_HOST=()
@@ -1039,13 +1048,7 @@ reap_once() {
   done
   pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
-  # The guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue move
-  # settles them as it closes the item, so this finds only a close from before that, or a settle that
-  # did not finish. Idempotent: an item already returned or asked about is left as it is.
-  local settled
-  settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
-  [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
-  pass_mark "reap settle-after"
+  reap_settle_after; pass_mark "reap settle-after"
   settle_landed; pass_mark "reap landed"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
