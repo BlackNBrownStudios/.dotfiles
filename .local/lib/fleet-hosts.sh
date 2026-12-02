@@ -317,16 +317,20 @@ fleet_panel_row() {
   return 0
 }
 
-# _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a worker.
-# FLEET_SSH_TTY=1 is an interactive call (tmx goto <host>@<server>, a tmux attach on the worker):
-# a tty, and the terminal's stdin.
+# _fh_tty -> 0 for an interactive call (FLEET_SSH_TTY=1: tmx goto <host>@<server>, a tmux attach on the
+# worker). _fh_stdin -> 0 when a call passes its stdin through: FLEET_SSH_STDIN=1, or an interactive one.
+_fh_tty() { [ "${FLEET_SSH_TTY:-0}" = 1 ]; }
+_fh_stdin() { [ "${FLEET_SSH_STDIN:-0}" = 1 ] || _fh_tty; }
+
+# _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a worker. An
+# interactive one (_fh_tty) gets a tty and the terminal's stdin.
 _fh_ssh() {
   local dest="$1" opts=() n=-n tty=-T
   shift
   while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
   shift
-  [ "${FLEET_SSH_STDIN:-0}" != 1 ] || n=''
-  [ "${FLEET_SSH_TTY:-0}" != 1 ] || { n=''; tty=-t; }
+  ! _fh_stdin || n=''
+  ! _fh_tty || tty=-t
   # -T: a worker call never wants a tty; a `RequestTTY yes` in ssh_config otherwise puts a
   # "Pseudo-terminal will not be allocated" line into every call's output.
   # ServerAlive ends a link that went half-open mid-command (a laptop asleep) in about two timeouts.
@@ -343,7 +347,7 @@ _fh_ssh() {
 _fh_here() {
   local drop=()
   [ "${1##*/}" = agent-queue ] || drop=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
-  if [ "${FLEET_SSH_STDIN:-0}" = 1 ] || [ "${FLEET_SSH_TTY:-0}" = 1 ]; then # mechanism: a caller's per-call flag, read as _fh_ssh reads it
+  if _fh_stdin; then
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@"
   else
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@" </dev/null
