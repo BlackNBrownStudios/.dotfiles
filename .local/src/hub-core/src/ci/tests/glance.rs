@@ -724,3 +724,86 @@ fn the_1h_and_5h_pass_rates_are_weighed_by_each_kinds_count() {
         "{head}"
     );
 }
+
+/// Unity job pods for `unity_pool`: `placed` test pods on `node`, one test pod and one light pod
+/// with no node; each test pod requests a test tree.
+fn unity_pods(i: &mut Infra, placed: usize, node: &str) {
+    let (mut pods, mut req) = (vec![], vec![]);
+    let mut add = |name: String, node: &str, phase: &str, cpu: &str, mem: &str, tree: bool| {
+        let (p, r) =
+            crate::jobpods::tests::pod(&name, "EphemeralRunner", &name, node, phase, cpu, mem);
+        pods.push(p);
+        req.extend(r);
+        if tree {
+            let t = json!({"pod": name, "resource": "example_com_unity_tree"});
+            req.extend(series(vec![(t, "1")]));
+        }
+    };
+    for n in 0..placed {
+        let name = format!("arc-unity-test-runner-t{n}");
+        add(name, node, "Running", "3.75", "12200000000", true);
+    }
+    add(
+        "arc-unity-test-runner-wait".into(),
+        "",
+        "Pending",
+        "3.75",
+        "12200000000",
+        true,
+    );
+    add(
+        "arc-org-light-runner-wait".into(),
+        "",
+        "Pending",
+        "1.69",
+        "1300000000",
+        false,
+    );
+    i.instant.insert("job_pods", pods);
+    i.instant.insert("job_requests", req);
+    i.derive();
+}
+
+/// ar-7399: a Unity test pod pending while every test tree is taken waits for a tree, not for
+/// room: "waiting for room: arc-unity-test (3.75 cpu 11G)" hid that the trees, not the nodes,
+/// held it. A light pod beside it still waits for room.
+#[test]
+fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
+    let mut i = unity_pool();
+    unity_pods(&mut i, 10, "ms-a2");
+    let g = &i.ci.glance;
+    assert_eq!(
+        g.pending_line.as_deref(),
+        Some("waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light (1.69 cpu 1.2G)")
+    );
+    let t = g
+        .pending
+        .iter()
+        .find(|p| p.kind == "arc-unity-test")
+        .unwrap();
+    assert_eq!(t.trees.as_deref(), Some("10/10 trees"));
+}
+
+/// With a tree free, unread trees, or a taken tree on a node that offers none (cordoned), the
+/// trees are not shown full, so the pod waits for room as before.
+#[test]
+fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
+    let room =
+        Some("waiting for room: arc-org-light (1.69 cpu 1.2G), arc-unity-test (3.75 cpu 11G)");
+    let mut i = unity_pool();
+    unity_pods(&mut i, 9, "ms-a2");
+    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+
+    let mut i = unity_pool();
+    i.unread.push(("unity_trees", "timeout".into()));
+    unity_pods(&mut i, 10, "ms-a2");
+    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+
+    let mut i = unity_pool();
+    i.instant.insert(
+        "node_state",
+        vec![crate::jobpods::tests::node_state("ms-a2", "cordoned")],
+    );
+    unity_pods(&mut i, 10, "ms-a2");
+    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+}

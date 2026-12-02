@@ -709,6 +709,7 @@ mod tests {
                 reserved,
                 cpu,
                 mem: 4.0 * G,
+                ..Default::default()
             }
         };
         i.pods = vec![
