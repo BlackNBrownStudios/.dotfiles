@@ -165,7 +165,7 @@ PACE_DO='See the fleet-pace skill'
 @test "a queue that flows is green Q's level: the two totals, the ok class" {
   run "$MODULE"
   assert_success
-  assert_equal "$(text)" "$(bar 39 12)"
+  assert_equal "$(text)" "$(bar 42 12)"
   assert_equal "$(class)" ok
 }
 
@@ -200,16 +200,16 @@ As of 03:45, as the hub Flow tab read it then."
 @test "Q and the class are the Queue card's level: amber warn, red critical" {
   cardfeed level=warn "flow=warn|$PAUSE_LINE|$PACE_DO"
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$(y 39)" 12)"
+  assert_equal "$(text)" "$(bar "$(y 42)" 12)"
   assert_equal "$(class)" warn
   cardfeed level=bad "flow=bad|$PAUSE_LINE|$PACE_DO"
   run "$MODULE"
-  assert_equal "$(text)" "$(bar "$(r 39)" 12)"
+  assert_equal "$(text)" "$(bar "$(r 42)" 12)"
   assert_equal "$(class)" critical
   # NEGATIVE CONTROL: a red Flow row on a card the publisher calls ok leaves Q plain; the card decides.
   cardfeed level=ok "flow=bad|$PAUSE_LINE|$PACE_DO"
   run "$MODULE"
-  assert_equal "$(text)" "$(bar 39 12)"
+  assert_equal "$(text)" "$(bar 42 12)"
   assert_equal "$(class)" ok
 }
 
@@ -349,7 +349,7 @@ As of 03:45, as the hub Flow tab read it then."
 @test "no summary/bar is one amber line, and every card figure still shows" {
   barfeed -
   run "$MODULE"
-  assert_equal "$(text)" "$(bar 39 12)"
+  assert_equal "$(text)" "$(bar 42 12)"
   run tip
   assert_output "<b>Queue:</b> $(g Flowing.)
 $(y 'No item detail: no summary/bar on mqtt.test')
@@ -411,13 +411,13 @@ As of 03:45, as the hub Flow tab read it then."
 @test "the labels take the palette accent; no palette or a level-colour accent keeps the dim grey" {
   echo '@define-color palette_accent #123456;' > "$PANGO_PALETTE"
   run "$MODULE"
-  assert_equal "$(text)" "$(LABEL='#123456' bar 39 12)"
+  assert_equal "$(text)" "$(LABEL='#123456' bar 42 12)"
   echo '@define-color palette_accent #FFCC2F;' > "$PANGO_PALETTE"
   run "$MODULE"
-  assert_equal "$(text)" "$(bar 39 12)"
+  assert_equal "$(text)" "$(bar 42 12)"
   rm "$PANGO_PALETTE"
   run "$MODULE"
-  assert_equal "$(text)" "$(bar 39 12)"
+  assert_equal "$(text)" "$(bar 42 12)"
 }
 
 @test "every line fits the bar channel's width, even with long Flow rows, Dos and titles at once" {

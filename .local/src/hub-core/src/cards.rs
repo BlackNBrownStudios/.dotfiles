@@ -309,7 +309,7 @@ pub fn queue(
 ) -> Card {
     use crate::queue::State;
     let (running, review) = (q.count(State::Running), q.count(State::Review));
-    // On deck is the queued items nothing holds, as waybar's Q: counts them; the rest are held.
+    // On deck is the queued items nothing holds; the rest are held. Waybar's Q: is the two summed.
     // With no stats read the card says "queued" and counts them all, never a runnable number.
     let crate::queue::Queued {
         all: queued,
@@ -328,7 +328,7 @@ pub fn queue(
     )
     .part("Running", running, Level::Ok)
     .part("On a PR", review, Level::Ok);
-    // The On deck part is the figure waybar's Q: reads, so with no stats it is absent and Q: says -,
+    // The On deck and Held parts are what waybar's Q: sums, so with no stats they are absent and Q: says -,
     // never the queued count the headline falls back to.
     if let (Some(d), Some(h)) = (on_deck, held) {
         c = c

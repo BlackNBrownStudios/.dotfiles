@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Waybar module: the queue chip (custom/queue), whether agent work flows. The bar is "Q:27  D:126",
-# items ready to start next and items shipped today (merged a PR), labels in the theme accent (pango.sh).
+# every queued item (the card's On deck plus Held parts) and items shipped today (merged a PR), labels in the theme accent (pango.sh).
 # It lays out hub-core's Queue and Done cards (agent-web's `/widget.json?figures=true`, sent retained as
 # summary/cards by the fleet lease holder) and judges nothing itself: Q takes the Queue card's level
 # colour, and the hover opens with the card's Flow rows, each a sentence in its level colour with its Do
@@ -137,7 +137,9 @@ tip+=$'\n'"As of $(date -d "@$CARDS_AT" +%H:%M), as the hub Flow tab read it the
 
 # The bar: two totals behind their labels, and only Q takes the Queue card's level colour.
 level="${LVL[$qlevel]:-0}"
-qn="$(p 'queue.On deck')"
+# Q is the whole queue, ready and held (the human, 2026-12-02: "I want to see what's queued"); Up next in the hover splits it.
+qn=-
+[ -z "${PV[queue.On deck]:-}" ] || [ -z "${PV[queue.Held]:-}" ] || qn=$(( ${PV[queue.On deck]} + ${PV[queue.Held]} ))
 ((level > 0)) && qn="$(paint "${LEVEL_COLOUR[$level]}" "$qn")"
 lc="$(label_colour)"
 text="$(paint "$lc" Q:)$qn  $(paint "$lc" D:)$(p done.Shipped)"
