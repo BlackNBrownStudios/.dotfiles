@@ -105,29 +105,32 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
         Ok(agent_core::stages::fixture()),
         &Default::default(),
     ))));
-    // Eleven steps draw the arrow form from about 150 columns; narrower pages get one step a line.
+    // The six states on one row, the links on theirs, the head's entry (dispatch) open.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()
-            .take(5)
+            .take(8)
             .map(|l| l.to_string())
             .collect::<Vec<_>>()
     };
+    let has = |t: &[String], s: &str| t.iter().any(|l| l.contains(s));
     let t = top(&mut a);
     assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
+    assert!(t[1].starts_with("Bottleneck: dispatch, "), "{t:?}");
     assert!(
-        t[1].starts_with("INBOX -> intake -> agent backlog -> promote -> up next"),
+        has(&t, "inbox -> agent backlog -> up next -> running"),
+        "{t:?}"
+    );
+    assert!(
+        has(&t, "links 24h  intake -  promote -  DISPATCH -"),
         "{t:?}"
     );
     a.handle(Msg::Pipeline(Ok(None)));
-    let t = top(&mut a);
-    assert!(t[1].contains("no snapshot"), "{t:?}");
+    assert!(has(&top(&mut a), "no snapshot"), "{:?}", top(&mut a));
+    // `]` walks on from dispatch to the state it feeds.
     press(&mut a, KeyCode::Char(']'));
     let t = top(&mut a);
-    assert!(
-        t[2].starts_with("inbox -> INTAKE -> agent backlog"),
-        "{t:?}"
-    );
+    assert!(has(&t, "-> RUNNING") && !has(&t, "DISPATCH"), "{t:?}");
 }
 
 #[test]

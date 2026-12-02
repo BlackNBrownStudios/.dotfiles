@@ -254,7 +254,8 @@ impl Chain {
                 continue;
             };
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            let snapshot = matches!(st.id.as_str(), "inbox" | "backlog");
+            // Only the inbox counts from the pipeline snapshot; the backlog's own staleness reads `-`.
+            let snapshot = st.id == "inbox";
             let (tone, why) = if r.count.is_none() {
                 (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
             } else if let Some(s) = r.stop.clone().or(held.clone()) {

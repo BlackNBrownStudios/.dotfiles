@@ -360,8 +360,8 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
   try {
     const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
     assert.match(h, /^<div id="sec-flow"><div class="cline bad">Bottleneck: dispatch held: human: verify\.<\/div><div class="flow">/, "the head");
-    const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ head: { text: "Bottleneck: up next, 272 waiting.", tone: "warn", key: "queued" } }) })}; qFlow()`);
-    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 waiting\.<\/div>/, "an amber head");
+    const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ head: { text: "Bottleneck: up next, 272 items.", tone: "warn", key: "queued" } }) })}; qFlow()`);
+    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
     const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ head: null }) })}; qFlow()`);
     assert.match(calm, /^<div id="sec-flow"><div class="flow">/, "the control: no head, no line");
   } finally { run("qfl.data = null; qfl.node = null"); }

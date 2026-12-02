@@ -825,7 +825,7 @@ impl App {
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
         let backlog = match &self.candidates {
-            Some(Ok(c)) => Some(c.backlog()),
+            Some(Ok(c)) => c.backlog_at(now),
             _ => None,
         };
         hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, backlog, now)

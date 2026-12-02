@@ -280,11 +280,7 @@ pub fn build(
 
     bar.ready = ready(&queue, now);
     // The agent backlog the chain counts: the snapshot's agent rows, unread while it is stale.
-    let backlog = candidates
-        .as_ref()
-        .ok()
-        .filter(|c| !stale(c.written_epoch(), now))
-        .map(Candidates::backlog);
+    let backlog = candidates.as_ref().ok().and_then(|c| c.backlog_at(now));
     match candidates {
         Ok(c) if stale(c.written_epoch(), now) => bar.errors.push(format!(
             "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",

@@ -427,7 +427,14 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     );
     let h = r.head.as_ref().unwrap();
     assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
-    assert_eq!(h.text, format!("Bottleneck: promote, {stop}."));
+    assert_eq!(
+        h.text,
+        format!("Bottleneck: promote, {}.", stop.trim_end_matches('.'))
+    );
+    assert!(
+        !h.text.ends_with(".."),
+        "a stop's own period is not doubled"
+    );
     // A gate on dispatch is amber, so the hold still heads the rail.
     let mut q = queue();
     q.verdict = Some(Verdict {
@@ -436,6 +443,18 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     });
     let r = build(Some(&q), None, &held);
     assert_eq!(r.head.unwrap().key, "promote");
+}
+
+#[test]
+fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
+    let mut reg = agent_core::stages::fixture();
+    reg.exits[0].from.clear();
+    let id = reg.exits[0].id.clone();
+    let r = build(None, None, &Stages::of(Ok(reg), &Holds::default()));
+    assert!(r.nodes.iter().all(|n| n.moves.iter().all(|m| m.id != id)));
+    assert_eq!(r.stages_error, Some(format!("no from in flow.json: {id}")));
+    // NEGATIVE CONTROL: the registry as it is seats every move and says nothing.
+    assert_eq!(build(None, None, &stages()).stages_error, None);
 }
 
 #[test]
@@ -483,7 +502,7 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
     assert_eq!(
         calm.head.as_ref().map(|h| (h.text.as_str(), h.tone)),
         Some((
-            "Bottleneck: inbox, 4 waiting, the slowest 10% over 2.1d (limit 2.0d).",
+            "Bottleneck: inbox, 4 items, the slowest 10% over 2.1d (limit 2.0d).",
             Level::Warn
         ))
     );

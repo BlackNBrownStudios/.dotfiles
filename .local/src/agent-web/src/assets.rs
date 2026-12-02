@@ -458,11 +458,10 @@ mod tests {
         assert!(hub_core::layout::RETIRED.contains(&("queue", "flow")));
         assert!(include_str!("../static/queue.js").contains("TABS.flow = {"));
         assert!(include_str!("../src/index.html").contains("<section id=\"flow\""));
-        // The rail is a header, never a fold, and draws the registry's loops and exits.
+        // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
+        // and exits in its own panel.
         let flow = include_str!("../static/flow.js");
-        assert!(
-            flow.contains("railMoves(\"Loops, 24h\"") && flow.contains("railMoves(\"Exits, 24h\"")
-        );
+        assert!(flow.contains("r.order.map") && flow.contains("e.moves.map(railMove)"));
         assert!(!flow.contains("pfold"));
     }
 

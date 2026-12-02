@@ -79,7 +79,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
 }
 
 /// Three ranked rows: an auto one with a verdict, a held auto one, a human-lane manual one. The
-/// heading counts the two agent rows, the agent backlog (`Candidates::backlog`).
+/// heading and the fold hold the two agent rows, the agent backlog (`Candidates::backlog`).
 pub fn cands() -> Candidates {
     hub_core::queue::parse_candidates(concat!(
         r##"{"profile":"bnb","project":"shape-city","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
@@ -797,7 +797,11 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
         s.contains("- CANDIDATES (2, 2 auto)  C folds, p promotes"),
         "{s}"
     );
-    let (a, b, m) = (line(&s, "bar-17"), line(&s, "ucp-408"), line(&s, "tr-41"));
+    let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
+    assert!(
+        !s.contains("tr-41"),
+        "the human's own row is not on the agent backlog:\n{s}"
+    );
     assert!(
         a.trim_start().starts_with("1 ") && b.trim_start().starts_with("2 "),
         "{s}"
@@ -811,7 +815,6 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
         "{a}"
     );
     assert!(b.contains("auto held") && !b.contains("unjudged"), "{b}");
-    assert!(m.contains("man ") && !m.contains("held"), "{m}");
 
     let many: Vec<String> = (0..hub_core::queue::CANDIDATES_SHOWN + 5)
         .map(|i| format!(r#"{{"key":"k-{i}","lane":"agent"}}"#))

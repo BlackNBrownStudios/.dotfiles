@@ -249,7 +249,7 @@ pub struct Said {
 /// past its bound or an amber line.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Head {
-    /// `Bottleneck: inbox, 1467 waiting, the slowest 10% over 2.1d (limit 2.0d).`
+    /// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d).`
     pub text: String,
     pub tone: Level,
     /// The state or link it names, which starts open.
@@ -598,11 +598,12 @@ fn head(text: String, tone: Level, key: &str) -> Head {
     }
 }
 
-/// `Bottleneck: inbox, 1467 waiting, the slowest 10% over 2.1d (limit 2.0d).`
+/// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d).`
 fn past_line(label: &str, count: Option<&str>, s: &Step) -> String {
     let dur = agent_core::fmt::age_min;
     let mut parts = vec![label.to_string()];
-    parts.extend(count.map(|n| format!("{n} waiting")));
+    // `items`: the state is any of the six, and running's count is not a wait.
+    parts.extend(count.map(|n| format!("{n} items")));
     match (s.age_p90_min, s.bound) {
         (Some(p), Some(b)) => parts.push(format!(
             "the slowest 10% over {} (limit {})",
@@ -616,7 +617,7 @@ fn past_line(label: &str, count: Option<&str>, s: &Step) -> String {
 
 /// A link's own claim on the head: held is red, paused or past its bound amber.
 fn link_rank(l: &Link, score: f64) -> Option<Ranked> {
-    let stop = l.stop.as_deref().unwrap_or_default();
+    let stop = l.stop.as_deref().unwrap_or_default().trim_end_matches('.');
     let (rank, order, text, tone) = match l.state {
         LinkState::Held => (
             2,
@@ -834,16 +835,20 @@ impl Ctx<'_> {
         parts
     }
 
-    /// Each loop and exit on the state it leaves.
-    fn seat_moves(&self, nodes: &mut [Node]) {
+    /// Each loop and exit on the state it leaves; one that names no state it leaves is not drawn,
+    /// and the words returned name it.
+    fn seat_moves(&self, nodes: &mut [Node]) -> Option<String> {
+        let mut unseated = vec![];
         let kinds = [
             ("loop", &self.stages.loops, loop_counts as Counts),
             ("exit", &self.stages.exits, exit_counts),
         ];
         for (kind, defs, pick) in kinds {
             for m in defs {
-                let from = m.from.first().map_or(String::new(), |f| f.clone());
-                let Some(k) = self.at(&from) else { continue };
+                let Some(k) = m.from.first().and_then(|f| self.at(f)) else {
+                    unseated.push(m.id.as_str());
+                    continue;
+                };
                 let Some(n) = nodes.iter_mut().find(|n| n.key == k) else {
                     continue;
                 };
@@ -861,6 +866,7 @@ impl Ctx<'_> {
                 });
             }
         }
+        (!unseated.is_empty()).then(|| format!("no from in flow.json: {}", unseated.join(", ")))
     }
 
     /// A link per stage: held while its hold stands, paused while a gate stopped its last pass.
@@ -985,7 +991,7 @@ impl Rail {
             .collect();
         nodes.iter_mut().for_each(|n| cx.subs(n));
         let parts = cx.fold_parts(&mut nodes);
-        cx.seat_moves(&mut nodes);
+        let unseated = cx.seat_moves(&mut nodes);
         let gate = queue
             .and_then(|q| q.verdict.as_ref())
             .and_then(|v| v.paused.clone());
@@ -1013,7 +1019,7 @@ impl Rail {
             reading: read.is_none(),
             error: read.and_then(|r| r.as_ref().err()).cloned(),
             absent: matches!(read, Some(Ok(None))),
-            stages_error: stages.error.clone().or(no_chip),
+            stages_error: stages.error.clone().or(no_chip).or(unseated),
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();

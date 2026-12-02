@@ -1153,11 +1153,11 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
     let (mut queue, verdict, cands) =
         tokio::join!(s.queue.queue(), queue::verdict(), queue::read_candidates());
     queue.verdict = Some(verdict);
-    let backlog = cands.ok().map(|c| c.backlog());
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
+        let backlog = cands.ok().and_then(|c| c.backlog_at(now));
         let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, backlog, now);
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
     })
