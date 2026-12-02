@@ -1108,18 +1108,23 @@ reap_settle_after() {
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
 }
 
-reap_once() {
-  local s d slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST REAP_FRESH REAP_WATCH_BUSY; REAP_HOST=()
-  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
-  # A board item cancelled or failed with no session of its own (cancelled while queued, say).
+# reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled
+# while queued, say), today's and yesterday's (settle_row).
+reap_done_rows() {
+  local s d
   for d in "$(date +%F)" "$(date -d yesterday +%F 2>/dev/null)"; do
     [ -n "$d" ] || continue
     agent-queue list --json --state "done" --date "$d" 2>/dev/null |
       jq -r 'select((.row // "") != "" and .status != "ok") | .slug' 2>/dev/null |
       while IFS= read -r s; do settle_row "$s"; done
   done
-  pass_mark "reap rows"
+}
+
+reap_once() {
+  local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
+  unset REAP_PANEL REAP_LOST REAP_FRESH REAP_WATCH_BUSY; REAP_HOST=()
+  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
+  reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
   reap_ask_held; pass_mark "reap ask-held"
