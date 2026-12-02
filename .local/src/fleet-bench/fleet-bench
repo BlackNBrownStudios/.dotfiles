@@ -270,7 +270,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/harness-projects.sh
 . "$BENCH_BIN/../lib/harness-projects.sh"   # harness_project_why: canary queue
 # shellcheck source=../lib/stage-hold.sh
-. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch
+. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: pipeline_json's states and stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh
@@ -929,11 +929,6 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check, chain_held: a chain watch probe's verdict and evidence
 # shellcheck source=../src/fleet-bench/chain-plans.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans: the plan KPIs
-
-# The work chain's steps, in order: an untriaged line, an open agent-board row, a row held out of
-# the queue (admission), a queue item queued, the start dispatch makes (dispatch), running, on its PR
-# (review) or waiting on the human, and done.
-PIPELINE_STEPS="inbox backlog admission queued dispatch running review waiting done"
 
 # The open PRs the fleet authored, one GraphQL search (paginated, 100 a page) per call: the last
 # commit's check rollup and GitHub's mergeable verdict ride along, so a check costs one request,

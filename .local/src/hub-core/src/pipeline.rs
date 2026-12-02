@@ -41,9 +41,11 @@ pub struct Problem {
     pub n: usize,
 }
 
-/// One step of the snapshot, as `pipeline_json` names its fields.
+/// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
+    /// The state's or stage's registry id: a stage row names it `stage`.
+    #[serde(alias = "stage")]
     pub step: String,
     pub wip: Option<u64>,
     pub age_p90_min: Option<f64>,
@@ -65,7 +67,7 @@ pub struct Step {
     /// The gate holding the main lane right now, and its kind (dispatch).
     pub held: Option<String>,
     pub held_kind: Option<String>,
-    /// What the score measured and the bound it was taken against: minutes, or rows for admission.
+    /// What the score measured and the bound it was taken against: minutes, or rows for promote.
     pub measure: Option<f64>,
     pub measure_bound: Option<f64>,
     pub problems_n: Option<usize>,
@@ -76,6 +78,8 @@ pub struct Step {
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
 pub struct Pipeline {
     pub steps: Vec<Step>,
+    /// The registry's stages that count one (promote, dispatch), with the same fields as a step.
+    pub stages: Vec<Step>,
     /// The worst step and why, as the snapshot words it; None while no step is stopped or over.
     pub headline: Option<Headline>,
     /// When fleet-bench wrote the snapshot (unix seconds). It lags the live queue by up to one
@@ -91,6 +95,8 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         as_of: Option<i64>,
         #[serde(default)]
         steps: Vec<Step>,
+        #[serde(default)]
+        stages: Vec<Step>,
         headline: Option<Headline>,
     }
     let raw: Raw =
@@ -100,6 +106,7 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
     }
     Ok(Some(Pipeline {
         steps: raw.steps,
+        stages: raw.stages,
         headline: raw.headline,
         as_of: raw.as_of,
     }))
@@ -138,8 +145,12 @@ pub(crate) fn dated(epoch: i64) -> String {
 }
 
 impl Pipeline {
+    /// The step or stage with this registry id.
     pub fn step(&self, name: &str) -> Option<&Step> {
-        self.steps.iter().find(|s| s.step == name)
+        self.steps
+            .iter()
+            .chain(&self.stages)
+            .find(|s| s.step == name)
     }
 
     /// The headline as one line, `Bottleneck: needs you, age p90 9h (137% of 4h): ...`, with the
@@ -163,9 +174,16 @@ pub(crate) mod tests {
     use super::*;
 
     /// A snapshot as `pipeline_json` writes it, one `(step, wip, age p90, ratio)` per row: the
-    /// score is the ratio, the verdict follows it, and the headline is the step furthest over.
+    /// score is the ratio, the verdict follows it, and the headline is the step furthest over. A
+    /// fixture-registry stage id (promote, dispatch) is a stage row.
     pub(crate) fn snapshot(rows: &[(&str, u64, f64, f64)]) -> Pipeline {
-        let steps: Vec<_> = rows
+        let is_stage = |id: &str| {
+            agent_core::stages::fixture()
+                .stages
+                .iter()
+                .any(|g| g.id == id)
+        };
+        let (stages, steps): (Vec<_>, Vec<_>) = rows
             .iter()
             .map(|(step, wip, p90, ratio)| {
                 let verdict = match *ratio {
@@ -173,11 +191,12 @@ pub(crate) mod tests {
                     r if r >= 0.8 => "near",
                     _ => "ok",
                 };
-                serde_json::json!({"step": step, "wip": wip, "age_p90_min": p90,
+                let key = if is_stage(step) { "stage" } else { "step" };
+                serde_json::json!({key: step, "wip": wip, "age_p90_min": p90,
                     "bound": p90 / ratio, "ratio": ratio, "score": ratio, "verdict": verdict,
                     "problems_n": null})
             })
-            .collect();
+            .partition(|r| r.get("stage").is_some());
         let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));
         let worst = rows
             .iter()
@@ -188,7 +207,7 @@ pub(crate) mod tests {
                 "text": format!("{step}, age p90 {} ({}% of {}).", dur(*p90),
                     (ratio * 100.0).round(), dur(p90 / ratio))})
         });
-        let text = serde_json::json!({"as_of": null, "steps": steps, "headline": headline});
+        let text = serde_json::json!({"as_of": null, "steps": steps, "stages": stages, "headline": headline});
         parse(&text.to_string()).unwrap().unwrap()
     }
 
@@ -219,9 +238,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_step_carries_its_score_reasons_and_what_clears_its_stop() {
+    fn a_stage_row_carries_its_score_reasons_and_what_clears_its_stop() {
         let p = parse(
-            r#"{"as_of": 7, "steps": [{"step": "dispatch", "wip": 21, "score": 1.06, "verdict": "stopped",
+            r#"{"as_of": 7, "steps": [{"step": "queued", "wip": 3}],
+                "stages": [{"stage": "dispatch", "from": "queued", "to": "running", "wip": 21, "score": 1.06, "verdict": "stopped",
                 "measure": 64, "measure_bound": 60, "held": "slots, 41 live", "held_kind": "slots",
                 "clears": "Clears when a session ends", "why": [{"reason": "held by slots", "n": 14}],
                 "problems_n": 1,
@@ -229,6 +249,8 @@ pub(crate) mod tests {
         )
         .unwrap()
         .unwrap();
+        // The stage is found by its id among the stages, never as a step.
+        assert_eq!((p.steps.len(), p.stages.len()), (1, 1));
         let d = p.step("dispatch").unwrap();
         assert_eq!(
             (p.as_of, d.verdict.as_deref(), d.score, d.problems[0].n),
