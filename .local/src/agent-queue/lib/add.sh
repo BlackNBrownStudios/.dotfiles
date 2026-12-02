@@ -130,13 +130,10 @@ row_brief() {
 # on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
 # daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
 # any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
-# way notes files it only from the human, a hand session or an ingest runner (its unit): a queue item's
-# or any other runner's row goes to the outbox (exit 4) and the item is queued with no row.
-# A kept row from a queue item or runner is its follow-up: notes sends
-# it to the outbox (exit 4), and this prints `inbox` instead of a row; from a session the human opened,
-# notes checks it first and a shortlist of similar rows (exit 5) is reported on stderr, with no row, and an
-# item's own row (<keep> empty) prints `similar`, which cmd_add refuses; cmd_add's --checked ids
-# (AQ_ADD_CHECKED) go to notes as the ones the session read. `--origin agent-queue` is notes-cli's
+# way notes files it at once only from the human or an ingest runner (its unit): every other writer, a
+# session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
+# (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped
+# while triage is off. A kept row that goes to the outbox prints `inbox` instead of a row. `--origin agent-queue` is notes-cli's
 # ORIGIN_STORY (ingest.rs): the ingest record marks the row a story, which `notes log --steps` leaves
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
@@ -159,11 +156,10 @@ story_overlap() {
 }
 
 file_story() {
-  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() checked=() tk=() tp
+  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() tk=() tp
   ! interrupt_tag "${9:-}" || gates+="${gates:+ }interrupt"
   for g in $gates; do gt+=" #$g"; done
   [ -z "${5:-}" ] || want=(--want "$5")
-  [ -n "$keep" ] || [ -z "${AQ_ADD_CHECKED:-}" ] || checked=("--checked=$AQ_ADD_CHECKED")
   if [ -n "${5:-}" ]; then :
   elif [ -n "${AQ_ITEM_PLAN:-}" ]; then origin=(--origin plan)
   elif [ -z "$keep" ] && [ -n "${AQ_STORY_OWED:-}" ]; then origin=(--origin agent-queue); fi
@@ -216,16 +212,12 @@ file_story() {
   # `--detail=`: a brief that opens with a dash is its value. The last is exactly `item: <slug>`, which triage reads to set the item's row: when the outbox takes the row (exit 4).
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
-  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${checked[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
+  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
   id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}; story_overlap "$out"
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2
-       else echo "agent-queue: no story row filed on $project: new work from a queue item or runner goes to the outbox for triage, so the item has no row" >&2; fi
-       return 0 ;;
-    5) printf '%s\n' "$out" >&2
-       [ -n "$keep" ] || { printf 'similar\n'; return 0; }
-       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); start the one that is this work with $(promote_cmd "$project" "<id>"), or file it with notes ptask $project --agent add --checked <their ids>" >&2
+       else echo "agent-queue: no story row filed on $project: new work from a session or runner goes to the outbox for triage, so the item has no row" >&2; fi
        return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||
@@ -609,7 +601,6 @@ add_parse_args() {
       --row) row="${2:?}"; shift 2 ;;
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="${2:?}"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N>, not $pr"; shift 2 ;;
-      --checked) AQ_ADD_CHECKED="${AQ_ADD_CHECKED:+$AQ_ADD_CHECKED,}$(word_list "${2:?}" | tr ' ' ,)"; shift 2 ;;
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
@@ -932,7 +923,7 @@ overlap_settle() {
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" AQ_ADD_CHECKED="" job_run=""
+  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked adm_held='' overlap=''

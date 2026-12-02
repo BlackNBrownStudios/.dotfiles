@@ -197,8 +197,7 @@ plan_epic_new() {
 
 # plan_overlap_ids [<plan file>] -> each row id on the `Overlap:` line of the plan's `## Reviewed` and the
 # lines under it, up to the next label (`Existing:`, any capitalized word and a colon) or heading. An
-# `epic: new` names every row of its shortlist there (plan-standard.sh), and the approval passes them as
-# `--checked`. Reads stdin with no file.
+# `epic: new` names every row of its shortlist there (plan-standard.sh). Reads stdin with no file.
 plan_overlap_ids() {
   [ $# -eq 0 ] || [ -f "$1" ] || return 0
   awk '/^```/ { f = !f; next } f { next }

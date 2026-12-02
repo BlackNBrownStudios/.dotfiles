@@ -593,7 +593,7 @@ def door($runners): if human_writer then "human" elif (.by | type) == "string" a
 def id_num: (capture("-(?<n>[0-9]+)$") | .n | tonumber) // null;
 # the source of a board row, the one rule inflow, landed and prio-defaults count by: given its first added or filed
 # ingest event ($first, null when the record never saw the row), the ingest origin; else the #from/ its
-# triage carried in (from its text, else $text, the text of the row); else the self-check of a hand session; else
+# triage carried in (from its text, else $text, the text of the row); else self-check, the why a hand session row carried before ar-7422 removed that path; else
 # the human, a session (an 8-hex session id) or the writer. A row the record never saw is pre-log when
 # its id is below $logged, the first id the record minted for its project, else unrecorded.
 def row_source($first; $text; $logged; $id):

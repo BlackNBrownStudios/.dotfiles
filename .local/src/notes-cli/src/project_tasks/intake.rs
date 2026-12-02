@@ -1,0 +1,227 @@
+//! The one intake path to a board (ar-7422, plan jaunty-dancing-goblet P2): [`file`] writes every
+//! row a `ptask add` or an outbox line becomes, for every writer. Its `added` event is built only
+//! here ([`added_event`] is private to this module), so a row on a board came through it.
+
+use super::*;
+
+/// The one intake path: every `ptask add` and every outbox line `notes outbox file` files comes
+/// here, whoever writes it, with the systems command named (a test points it at a stub), or None
+/// once the row has its link, so the second pass never looks it up again.
+///
+/// Who writes decides only where the row goes ([`Writer`]): the person, an ingest runner or an
+/// ingest-bypass red files now; any other writer's row, on either lane and an epic too, waits in
+/// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
+/// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and capped
+/// as triage would, while it is off ([`Writer::self_files`]). That switch is the only branch.
+/// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
+/// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn file(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    text: &str,
+    details: &[String],
+    to_arg: Option<&str>,
+    want_arg: Option<&str>,
+    lane: Lane,
+    writer: &Writer,
+    systems: Option<&str>,
+) -> Result<i32> {
+    let typed = text.trim();
+    let lane = writer.epic_lane(typed, lane);
+    refuse_carried_origin(typed)?;
+    let (text, row_details) = row_line(typed, details)?;
+    let want = want_arg.map(projects::want_channel).transpose()?;
+    let proj_dir = projects::project_dir(p, name)?;
+    let to = to_arg.map(parse_to).transpose()?;
+    let cur = open_version_for(&lane.dir(&proj_dir));
+    if let Some(v) = to {
+        refuse_behind(v, cur)?;
+    }
+    // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
+    // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
+    let inbox = writer.inboxes();
+    if !inbox {
+        refuse_epic_on_board(lane, &[text])?;
+    }
+    if lane == Lane::Agent && !projects::is_typed(text) {
+        bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
+    }
+    let path = ensure_lane_sheet(p, &proj_dir, name, lane)?;
+    let content = fs::read_to_string(&path)?;
+    if lane == Lane::Human && !projects::is_typed(text) {
+        return inbox_untyped(p, log, &proj_dir, name, typed, to, details, want);
+    }
+    let d = Draft {
+        name,
+        text,
+        details: row_details,
+        to_arg,
+        want_arg,
+        want,
+        lane,
+        proj_dir,
+        to,
+        cur,
+        path,
+        content,
+    };
+    if d.joins_twin(p, writer) {
+        return Ok(3);
+    }
+    propose(p, log, &d, writer, systems, inbox)
+}
+
+/// The row line of `typed` and the details it files with: a stamped row's text is its first line
+/// and any later lines go before its details, so the tags and id marker land on the row line, the
+/// only line a pick or the board reads.
+fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a str, Vec<String>)> {
+    let (text, more) = typed.split_once('\n').unwrap_or((typed, ""));
+    let text = text.trim_end();
+    if text.is_empty() {
+        bail!("nothing to add (provide task text)");
+    }
+    let mut row_details = details.to_vec();
+    if !more.trim().is_empty() {
+        row_details.insert(0, md::dedent(more));
+    }
+    Ok((text, row_details))
+}
+
+/// A row [`file`] has read and found no twin for: what each later step reads.
+struct Draft<'a> {
+    name: &'a str,
+    text: &'a str,
+    details: Vec<String>,
+    to_arg: Option<&'a str>,
+    want_arg: Option<&'a str>,
+    want: Option<&'static str>,
+    lane: Lane,
+    proj_dir: PathBuf,
+    to: Option<V>,
+    cur: Option<V>,
+    path: PathBuf,
+    content: String,
+}
+
+impl Draft<'_> {
+    /// Whether the row is a twin of an open one, refused (exit 3). A human's want that joins an
+    /// open row must still mark it, and the ingest record must say whose words it is: dropped here
+    /// the row counted against the project share (ar-6060).
+    fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
+        if !refuse_twin(&self.path, &self.content, self.text, writer.key.as_deref()) {
+            return false;
+        }
+        if self.want.is_some_and(crate::projects::human_channel) && self.lane == Lane::Agent {
+            let (path, content, text) = (&self.path, &self.content, self.text);
+            if let Err(e) =
+                stamp_twin_requested(p, path, content, text, self.name, self.lane, self.want)
+            {
+                eprintln!("could not mark the open row #requested: {e}");
+            }
+        }
+        true
+    }
+}
+
+/// `d`'s row, built and held to the board's grammar: an inboxing writer's goes to the outbox, and
+/// any other meets the system list, the gate and a session's own checks before it is written.
+fn propose(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    writer: &Writer,
+    systems: Option<&str>,
+    inbox: bool,
+) -> Result<i32> {
+    let texts = [d.text.to_string()];
+    let mut block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    if d.want.is_some() && d.lane == Lane::Agent {
+        block[0] = md::add_tag(&block[0], WANT_TAG);
+    }
+    // A session's own row is held to the board's grammar (type, title length, id), as triage's is.
+    let grammar = writer.held_to_grammar() && d.lane == Lane::Agent;
+    if let Some(why) = projects::row_findings(&block.join("\n"), grammar).first() {
+        bail!("{why}, so nothing was added");
+    }
+    note_refused(writer, inbox);
+    if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
+        return Ok(rc);
+    }
+    // A session's row is no row yet: the outbox holds it for inbox-triage, which checks it
+    // against the board. Only the writers `Writer` lets through file now; a `--want` rides on
+    // the outbox line and lets no automated writer past.
+    if inbox {
+        if d.to.is_some() {
+            bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
+        }
+        return inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details);
+    }
+    let canon = d
+        .proj_dir
+        .file_name()
+        .map_or(d.name.into(), |n| n.to_string_lossy());
+    if writer.checks_epic_system() {
+        refuse_unknown_system(d.text, &canon, systems)?;
+    }
+    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want)? {
+        return Ok(rc);
+    }
+    // On either lane: a session's epic goes to the human sheet and still meets the epic checks.
+    if writer.held_to_grammar() {
+        session_grammar(&block[0])?;
+    }
+    if let Some(bin) = systems {
+        if let Some(linked) = link_standing(p, log, d.name, &d.proj_dir, &texts, bin)? {
+            let (to, want) = (d.to_arg, d.want_arg);
+            return file(
+                p, log, d.name, &linked[0], &d.details, to, want, d.lane, writer, None,
+            );
+        }
+    }
+    write_row(p, log, d, writer, block)
+}
+
+/// Write `d`'s checked `block` on its sheet, print it and record its `added` event.
+fn write_row(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    writer: &Writer,
+    block: Vec<String>,
+) -> Result<i32> {
+    // Checked once the row is final: a standing row's linked add reports it itself.
+    let overlaps = super::overlap::overlap(p, d.name, d.text, writer);
+    // A frozen release window takes a new row only through its interrupt lane (window::route).
+    let block = crate::window::admit(&d.proj_dir, d.cur, block);
+    let new = md::insert_under_heading(&d.content, sheet::TASKS, &block);
+    write_sheet(&d.path, &new)?;
+    note_ids(&d.proj_dir, &block)?;
+    log.info(
+        "ptask",
+        &format!("added to {} ({})", d.path.display(), d.name),
+    );
+    let mut ev = added_event(writer, d.name, d.lane, &block[0], d.want);
+    ev.overlaps = overlaps;
+    crate::ingest::record(p, &ev);
+    for l in &block {
+        println!("{l}");
+    }
+    Ok(0)
+}
+
+/// The `added` event of a row `writer` files on `lane`: only [`file`] writes one for a board row.
+fn added_event(
+    writer: &Writer,
+    name: &str,
+    lane: Lane,
+    row: &str,
+    want: Option<&str>,
+) -> crate::ingest::Event {
+    let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), row);
+    ev.want = want.map(str::to_string);
+    ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
+    ev.why = writer.added_why();
+    ev
+}

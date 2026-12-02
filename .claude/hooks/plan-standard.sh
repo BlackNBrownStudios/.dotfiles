@@ -148,8 +148,8 @@ fi
 # The doc's Epic: rule (epic_checked, above). The id must be an epic( row on some lab sheet, open
 # or closed; a plan with more than one phase is a feature, so its epic is not a standing
 # "epic(<system>): <system> to standard" one.
-# epic_new_gaps <proposal> -> one gap a line for an `epic: new` (plan_epic_new): the read-only part of
-# the self-check `notes ptask add` runs on it at approval (plan-approved.sh). The shortlist is the CLI's
+# epic_new_gaps <proposal> -> one gap a line for an `epic: new` (plan_epic_new), before the approval
+# files it through notes' one intake path (plan-approved.sh). The shortlist is the CLI's
 # own (`similar --epic`, project_tasks/similar.rs shortlist): the rows of both lanes, and the open epics and live
 # plans most like it, every id of which the plan names on Overlap:, its review of them.
 epic_new_gaps() {
