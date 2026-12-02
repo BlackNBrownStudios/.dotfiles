@@ -418,7 +418,7 @@ LIB
   assert_success
   assert_output --partial '1 reopened'
   # each reason is the row's own priority's, typed in the refresh (ar-6525: a refresh or reopen never gave one)
-  run grep -Ec -- '--agent edit ar-91 --text check\(watch\): drift .* #size/s #why/runtime-fault$' "$NLOG"
+  run grep -Ec -- '--agent edit ar-91 --text check\(watch\): drift tripped since [0-9-]+ #size/s #why/runtime-fault --detail expected: ' "$NLOG"
   assert_output 1
   run grep -Ec -- '--agent edit ar-77 --text check\(watch\): spend .* #size/s #why/minor-fault --detail ' "$NLOG"
   assert_output 1
