@@ -14,7 +14,7 @@
 # CPU the CI nodes use, the units booked of the CI pool, done in 1h and 5h once reported, each with its
 # pass rate, done in 24h, every pass rate painted red under 70% and amber under 90%), the ci domain's
 # parts and why runner rows may be short (or that the cluster pods are unread), the jobs no online
-# runner can take in red, the Unity pool (each set's jobs running of its most), the Forgejo pods idle
+# runner can take in red, the Unity pool's line (its jobs running of what its trees let it run, per tree group), the Forgejo pods idle
 # (booked, waiting for a job), GitHub's own runners by repo, then RUNS WAITING (one row per run:
 # its PR or branch, jobs waiting, jobs of the PR running, how long it waited), jobs by kind (running,
 # waiting, oldest, done, usual, pass), one row per machine right under them (the CI POOL and TAKEN BY
@@ -196,9 +196,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
         + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
         + (if ($g.idle // 0) == 0 then ""
            else "Forgejo \($g.idle) idle, waiting for a job\n" end)
-        + (if $g.unity == null then ""
-           else "Unity \($g.unity.running) running of \($g.unity.max) max ("
-             + ($g.unity.sets | map("\(.name) \(.running)/\(.max)") | join(", ") | esc) + ")\n" end)
+        + (if $g.unity == null then "" else ($g.unity.line | esc) + "\n" end)
         + (if ($g.hosted // []) == [] then ""
            else "github-hosted running: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
         + "<tt>\($body | join("\n"))</tt>"),

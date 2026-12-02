@@ -322,11 +322,11 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   refute_output --partial "RUNS WAITING"
 }
 
-@test "the Unity pool is one line of jobs running of its most, each set as hub-core sums it, and none with no pool" {
-  glance '{"unity": {"running": 3, "max": 18, "sets": [{"name": "arc-unity-test", "running": 2, "max": 11}, {"name": "unity-build", "running": 1, "max": 7}]}}'
+@test "the Unity pool is hub-core's one line, escaped, never a maxRunners sum of its own, and none with no pool" {
+  glance '{"unity": {"running": 3, "ceiling": 14, "sets": [{"name": "test", "running": 2, "max": 12}], "line": "Unity 3 running of 14: test 2/10 trees (maxRunners 12) <&>"}}'
   run "$MODULE"
   run plain
-  assert_line "Unity 3 running of 18 max (arc-unity-test 2/11, unity-build 1/7)"
+  assert_line "Unity 3 running of 14: test 2/10 trees (maxRunners 12) &lt;&amp;&gt;"
   glance '{"unity": null}'
   run "$MODULE"
   run plain
