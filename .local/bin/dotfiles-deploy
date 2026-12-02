@@ -45,6 +45,8 @@
 #   3. Symlinks only, never copies. Copying a file to "fix" it creates a second source of
 #      truth, which is the original bug. Where the deployed content is a physical file, it
 #      shows the diff against the tracked source and replaces the file with a link to it.
+#      A submodule (one gitlink, one deploy path) that stow laid out as a real directory of
+#      per-file links becomes one directory link; a directory holding anything else is refused.
 #   4. Every link it writes is the RELATIVE link stow writes (lib/stow-link.sh). An absolute
 #      link resolves the same but stow does not own it, and one aborts the whole `stow .`
 #      run, so a new file never deploys. Such a link reads ABSLINK and --apply rewrites it.
@@ -667,8 +669,10 @@ convert() {
       FAILED=$((FAILED + 1)); return 1
     fi
     # Only links and directories, so nothing to back up: removing them loses no content.
-    find "$phys" -type l -delete && find "$phys" -depth -type d -empty -delete \
-      && [ ! -e "$phys" ] && stow_link "$phys" "$src" || { FAILED=$((FAILED + 1)); return 1; }
+    if ! { find "$phys" -type l -delete && find "$phys" -depth -type d -empty -delete \
+        && [ ! -e "$phys" ] && stow_link "$phys" "$src"; }; then
+      FAILED=$((FAILED + 1)); return 1
+    fi
     printf '  linked    %s -> %s (was a link per file)\n' "${phys/#$HOME/\~}" "${src/#$HOME/\~}"
     APPLIED=$((APPLIED + 1)); return 0
   fi
