@@ -325,9 +325,9 @@ pub fn queue(
         running + review + on_deck.map_or(queued, |n| n as usize),
         0,
         0,
-    )
-    .part("Running", running, Level::Ok)
-    .part("On a PR", review, Level::Ok);
+    );
+    // Running and On a PR are the Home head's (chain `running` and `review`): the card keeps the
+    // rows behind them (the Running and On a PR lists), not the count a second time.
     // The On deck and Held parts are what waybar's Q: sums, so with no stats they are absent and Q: says -,
     // never the queued count the headline falls back to.
     if let (Some(d), Some(h)) = (on_deck, held) {
@@ -1302,16 +1302,17 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 
 /// Home's card order on every surface. Needs you and Main red lead the widgets, and Needs you the
 /// web Home (agent-web `cards::page`, where Main red is Needs you's red rows); the TUI Home has
-/// both as its Needs you list, so it draws `grid`, the rest of this list.
+/// both as its Needs you list, so it draws `grid`, the rest of this list. After Needs you and
+/// Health the cards follow the work chain, board to done (`chain.rs`, the Home head's order).
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
-    "done",
     "health",
-    "ci",
-    "sessions",
-    "queue",
     "board",
+    "queue",
+    "sessions",
+    "ci",
+    "done",
     "alerts",
     "costs",
     "releases",
@@ -1372,12 +1373,12 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         ),
     };
     vec![
-        done_today,
         one(r.infra, "health", "Health", health),
-        one(r.infra, "ci", "CI", ci),
-        one(r.sessions, "sessions", "Sessions", sessions),
-        one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.board, "board", "Board", board),
+        one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
+        one(r.sessions, "sessions", "Sessions", sessions),
+        one(r.infra, "ci", "CI", ci),
+        done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
         one(r.costs, "costs", "Costs", costs),
         one(r.releases, "releases", "Releases", releases),

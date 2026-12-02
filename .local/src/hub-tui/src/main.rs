@@ -648,6 +648,8 @@ fn phone(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     let projects = hub_core::projects::gather();
+    let now = chrono::Utc::now().timestamp();
+    let chain = hub_core::chain::Chain::live(&queue, now);
     let phone = hub_core::phone::build(
         &home,
         &hub_core::phone::Inputs {
@@ -656,7 +658,8 @@ fn phone(args: Vec<String>) -> i32 {
             infra: Some(&infra),
             projects: Some(&projects),
             merged: hub_core::phone::merged_today(),
-            now: chrono::Utc::now().timestamp(),
+            chain: Some(&chain),
+            now,
         },
     );
     println!("{}", serde_json::to_string(&phone).unwrap_or_default());

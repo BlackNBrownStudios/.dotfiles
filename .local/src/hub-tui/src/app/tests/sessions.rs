@@ -1041,7 +1041,6 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
     // The Queue card counts the queue Home holds; the others read until their tab answers.
     assert!(
         s.contains("QUEUE  1 running")
-            && s.contains("Running 1")
             && !s.contains("On a PR")
             && !s.contains("Ready")
             && !s.contains("Held")
