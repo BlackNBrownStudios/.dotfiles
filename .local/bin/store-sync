@@ -267,7 +267,9 @@ apply_merge_drivers() {
 # minutes later; ar-268 cancelled there, failed here while this store was stuck; ar-4091). A cancel
 # beside an ok is a session that called off a run that had finished: an ok records work that happened
 # (a verdict, a merge), so it stands (validate-ar-5282-bc7b2a31 closed ok on razer-laptop, cancelled
-# here 20 seconds later because its PR moved on, 2026-12-02, ar-3439). Otherwise the header (each
+# here 20 seconds later because its PR moved on, 2026-12-02, ar-3439). The rule needs both sides to have
+# moved `status:` off the base: a re-close of an item already closed (base ok, one side cancels it) goes
+# to the header merge below, where the side that changed `status:` wins. The kept close is logged. Otherwise the header (each
 # `key: value` line before the first `---`, as fm_set writes it) merges key by key
 # and the rest as text, so two hosts that set different keys both keep theirs: the fleet home recorded
 # pr: and merged: on a running item while razer-laptop's session set open_pr: and branch: on the next
@@ -285,15 +287,18 @@ apply_merge_drivers() {
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
 cmd_merge_item() {
   [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
-  local tmp f ro rt
+  local tmp f ro rt so st sb
   tmp=$(mktemp -d) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"; then
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
-  close_rank() { case "$(sed -n '/^---$/q;s/^status: //p' "$1")" in ok) echo 3 ;; cancelled) echo 2 ;; failed) echo 1 ;; *) echo 0 ;; esac; }
-  ro=$(close_rank "$2") rt=$(close_rank "$3")
-  if [ "$ro" -gt 0 ] && [ "$rt" -gt 0 ] && [ "$ro" != "$rt" ]; then
+  status_of() { sed -n '/^---$/q;s/^status: //p' "$1"; }
+  close_rank() { case "$1" in ok) echo 3 ;; cancelled) echo 2 ;; failed) echo 1 ;; *) echo 0 ;; esac; }
+  so=$(status_of "$2") st=$(status_of "$3") sb=$(status_of "$1")
+  ro=$(close_rank "$so") rt=$(close_rank "$st")
+  if [ "$ro" -gt 0 ] && [ "$rt" -gt 0 ] && [ "$ro" != "$rt" ] && [ "$so" != "$sb" ] && [ "$st" != "$sb" ]; then
     [ "$ro" -gt "$rt" ] || cat "$3" > "$2"
+    QUIET=1 log "merge-item: $4 closed $so here and $st there; kept the $([ "$ro" -gt "$rt" ] && echo "$so" || echo "$st") close whole"
     rm -rf "$tmp"; return 0
   fi
   grep -qx -- '---' "$2" && grep -qx -- '---' "$3" && { [ ! -s "$1" ] || grep -qx -- '---' "$1"; } ||

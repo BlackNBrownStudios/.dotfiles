@@ -164,32 +164,60 @@ empty_object() {
   refute_line 'status: failed'
 }
 
-# ok_beside_cancel <machine that syncs first> <the other>: a closes x ok, b cancels it from a stale copy;
-# the ok wins whole and no lost file is left (ar-3439).
-ok_beside_cancel() {
+# two_closes <status on a> <status on b> <machine that syncs first> <the other> <status kept>: both
+# machines close x from one base with different statuses; the higher of ok > cancelled > failed wins
+# whole, the merge logs which, and no lost file is left (ar-3439).
+two_closes() {
   peer a; peer b
-  close_item a ok
-  close_item b cancelled
-  on "$1" --now
-  run on "$2" --now
+  close_item a "$1"
+  close_item b "$2"
+  on "$3" --now
+  run on "$4" --now
   assert_success
   assert_output --partial COMPLETE
   run show "$ORIGIN" queue/done/2026-11-20/x.md
-  assert_line 'status: ok'
-  assert_line 'note: closed on a'
-  refute_line 'status: cancelled'
-  run ls -A "$SANDBOX/$2/.sync/lost"
+  assert_line "status: $5"
+  refute_line "status: $([ "$5" = "$1" ] && echo "$2" || echo "$1")"
+  run ls -A "$SANDBOX/$4/.sync/lost"
   refute_output --partial x.md
-  run "$REPO_ROOT/.local/bin/store-sync-age" "$SANDBOX/$2/.sync/sync.log"
+  # Logged by each driver run: the in-memory merge-tree pass and the real merge.
+  run grep -q "merge-item: queue/done/2026-11-20/x.md closed .*; kept the $5 close whole" "$SANDBOX/$4/.sync/sync.log"
+  assert_success
+  run "$REPO_ROOT/.local/bin/store-sync-age" "$SANDBOX/$4/.sync/sync.log"
   assert_success
 }
 
 @test "a close ok on one machine and cancelled from a stale copy on another keeps the ok when the ok syncs first (ar-3439)" {
-  ok_beside_cancel a b
+  two_closes ok cancelled a b ok
 }
 
 @test "a close ok on one machine and cancelled from a stale copy on another keeps the ok when the cancel syncs first (ar-3439)" {
-  ok_beside_cancel b a
+  two_closes ok cancelled b a ok
+}
+
+@test "a close ok on one machine and failed by a stale reaper on another keeps the ok when the failed syncs first (ar-3439)" {
+  two_closes ok failed b a ok
+}
+
+@test "a close cancelled on one machine and failed by a stale reaper on another keeps the cancel when the failed syncs first (ar-3439)" {
+  two_closes cancelled failed b a cancelled
+}
+
+@test "a re-close of an item already closed ok is not ranked: the side that changed status: keeps it beside the other's edit (ar-3439)" {
+  peer a
+  close_item a ok
+  on a --now >/dev/null
+  peer b
+  sed -i -e 's/^status: ok$/status: cancelled/' -e 's/^note: .*/note: cancelled on a/' "$SANDBOX/a/queue/done/2026-11-20/x.md"
+  sed -i 's/^note: .*/note: edited on b/' "$SANDBOX/b/queue/done/2026-11-20/x.md"
+  on a --now
+  run on b --now
+  assert_success
+  run show "$ORIGIN" queue/done/2026-11-20/x.md
+  assert_line 'status: cancelled'
+  assert_line 'note: cancelled on a'
+  run ls -A "$SANDBOX/b/.sync/lost"
+  refute_output --partial x.md
 }
 
 @test "an item a worker closed while another machine moved it to running keeps the close, whichever syncs first (ar-3439)" {
