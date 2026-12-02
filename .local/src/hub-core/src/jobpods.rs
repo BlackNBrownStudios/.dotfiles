@@ -39,7 +39,7 @@ pub fn queries() -> Vec<(&'static str, String)> {
         ("node_state", node_state_query()),
         // The warm Unity trees the CI nodes offer, by tree resource: what the Unity scale sets can
         // really run, whatever their maxRunners (`ci::unity`).
-        ("unity_trees", r#"sum by (resource) (kube_node_status_allocatable{resource=~".+_unity_(build_)?tree"})"#.into()),
+        ("unity_trees", trees_query()),
     ]
 }
 
@@ -77,6 +77,17 @@ pub const FORGEJO_POD: &str = "forgejo-runner";
 pub fn alloc_query() -> String {
     format!(
         r#"max by (node, resource) (kube_node_status_allocatable{{resource=~"cpu|memory"}}) and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}"#
+    )
+}
+
+/// The warm Unity trees by tree resource (`<domain>_unity_tree`, `<domain>_unity_build_tree`) on
+/// the CI nodes a pod can land on: none NotReady, quarantined, off for CI or cordoned
+/// (`node_state_query`'s states). A resource the cluster reports only on such nodes is 0, so no
+/// series means no node reports it at all (`ci::unity_trees` reads that as unread).
+pub fn trees_query() -> String {
+    let trees = r#"kube_node_status_allocatable{resource=~".+_unity_(build_)?tree"}"#;
+    format!(
+        r#"sum by (resource) ({trees} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}} unless on (node) kube_node_spec_taint{{key=~"{DEGRADED_TAINT}|{CI_OFF_TAINT}"}} unless on (node) (kube_node_status_condition{{condition="Ready",status="true"}} == 0) unless on (node) (kube_node_spec_unschedulable == 1)) or sum by (resource) ({trees} * 0)"#
     )
 }
 
