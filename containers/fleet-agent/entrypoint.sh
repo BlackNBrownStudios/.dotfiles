@@ -1,9 +1,10 @@
 #!/bin/sh
 # fleet-agent-entrypoint: install the host's authorized keys, sync the image's seed into the HOME
-# volume, then run sshd. What the image owns follows the image: the dotfiles tree exactly, the
-# installed tools refreshed. Everything else in the seed only fills gaps, so a login, a repo clone
-# or ~/.agent is never overwritten. The sync runs only when the volume was last synced from another
-# image, and a failed one still starts sshd, so the worker stays reachable to fix it.
+# volume, then become systemd (PID 1), which starts sshd and the user's manager. What the image
+# owns follows the image: the dotfiles tree exactly, the installed tools refreshed. Everything else
+# in the seed only fills gaps, so a login, a repo clone or ~/.agent is never overwritten. The sync
+# runs only when the volume was last synced from another image, and a failed one still boots, so
+# the worker stays reachable over sshd to fix it.
 set -eu
 user=${FLEET_USER:?}
 home=/home/$user
@@ -34,7 +35,16 @@ if ! cmp -s "$seed/.fleet-agent-rev" "$home/.fleet-agent-rev"; then
     .local/bin/skill-deploy --adopt --quiet || echo "fleet-agent: skill-deploy reported conflicts" >&2
     cp "$seed/.fleet-agent-rev" "$home/.fleet-agent-rev"
   ' sync "$seed" "$home" ||
-    echo "fleet-agent: the sync failed (above); sshd starts anyway, fix it over ssh and restart" >&2
+    echo "fleet-agent: the sync failed (above); the box boots anyway, fix it over ssh and restart" >&2
 fi
 
-exec /usr/sbin/sshd -D -e
+# The user's fleet-lease.timer runs from boot, so a container that never joined the store gets the
+# no-lease marker: a hand `store-sync join` then makes a worker, never a lease holder. Only the
+# home-config play removes it, for an entry with fleet_lease once the container is ready.
+[ -e "$home/.agent/.sync/peer" ] ||
+  runuser -u "$user" -- sh -c 'mkdir -p "$1" && touch "$1/no-lease"' sh "$home/.agent/.sync" ||
+  echo "fleet-agent: could not write the no-lease marker; do not join the store until it exists" >&2
+
+# Before systemd, so the units (sshd's key, the user's units in HOME) find everything in place.
+echo "fleet-agent: starting systemd"
+exec /lib/systemd/systemd

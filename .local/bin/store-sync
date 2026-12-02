@@ -1379,6 +1379,13 @@ cmd_join() {
     [ ! -d "$new/.git" ] || echo "store-sync: origin unreachable; cloned backup, and writes go there until origin answers" >&2
   fi
   [ -d "$new/.git" ] || die "clone of $url failed"
+  # The no-lease marker is this machine's policy, not the store's (home-config's fleet-worker role
+  # and the fleet-agent entrypoint write it), so it follows the machine into the new clone, before
+  # the swap: a fleet-lease renew in between would otherwise take the lease on a worker.
+  if [ -f "$STORE/.sync/no-lease" ]; then
+    { mkdir -p "$new/.sync" && cp "$STORE/.sync/no-lease" "$new/.sync/no-lease"; } \
+      || { rm -rf "$new"; die "could not carry $STORE/.sync/no-lease into the new clone; $STORE is unchanged"; }
+  fi
   if [ -e "$STORE" ]; then
     moved="$STORE.pre-peer-$stamp"
     mv "$STORE" "$moved" || die "could not move $STORE aside"
