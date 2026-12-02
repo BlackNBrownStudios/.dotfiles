@@ -137,8 +137,23 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
   await settle(); await settle();
   assert.match(prompts[0], /^Release dispatch\? Work moves queued -> running again\.$/);
   assert.deepEqual(posted, [`/api/action/hold-release ${JSON.stringify({ target: "dispatch", confirm: true })}`]);
-  assert.match(drawStrip(rail()), /dispatch released \(was held by human\)\./);
+  // Its Undo says it is a new hold: the released one's end and reason are not restored.
+  assert.match(drawStrip(rail()), /dispatch released \(was held by human\)\.<\/span> <button class="btn sm primary" data-rail-undo>Hold again for 4 hours<\/button>/);
   run("rsw.toast = null");
+});
+
+test("a refused switch write stays above the rail until dismissed", async () => {
+  const on = rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } });
+  drawStrip(on);
+  const real = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/action/") ? { ok: false, status: 409, statusText: "Conflict", text: async () => "dispatch is already held" } : real(url, o));
+  try {
+    flip("dispatch");
+    await settle(); await settle();
+  } finally { ctx.fetch = real; }
+  assert.match(drawStrip(on), /dispatch: .*already held.*<button class="btn sm" data-rail-x>Dismiss<\/button>/s);
+  fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail-x]" ? {} : null) } });
+  assert.doesNotMatch(drawStrip(on), /already held/);
 });
 
 test("a stage a session claimed reads held with no switch, and its panel names who lifts it", () => {

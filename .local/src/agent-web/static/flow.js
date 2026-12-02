@@ -45,7 +45,7 @@ function railLink(l, open) {
 }
 
 // The switch's own hold, never the Settings Hold form's draft: a span from HOLD_HOURS
-// (hub-core settings_live) and a reason that says where it came from.
+// (hub-core settings_live; agent-web assets.rs checks it) and a reason that says where it came from.
 const RAIL_HOLD = { hours: 4, reason: "held from Flow" };
 // The write in flight (a link key), its refusal, and the toast of the last one with its Undo.
 const rsw = { busy: "", msg: "", toast: null };
@@ -76,7 +76,7 @@ function railClick(t, r, paint) {
     if (u) railWrite(u.key, u.name, u.body, null, null, paint); else paint();
     return true;
   }
-  if (t.closest("[data-rail-x]")) { railToast(null, paint); paint(); return true; }
+  if (t.closest("[data-rail-x]")) { rsw.msg = ""; railToast(null, paint); paint(); return true; }
   const b = t.closest("[data-switch]");
   if (!b) return false;
   const l = r?.links.find((k) => k.key === b.dataset.switch);
@@ -87,14 +87,15 @@ function railClick(t, r, paint) {
       { text: `${l.label} held for ${RAIL_HOLD.hours} hours (was on).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
   } else if (l.switch === "release") {
     railWrite(l.key, "hold-release", free, `Release ${l.label}? Work moves ${l.path} again.`,
-      { text: `${l.label} released (was held by ${l.held?.by || "?"}).`, undo: { key: l.key, name: "hold-set", body: held } }, paint);
+      // Its Undo is a new hold of Flow's own span: the old hold's end and reason are gone with it.
+      { text: `${l.label} released (was held by ${l.held?.by || "?"}).`, again: `Hold again for ${RAIL_HOLD.hours} hours`, undo: { key: l.key, name: "hold-set", body: held } }, paint);
   }
   return true;
 }
 
-// The last switch's refusal, or its toast with an Undo that posts the opposite.
-const railNote = () => (rsw.msg ? errPanel(rsw.msg) : "") + (rsw.toast
-  ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>Undo</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
+// The last switch's refusal until dismissed, or its toast with an Undo that posts the opposite.
+const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" data-rail-x>Dismiss</button>` : "") + (rsw.toast
+  ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>${esc(rsw.toast.again || "Undo")}</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
   : "");
 
 function railProblem(t) {

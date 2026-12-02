@@ -452,6 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn the_flow_switch_holds_for_a_span_the_hold_action_takes() {
+        let flow = include_str!("../static/flow.js");
+        let hours = flow
+            .split("const RAIL_HOLD = { hours: ")
+            .nth(1)
+            .and_then(|t| t.split(',').next())
+            .and_then(|n| n.trim().parse::<u32>().ok())
+            .expect("RAIL_HOLD.hours in flow.js");
+        assert!(
+            hub_core::settings_live::HOLD_HOURS.contains(&hours),
+            "flow.js RAIL_HOLD.hours {hours} is not in HOLD_HOURS, so every Flow hold is refused"
+        );
+    }
+
+    #[test]
     fn the_flow_tab_is_the_layout_tab_and_an_old_queue_link_retires_to_it() {
         let ids: Vec<&str> = hub_core::layout::TABS.iter().map(|t| t.id).collect();
         assert!(ids.contains(&"flow") && !ids.contains(&"queue"));

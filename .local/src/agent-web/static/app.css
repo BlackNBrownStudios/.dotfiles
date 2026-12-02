@@ -223,7 +223,8 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
   .rail { flex-direction: column; flex-wrap: nowrap; }
   .rnode { flex-direction: row; gap: 10px; padding: 4px 2px 4px 22px; flex: none; }
   .rnode::before { top: 0; bottom: 0; left: 7px; right: auto; width: 2px; height: auto; }
-  .rnode:first-of-type::before { left: 7px; top: 50%; } .rnode:last-of-type::before { right: auto; bottom: 50%; }
+  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: 50%; } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: 50%; }
+  .rpick { flex-direction: row; gap: 10px; } .rsw { margin-top: 0; }
   .rdot { top: calc(50% - 6px); left: 8px; }
   .rdetail { order: 0; padding-left: 22px; }
 }
