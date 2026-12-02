@@ -33,7 +33,7 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
    - Cut a worktree off the remote tip per `~/.claude/CLAUDE.md` (`wt new`, or `git worktree add ~/.worktrees/<repo>-<slug> -b <branch> origin/<base>`). If the session already sits in a clean, current agent worktree, branch there instead.
    - The task's record is its agent-queue item, and only that. A session fleet-dispatch started already has one: `$AGENT_QUEUE_ITEM`. Otherwise add it as running, `agent-queue add --running --project <project> --slug <slug> "<task>"` (it records this tmux session on any world, unless a manifest declares it, like `hub:dotfiles`; then it records none, and `--item` carries the landing); `<slug>` below is that item. When the task is a row already on the agent board, name it with `--row <id>`; otherwise `add` files the row. Either way the item closes it when it lands, so never write or close one by hand.
 
-3. **Implement.** Make the smallest change that fully solves the task, matching the surrounding code. Send broad exploration to Explore subagents. Update the docs the project CLAUDE.md says a change of this kind must touch.
+3. **Implement.** Make the smallest change that fully solves the task, matching the surrounding code. Send broad exploration to Explore subagents. Update the docs the project CLAUDE.md says a change of this kind must touch. A task that is a bug (a `fix:` row, a red, "X is broken") runs `debug` steps 1 to 8 (`~/.claude/skills/debug/SKILL.md`) as this step.
 
    3a. **Final pass.** Run `final-pass` on the diff (`~/.claude/skills/final-pass/SKILL.md`). It skips small or docs-only diffs on its own. It goes here, before Validate, so the gate checks its edits too.
 
