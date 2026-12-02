@@ -182,7 +182,7 @@ bats_require_minimum_version 1.5.0
   refute_output --partial 'leaves out'
 }
 
-@test "chain: plans_unqueued leaves out a plan reconcile_plans left for another day today, and names it; yesterday's record holds nothing (ar-6523)" {
+@test "chain: plans_unqueued leaves out a plan reconcile_plans left for another day, and names it; a record older than yesterday holds nothing (ar-6523)" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
@@ -201,8 +201,13 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain
   assert_line "plans_unqueued: leaves out 1 plans reconcile_plans left for another day (DISPATCH_PLAN_RECONCILE_DAY): waits.md"
   assert_line "plans_unqueued: leaves out 1 plans with more open phases than a whole DISPATCH_PLAN_RECONCILE_DAY, which file only by hand (agent-queue add --plan): huge.md"
-  # NEGATIVE CONTROL: a record from another day holds nothing, so both count
-  sed -i "s/\t$(date +%F)\t/\t2000-01-01\t/" "$FLEET_DISPATCH_DIR/plans-held"
+  # yesterday's record holds until the new day's first pass rewrites it, so midnight trips nothing
+  sed -i "s/\t$(date +%F)\t/\t$(date -d yesterday +%F)\t/" "$FLEET_DISPATCH_DIR/plans-held"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_success
+  # NEGATIVE CONTROL: an older record holds nothing, so both count
+  sed -i "s/\t$(date -d yesterday +%F)\t/\t2000-01-01\t/" "$FLEET_DISPATCH_DIR/plans-held"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_failure 1

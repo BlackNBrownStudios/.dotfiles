@@ -731,13 +731,14 @@ plan_carried() {
       END { exit !f }' "$filed"
 }
 
-# plan_held_today <plan> -> `day` or `big` when the day's last reconcile_plans pass left the plan for another day
+# plan_held_today <plan> -> `day` or `big` when the last reconcile_plans pass left the plan for another day
 # (PLANS_HELD, plan_held_mark; big: more open phases than a whole DISPATCH_PLAN_RECONCILE_DAY, filed only by hand),
-# rc 1 when it did not. Keyed by file name, as plan_carried is. fleet-bench's plans_unqueued leaves such a plan out: a
+# rc 1 when it did not. A record from yesterday still holds until the new day's first pass rewrites it, so the plans
+# it held do not count between midnight and that pass; an older one holds nothing. Keyed by file name, as plan_carried is. fleet-bench's plans_unqueued leaves such a plan out: a
 # hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
 plan_held_today() {
   local held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-held}"
   [ -s "$held" ] || return 1
-  awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" '{ n = $1; sub(/.*\//, "", n) }
-    n == b && $2 == d { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"
+  awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
+    n == b && ($2 == d || $2 == y) { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"
 }

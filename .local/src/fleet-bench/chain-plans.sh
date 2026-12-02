@@ -13,7 +13,7 @@ plans_reconcile_off() {
 }
 
 # plans_unfiled -> `<held><TAB><plan>` for each orphan with an open phase that no open row or filing record carries
-# (plan_carried): held is `off` while reconcile_plans is switched off, `day` or `big` when its last pass today left the
+# (plan_carried): held is `off` while reconcile_plans is switched off, `day` or `big` when its last pass left the
 # plan for another day (plan_held_today), else `-`, a plan reconcile could have filed and did not. An orphan returned
 # for its loose rows alone (a `loose` field, no open phase) is not one: plan_rows_loose counts those rows. rc 1 when
 # the plans or, with an orphan, the board cannot be read.

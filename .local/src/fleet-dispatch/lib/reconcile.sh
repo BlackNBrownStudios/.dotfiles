@@ -400,9 +400,9 @@ reconcile_plans() {
   local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day held=
   local max=$DISPATCH_PLAN_RECONCILE_DAY
   day=$(date +%F)
-  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; return 0; }
+  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; plan_held_write; return 0; }
   orphans=$(plans_orphaned) || return 0
-  [ -n "$orphans" ] || return 0
+  [ -n "$orphans" ] || { plan_held_write; return 0; }
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
@@ -441,14 +441,21 @@ reconcile_plans() {
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
-  # rewritten each pass that read the board, so it names only the plans this day's last pass left
-  mkdir -p "$DIR" && printf '%s' "$held" > "$PLANS_HELD.$$" && mv -f "$PLANS_HELD.$$" "$PLANS_HELD" || say "reconcile_plans: could not write $PLANS_HELD"
+  plan_held_write "$held"
   # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
   # which would say the same every 12 minutes.
   used=$(plans_filed_today "$day")
   [ "$left" -eq 0 ] && return 0
   [ "$used" -ne "$start" ] || ! grep -q "^- $day [0-9:]* plans left for another day: " "$LOG" 2>/dev/null || return 0
   logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
+}
+
+# plan_held_write [<lines>] -- PLANS_HELD rewritten to the plans this pass left (none when it left none, or filed nothing
+# for a bad DISPATCH_PLAN_RECONCILE_DAY), so a record names only what the last pass held; a pass blind to the board
+# keeps the last one
+plan_held_write() {
+  mkdir -p "$DIR" && printf '%s' "${1:-}" > "$PLANS_HELD.$$" && mv -f "$PLANS_HELD.$$" "$PLANS_HELD" && return 0
+  rm -f "$PLANS_HELD.$$"; say "reconcile_plans: could not write $PLANS_HELD"
 }
 
 # plan_held_mark <plan> <open phases> <max> <YYYY-MM-DD> -- a plan reconcile_plans leaves for another day: counted in its

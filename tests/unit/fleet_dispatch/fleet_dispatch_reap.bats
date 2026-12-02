@@ -386,6 +386,8 @@ esac; exit 0'
   assert_success
   assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
   assert_equal "$(adds)" 0
+  # a pass that files nothing for a bad budget holds nothing either, so the record clears (ar-6523)
+  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
   # NEGATIVE CONTROL: a budget that fits the plan files it
   DISPATCH_PLAN_RECONCILE_DAY=2 run reconcile_plans
   assert_equal "$(adds)" 1
