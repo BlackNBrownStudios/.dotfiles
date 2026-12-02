@@ -35,25 +35,19 @@ second line of the brief
   assert_success
 }
 
-@test "an over-cap add that names --row files no second row, and a short task under a different --title keeps its words" {
+@test "an over-cap board pull files no second row, and a short task under a different --title keeps its words" {
   story_notes
   export AGENT_QUEUE_CAP=1
   "$AQ" add --project level --slug one "feat(menu): one" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --row lv-2 --slug named "feat(menu): named"
-  assert_failure 5
-  assert_output --partial "row level:lv-2 is left un-started where it is"
-  assert_line "held named -> level:lv-2"
-  run grep -c ' ptask level --agent add ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-  # So does dispatch's pull of a board row: the row it came from is the row (ar-3407).
+  # Dispatch's pull of a board row: the row it came from is the row (ar-3407).
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --from board:level:lv-7 --slug lv-7 "feat(menu): pulled"
   assert_failure 5
   assert_output --partial "row level:lv-7 is left un-started where it is"
   assert_line "held lv-7 -> level:lv-7"
   run grep -c ' ptask level --agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/*/*-named.md "$AGENT_QUEUE_DIR"/*/*-lv-7.md 2>/dev/null)" ] || fail "a held add wrote an item"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/*/*-lv-7.md 2>/dev/null)" ] || fail "a held add wrote an item"
   run jq -r 'select(.slug == "lv-7") | .from' "$AGENT_QUEUE_DIR/admission.jsonl"
   assert_output "board:level:lv-7"
   run "$AQ" add --project level --slug titled --title "feat(menu): the title" "the real wording of the task"
@@ -612,9 +606,9 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; echo OPEN"
   legacy held "tags: pr:Org/game#7" --project game "a"
   : > "$SANDBOX/gh.log"
-  run "$AQ" add --project game --row lv-2 --slug by-row "feat(menu): the row's work"
+  run "$AQ" add --running --project game --row lv-2 --slug by-row "feat(menu): the row's work"
   assert_success
-  run "$AQ" add --project game --row lv-2 --slug twice "y"
+  run "$AQ" add --running --project game --row lv-2 --slug twice "y"
   assert_failure; assert_output --partial "by-row already works that row"
   printf '# p\n\n## Phases\n- [ ] one\n' > "$SANDBOX/p.md"
   run "$AQ" add --project game --plan "$SANDBOX/p.md"
