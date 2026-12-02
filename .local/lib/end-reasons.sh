@@ -32,17 +32,21 @@ unrated_json() { local s; printf -v s '"%s",' $UNRATED_ENDS; printf '[%s]' "${s%
 # failed), cancel (done cancelled), requeue (any other requeue of a started item: by hand, a ladder run
 # back) and an UNRATED_ENDS reason (its own cause); MOVE_CAUSES are the ones only the mover knows
 # (`agent-queue move --cause`): fleet-dispatch's reap requeues a red PR to fix-ci, one in conflict to merge
-# its base, a green one to a lander (land), a branch left with no PR to a takeover, and a lost host's run;
+# its base, a green one to a lander (land), a branch left with no PR to a takeover, a lost host's run, and an
+# item merged as a partial back for its final landing (settle_partial's first requeue: partial);
 # trainee-reject sends a rejected diff back (reject), or a run that left no diff but said why back with that
 # word (already-fixed: the code does the task already; blocked: it needs the human or access the run lacks;
 # a no-diff run that says nothing is a failure, cause reject). UNRATED_CAUSES file the run unrated: a cancel,
 # an already-fixed or blocked no-diff run (no model's miss), a lost
 # host (the run went with the machine, as a cut does), and a land handoff: the lander merges the same green
 # diff unchanged, so nothing was redone (a headless tier-3 run's --pr-only ends there by design); a pair that
-# stops short of landing still shows as unrated/land in `model-lane report`'s causes. A ladder run that timed out is
+# stops short of landing still shows as unrated/land in `model-lane report`'s causes. A partial requeue is unrated too:
+# the run's PR merged and the item goes back only for the other repo's landing, so it redid nothing (codex:sol was sent
+# back on four of them, hc-1418, ar-7426); a parked partial's requeue, after a run that ended again without the final
+# landing, stays rated. A ladder run that timed out is
 # queued again with cause timeout (an outside end of the canary or trainee profile that is not in UNRATED_ENDS, so lane_outcome would file a redo).
-MOVE_CAUSES="fix-ci conflict land takeover lost reject already-fixed blocked timeout"
-UNRATED_CAUSES="cancel land lost already-fixed blocked timeout"
+MOVE_CAUSES="fix-ci conflict land takeover lost reject already-fixed blocked timeout partial"
+UNRATED_CAUSES="cancel land lost already-fixed blocked timeout partial"
 
 # unrated_cause <cause> -- 0 when a run with that cause is counted and never scored.
 unrated_cause() { case " $UNRATED_CAUSES " in *" ${1:-none} "*) return 0 ;; *) return 1 ;; esac; }
