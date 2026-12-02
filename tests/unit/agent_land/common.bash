@@ -84,14 +84,14 @@ case "$1 $2" in
 # workflow.lines: what the workflow-patch query (its jq names .patch) prints (nothing when absent)
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
-  case "$*" in *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
+  case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
 'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
-# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: GitHub has no such owner
+# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
 'search prs') [ ! -f "$NOTES_FIXTURE/search.noowner" ] || { printf 'Invalid search query "( Item:\\" ship\\" ) in:body state:open type:pr user:o".\nThe listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.\n' >&2; exit 1; }; [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body

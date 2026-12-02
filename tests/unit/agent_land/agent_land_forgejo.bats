@@ -15,8 +15,8 @@ load 'common'
   assert_line 'merge: #42 MERGED at 01234567'
   assert_line 'item: ship done with pr:o/r#42'
   assert_line --index -1 'landed #42'
-  run grep -c '^gh pr' "$LOG"
-  assert_output 0
+  run grep -v '^gh search prs ' <(grep '^gh ' "$LOG")
+  assert_failure
   run grep -c '^curl POST pulls/42/merge {"Do":"squash","head_commit_id":"0123456789abcdef"}$' "$LOG"
   assert_output 1
   run grep -c '^git -C . fetch -q origin +refs/heads/main:refs/remotes/origin/main$' "$LOG"
@@ -263,10 +263,30 @@ load 'common'
 @test "a Forgejo landing whose owner GitHub cannot search has no GitHub PRs, so the split search passes it (ar-7279)" {
   forgejo
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
-  touch "$NOTES_FIXTURE/search.noowner"
+  touch "$NOTES_FIXTURE/search.noowner" "$NOTES_FIXTURE/users.absent"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'item: ship done with pr:o/r#42'
+}
+
+@test "a Forgejo landing whose owner exists on GitHub but cannot be searched refuses, since that is a permission gap (ar-7279)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  touch "$NOTES_FIXTURE/search.noowner"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: '
+  run grep -e '^curl POST pulls/42/merge' -e '^curl PATCH' "$LOG"
+  assert_failure
+}
+
+@test "a GitHub PR with the Forgejo PR's own number in a same-named repo is another PR, so it refuses (ar-7279)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":42,"repository":{"nameWithOwner":"o/r"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'o/r#42 is open and names ship'
 }
 
 @test "a failed GitHub search refuses a full Forgejo landing with nothing touched (ar-7279)" {

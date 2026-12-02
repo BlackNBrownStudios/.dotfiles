@@ -361,9 +361,10 @@ split_gate() {
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
     die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
-  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" '.[]
+  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$([ -n "$fj" ] && echo fj || echo gh)" '.[]
     | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
-    | .repository.nameWithOwner + "#" + (.number | tostring) | select(ascii_downcase != $me)' <<<"$hits" 2>&1) ||
+    | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
+    | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$hits" 2>&1) ||
     die "split: reading the open-PR search for $item: $(lastline "$open")"
   [ -n "$open" ] || return 0
   ref=${open%%$'\n'*}
