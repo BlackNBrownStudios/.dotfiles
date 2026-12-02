@@ -218,7 +218,8 @@ EOF
   unrated_end handoff || fail "a handoff (agent-queue handoff) is unrated"
   ! unrated_end timeout || fail "a timeout rates the model"   # negative control
   ! unrated_end "" || fail "no end is not unrated"
-  assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff"]'
+  unrated_end landed_by_other || fail "a phase other work landed (settle_landed) is unrated"
+  assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff","landed_by_other"]'
 }
 
 @test "judged_keys: a failure expires the row's verdicts; DISPATCH_FIX_TRIES since its last cleared hold it" {
