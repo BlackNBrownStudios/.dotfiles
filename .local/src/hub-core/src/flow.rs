@@ -549,6 +549,28 @@ fn lanes(
         .collect()
 }
 
+/// An arrow counts the moves it made in 24h, not the rows its step holds, and says who runs it and
+/// whether its switch is open (the path, owner and switch lead its detail).
+fn arrow_moves(n: &mut Node, moves: Option<u64>, stages: &Stages) {
+    n.count = moves.map(|m| format!("{m}/24h"));
+    let Some(row) = stages.rows.iter().find(|r| r.stage == n.key) else {
+        return;
+    };
+    let switch = match (&n.stop, moves) {
+        (Some(_), _) => "switch: stopped".to_string(),
+        (None, Some(m)) => format!("switch: open, 24h: {m} moves"),
+        (None, None) => "switch: open, 24h: not counted".to_string(),
+    };
+    n.facts
+        .splice(0..0, [format!("{}, owner: {}", row.path, row.owner), switch]);
+}
+
+/// The note under the loops and exits when the snapshot could not count one of them.
+fn moves_note(p: Option<&Pipeline>, has_lines: bool) -> Option<String> {
+    p.filter(|p| (p.loops.is_none() || p.exits.is_none()) && has_lines)?;
+    Some("loops and exits: the snapshot could not count them (the ledger was unreadable)".to_string())
+}
+
 impl Rail {
     /// Every entry the line can open: the steps, then the loops, then the exits.
     pub fn all(&self) -> impl Iterator<Item = &Node> {
@@ -587,30 +609,12 @@ impl Rail {
                 }
             }
         }
-        // An arrow counts the moves it made in 24h, not the rows its step holds, and says who runs it and
-        // whether its switch is open (the path, owner and switch lead its detail).
         for n in nodes.iter_mut().filter(|n| n.kind == "arrow") {
-            let moves = step_of(p, &n.key).and_then(|s| s.moves_24h);
-            n.count = moves.map(|m| format!("{m}/24h"));
-            let Some(row) = stages.rows.iter().find(|r| r.stage == n.key) else {
-                continue;
-            };
-            let mut lead = vec![format!("{}, owner: {}", row.path, row.owner)];
-            lead.push(match (&n.stop, moves) {
-                (Some(_), _) => "switch: stopped".to_string(),
-                (None, Some(m)) => format!("switch: open, 24h: {m} moves"),
-                (None, None) => "switch: open, 24h: not counted".to_string(),
-            });
-            n.facts.splice(0..0, lead);
+            arrow_moves(n, step_of(p, &n.key).and_then(|s| s.moves_24h), stages);
         }
         let loops = lanes("loop", &stages.loops, p.and_then(|p| p.loops.as_ref()), stages);
         let exits = lanes("exit", &stages.exits, p.and_then(|p| p.exits.as_ref()), stages);
-        let moves_note = match p {
-            Some(p) if (p.loops.is_none() || p.exits.is_none()) && !(loops.is_empty() && exits.is_empty()) => {
-                Some("loops and exits: the snapshot could not count them (the ledger was unreadable)".to_string())
-            }
-            _ => None,
-        };
+        let moves_note = moves_note(p, !(loops.is_empty() && exits.is_empty()));
         let most = nodes
             .iter()
             .filter(|n| n.problems_n > 0)
