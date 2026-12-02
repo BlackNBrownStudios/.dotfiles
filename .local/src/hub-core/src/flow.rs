@@ -22,6 +22,7 @@
 //! builder for both surfaces.
 
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, Section, State};
@@ -448,7 +449,7 @@ fn node(c: &Chip, s: Option<&Step>, drain: Option<&str>) -> Node {
 
 /// Why the items in `state` sit there, most common first. None when none does.
 fn why(queue: &Queue, state: State, head: &str) -> Option<String> {
-    let mut by = std::collections::BTreeMap::new();
+    let mut by = BTreeMap::new();
     for i in queue.in_state(state) {
         if let Some(w) = i.waits_on() {
             *by.entry(w.phrase()).or_insert(0_usize) += 1;
@@ -541,7 +542,7 @@ fn lane(kind: &'static str, m: &MoveDef, n: Option<u64>, stages: &Stages) -> Nod
 fn lanes(
     kind: &'static str,
     defs: &[MoveDef],
-    counts: Option<&std::collections::BTreeMap<String, u64>>,
+    counts: Option<&BTreeMap<String, u64>>,
     stages: &Stages,
 ) -> Vec<Node> {
     defs.iter()
@@ -571,8 +572,17 @@ fn arrow_moves(n: &mut Node, moves: Option<u64>, stages: &Stages) {
 fn moves_note(p: Option<&Pipeline>, has_lines: bool) -> Option<String> {
     p.filter(|p| (p.loops.is_none() || p.exits.is_none()) && has_lines)?;
     Some(
-        "loops and exits: the snapshot could not count them (the ledger was unreadable)"
+        "loops and exits: the snapshot has no counts for them (fleet-bench has not counted them, or could not read the ledger)"
             .to_string(),
+    )
+}
+
+/// The loops and exits lines, from the registry's order and the snapshot's counts.
+fn move_lanes(p: Option<&Pipeline>, stages: &Stages) -> (Vec<Node>, Vec<Node>) {
+    let counts = |pick: fn(&Pipeline) -> Option<&BTreeMap<String, u64>>| p.and_then(pick);
+    (
+        lanes("loop", &stages.loops, counts(|p| p.loops.as_ref()), stages),
+        lanes("exit", &stages.exits, counts(|p| p.exits.as_ref()), stages),
     )
 }
 
@@ -617,18 +627,7 @@ impl Rail {
         for n in nodes.iter_mut().filter(|n| n.kind == "arrow") {
             arrow_moves(n, step_of(p, &n.key).and_then(|s| s.moves_24h), stages);
         }
-        let loops = lanes(
-            "loop",
-            &stages.loops,
-            p.and_then(|p| p.loops.as_ref()),
-            stages,
-        );
-        let exits = lanes(
-            "exit",
-            &stages.exits,
-            p.and_then(|p| p.exits.as_ref()),
-            stages,
-        );
+        let (loops, exits) = move_lanes(p, stages);
         let moves_note = moves_note(p, !(loops.is_empty() && exits.is_empty()));
         let most = nodes
             .iter()

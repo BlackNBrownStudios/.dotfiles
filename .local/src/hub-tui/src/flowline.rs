@@ -115,7 +115,7 @@ fn label(n: &Node, selected: bool) -> String {
     }
 }
 
-/// `FLOW  as of 09:41  [ ] step  { } problem  o graph`, and a red line when the snapshot
+/// `FLOW  as of 09:41  [ ] entry  { } problem  o graph`, and a red line when the snapshot
 /// cannot be trusted.
 fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     let mut spans = vec![Span::styled("FLOW", p.head())];
@@ -134,7 +134,7 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
         spans.push(Span::styled("  reading", p.dim()));
     }
     let keys = format!(
-        "  [ ] step  {{ }} problem{}",
+        "  [ ] entry  {{ }} problem{}",
         if graph { "  o graph" } else { "" }
     );
     spans.push(Span::styled(keys, p.dim()));
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn at_80_columns_it_is_the_mockup_with_the_worst_step_open() {
         let t = text(&rail(), &LineView::default(), 80);
-        assert_eq!(t[0], "FLOW  as of 09:41  [ ] step  { } problem  o graph");
+        assert_eq!(t[0], "FLOW  as of 09:41  [ ] entry  { } problem  o graph");
         assert_eq!(
             t[1],
             "inbox -> agent backlog -> QUEUED   -> running -> needs you -> done 24h"

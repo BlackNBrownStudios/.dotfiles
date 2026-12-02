@@ -1,6 +1,6 @@
 "use strict";
-// The Flow tab (the Queue tab until 2026-12-01): its rail (flow.js) and agent-queue's items as a section per state (/api/queue), worst first: what needs
-// you, what is stuck, what runs, what waits on a PR, what is up next. Each is the shared table
+// The Flow tab: its rail (flow.js) and agent-queue's items as a section per state (/api/queue),
+// worst first: what needs you, what is stuck, what runs, what waits on a PR, what is up next. Each is the shared table
 // (table.js) with only the columns its state needs, sorted and paged on its own keys; hub-core
 // filters and sorts, and the durations are its `timing` minutes. A row opens in place with
 // everything the section cuts, with cancel and re-rank for an active one and a linked count of what
@@ -116,7 +116,7 @@ async function readCands() {
 // The snapshot changed (its event, a promote, a resync): the counts, and the rows when open.
 const refreshCandAll = () => { refreshCandCounts(); if (qCandOpen()) readCands(); };
 
-// The pipeline line (flow.js) above the table: /api/flow is hub-core's `flow::Rail` over the live
+// The rail (flow.js) above the table: /api/flow is hub-core's `flow::Rail` over the live
 // queue and fleet-bench's snapshot. A queue event re-reads it with the table; the snapshot is a
 // file that pushes nothing, so the open tab also re-reads on a cadence. Each read waits for the
 // line to show: the tab open. The rail is the tab's header, never a fold, so a phone reads it too.

@@ -117,6 +117,10 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     if let Some(m) = r.loops.iter().chain(&r.exits).find(|m| m.id.is_empty()) {
         return Err(format!("a loop or exit has no id (from {:?})", m.from));
     }
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(m) = r.loops.iter().chain(&r.exits).find(|m| !seen.insert(&m.id)) {
+        return Err(format!("loop or exit id {:?} appears twice", m.id));
+    }
     Ok(r)
 }
 
@@ -175,6 +179,8 @@ mod tests {
         let no_id =
             r#"{"states": [{"id": "done", "label": "done"}], "arrows": [], "loops": [{"id": ""}]}"#;
         assert!(parse(no_id).is_err());
+        let twice = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [], "loops": [{"id": "a"}], "exits": [{"id": "a"}]}"#;
+        assert!(parse(twice).unwrap_err().contains("appears twice"));
     }
 
     #[test]
