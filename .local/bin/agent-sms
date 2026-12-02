@@ -7,9 +7,9 @@
 #   agent-sms [--since 10m|1h|30s|<epoch-ms>] [--match <regex>] [--timeout <secs>]
 #   agent-sms --status        each listed phone: reachable, its SIM state, and whether its SMS inbox reads
 #
-# It prints the code of the newest text in the window that matches --match and holds a code; a newer text with no code is passed over. To be sure of a fresh code, note the time before the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>; agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the window starts 60s before the call, so a code from an earlier request is not returned. A code split in two groups of three ("123 456", "123-456") is printed joined.
+# It prints the code of the newest text in the window that matches --match and holds a code; a newer text with no code is passed over. To be sure of a fresh code, note the time before the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>; agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the window starts 60s before the call, so a code from an earlier request is not returned. A code split in two groups of three right after a keyword ("code 123 456", "code 123-456") is printed joined.
 #
-# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 no listed phone answered (with --timeout, at no poll up to the deadline).
+# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 a listed phone refused the SMS read and none read, or no listed phone answered (with --timeout, at no poll up to the deadline).
 set -euo pipefail
 
 PHONES_FILE="${AGENT_SMS_PHONES:-$HOME/.config/agent-sms/phones}"
@@ -95,8 +95,9 @@ if $status; then
     serial=${p%% *} name=${p#* }
     if sim=$(phone_shell "$serial" 'getprop gsm.sim.state' 2> "$ERR"); then
       sim=${sim//$'\r'/}
-      out=$(phone_shell "$serial" "content query --uri content://sms/inbox --projection _id --where '_id<0'" 2> "$ERR") || true
-      if is_inbox "${out//$'\r'/}"; then
+      if ! out=$(phone_shell "$serial" "content query --uri content://sms/inbox --projection _id --where '_id<0'" 2> "$ERR"); then
+        echo "$name $serial adb=ok sim=$sim sms=unreadable ($(tail -n 1 "$ERR"))"; rc=3
+      elif is_inbox "${out//$'\r'/}"; then
         echo "$name $serial adb=ok sim=$sim sms=ok"
       else
         echo "$name $serial adb=ok sim=$sim sms=denied ($(tail -n 1 "$ERR"))"; rc=3
@@ -108,24 +109,23 @@ if $status; then
   exit "$rc"
 fi
 
-# first_code <body>: the verification code in a text, or nothing. Two 3-digit groups split by one space or hyphen ("123 456") are joined first, unless a digit or hyphen sits on either side (a phone number such as 1-800-555-1212). Then: a number right after the word "code", "PIN", "OTP" or "passcode", then a 6-digit run, then any 4-8 digit run; none of them part of a longer number.
+# first_code <body>: the verification code in a text, or nothing. A number right after the word "code", "PIN", "OTP" or "passcode" first (there, two 3-digit groups split by one space or hyphen are one code, printed joined), then a 6-digit run, then any 4-8 digit run; none of them part of a longer number.
 first_code() {
-  local re hit body
-  body=$(sed -E 's/(^|[^0-9-])([0-9]{3})[ -]([0-9]{3})([^0-9-]|$)/\1\2\3\4/g' <<< "$1")
-  for re in '(^|[^a-z0-9])(code|pin|otp|passcode)s?([^a-z0-9][^0-9]{0,19})?[0-9]{4,8}([^0-9]|$)' '(^|[^0-9])[0-9]{6}([^0-9]|$)' '(^|[^0-9])[0-9]{4,8}([^0-9]|$)'; do
-    hit=$(grep -oiE -- "$re" <<< "$body" | awk 'NR == 1') || true
-    [ -z "$hit" ] || { grep -oE '[0-9]{4,8}' <<< "$hit" | awk 'NR == 1'; return 0; }
+  local re hit
+  for re in '(^|[^a-z0-9])(code|pin|otp|passcode)s?([^a-z0-9][^0-9]{0,19})?([0-9]{4,8}|[0-9]{3}[ -][0-9]{3})([^0-9]|$)' '(^|[^0-9])[0-9]{6}([^0-9]|$)' '(^|[^0-9])[0-9]{4,8}([^0-9]|$)'; do
+    hit=$(grep -oiE -- "$re" <<< "$1" | awk 'NR == 1') || true
+    [ -z "$hit" ] || { tr -cd '0-9' <<< "$hit"; echo; return 0; }
   done
 }
 
-# newest_code: the code in the newest matching text on any listed phone, or nothing. Returns 3 when no listed phone answered with an inbox read.
+# newest_code: the code in the newest matching text on any listed phone, or nothing. Returns 4 when no listed phone read its inbox and one refused the read (a revoked READ_SMS, which a retry does not fix), 3 when none answered at all.
 newest_code() {
-  local p rows="" out answered=false
+  local p rows="" out answered=false refused=false
   local query="content query --uri content://sms/inbox --projection date:body --where 'date>$SINCE_MS' --sort 'date DESC'"
   for p in "${PHONES[@]}"; do
     out=$(phone_shell "${p%% *}" "$query" 2> "$ERR") || continue
     out=${out//$'\r'/}
-    is_inbox "$out" || continue
+    is_inbox "$out" || { refused=true; continue; }
     answered=true
     rows+=$(awk '
       /^Row: [0-9]+ date=[0-9]+, body=/ {
@@ -137,7 +137,7 @@ newest_code() {
       END { if (d != "") print d "\t" b }
     ' <<< "$out")$'\n'
   done
-  $answered || return 3
+  $answered || { $refused && return 4; return 3; }
   local date body code
   while IFS=$'\t' read -r date body; do
     [ -n "$date" ] || continue
@@ -148,12 +148,13 @@ newest_code() {
   return 1
 }
 
-# A poll no phone answered (a USB or adb blip) is retried like an empty one until the deadline; it is exit 3 only when no poll in the wait was answered.
+# A poll no phone answered (a USB or adb blip) is retried like an empty one until the deadline; it is exit 3 only when no poll in the wait was answered. A refused read fails at once.
 deadline=$(( $(date +%s) + ${timeout:-0} ))
 ever_answered=false
 while :; do
   rc=0; newest_code || rc=$?
   [ "$rc" -eq 0 ] && exit 0
+  [ "$rc" -eq 4 ] && die "the SMS read was refused: $(tail -n 1 "$ERR") (agent-sms --status)" 3
   [ "$rc" -eq 3 ] || ever_answered=true
   if [ "$(date +%s)" -ge "$deadline" ]; then
     $ever_answered || die "no listed phone answered: $(tail -n 1 "$ERR") (agent-sms --status)" 3

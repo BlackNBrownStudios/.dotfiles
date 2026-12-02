@@ -190,9 +190,12 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   assert_output "654321"
 }
 
-@test "a phone number in groups is not joined into a code" {
+@test "digit groups with no keyword before them are not joined into a code" {
   sms S21SERIAL 5 "Acme 4821. Call 1-800-555-1212"
   run "$SUBJECT"
+  assert_output "4821"
+  sms S21SERIAL 2 "Globex ref 4821: call 800 555 1212 to verify"
+  run "$SUBJECT" --match globex
   assert_output "4821"
 }
 
@@ -207,6 +210,29 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   FLAKY_READS=1 run "$SUBJECT" --since 1m --timeout 30
   assert_success
   assert_output "482913"
+}
+
+@test "--timeout exits 3 when no poll in the wait is answered, and 1 when the inbox answered empty" {
+  FLAKY_READS=1000000 run "$SUBJECT" --timeout 1
+  assert_failure 3
+  assert_output --partial "no listed phone answered"
+  rm -f "$STUB"/reads.*
+  run "$SUBJECT" --timeout 1
+  assert_failure 1
+}
+
+@test "a refused read fails at once instead of waiting out --timeout" {
+  ADB_DENY="S21SERIAL ONEPLUS" run "$SUBJECT" --timeout 30
+  assert_failure 3
+  assert_output --partial "refused"
+  run grep -c "content query" "$STUB/calls"
+  assert_output "2"
+}
+
+@test "--status names an SMS read that failed in transport as unreadable" {
+  FLAKY_READS=1 run "$SUBJECT" --status
+  assert_failure 3
+  assert_line "s21 S21SERIAL adb=ok sim=READY sms=unreadable (error: device offline)"
 }
 
 @test "a missing or empty allowlist refuses to read anything" {
