@@ -104,7 +104,7 @@ load 'common'
   [ -z "$(field "$(item running holder)" host)" ]
   FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
   [ -z "$(field "$(item running unknown)" host)" ]
-  # a non-holder the roster does not list (the workstation) records none: reap reads an unlisted host as gone
+  # a non-holder the roster does not list records none: reap reads an unlisted host as gone
   FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug unlisted "not in the roster"
   [ -z "$(field "$(item running unlisted)" host)" ]
   FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"

@@ -688,8 +688,9 @@ FLOOR_SHUT=10
 
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
-# The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY). With none, every pass
-# runs as it does with no workers.
+# The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY), and a pass places on every
+# host in it but this machine (fleet_peer_rows), which it already counts as its own room. With none,
+# every pass runs as it does with no workers.
 
 # probe_hosts <live_runs> -- one ssh to each placed worker (fleet_place) for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the

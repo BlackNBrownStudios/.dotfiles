@@ -76,6 +76,7 @@ host_has() { [[ " $1 " == *" $2 "* ]]; }
 # sandbox and the sandboxed harnesses are built on it).
 host_start_why() {
   local kit l rc=0
+  l=$(store_split_why); [ -z "$l" ] || { echo "$1: $l; $2 stays queued"; return 1; }
   # ssh's 255 is a worker that did not answer; any other failure (an older fleet-dispatch, no kit verb) is an empty kit.
   if [ -n "${HOST_KIT[$1]+set}" ]; then kit=${HOST_KIT[$1]}; else kit=$(fleet_host_run "$1" fleet-dispatch kit 2>/dev/null) || { rc=$?; kit=''; }; fi
   [ "$rc" != 255 ] || { echo "$1 did not answer (fleet-dispatch kit there); $2 stays queued"; return 1; }
@@ -121,6 +122,16 @@ harness_prep() {
   printf '%s\t%s\t%s\n' "$cfg" "$run" "$cdir"
 }
 
+# store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age --origin's
+# red line: a merge conflict with origin, no sync that reached it in 30 minutes, or a log it cannot read), or
+# nothing while it is current. A worker starts from its own clone, so a start there would not find its item, and
+# reap cannot settle one (store_fresh) (ar-7271).
+store_split_why() {
+  local out
+  out=$(store-sync-age --origin </dev/null 2>&1) && return 0
+  echo "this machine's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
+}
+
 probe_hosts() {
   local name place max listed bad repos out h ready why answers
   HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
@@ -147,7 +158,7 @@ probe_hosts() {
       HOST_PROBE[$name]=unreachable
     fi
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
-  done < <(fleet_hosts | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
 }
 
 # host_runs <name> <harness> -- the harness's launcher is in that worker's kit (probe_hosts), and
@@ -164,7 +175,7 @@ host_runs() {
 # nothing. Its pace is this runner's (MAX_LOAD) over its own load and cores; its units are its own
 # fleet_max_live, a heavy item holding 2 and a light one 1 (weight_units), as they do here.
 host_why() {
-  local p="${HOST_PROBE[$1]:-}" need="${2:-1}" load cores ready mem conflict notes tctl
+  local p="${HOST_PROBE[$1]:-}" need="${2:-1}" load cores ready mem conflict notes tctl split
   [ -n "$p" ] || { echo "$1 is not placed (fleet_place false, or not in $FLEET_HOSTS_GROUP)"; return; }
   if [ "$p" = unreachable ]; then
     echo "$1 did not answer over ssh"
@@ -172,6 +183,8 @@ host_why() {
   fi
   [ "${HOST_FREE[$1]:-0}" -gt 0 ] || { echo "$1 is at its fleet_max_live"; return; }
   [ "${HOST_FREE[$1]}" -ge "$need" ] || { echo "$1 has ${HOST_FREE[$1]} of its fleet_max_live run units free, and a heavy item needs $need"; return; }
+  # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
+  split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
   read -r load cores ready mem conflict notes tctl <<<"$p"
   [ "$ready" = 1 ] || { echo "$1 has no wt, or a store that is not a peer clone (store-sync join)"; return; }
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (~/.agent/.sync/conflict), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
@@ -248,7 +261,7 @@ host_takers() {
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
     echo "$name"
-  done < <(fleet_hosts | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n)
+  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n)
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
 
@@ -341,7 +354,7 @@ stuck_on() {
   echo "$n"
 }
 
-# host_rows [active queue JSON] -- one `hosts --json` line per worker in the roster, from the probe this
+# host_rows [active queue JSON] -- one `hosts --json` line per worker in the roster but this machine, from the probe this
 # process holds (probe_hosts, and each start's HOST_FREE since): cmd_hosts prints them, hosts_write stores them.
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
 # ssh per worker, and no reader of the snapshot wants it. A row that does not build stops it, status 1.
@@ -354,7 +367,7 @@ host_rows() {
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       '{name, dest, place, max_live, free: ($f | tonumber? // null), stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
         harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != "")))}' <<<"$h" || return 1
-  done < <(fleet_hosts)
+  done < <(fleet_peer_rows)
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, one JSON array in HOSTS_SNAP, beside the candidates
@@ -404,7 +417,7 @@ unplaced_lacking() {
 # `agent-queue list --json`. After probe_hosts, which host_takers reads.
 unplaced() {
   local it agent dir why roster need lacks
-  roster=$(fleet_hosts | jq -sc .)
+  roster=$(fleet_peer_rows | jq -sc .)
   while IFS= read -r it; do
     agent=$(host_agent "$it"); [ -n "$agent" ] || continue
     [ -z "$(host_takers "$it")" ] || continue

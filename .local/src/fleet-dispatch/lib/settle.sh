@@ -6,17 +6,19 @@
 # US (0x1f, so an empty field survives `read`): slug, server, tmux session, who started it (`by`), project, area,
 # state, weight, agent, started, Claude session ids, host. The item's `session:` is the one record of
 # where it runs, `<server>:<tmux session>` (tmux turns a ':' in a session name into '_', so one ':'
-# splits), and `host:` the fleet worker that server is on, empty for this machine.
+# splits), and `host:` the fleet worker that server is on, empty for this machine. An item whose host is
+# this machine ($FLEET_HOST: placed here, or hand-started here, while another peer held the lease) reads
+# empty too, so its run counts as this machine's own once the lease comes back.
 # An item started in a hub window records no `session:`, only the Claude sessions that worked it
 # (`sessions:`), and one started from a plain shell may record neither; both come out with an empty
 # server and session, and only reap reads them (settle_sessionless for the second).
 item_sessions() {
-  agent-queue list --json --state active 2>/dev/null | jq -r '
+  agent-queue list --json --state active 2>/dev/null | jq -r --arg me "${FLEET_HOST:-}" '
     select(.state != "queued" and (.mode // "") != "job")
     | ((.session // "") | index(":")) as $i
     | [.slug, (if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end),
        (.by // ""), .project, (.area // ""), .state, (.weight // "light"),
-       (.agent // "claude"), (.started // ""), (.sessions // ""), (.host // "")] | join("\u001f")' 2>/dev/null
+       (.agent // "claude"), (.started // ""), (.sessions // ""), (.host // "" | if . == $me then "" else . end)] | join("\u001f")' 2>/dev/null
   return 0
 }
 
@@ -244,8 +246,8 @@ host_lost() {
   if [ -z "${REAP_HOST[$h]+set}" ]; then
     REAP_HOST[$h]=0
     if fleet_host_run "$h" true >/dev/null 2>&1 || [ $? -ne 255 ]; then rm -f "$f"
-    elif ! store-sync-age >/dev/null 2>&1; then
-      # No witness of our own link: the store has not reached origin in 30 minutes (store-sync-age), so a
+    elif [ -n "$(store_split_why)" ]; then
+      # No witness of our own link: the store has not reached origin in 30 minutes (store_split_why), so a
       # worker that does not answer may be this machine cut off (2026-09-08: 21h of link loss): no miss is
       # counted, and one past DISPATCH_HOST_DEAD after the last starts the run again.
       logline "reap: fleet worker $h did not answer, and this machine has not synced the store in 30 minutes either: no miss counted"

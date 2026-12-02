@@ -69,8 +69,8 @@ this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 # unless the item says `host:` (as a dispatched item on a worker does): without it a live session on a
 # worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh 2026-11-23). `fleet-lease held`
 # exit 1 (another machine holds it, or this one never may) says non-holder; 2, no holder known, records
-# none. The roster test keeps a host the reap cannot reach (the workstation is no roster worker) off
-# the item, since reap reads an unlisted host as a gone session.
+# none. The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since
+# reap reads an unlisted host as a gone session.
 hand_host() {
   local rc=0 me
   [ -n "${1:-}" ] || return 0
