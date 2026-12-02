@@ -456,3 +456,68 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
     );
     assert_eq!(h.cap_today(), (10, 3));
 }
+
+#[test]
+fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_holds_the_rest() {
+    let h = Home::new("gate-verify-self");
+    h.gate();
+    ok(&h.run(&[
+        "ptask",
+        "demo",
+        "add",
+        "epic(ui): the pause menu feels instant",
+    ]));
+    let record = h.0.join(".local/state/notes/ingest.jsonl");
+    let mut log = fs::read_to_string(&record).unwrap_or_default();
+    log.push_str(r#"{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"demo","to":"queued","lane":"","text":"check(epics): verify dm-1 the pause menu epic","item":"verify-dm-1-1"}"#);
+    log.push('\n');
+    fs::write(&record, log).unwrap();
+    // `agentctl enabled inbox-triage` exits 1: nothing reads the outbox, so a session files its own
+    // row through the gate (ar-7321), ahead of the harness's stub that reads it on.
+    let off = h.0.join("triage-off");
+    fs::create_dir_all(&off).unwrap();
+    let stub = off.join("agentctl");
+    fs::write(
+        &stub,
+        "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit 1\nexit 2\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let add = |item: &str, row: &str| {
+        let mut c = h.cmd(&["ptask", "demo", "--agent", "add", row]);
+        as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item)]);
+        let path = c
+            .get_envs()
+            .find(|(k, _)| *k == "PATH")
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+            .unwrap();
+        c.env("PATH", format!("{}:{path}", off.display()));
+        c.output().unwrap()
+    };
+    // The verify pass's gap under its epic passes the gate, as it does when triage files it (ar-6520).
+    let gap = "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1";
+    ok(&add("verify-dm-1-1", gap));
+    assert!(h.board().contains("drops its focus ring"), "{}", h.board());
+    // NEGATIVE CONTROLS: the same pass's row not under its epic, and another item's row under it.
+    for (item, row) in [
+        (
+            "verify-dm-1-1",
+            "fix(ui): the pause menu logs twice #normal #size/s",
+        ),
+        (
+            "ar-9",
+            "fix(ui): the pause menu drops input on resume #normal #size/s #of/dm-1",
+        ),
+    ] {
+        let o = add(item, row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("evidenced fault"), "{err}");
+    }
+    let board = h.board();
+    assert!(
+        !board.contains("logs twice") && !board.contains("drops input"),
+        "{board}"
+    );
+}

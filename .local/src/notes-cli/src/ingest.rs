@@ -157,7 +157,7 @@ impl Event {
 /// Who a write belongs to: the queue item, else the session's first 8 characters, else the
 /// agentctl runner it runs under (`AGENTCTL_NAME`, so a sweep's filing is `inbox-triage`), else
 /// `human`.
-fn by(item: Option<&str>, session: Option<&str>, runner: Option<&str>) -> String {
+pub(crate) fn by(item: Option<&str>, session: Option<&str>, runner: Option<&str>) -> String {
     set(item)
         .or_else(|| set(session).map(|s| s.chars().take(8).collect()))
         .or_else(|| set(runner))

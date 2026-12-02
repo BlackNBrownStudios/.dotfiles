@@ -173,6 +173,10 @@ pub struct Writer {
     pub(super) name: Option<String>,
     /// An `--origin` this process could not vouch for, named when its row goes to the outbox.
     pub(super) refused: Option<String>,
+    /// The item an automated row comes from, the `#from/` its outbox line carries: the derived
+    /// caller's (`ingest::by`), or the line's own when `notes outbox file` files it. The gate reads
+    /// it for a plan phase's pass or a verify pass's gap (`gate::pass_admits`).
+    pub(super) from: Option<String>,
     /// A person at a terminal: no session, queue item, runner or `--origin` names the writer; a
     /// test writer (`Writer::human`) is not one. It gates who
     /// may move or relock an open sprint's rows (`is_person`); a frozen window routes a new row by
@@ -284,6 +288,8 @@ impl Writer {
             person: !automated && origin.is_none(),
             session: session.is_some(),
             triage: Triage::On,
+            from: automated
+                .then(|| crate::ingest::by(item.as_deref(), session.as_deref(), runner.as_deref())),
             name,
             refused,
         }
@@ -313,6 +319,7 @@ impl Writer {
             triage: Triage::On,
             name: None,
             refused: None,
+            from: None,
         }
     }
 
@@ -505,8 +512,10 @@ pub(super) fn intake_refusal(
     if lane != Lane::Agent {
         return Ok(None);
     }
+    // A plan phase's pass and a verify pass's gap pass the gate here as when triage files them.
     let gate = if writer.gated() {
         crate::gate::refusal(canon, row, want)?
+            .filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row))
     } else {
         None
     };
@@ -547,12 +556,10 @@ pub(super) fn followup_refusal(
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows = block.iter().filter(|l| md::is_open_task(l));
     for (i, row) in rows.enumerate() {
-        // A plan phase's pass is admitted by the gate as the phase is (gate::split_admits), and so
-        // is a verify pass's gap under its epic (gate::verify_gap); the cap holds both.
+        // A plan phase's pass and a verify pass's gap under its epic pass the gate
+        // (gate::pass_admits); the cap holds both.
         if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
-            if !crate::gate::split_admits(p, &line.text, row)
-                && !crate::gate::verify_gap(p, &line.text, row)
-            {
+            if !crate::gate::pass_admits(p, origin_item(&line.text).as_deref(), row) {
                 return Ok(Some(why));
             }
         }
