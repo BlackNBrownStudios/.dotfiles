@@ -563,17 +563,17 @@ close_rows() {
   done <<<"$ids"
 }
 
-# close_plan_rows: once --plan has no open phase left, each row on its `rows:` line (plan_rows) closes.
+# close_plan_rows: once --plan has no open phase left, each row on its `rows:` line closes (plan_rows_due).
 close_plan_rows() {
-  local ids
+  local ids rc=0
   [ "$partial" -eq 0 ] || return 0
-  ids=$(plan_rows "$plan")
-  [ -n "$ids" ] || return 0
-  [ "$(plan_left "$plan")" = 0 ] || return 0
-  if plan_superseded "$plan"; then echo "rows: left open, the plan is superseded: $(paste -sd' ' <<<"$ids")"; return 0; fi
-  if plan_phase_list "$plan" | jq -e 'any(.[]; .state == "deferred")' >/dev/null; then echo "rows: left open, the plan deferred a phase: $(paste -sd' ' <<<"$ids")"; return 0; fi
+  ids=$(plan_rows_due "$plan") || rc=$?
   # shellcheck disable=SC2086  # one id a word
-  close_rows $ids
+  case $rc in
+    0) close_rows $ids ;;
+    2) echo "rows: left open, the plan is superseded: $(plan_rows "$plan" | paste -sd' ')" ;;
+    3) echo "rows: left open, the plan deferred a phase: $(plan_rows "$plan" | paste -sd' ')" ;;
+  esac
 }
 
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).

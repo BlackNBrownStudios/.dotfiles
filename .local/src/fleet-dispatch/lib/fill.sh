@@ -125,12 +125,12 @@ finding_held_rows() {
 # the release finds the work queued: the dispatch stage's hold stops starts only, and the promote hold stops this
 # fill (fill_day). The run verb calls it after the pass, under its lock, just before the judge (main); the gates that pace starts are not read.
 held_fill() {
-  local want qroom
+  local want qroom lw
   stage_held dispatch >/dev/null || return 0
-  want=$(( DISPATCH_LOW_WATER - $(queue_depth) )); qroom=$(queue_headroom)
+  lw=$(low_water); want=$(( lw - $(queue_depth) )); qroom=$(queue_headroom)
   [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
-  say "held fill: dispatch is held, so the queue is topped up to the low water $DISPATCH_LOW_WATER and nothing starts"
+  say "held fill: dispatch is held, so the queue is topped up to the low water $lw and nothing starts"
   fill_day "$want"
 }
 
@@ -692,7 +692,7 @@ pull_closed_after() {
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
 }
 
-# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_PER_PASS picks (DISPATCH_LOW_WATER at 0) into the queue, no
+# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_PER_PASS picks (low_water at 0) into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
 # `unjudged` rows, which no current verdict covers and the next pass judges first.
@@ -706,7 +706,7 @@ cmd_fill() {
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }
-    fill_now "$(( PER_PASS > 0 ? PER_PASS : DISPATCH_LOW_WATER ))"; return
+    fill_now "$(( PER_PASS > 0 ? PER_PASS : $(low_water) ))"; return
   fi
   ready=$(day_picks 999)
   unj=$(unjudged_rows)
