@@ -378,30 +378,13 @@ impl Chain {
                 continue;
             };
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            let snapshot = matches!(st.id.as_str(), "inbox" | "backlog");
-            let (tone, why) = if r.count.is_none() {
-                (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
-            } else if let Some(s) = r.stop.clone().or(held.clone()) {
-                (Level::Bad, Some(s))
-            } else if r.hot {
-                (Level::Warn, Some("past its age bound".to_string()))
-            } else if snapshot && rail.stale {
-                (Level::Warn, Some("the snapshot is stale".to_string()))
-            } else {
-                (Level::Ok, None)
-            };
+            let (tone, why) = tone_of(&st.id, r, held.clone(), rail.stale);
             let mut rows = rows_of(&st.id, r, f);
             // The hold leads the dropdown unless the node's own stop line already says it.
             if let Some(h) = held.filter(|h| Some(h) != r.stop.as_ref()) {
                 rows.lead.insert(0, h);
             }
-            let Laid {
-                rows,
-                more,
-                head,
-                table,
-                table_at,
-            } = rows.laid();
+            let l = rows.laid();
             nodes.push(ChainNode {
                 key: st.id.clone(),
                 chip: st.chip.clone(),
@@ -410,11 +393,11 @@ impl Chain {
                 sub: sub_of(&st.id, f),
                 tone,
                 why,
-                rows,
-                more,
-                head,
-                table,
-                table_at,
+                rows: l.rows,
+                more: l.more,
+                head: l.head,
+                table: l.table,
+                table_at: l.table_at,
                 to: r.to,
             });
         }
@@ -433,6 +416,22 @@ impl Chain {
         };
         c.line = c.joined(false);
         c
+    }
+}
+
+/// A node's tone and why: unread, stopped or held, past its age bound, a stale snapshot (inbox and
+/// backlog read one), else ok.
+fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
+    if r.count.is_none() {
+        (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
+    } else if let Some(s) = r.stop.clone().or(held) {
+        (Level::Bad, Some(s))
+    } else if r.hot {
+        (Level::Warn, Some("past its age bound".to_string()))
+    } else if matches!(id, "inbox" | "backlog") && stale {
+        (Level::Warn, Some("the snapshot is stale".to_string()))
+    } else {
+        (Level::Ok, None)
     }
 }
 
