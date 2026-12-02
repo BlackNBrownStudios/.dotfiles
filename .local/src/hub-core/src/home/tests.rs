@@ -1312,3 +1312,23 @@ fn the_human_only_kinds_come_from_kinds_json() {
         assert!(!human_only(kind), "{kind}");
     }
 }
+
+/// Each level word sends its tone beside it, the word agent-web colours a chip by.
+#[test]
+fn a_chip_sends_its_level_and_the_tone_of_that_level() {
+    for (level, word, tone) in [
+        (Level::Ok, "ok", "ok"),
+        (Level::Warn, "warn", "warn"),
+        (Level::Red, "red", "bad"),
+        (Level::Nodata, "nodata", "neutral"),
+    ] {
+        let c = Chip {
+            name: "ci".into(),
+            level,
+        };
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            json!({"name": "ci", "level": word, "tone": tone})
+        );
+    }
+}

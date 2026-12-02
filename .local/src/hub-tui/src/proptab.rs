@@ -114,3 +114,85 @@ impl ProposalsView {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proposals() -> Vec<Proposal> {
+        ["other", "dotfiles", "other", "dotfiles"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, project)| Proposal {
+                id: i.to_string(),
+                project: project.into(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn selection_indexes_only_the_rows_the_query_keeps() {
+        let rows = proposals();
+        let mut view = ProposalsView::default();
+        view.table.view.q = "project:dotfiles".into();
+
+        assert_eq!(view.shown(&rows), vec![&rows[1], &rows[3]]);
+        assert_eq!(view.selected(&rows), Some(&rows[1]));
+        view.table.sel = 1;
+        assert_eq!(view.selected(&rows), Some(&rows[3]));
+        view.table.sel = 2;
+        assert_eq!(view.selected(&rows), None);
+    }
+
+    #[test]
+    fn a_query_with_no_matches_has_no_selection() {
+        let rows = proposals();
+        let mut view = ProposalsView::default();
+        view.table.view.q = "project:missing".into();
+
+        assert!(view.shown(&rows).is_empty());
+        assert_eq!(view.selected(&rows), None);
+        assert_eq!(view.selected(&[]), None);
+    }
+    #[test]
+    fn proposal_lines_fit_40_and_120_columns() {
+        let rows: Vec<Proposal> = ["first", "second"]
+            .into_iter()
+            .map(|title| Proposal {
+                stream: "long-proposal-stream".into(),
+                project: "long-project-name".into(),
+                title: hub_core::display::Shown::name(&format!(
+                    "{title} {}",
+                    "proposal text ".repeat(20)
+                )),
+                verb: "queue".into(),
+                ..Default::default()
+            })
+            .collect();
+        let view = ProposalsView::default();
+        let palette = Palette { no_color: true };
+        for width in [40, 120] {
+            let lines = view.lines(&rows, palette, 0, width);
+            assert_eq!(lines.len(), rows.len() + 1);
+            assert!(lines[0].to_string().contains("PROPOSAL"));
+            for (line, title) in lines[1..].iter().zip(["first", "second"]) {
+                assert!(line.to_string().contains(title), "{line:?}");
+            }
+            for line in lines {
+                assert!(line.width() <= width, "{width} columns: {line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_proposal_table_renders_its_message() {
+        let view = ProposalsView::default();
+        for width in [40, 120] {
+            let lines = view.lines(&[], Palette { no_color: true }, 0, width);
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].to_string(), "nothing proposed");
+            assert!(lines[0].width() <= width);
+        }
+    }
+}

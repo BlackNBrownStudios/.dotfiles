@@ -585,4 +585,40 @@ mod tests {
         assert_eq!(summarize_gaps(&p, today), vec!["2026-11-20".to_string()]);
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn checks_accumulate_only_warnings_and_failures() {
+        let root = vault("counts");
+        fs::create_dir(&root).unwrap();
+        let file = root.join("note.md");
+        fs::write(&file, "# Note\n").unwrap();
+        let missing = root.join("missing");
+        let mut report = Report::new();
+        assert_eq!((report.fails, report.warns), (0, 0));
+
+        dir_check(&mut report, "required", &root, false);
+        dir_check(&mut report, "optional", &root, true);
+        file_check(&mut report, "note", &file);
+        assert_eq!((report.fails, report.warns), (0, 0));
+
+        dir_check(&mut report, "required missing", &missing, false);
+        assert_eq!((report.fails, report.warns), (1, 0));
+        dir_check(&mut report, "optional missing", &missing, true);
+        assert_eq!((report.fails, report.warns), (1, 1));
+        file_check(&mut report, "note missing", &missing);
+        assert_eq!((report.fails, report.warns), (1, 2));
+
+        dir_check(&mut report, "required file", &file, false);
+        assert_eq!((report.fails, report.warns), (2, 2));
+        dir_check(&mut report, "optional file", &file, true);
+        assert_eq!((report.fails, report.warns), (2, 3));
+        file_check(&mut report, "directory", &root);
+        assert_eq!((report.fails, report.warns), (2, 4));
+
+        dir_check(&mut report, "required", &root, false);
+        dir_check(&mut report, "optional", &root, true);
+        file_check(&mut report, "note", &file);
+        assert_eq!((report.fails, report.warns), (2, 4));
+        fs::remove_dir_all(root).unwrap();
+    }
 }
