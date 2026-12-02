@@ -381,36 +381,13 @@ test("a hold asks for a span and posts the action table's hold-set, dispatch unl
   assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
 });
 
-test("Switches draws a row per registry stage, held or running; Hold and Release ask twice and write the stage's own resource", async () => {
-  let h = showLive(live());
-  assert.match(h, /id="sec-settings-stages">Stages <span class="n">4<\/span>/);
-  assert.deepEqual([...h.matchAll(/<td data-label="stage" class="n">(\w+)<\/td>/g)].map((m) => m[1]), ["intake", "promote", "dispatch", "land"]);
-  assert.match(h, /<td data-label="from -> to" class="muted">agent backlog -&gt; up next<\/td><td data-label="state">running<\/td>/);
-  assert.equal(h.match(/data-lk="stage-hold"/g).length, 4, "every running stage offers Hold");
-  fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
-  fire("input", { target: { dataset: { lf: "holdReason" }, value: " verify " } });
-  lclick("stage-hold", "promote");
-  assert.deepEqual(posted(), [], "holding a stage stops work, so the first click only asks");
-  lclick("stage-hold", "promote", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "promote", hours: "12", reason: "verify", confirm: true })]);
-  h = showLive(live({ stages: stages({ promote: holdRow({ resource: "promote", reason: shown("verify") }), dispatch: holdRow({ kind: "claim", by: "agent-3", can_release: false }) }) }));
-  assert.match(h, /<td data-label="stage" class="n">promote<\/td><td[^>]*>[^<]*<\/td><td data-label="state"><span class="warn">held<\/span><\/td><td data-label="by" class="muted">human<\/td>/);
-  assert.equal(h.match(/data-lk="stage-release"/g).length, 1, "a claim on a stage has no Release");
-  assert.equal(h.match(/data-lk="stage-hold"/g).length, 2);
-  assert.match(h, /class="sec warn" id="sec-settings-switches"/, "a held stage warns the group");
-  lclick("stage-release", "promote"); lclick("stage-release", "promote", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "promote", confirm: true })]);
-  // NEGATIVE CONTROL: holds that cannot be read leave every stage unknown, with no button.
-  h = showLive(live({ stages: { ...stages(), error: "holds: permission denied" } }));
-  assert.equal((h.match(/<span class="bad">unknown<\/span>/g) || []).length, 4);
-  assert.doesNotMatch(h, /data-lk="stage-/);
-  assert.match(h, /holds: permission denied: every stage reads as stopped/);
-  // A registry that cannot be read draws no row and says so.
-  h = showLive(live({ stages: { error: "the stage registry /x/flow.json is unreadable: gone", states: [], rows: [] } }));
-  assert.match(h, /not read: the stage registry: the stage registry \/x\/flow.json is unreadable: gone/);
-  assert.match(h, /class="sec bad" id="sec-settings-switches"/);
+test("Switches' Stages is one line to Flow, where each stage's switch is; a held stage shows under Holds", () => {
+  const h = showLive(live({ stages: stages({ promote: holdRow({ resource: "promote", reason: shown("verify") }) }), holds: { ...live().holds, rows: [holdRow({ resource: "promote", reason: shown("verify") })] } }));
+  assert.match(h, /id="sec-settings-stages">Stages<\/h3>/);
+  assert.match(h, /Each stage's switch is on its connector in <a href="#flow">Flow<\/a>/);
+  // NEGATIVE CONTROL: no stage row and no stage button is left here.
+  assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
+  assert.match(h, /<td data-label="resource" class="n">promote<\/td>/, "the held stage is in the Holds list");
 });
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {

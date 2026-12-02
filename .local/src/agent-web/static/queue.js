@@ -549,6 +549,7 @@ async function qAct(path, body) {
 const qPending = {};
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
+  if (railClick(t, qfl.data?.line, () => qst.render())) return;
   const point = t.closest("[data-rail]");
   // The entry picked opens its panel; the open one again shuts it.
   if (point) {
