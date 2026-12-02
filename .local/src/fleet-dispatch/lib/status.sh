@@ -97,7 +97,7 @@ stopped_line() {
 # queue, so it trips when rows wait unjudged and no pass has judged any that long, the human here or
 # away (the fill judges either way; a fleet at its pace target holds them).
 # (2026-11-05, while the human was away: 220 rows, no judge since 11-02, every pass stopped at held queue items.) And the
-# low water starves: runnable under DISPATCH_LOW_WATER, rows a pass would pick, and no run start in
+# low water starves: runnable under the low water (low_water), rows a pass would pick, and no run start in
 # twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling.
 cmd_starved() {
   local items board low last cut started why stopped dead dry queue qrc human mine
@@ -236,18 +236,18 @@ dead_holds() {
   return 0
 }
 
-# low_starved <cut epoch> -> a line when runnable is under DISPATCH_LOW_WATER, no run pass has
+# low_starved <cut epoch> -> a line when runnable is under the low water (low_water), no run pass has
 # started a queue item since <cut> (twice DISPATCH_STARVED_MIN), and the board has rows a pass would
 # pick: the top-up is not happening. Else nothing. Rows waiting on a judge are board_starved's.
 low_starved() {
-  local depth started n
-  depth=$(queue_depth)
-  [ "$depth" -lt "$DISPATCH_LOW_WATER" ] 2>/dev/null || return 0
+  local depth started n lw
+  depth=$(queue_depth); lw=$(low_water)
+  [ "$depth" -lt "$lw" ] 2>/dev/null || return 0
   started=$(last_run_start)
   [ -z "$started" ] || [ "$(date -d "$started" +%s 2>/dev/null || echo 0)" -lt "$1" ] || return 0
-  n=$(picks "$(all_open)" "$DISPATCH_LOW_WATER" | grep -c . || true)
+  n=$(picks "$(all_open)" "$lw" | grep -c . || true)
   [ "$n" -gt 0 ] || return 0
-  echo "runnable $depth under the low water $DISPATCH_LOW_WATER with no run start since $(date -d "@$1" +%H:%M), and $n board row(s) a pass would pick"
+  echo "runnable $depth under the low water $lw with no run start since $(date -d "@$1" +%H:%M), and $n board row(s) a pass would pick"
 }
 
 # board_starved <cut epoch> -> a line naming the unjudged rows when the board has some and no verdict
@@ -600,7 +600,7 @@ dispatch_stats() {
     $4 == "started" && match($0, /queue item [^ ,]+/) { split(substr($0, RSTART, RLENGTH), w, " "); print "start", w[3], "-", "running" }' "$LOG" 2>/dev/null |
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
-      --argjson low "$DISPATCH_LOW_WATER" \
+      --argjson low "$(low_water)" \
       --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
