@@ -29,7 +29,7 @@ pub const BENCH_QUERY: &str =
     r#"{__name__=~"agent_bench_(waiting_hours|kpi|kpi_limit|kpi_past|kpi_subject|vital)"}"#;
 
 pub fn instant_queries() -> Vec<(&'static str, String)> {
-    vec![
+    let mut q = vec![
         ("cc", r#"{__name__=~"cc:.+",__name__!~"cc:host_instance|cc:host_local_gate|cc:host_core_busy_ratio"}"#.into()),
         ("runners", format!("{W} (github_runner_state)")),
         // The kind of job each busy runner runs (unity, unity-build, light, heavy, forgejo, ...),
@@ -69,17 +69,6 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // What a workflow's job usually takes: the exporter's median and p90 over a day of finished
         // jobs, for the CI runners table's USUAL column.
         ("job_usual", r#"github_job_duration_seconds{forge!="forgejo"}"#.into()),
-        // The CI job pods (ARC runners, the forgejo-runner jobs) with their phase, node and owner,
-        // their requests, and each CI node's allocatable: the machine rows' booked CPU and memory and
-        // the pods waiting for room (`jobpods`).
-        ("job_pods", crate::jobpods::pods_query()),
-        ("job_requests", crate::jobpods::requests_query()),
-        ("ci_alloc", crate::jobpods::alloc_query()),
-        // What the pods of other namespaces request on each CI node: taken units too.
-        ("ci_other", crate::jobpods::other_query()),
-        // Each node NotReady, quarantined (the degraded taint), off for CI (the ci-off taint) or cordoned, for the machine rows'
-        // state.
-        ("node_state", crate::jobpods::node_state_query()),
         // Done today's hours, and the local Unity gate failures (Runners' Local Unity table). An
         // absent metric is an empty answer, so the tab says "no data" rather than an error until
         // the exporters publish them.
@@ -97,7 +86,10 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         ("uname", "group by (host, nodename) (node_uname_info * on (instance) group_left (host) cc:host_instance)".into()),
         // When each node last booted, for the machines table's UP column.
         ("boot", "max by (host) (node_boot_time_seconds * on (instance) group_left (host) cc:host_instance)".into()),
-    ]
+    ];
+    // The CI nodes' pods and resources, as the cluster books them (`jobpods::queries`).
+    q.extend(crate::jobpods::queries());
+    q
 }
 pub const OPTIONAL: &[&str] = &[
     "red",
@@ -107,6 +99,7 @@ pub const OPTIONAL: &[&str] = &[
     "cores",
     "job_kind",
     "pools",
+    "unity_trees",
     "disk",
     "job_pods",
     "job_requests",
@@ -808,6 +801,7 @@ mod tests {
                 "cores",
                 "job_kind",
                 "pools",
+                "unity_trees",
                 "disk",
                 "job_pods",
                 "job_requests",
