@@ -39,6 +39,12 @@ fn one_dp(x: f64) -> String {
     s.strip_suffix(".0").map_or(s.clone(), str::to_string)
 }
 
+/// The line for a gate that paused a pass nothing else held: `from_series` raises it, and `lines`
+/// finds it again by these words to put the waiting item on it.
+fn gate_pause(gate: &str) -> String {
+    format!("Dispatch paused: {gate}")
+}
+
 /// The Do for each exception: what shows or fixes its cause, said after the point. Content, so
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
@@ -277,11 +283,16 @@ impl Verdict {
                     held_key,
                 );
             } else if starved {
-                flag(
-                    Level::Red,
-                    "An urgent or high item sat ready too long, and nothing started it".into(),
-                    "starved",
-                );
+                // A gate that paused the pass is the cause, and its Do is the fix: the starve's
+                // own Do (run fleet-dispatch) cannot help while the gate holds.
+                match &paused {
+                    Some(p) => flag(Level::Red, gate_pause(p), held_key),
+                    None => flag(
+                        Level::Red,
+                        "An urgent or high item sat ready too long, and nothing started it".into(),
+                        "starved",
+                    ),
+                }
             } else if blocked {
                 let p = paused.as_ref().map_or(String::new(), |p| format!(": {p}"));
                 flag(
@@ -356,7 +367,8 @@ impl Verdict {
     /// The lines every surface draws, each a sentence, in order: the head (the worst exception, or
     /// "Flowing"), the item a hold or starve keeps waiting (from `ready`, the start order, built only
     /// when something waits), each other exception, the gate that paused a pass nothing else names,
-    /// and each account with no room.
+    /// and each account with no room. A gate pause that starved the queue is one line: the gate,
+    /// then the item.
     pub fn lines<R: std::borrow::Borrow<crate::bar::Ready>>(
         &self,
         ready: impl FnOnce() -> R,
@@ -365,30 +377,58 @@ impl Verdict {
             return vec![Line::plain(Level::Warn, format!("No flow verdict: {e}"))];
         }
         let head = self.head();
-        let mut out = vec![head.map_or(Line::plain(Level::Ok, "Flowing".into()), |i| {
-            self.exceptions[i].clone()
-        })];
-        // A hold, a starve or a BLOCKED pass: something keeps ready work from starting.
         let starved = self.starved();
-        if self.get("dispatch.runnable").is_some() && (self.held() > 0 || starved || self.blocked())
+        // A gate pause that starved the queue is one line, the exception `from_series` raised for
+        // it: the gate, then the item it keeps waiting.
+        let gate_line = self
+            .paused
+            .as_ref()
+            .filter(|_| starved && self.held() == 0)
+            .map(|p| gate_pause(p));
+        // A hold, a starve or a BLOCKED pass: something keeps ready work from starting.
+        let item = (self.get("dispatch.runnable").is_some()
+            && (self.held() > 0 || starved || self.blocked()))
+        .then(|| {
+            let verb = if gate_line.is_some() {
+                "ready"
+            } else {
+                "waiting"
+            };
+            self.waiting(ready().borrow(), starved, verb)
+        })
+        .flatten();
+        let folded = |e: &Line| match (&gate_line, &item) {
+            (Some(g), Some(i)) if &e.text == g => Some(Line {
+                text: format!("{g}. {i}"),
+                ..e.clone()
+            }),
+            _ => None,
+        };
+        let shown = |e: &Line| folded(e).unwrap_or_else(|| e.clone());
+        let mut out = vec![head.map_or(Line::plain(Level::Ok, "Flowing".into()), |i| {
+            shown(&self.exceptions[i])
+        })];
+        if let Some(text) = item
+            .clone()
+            .filter(|_| !self.exceptions.iter().any(|e| folded(e).is_some()))
         {
             let level = if starved { Level::Red } else { Level::Warn };
-            out.extend(self.waiting(ready().borrow(), starved).map(|text| Line {
+            out.push(Line {
                 to: "#flow/next".into(),
                 node: "dispatch",
                 ..Line::plain(level, text)
-            }));
+            });
         }
         out.extend(
             self.exceptions
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| Some(*i) != head)
-                .map(|(_, e)| e.clone()),
+                .map(|(_, e)| shown(e)),
         );
         if let Some(p) = &self.paused {
-            // A hold or a BLOCKED pass already said its gate.
-            if self.held() == 0 && !self.blocked() {
+            // A hold, a BLOCKED pass or a starve already said its gate.
+            if self.held() == 0 && !self.blocked() && !starved {
                 out.push(Line {
                     to: "#flow/next".into(),
                     node: "dispatch",
@@ -407,7 +447,7 @@ impl Verdict {
 
     /// The urgent item kept waiting (or with a starve, the oldest high one when no urgent item
     /// is ready), by name from the start order, else by the feed's oldest urgent age.
-    fn waiting(&self, ready: &crate::bar::Ready, starved: bool) -> Option<String> {
+    fn waiting(&self, ready: &crate::bar::Ready, starved: bool, verb: &str) -> Option<String> {
         let pick = ready
             .items
             .iter()
@@ -428,10 +468,10 @@ impl Verdict {
                 (k, "") => format!("{k}: {}", i.title.full()),
                 (k, a) => format!("{k}({a}): {}", i.title.full()),
             };
-            return Some(format!("{p} item waiting {}: {what}", dur_min(i.ready_min)));
+            return Some(format!("{p} item {verb} {}: {what}", dur_min(i.ready_min)));
         }
         self.get("dispatch.oldest_urgent_s")
-            .map(|s| format!("Urgent item waiting {}", dur_secs(s as f64)))
+            .map(|s| format!("Urgent item {verb} {}", dur_secs(s as f64)))
     }
 }
 
@@ -655,6 +695,47 @@ mod tests {
             (l[1].level, l[1].text.as_str()),
             (Level::Red, "High item waiting 2h15m: fix(waybar): art")
         );
+    }
+
+    #[test]
+    fn a_gate_pause_that_starved_the_queue_is_one_line_with_the_gates_do_and_no_paused_line() {
+        // 2026-12-02 live: load 26.5 over a cap of 19.8, no hold, queue-starved tripped. It read
+        // three lines (the starve, the item, "Paused: load"), and the starve's Do (run
+        // fleet-dispatch) cannot help while a gate holds.
+        let kv = [
+            "summary_dispatch.room_held_load=1",
+            "summary_dispatch.room_load_at_hold=26.5",
+            "summary_dispatch.room_load_cap=19.8",
+            "watch_queue_starved.tripped=1",
+        ];
+        let v = judge(&kv);
+        assert_eq!(v.level(), Level::Red);
+        let l = v.lines(|| ready(&[("high", "lab room with nerds", 977)]));
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!(
+            l[0].text,
+            "Dispatch paused: load 26.5 is over its cap of 19.8. High item ready 16h17m: fix(waybar): lab room with nerds"
+        );
+        assert_eq!(l[0].act, "See the fleet-pace skill");
+        assert_eq!(
+            (l[0].level, l[0].run, l[0].node),
+            (Level::Red, "", "dispatch")
+        );
+        // with no item to name, the gate alone is still the one line
+        assert_eq!(
+            texts(&v, &Ready::default()),
+            ["Dispatch paused: load 26.5 is over its cap of 19.8. Urgent item ready 12h59m | See the fleet-pace skill"]
+        );
+        // NEGATIVE CONTROL: with no gate the starve keeps its own words, Do and Run now
+        let none = judge(&["watch_queue_starved.tripped=1"]);
+        let l = none.lines(|| ready(&[("high", "art", 135)]));
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            l[0].text,
+            "An urgent or high item sat ready too long, and nothing started it"
+        );
+        assert_eq!(l[0].run, "fleet-dispatch");
+        assert_eq!(l[1].text, "High item waiting 2h15m: fix(waybar): art");
     }
 
     #[test]
