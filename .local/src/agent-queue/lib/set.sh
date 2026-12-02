@@ -35,6 +35,8 @@ check_set_enum() {
     verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
     verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
     effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
+    # overlaps: the live item whose row this one's is like (add_overlap), which dispatch skips it behind; empty clears it.
+    overlaps) [[ "$2" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || die "overlaps is one item slug, or empty to clear it, not $2" ;;
   esac
 }
 
