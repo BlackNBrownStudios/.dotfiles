@@ -38,51 +38,77 @@ for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "chart
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
-// The shape hub_core::flow::Rail serializes to.
-const node = (key, label, o = {}) => ({ key, label, count: "4", sub: "p90 2h", hot: false, stopped: false, to: null, stop: null, facts: [], problems_n: 0, problems: [], gap: null, elsewhere: null, ...o });
+// The shape hub_core::flow::Rail serializes to: six states, four links, each link drawn before
+// the state it feeds.
+const node = (key, label, o = {}) => ({ key, label, count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
+const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
 const nodes = (over = {}) => [
-  node("inbox", "inbox", { count: "1", sub: "ok" }),
-  node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
-  node("promote", "promote", { count: "0", sub: "0%" }),
-  node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "flow", state: "ready", section: "next" } }),
-  node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "flow", state: "", section: "" } }),
-  node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "flow", state: "running", section: "running" } }),
-  node("waiting", "waiting", { count: "2", hot: true, to: { tab: "home", state: "", section: "" } }),
-  node("done", "done today", { count: "9" }),
+  node("inbox", "inbox", { count: "1", table: { tab: "daily", state: "", section: "" } }),
+  node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
+  node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h"], table: { tab: "flow", state: "ready", section: "next" } }),
+  node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
+    moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }], table: { tab: "flow", state: "running", section: "running" } }),
+  node("review", "on a PR", { count: "22" }),
+  node("done", "done today", { count: "27", table: { tab: "log", state: "", section: "" } }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
-const HEADLINE = "Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots. Clears when a session ends.";
-const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), unplaced: [], worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
+const links = (over = {}) => [
+  link("intake", "want", "backlog", { count: 520 }),
+  link("promote", "backlog", "queued", { count: 98 }),
+  link("dispatch", "queued", "running", { count: 660, state: "held", stop: "human: verify", owner: "fleet-dispatch", facts: ["Passes, last hour: 14 held by slots"] }),
+  link("land", "review", "done", { count: 303 }),
+].map((l) => ({ ...l, ...(over[l.key] || {}) }));
+const HEADLINE = "Bottleneck: dispatch held: human: verify.";
+const rail = ({ nodes: n, links: l, ...o } = {}) => ({ nodes: nodes(n), links: links(l), unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
+  as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
+// `picked` "" is an entry the human shut, null the rail's own `open`.
 const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qStrip()`, ctx);
+const pick = (key) => fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: key } } : null) } });
 
-test("the line draws a point per step and opens no detail until one is picked", () => {
+test("the rail draws each state after the link that feeds it, and the head's entry starts open", () => {
   const html = drawStrip(rail(), "https://g.example");
-  assert.equal((html.match(/data-rail="/g) || []).length, 8, "promote and dispatch are points of their own");
-  assert.match(html, /class="rnode stopped" data-rail="dispatch"/);
+  const keys = [...html.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(keys, ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"]);
+  assert.match(html, /class="rnode arrow stopped" data-rail="dispatch"/, "a held link is red");
+  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><span class="rsub">held<\/span>/);
+  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button>/, "a link that runs says no state");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
-  assert.equal((html.match(/rdetail/g) || []).length, 0, "the line is one row");
+  assert.equal((html.match(/rdetail/g) || []).length, 0, "a shut rail is one row");
   assert.match(html, /as of 10:20/);
   assert.match(html, /href="https:\/\/g\.example\/d\/kb-agents-overview"/);
-  const open = drawStrip(rail(), null, "dispatch");
-  assert.match(open, /class="rnode stopped sel" data-rail="dispatch"/);
-  assert.match(open, /<div class="rstop">Stopped: slots, 41 live sessions over the target of 40<\/div>/);
-  assert.match(open, /<div>main lane held 1h04m, starved after 1h00m<\/div>/);
-  assert.match(open, /<div>Clears when a session ends<\/div>/, "what ends the stop is said");
-  assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#flow\/next">open<\/a>/, "a step with no problems links its section");
+  const open = drawStrip(rail(), null, null);
+  assert.match(open, /class="rnode arrow stopped sel" data-rail="dispatch"/, "the head's link starts open");
+  assert.match(open, /<div class="rstop">Held: human: verify<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
   assert.equal((open.match(/rdetail/g) || []).length, 1);
-  // NEGATIVE CONTROL: the tab slot encoded the slash, `#projects%2Fall`, which no route names.
-  assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#projects\/all\?s=agents">open<\/a>/, "agent backlog opens Board's agents chip");
+  assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#flow\/next">open<\/a>/, "a state with no problems links its table");
+  assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#flow\/candidates">open<\/a>/, "agent backlog opens the Candidates");
+  assert.match(drawStrip(rail(), null, "done"), /<a class="glink" href="#log">open<\/a>/, "done opens Log");
 });
 
-test("amber is a step past its bound, red one nothing can leave, and a problem alone is neither", () => {
-  const html = drawStrip(rail());
-  assert.match(html, /class="rnode hot" data-rail="waiting"/);
-  assert.match(html, /class="rnode stopped" data-rail="dispatch"/);
+test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
+  assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
+  assert.match(html, /<span class="rsub">paused<\/span>/);
+  assert.match(html, /<div class="rstop">Paused: load 26\.5 is over its cap of 19\.8<\/div>/);
+  // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
+  const on = drawStrip(rail({ links: { dispatch: { state: "on", stop: null } } }));
+  assert.match(on, /class="rnode arrow" data-rail="dispatch"/);
+  assert.doesNotMatch(on, /rsub">(held|paused)</);
+});
+
+test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
+  const html = drawStrip(rail({ nodes: { review: { stopped: true } } }));
+  assert.match(html, /class="rnode hot" data-rail="queued"/);
+  assert.match(html, /class="rnode stopped" data-rail="review"/);
   assert.match(html, /class="rnode" data-rail="running"/);
+  assert.match(html, /<span class="rsub hot">past bound<\/span><span class="rsub">23 ready<\/span>/, "the sublines under up next, amber the one past its bound");
 });
 
-test("a picked step opens its problems, five at most behind a count, and one that names an item links it", () => {
+test("a picked state opens its moves, the subline another page owns and its problems, five at most behind a count", () => {
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
+  assert.match(html, /<div><a class="glink" href="#home">7 waiting<\/a><\/div>/, "waiting is running's part and links Home");
+  assert.match(html, /<div>loop requeue <b>64<\/b>: running -&gt; up next<\/div>/);
+  assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
   assert.match(html, /Problems, 24h: 11 <a class="glink" href="#flow\/running">open<\/a>/);
   assert.match(html, /<a class="rprob" href="#flow\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
   assert.match(html, /<span class="rprob">00:01  a line  refused  no<\/span>/);
@@ -91,28 +117,33 @@ test("a picked step opens its problems, five at most behind a count, and one tha
   assert.equal((many.match(/class="rprob"/g) || []).length, 5);
   assert.match(many, /and 3 more/);
   assert.doesNotMatch(drawStrip(rail({ nodes: { running: { problems_n: 5, problems: long.slice(0, 5) } } }), null, "running"), /more</, "the control: five problems say nothing more");
-  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "waiting" } } : null) } });
-  assert.equal(run("qfl.node"), "waiting");
-  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "waiting" } } : null) } });
-  assert.equal(run("qfl.node"), "", "the same step again shuts it");
-  assert.equal((drawStrip(rail(), null, "gone").match(/rdetail/g) || []).length, 0, "a step no longer there opens nothing");
+  assert.equal((drawStrip(rail(), null, "gone").match(/rdetail/g) || []).length, 0, "an entry no longer there opens nothing");
 });
 
-test("negative control: no snapshot draws inbox - and agent backlog -, never 0, and says so", () => {
-  const html = drawStrip(rail({ as_of: null, absent: true, nodes: { inbox: { count: null }, backlog: { count: null } } }));
+test("a click picks an entry, and the open one again shuts it, the head's own included", () => {
+  drawStrip(rail(), null, null);
+  pick("dispatch");
+  assert.equal(run("qfl.node"), "", "the head's entry starts open, so its click shuts it");
+  pick("running");
+  assert.equal(run("qfl.node"), "running");
+  pick("running");
+  assert.equal(run("qfl.node"), "");
+});
+
+test("negative control: no snapshot draws inbox -, never 0, and says so", () => {
+  const html = drawStrip(rail({ as_of: null, absent: true, nodes: { inbox: { count: null } } }));
   assert.match(html, /<span class="rcount">-<\/span><span class="rlabel">inbox/);
-  assert.match(html, /<span class="rcount">-<\/span><span class="rlabel">agent backlog/);
-  assert.match(html, /inbox, agent backlog: no snapshot/);
+  assert.match(html, /inbox: no snapshot/);
   assert.doesNotMatch(html, /href="https:/);
 });
 
 test("a stale or ageless snapshot is red, a failed read says why, and no data yet says reading", () => {
   assert.match(drawStrip(rail({ stale: true })), /<span class="rstop">as of 10:20 \(stale\)<\/span>/);
   assert.match(drawStrip(rail({ stale: true, as_of: null })), /<span class="rstop">age unknown<\/span>/);
-  assert.match(drawStrip(rail({ error: "snapshot cannot be read", as_of: null })), /inbox, agent backlog: snapshot cannot be read/);
+  assert.match(drawStrip(rail({ error: "snapshot cannot be read", as_of: null })), /inbox: snapshot cannot be read/);
   // A stage registry or hold store that cannot be read is said under the line, beside a snapshot error.
   const both = drawStrip(rail({ error: "snapshot cannot be read", stages_error: "holds: denied" }));
-  assert.match(both, /<div class="rstop">inbox, agent backlog: snapshot cannot be read<\/div><div class="rstop">stages: holds: denied<\/div>/);
+  assert.match(both, /<div class="rstop">inbox: snapshot cannot be read<\/div><div class="rstop">stages: holds: denied<\/div>/);
   assert.doesNotMatch(drawStrip(rail()), /stages:/);
   assert.match(drawStrip(null), /class="flow muted">reading</);
 });
@@ -320,16 +351,16 @@ test("Candidates heads the counts read's total until its rows are read; a failed
   run("qcd.err = null; qst.candErr = null; qst.candCounts = null");
 });
 
-test("Flow is said once: the worst step is a line over the rail, the node's own state the fallback, and nothing past its bound no line", () => {
+test("Flow is said once: the rail's head is a line over it in its tone, and a rail with nothing wrong has none", () => {
   load();
   try {
     const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
-    assert.match(h, /^<div id="sec-flow"><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div><div class="flow">/, "the snapshot's headline");
-    const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, worst: 3, nodes: { dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
-    assert.match(hot, /<div class="cline warn">queued past its bound<\/div>/, "no headline: the node's own state words it");
-    const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, nodes: { queued: { hot: false }, dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
-    assert.match(calm, /^<div id="sec-flow"><div class="flow">/, "the control: nothing past its bound, no line");
-  } finally { run("qfl.data = null"); }
+    assert.match(h, /^<div id="sec-flow"><div class="cline bad">Bottleneck: dispatch held: human: verify\.<\/div><div class="flow">/, "the head");
+    const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ head: { text: "Bottleneck: up next, 272 waiting.", tone: "warn", key: "queued" } }) })}; qFlow()`);
+    assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 waiting\.<\/div>/, "an amber head");
+    const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ head: null }) })}; qFlow()`);
+    assert.match(calm, /^<div id="sec-flow"><div class="flow">/, "the control: no head, no line");
+  } finally { run("qfl.data = null; qfl.node = null"); }
 });
 
 test("a sorted header says its direction, and the number columns are n", () => {
@@ -635,32 +666,6 @@ test("the rail is the tab's header: a phone reads it as a desktop does, there is
   }
 });
 
-// A registry loop or exit as Rail serializes it: the same Node as a step, keyed `loop:<id>` or `exit:<id>`.
-const move = (kind, id, label, count, o = {}) => node(`${kind}:${id}`, label, { count, sub: "", ...o });
-const moves = (over = {}) => rail({ loops: [move("loop", "rework", "rework", "7"), move("loop", "retry", "retry", "-", { facts: ["read failed"] })],
-  exits: [move("exit", "abandoned", "abandoned", "2")], ...over });
-
-test("the rail's Loops and Exits are always-open lines, one button per registry entry in order, an unread count a dash", () => {
-  const html = drawStrip(moves());
-  assert.match(html, /<span class="rmhead">Loops, 24h<\/span><button class="rmove" data-rail="loop:rework" aria-pressed="false">rework <b>7<\/b><\/button><button class="rmove" data-rail="loop:retry" aria-pressed="false">retry <b>-<\/b><\/button>/);
-  assert.match(html, /<span class="rmhead">Exits, 24h<\/span><button class="rmove" data-rail="exit:abandoned"/);
-  assert.ok(html.indexOf("Loops, 24h") < html.indexOf("Exits, 24h"), "loops, then exits");
-  assert.doesNotMatch(html, /rdetail/, "no entry opens until one is picked");
-  // A registry with no loops or exits draws no empty head.
-  assert.doesNotMatch(drawStrip(rail()), /rmhead/);
-});
-
-test("a picked loop opens its detail under its line and the same click again shuts it", () => {
-  const open = drawStrip(moves({ loops: [move("loop", "rework", "rework", "7", { facts: ["7 reruns of a failed gate"] }), move("loop", "retry", "retry", "3")] }), null, "loop:rework");
-  assert.match(open, /<button class="rmove sel" data-rail="loop:rework" aria-pressed="true">/);
-  assert.match(open, /<div>7 reruns of a failed gate<\/div>/);
-  assert.equal((open.match(/rdetail/g) || []).length, 1);
-  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "exit:abandoned" } } : null) } });
-  assert.equal(run("qfl.node"), "exit:abandoned");
-  fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: "exit:abandoned" } } : null) } });
-  assert.equal(run("qfl.node"), "");
-});
-
 test("the badge counts everything waiting on the human, whatever the view keeps", async () => {
   load();
   reply = answer([items[1]], { rest: { needs_you: 3 } });
@@ -848,9 +853,9 @@ test("a row carries its start place and priority, and a needs-you row its need",
   assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
 });
 
-test("each flow verdict line is drawn under the node it names, linked, and a runner's line carries its Run now", () => {
+test("each flow verdict line is drawn under the rail named by its state or link, linked, and a runner's line carries its Run now", () => {
   const said = [{ line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/next", run: "" }];
-  const html = drawStrip(rail({ nodes: { dispatch: { said } } }));
+  const html = drawStrip(rail({ links: { dispatch: { said } } }));
   assert.match(html, /<div class="cline qverdict warn"><b>dispatch<\/b> Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/next">open<\/a><\/div>/, "named by its node, its page linked");
   // NEGATIVE CONTROL: a node with no line, and a verdict with nothing wrong, draw none.
   assert.doesNotMatch(drawStrip(rail()), /qverdict/);
@@ -859,7 +864,7 @@ test("each flow verdict line is drawn under the node it names, linked, and a run
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
     const hold = [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad", to: "", run: "fleet-dispatch" }];
-    assert.match(drawStrip(rail({ nodes: { dispatch: { said: hold } } })), /qverdict bad"><b>dispatch<\/b> Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
+    assert.match(drawStrip(rail({ links: { dispatch: { said: hold } } })), /qverdict bad"><b>dispatch<\/b> Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
   } finally { run("AB.rows = null"); }
 });
 

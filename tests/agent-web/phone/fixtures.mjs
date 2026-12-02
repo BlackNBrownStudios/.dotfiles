@@ -114,13 +114,16 @@ CAND_TABLE.states = [["all", 2612], ["clear", 2140], ["blocked", 472]].map(([nam
 const candidates = { ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ rank: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
 const candCounts = { total: CAND_TABLE.total, auto: candidates.auto, urgent_blocked: candidates.urgent_blocked, as_of: candidates.as_of };
 const queueStats = { line: "Done 212 in 7d, 38 today; waits 7m, runs 38m, 52m to a PR" };
-// /api/flow: hub_core::flow::Rail as `line`, the step `worst` names open (a stopped dispatch here) and the headline naming it.
-const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["promote", "promote", null], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "queue", state: "", section: "" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
+// /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
+// entry open (a held dispatch here) and the head naming it.
+const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent backlog", { tab: "queue", state: "", section: "candidates" }], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", { tab: "queue", state: "on a PR", section: "pr" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
+const LINKS = [["intake", "want", "backlog"], ["promote", "backlog", "queued"], ["dispatch", "queued", "running"], ["land", "review", "done"]];
 const flow = {
   grafana: home.grafana,
   line: {
-    worst: 4, headline: "Bottleneck: dispatch, stopped 1h04m (106% of 1h): fleet-assess says HOLD. Clears when the machine's load falls.", as_of: "13:20", stale: false, reading: false, error: null, absent: false,
-    nodes: RAIL.map(([key, label, to], i) => ({ key, label, count: String(12 - i), sub: key === "done" ? "24h" : `${60 + i * 7}%`, hot: i === 7, stopped: i === 4, to, stop: i === 4 ? "fleet-assess says HOLD" : null, facts: [`${12 - i} in the step, bound 30m`], problems_n: i === 4 ? 2 : 0, problems: i === 4 ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], elsewhere: null })),
+    head: { text: "Bottleneck: dispatch held: human: verify the gate change.", tone: "bad", key: "dispatch" }, open: "dispatch", unplaced: [], moves_note: null, as_of: "13:20", stale: false, reading: false, error: null, absent: false, stages_error: null,
+    nodes: RAIL.map(([key, label, table], i) => ({ key, label, count: String(12 - i), subs: key === "queued" ? [{ text: "past bound, +41 in 24h", to: null, hot: true }, { text: "23 ready", to: null, hot: false }] : key === "running" ? [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }] : [], hot: key === "queued", stopped: false, to: table, table, stop: null, facts: [`p90 ${20 + i}m, oldest ${40 + i}m, limit 7h`], problems_n: key === "running" ? 2 : 0, problems: key === "running" ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], moves: key === "running" ? [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }] : [], said: [] })),
+    links: LINKS.map(([key, from, to], i) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "fleet-dispatch", count: 100 + i * 50, state: key === "dispatch" ? "held" : "on", stop: key === "dispatch" ? "human: verify the gate change" : null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [] })),
   },
 };
 

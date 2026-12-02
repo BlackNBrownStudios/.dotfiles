@@ -197,6 +197,12 @@ impl Candidates {
         self.rows.len() - self.shown().len()
     }
 
+    /// The agent backlog: the rows on the agent lane, the human's own rows left out. The Flow
+    /// rail's backlog state and the Candidates heading both count this, so they cannot differ.
+    pub fn backlog(&self) -> usize {
+        self.rows.iter().filter(|r| r.lane == "agent").count()
+    }
+
     /// When the snapshot was written, unix seconds; None when the rows came from no file.
     pub fn written_epoch(&self) -> Option<i64> {
         let t = self.written?.duration_since(std::time::UNIX_EPOCH).ok()?;

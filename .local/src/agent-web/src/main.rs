@@ -1145,17 +1145,20 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The pipeline line (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot and the stage
-/// registry with its holds.
+/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
+/// registry with its holds and the Candidates snapshot.
 async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
+    // The agent backlog is the Candidates snapshot's agent rows, the count its heading shows too.
+    let (mut queue, verdict, cands) =
+        tokio::join!(s.queue.queue(), queue::verdict(), queue::read_candidates());
     queue.verdict = Some(verdict);
+    let backlog = cands.ok().map(|c| c.backlog());
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, backlog, now);
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
     })
     .await

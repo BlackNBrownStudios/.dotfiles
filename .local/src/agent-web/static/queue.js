@@ -120,8 +120,8 @@ const refreshCandAll = () => { refreshCandCounts(); if (qCandOpen()) readCands()
 // queue and fleet-bench's snapshot. A queue event re-reads it with the table; the snapshot is a
 // file that pushes nothing, so the open tab also re-reads on a cadence. Each read waits for the
 // line to show: the tab open. The rail is the tab's header, never a fold, so a phone reads it too.
-// node: the entry picked (a state, an arrow, `loop:<id>` or `exit:<id>`).
-const qfl = { data: null, err: null, node: "" };
+// node: the entry picked (a state or a link), "" when the human shut it, null for the rail's `open`.
+const qfl = { data: null, err: null, node: null };
 const refreshFlow = coalesce(async () => {
   if (st.tab !== "flow") return;
   try { qfl.data = await api("/api/flow"); qfl.err = null; } catch (e) { qfl.err = e.message; }
@@ -421,17 +421,13 @@ function renderQueue() {
   qst.render();
 }
 
-// The rail under the page head, always open (dashboards rule 5: worst first): the snapshot's
-// headline when a step is stopped or past its bound, the rail with its Loops and Exits lines, and
+// The rail under the page head, always open (dashboards rule 5: worst first): the rail's head, the
+// one worst thing on it in its tone (hub-core `Rail::head`), the rail with the head's entry open, and
 // the window as one line: what finished since it began, and the typical wait and time to a PR.
 function qFlow() {
-  const r = qfl.data?.line, n = r?.nodes[r.worst];
-  // The snapshot's headline is the worst step and why, in one sentence; the node's own state is the
-  // fallback while the snapshot names none (no snapshot, or the step is only a problem).
-  const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
-  const line = qst.stats?.line;
+  const h = qfl.data?.line?.head, line = qst.stats?.line;
   return `<div id="sec-flow">` +
-    (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : "") + `</div>`;
+    (h ? `<div class="cline ${toneClass(h.tone)}">${esc(h.text)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : "") + `</div>`;
 }
 // Under the rail, the dispatch verbs that act on every item at once. The flow verdict's lines are
 // the rail's, each under its node (flow.js `railSaid`).
@@ -554,8 +550,11 @@ const qPending = {};
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
   const point = t.closest("[data-rail]");
-  // The step picked opens its detail; the same one again shuts it.
-  if (point) { qfl.node = qfl.node === point.dataset.rail ? "" : point.dataset.rail; qst.render(); return; }
+  // The entry picked opens its panel; the open one again shuts it.
+  if (point) {
+    const open = qfl.node ?? qfl.data?.line?.open;
+    qfl.node = open === point.dataset.rail ? "" : point.dataset.rail; qst.render(); return;
+  }
   if (t.dataset.promote) { qPromote(Number(t.dataset.promote)); return; }
   if (t.dataset.open) {
     const a = qAgent(qAll().find((i) => i.slug === t.dataset.open) || qst.selRow || {});

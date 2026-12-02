@@ -279,6 +279,12 @@ pub fn build(
     bar.errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
+    // The agent backlog the chain counts: the snapshot's agent rows, unread while it is stale.
+    let backlog = candidates
+        .as_ref()
+        .ok()
+        .filter(|c| !stale(c.written_epoch(), now))
+        .map(Candidates::backlog);
     match candidates {
         Ok(c) if stale(c.written_epoch(), now) => bar.errors.push(format!(
             "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
@@ -302,7 +308,7 @@ pub fn build(
     }
     let slots = slots_of(workers, now, &mut bar.errors);
     bar.hosts = hosts(&bar.sessions, &slots);
-    bar.chain = chain_of(&bar, &queue, reads, now);
+    bar.chain = chain_of(&bar, &queue, reads, backlog, now);
     bar
 }
 
@@ -329,8 +335,20 @@ fn slots_of(
 }
 
 /// The chain over the Rail of the live queue, with the bar's sessions, ready items and candidates.
-fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::chain::Chain {
-    let rail = flow::Rail::build(Some(queue), Some(&reads.pipeline), &reads.stages, now);
+fn chain_of(
+    bar: &Bar,
+    queue: &Queue,
+    reads: &ChainReads,
+    backlog: Option<usize>,
+    now: i64,
+) -> crate::chain::Chain {
+    let rail = flow::Rail::build(
+        Some(queue),
+        Some(&reads.pipeline),
+        &reads.stages,
+        backlog,
+        now,
+    );
     crate::chain::Chain::build(
         &rail,
         &reads.stages,
