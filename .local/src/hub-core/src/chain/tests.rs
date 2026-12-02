@@ -82,7 +82,12 @@ fn an_unread_source_reads_dash_and_red_never_zero() {
     for n in &c.nodes {
         assert_eq!(n.count, None, "{} must not read 0", n.key);
         assert_eq!(n.tone, Level::Bad, "{}", n.key);
-        assert_eq!(n.why.as_deref(), Some("not read"), "{}", n.key);
+        assert_eq!(
+            n.why.as_deref(),
+            Some(crate::reading::NOT_READ),
+            "{}",
+            n.key
+        );
     }
 }
 
