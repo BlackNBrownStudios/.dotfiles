@@ -294,10 +294,23 @@ test("the Projects tab draws each project's switches: dispatch is one button tha
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
 const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
+// hub_core::stage_switch::Stages: the public registry's four stages, none held.
+const stageRow = (stage, to, path, o) => ({ stage, to, path, hold: stage, held: null, ...o });
+const stages = (held = {}) => ({
+  error: null,
+  states: [],
+  rows: [
+    stageRow("intake", "backlog", "want -> agent backlog"),
+    stageRow("promote", "queued", "agent backlog -> up next"),
+    stageRow("dispatch", "running", "up next -> running"),
+    stageRow("land", "done", "on a PR -> done 24h"),
+  ].map((r) => ({ ...r, held: held[r.stage] || null })),
+});
 const live = (o = {}) => ({
-  holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: false, rows: [] },
+  stages: stages(),
+  holds: { error: null, hours: [1, 4, 12, 24], rows: [] },
   pause: { error: null, paused: false, since: "", reason: shown(""), level: "" },
-  mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", dispatch_held_by: "", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
+  mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
   watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
 });
@@ -358,10 +371,7 @@ test("a hold asks for a span and posts the action table's hold-set, dispatch unl
   await tick(); await tick(); await tick();
   assert.deepEqual(posted().at(-1), ["/api/action/hold-set", JSON.stringify({ target: "mac-desktop", hours: "12", reason: "", confirm: true })]);
   fire("input", { target: { dataset: { lf: "holdResource" }, value: "" } });
-  h = showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
-  assert.match(h, /Dispatch is held: release it above/);
-  assert.match(showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow({ kind: "claim", can_release: false })] } })), /held by a session's claim: its holder releases it/);
-  showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], dispatch_held: true, rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
+  h = showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
   assert.match(h, /its holder releases it/, "a claim has no Release");
   assert.equal(h.match(/data-lk="release"/g).length, 1);
   lclick("release", "dispatch");
@@ -369,6 +379,38 @@ test("a hold asks for a span and posts the action table's hold-set, dispatch unl
   lclick("release", "dispatch", true);
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
+});
+
+test("Switches draws a row per registry stage, held or running; Hold and Release ask twice and write the stage's own resource", async () => {
+  let h = showLive(live());
+  assert.match(h, /id="sec-settings-stages">Stages <span class="n">4<\/span>/);
+  assert.deepEqual([...h.matchAll(/<td data-label="stage" class="n">(\w+)<\/td>/g)].map((m) => m[1]), ["intake", "promote", "dispatch", "land"]);
+  assert.match(h, /<td data-label="from -> to" class="muted">agent backlog -&gt; up next<\/td><td data-label="state">running<\/td>/);
+  assert.equal(h.match(/data-lk="stage-hold"/g).length, 4, "every running stage offers Hold");
+  fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
+  fire("input", { target: { dataset: { lf: "holdReason" }, value: " verify " } });
+  lclick("stage-hold", "promote");
+  assert.deepEqual(posted(), [], "holding a stage stops work, so the first click only asks");
+  lclick("stage-hold", "promote", true);
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "promote", hours: "12", reason: "verify", confirm: true })]);
+  h = showLive(live({ stages: stages({ promote: holdRow({ resource: "promote", reason: shown("verify") }), dispatch: holdRow({ kind: "claim", by: "agent-3", can_release: false }) }) }));
+  assert.match(h, /<td data-label="stage" class="n">promote<\/td><td[^>]*>[^<]*<\/td><td data-label="state"><span class="warn">held<\/span><\/td><td data-label="by" class="muted">human<\/td>/);
+  assert.equal(h.match(/data-lk="stage-release"/g).length, 1, "a claim on a stage has no Release");
+  assert.equal(h.match(/data-lk="stage-hold"/g).length, 2);
+  assert.match(h, /class="sec warn" id="sec-settings-switches"/, "a held stage warns the group");
+  lclick("stage-release", "promote"); lclick("stage-release", "promote", true);
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "promote", confirm: true })]);
+  // NEGATIVE CONTROL: holds that cannot be read leave every stage unknown, with no button.
+  h = showLive(live({ stages: { ...stages(), error: "holds: permission denied" } }));
+  assert.equal((h.match(/<span class="bad">unknown<\/span>/g) || []).length, 4);
+  assert.doesNotMatch(h, /data-lk="stage-/);
+  assert.match(h, /holds: permission denied: every stage reads as stopped/);
+  // A registry that cannot be read draws no row and says so.
+  h = showLive(live({ stages: { error: "the stage registry /x/stages.json is unreadable: gone", states: [], rows: [] } }));
+  assert.match(h, /not read: the stage registry: the stage registry \/x\/stages.json is unreadable: gone/);
+  assert.match(h, /class="sec bad" id="sec-settings-switches"/);
 });
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
@@ -521,7 +563,7 @@ test("a refused write shows the server's words under its section, and a section 
   lclick("hold");
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /id="live-msg-hold">Could not send to action \(HTTP 400\): agent-hold: dispatch is not held/);
-  const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], dispatch_held: false, rows: [] } }));
+  const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], rows: [] } }));
   assert.match(h, /not read: the pause flag: agentctl\/PAUSED: permission denied/);
   assert.match(h, /not read: the holds: holds: permission denied/);
   assert.doesNotMatch(h, /Nothing is held/, "an unread store is never shown as free");

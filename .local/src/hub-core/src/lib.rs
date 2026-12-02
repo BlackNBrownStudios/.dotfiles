@@ -100,6 +100,7 @@ pub mod space;
 pub mod spend_history;
 pub mod sprint_page;
 pub mod stack;
+pub mod stage_switch;
 pub mod stages;
 pub mod table;
 pub mod tasks;
