@@ -636,6 +636,10 @@ struct FeedRow {
     /// `agentctl-inbox-triage --backlog --priority` gives it a real one. Never an epic, whose
     /// priority is derived ([`epic_ranked`]).
     untriaged: bool,
+    /// An open agent-board row with no brief (README "The brief"): no `goal:` plus `check:`
+    /// detail line, and not exempt ([`crate::projects::needs_brief`], doctor's `no brief`).
+    /// False on every other lane and on a closed row.
+    unbriefed: bool,
     /// The slug of the row's `#why/<slug>`: why it has its priority, one of
     /// `priority-reasons.tsv`. None for a row with no reason.
     prio_why: Option<String>,
@@ -1038,6 +1042,20 @@ fn row_state(line: &str) -> &'static str {
     }
 }
 
+/// A tag another feed field already carries (release, created, done, backlog, tier, worker,
+/// size, points, priority reason, requested), so `tags` leaves it out.
+fn is_field_tag(t: &str) -> bool {
+    md::is_version_tag(t)
+        || md::is_created_tag(t)
+        || md::is_done_tag(t)
+        || md::is_backlog_tag(t)
+        || md::looks_like_tier(t)
+        || ["worker/", "size/", "pts/", crate::reasons::TAG]
+            .iter()
+            .any(|p| t.starts_with(p))
+        || t == "requested"
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1067,19 +1085,7 @@ fn feed_row(
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
-        .filter(|(t, _)| {
-            !words.contains(&t.as_str())
-                && !md::is_version_tag(t)
-                && !md::is_created_tag(t)
-                && !md::is_done_tag(t)
-                && !md::is_backlog_tag(t)
-                && !md::looks_like_tier(t)
-                && !t.starts_with("worker/")
-                && !t.starts_with("size/")
-                && !t.starts_with("pts/")
-                && !t.starts_with(crate::reasons::TAG)
-                && t != "requested"
-        })
+        .filter(|(t, _)| !words.contains(&t.as_str()) && !is_field_tag(t))
         .unzip();
     FeedRow {
         profile: o.profile.to_string(),
@@ -1112,6 +1118,9 @@ fn feed_row(
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
+        unbriefed: o.lane == "agent"
+            && md::is_open_task(line)
+            && crate::projects::needs_brief(line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),

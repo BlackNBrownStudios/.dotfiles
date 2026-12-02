@@ -47,7 +47,7 @@ const card = (o) => ({
   profile: "bnb", name: "demo", stage: "alpha", version: "v0.1.0", goal: "ship the menu",
   progress: { open: 2, done: 1, open_weight: 3, done_weight: 1, closed_7d: 1, closed_weight_7d: 1 },
   window: { version: "v0.1.0", opened: "2026-11-15", due: "2026-11-22", committed: 4, delivered: 1, open: 3, dropped: 0, interrupted: 0, days_left: 4 }, window_says: "1/4 due 11-22", window_share: 25, window_cell: "1/4", due_cell: "4d",
-  requested: 1, inbox: 2, running: [], flight: { says: { role: "note", text: "In flight: 0 running -> Queue (project:demo)" }, n: 0, level: "neutral", href: "#queue?q=project:demo" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",
+  requested: 1, inbox: 2, running: [], flight: { says: { role: "note", text: "In flight: 0 running -> Flow (project:demo)" }, n: 0, level: "neutral", href: "#flow?q=project:demo" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",
   doing: 0, hot: 0, net7d_cell: "-", growing: false, today: { shipped: 0, checks: 0 }, oldest: "-",
   summary: "v0.1.0 window 1/4 rows, due 11-22 (4 days left), closed 1 in 7d, 1 in 28d", in_flight: false, pace: 0.3, ...o,
 });
@@ -204,7 +204,7 @@ const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidde
 test("an opened project is a header and an inner tab strip over Overview, never every epic's tasks", async () => {
   ctx.answers = { "/api/projects/demo/page": page };
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: "web" } }];
-  const flight = { says: { role: "note", text: "In flight: 1 running -> Queue (project:demo)" }, n: 1, level: "neutral", href: "#queue?q=project:demo" };
+  const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
   const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
   let { head, pane } = draw(list([c]), "bnb/demo");
   assert.match(head, /<span class="ctitle">demo<\/span><span class="cchip state ok">On track<\/span><span class="cchip ">alpha<\/span>/, "the state pill leads the chips");
@@ -232,7 +232,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.doesNotMatch(over, /<details[^>]* open/, "a group's items are per-row detail and start shut");
   // In flight is a served count linking to Queue filtered to the project, then the card's counts:
   // the table lives on Queue Running only, so no table and no item rows here.
-  assert.match(over, /id="sec-p-flight">In flight <span class="n">1<\/span><\/h2><div class="card"><div class="cline"><a href="#queue\?q=project:demo">In flight: 1 running -&gt; Queue \(project:demo\)<\/a><\/div><div class="cline muted">1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox<\/div>/);
+  assert.match(over, /id="sec-p-flight">In flight <span class="n">1<\/span><\/h2><div class="card"><div class="cline"><a href="#flow\?q=project:demo">In flight: 1 running -&gt; Flow \(project:demo\)<\/a><\/div><div class="cline muted">1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox<\/div>/);
   const flightSec = (over.match(/id="sec-p-flight".*?(?=id="sec-p-systems")/s) || [""])[0];
   assert.doesNotMatch(flightSec, /<table|wire the bar/, "the running items are Queue's table, never drawn here");
   // Systems: one row each, the head's numbers as columns; a system opens Deliverables.

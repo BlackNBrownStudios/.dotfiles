@@ -23,7 +23,7 @@ const refreshAgents = coalesce(async () => {
   sst.render();
   if (st.tab === "home") renderHome();
   // A session coming or going changes which queue rows have an Open button.
-  if (st.tab === "queue") qst.render();
+  if (st.tab === "flow") qst.render();
   if (st.sel) {
     const a = st.agents.find((x) => x.target === st.sel.target);
     if (a) { st.sel = a; renderHead(); }
@@ -47,7 +47,7 @@ function approveButtons(a) {
 function rerenderApprove() {
   sst.render();
   if (st.tab === "home") renderHome();
-  if (st.tab === "queue") qst.render();
+  if (st.tab === "flow") qst.render();
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-approve],[data-approve-go],[data-approve-no]");
@@ -319,8 +319,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["home", "daily", "reports", "log", "queue", "sessions", "projects", "releases", "alerts", "infra", "schedules", "costs", "stack", "settings"];
-const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
+const TAB_NAMES = ["home", "daily", "reports", "log", "flow", "sessions", "projects", "releases", "alerts", "infra", "schedules", "costs", "stack", "settings"];
+const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
 const MOVED = {
@@ -342,11 +342,11 @@ const MOVED = {
   "settings/settings-intake": ["settings", "set-intake"],
   "settings/settings-projects": ["settings", "set-projects"],
   "settings/settings-apps": ["settings", "set-apps"],
-  "home/running": ["queue", "running"],
-  "queue/table": ["queue", "needs"],
-  "queue/waiting": ["queue", "needs"],
-  "queue/review": ["queue", "pr"],
-  "queue/queued": ["queue", "next"],
+  "home/running": ["flow", "running"],
+  "queue/table": ["flow", "needs"],
+  "queue/waiting": ["flow", "needs"],
+  "queue/review": ["flow", "pr"],
+  "queue/queued": ["flow", "next"],
   "queue/done": ["log", "work"],
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.

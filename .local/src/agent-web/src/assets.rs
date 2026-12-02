@@ -164,7 +164,7 @@ fn nav_html() -> String {
         let badge = match t.id {
             "home" => "<span id=\"ask-badge\"></span>",
             "reports" => "<span id=\"reports-badge\"></span>",
-            "queue" => "<span id=\"queue-badge\"></span>",
+            "flow" => "<span id=\"queue-badge\"></span>",
             "sessions" => "<span id=\"wait-badge\"></span>",
             _ => "",
         };
@@ -452,6 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn the_flow_tab_is_the_layout_tab_and_an_old_queue_link_retires_to_it() {
+        let ids: Vec<&str> = hub_core::layout::TABS.iter().map(|t| t.id).collect();
+        assert!(ids.contains(&"flow") && !ids.contains(&"queue"));
+        assert!(hub_core::layout::RETIRED.contains(&("queue", "flow")));
+        assert!(include_str!("../static/queue.js").contains("TABS.flow = {"));
+        assert!(include_str!("../src/index.html").contains("<section id=\"flow\""));
+        // The rail is a header, never a fold, and draws the registry's loops and exits.
+        let flow = include_str!("../static/flow.js");
+        assert!(
+            flow.contains("railMoves(\"Loops, 24h\"") && flow.contains("railMoves(\"Exits, 24h\"")
+        );
+        assert!(!flow.contains("pfold"));
+    }
+
+    #[test]
     fn queue_sections_are_the_layout() {
         // queue.js keeps each section's view-key prefix (`Section::pre`), and every section is a
         // layout section of the tab, in the same order, with its own page size.
@@ -468,7 +483,7 @@ mod tests {
             .map(|s| (s.id().to_string(), s.pre().into()))
             .collect();
         assert_eq!(got, serde_json::Value::Object(want));
-        let tab = hub_core::layout::resolve("queue").expect("queue");
+        let tab = hub_core::layout::resolve("flow").expect("flow");
         let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
         let at = tab
             .sections
@@ -480,7 +495,7 @@ mod tests {
             assert!(
                 hub_core::layout::PAGE_ROWS
                     .iter()
-                    .any(|(s, _)| *s == format!("queue/{id}")),
+                    .any(|(s, _)| *s == format!("flow/{id}")),
                 "{id} has its own page size"
             );
         }

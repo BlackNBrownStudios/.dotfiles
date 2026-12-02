@@ -477,7 +477,7 @@ red_held_machine() {
   export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
-# finding <rule> <scope> [repos json] -- one finding row fleet-bench reports as firing now
+# finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now
 finding() { jq -cn --arg r "$1" --arg s "$2" --argjson repos "${3:-null}" --arg b "${4:-}" --argjson e "$(date +%s)" '{rule: $r, scope: $s, repos: $repos, epoch: $e} + (if $b == "" then {} else {bind: $b} end)'; }
 # findings <row>... -- fleet-bench reports exactly those rows
 findings() { printf '%s\n' "$@" > "$SANDBOX/findings.out"; stub fleet-bench "cat '$SANDBOX/findings.out'"; }
@@ -490,14 +490,26 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
-# held_game_app_row: a game queue item a starved unity pool holds, and an app board row it does not
+# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
+# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
+landing_rows() {
+  local p="$1"; shift
+  fleet_state 0
+  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
+    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+}
+
+# held_game_app_row: a game queue item the game repo's deep landing queue holds (the one hold scoped to a
+# repo), and an app board row it does not
 held_game_app_row() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   verdict app human 'fix app crash' dispatch
-  findings "$(finding starved pool:unity '["game"]')"
+  export DISPATCH_LANDING_QUEUE_MAX=15
+  landing_rows game 16
 }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,

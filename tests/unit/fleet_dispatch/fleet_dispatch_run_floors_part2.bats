@@ -340,6 +340,8 @@ load 'fleet_dispatch_run_floors'
 # a gate or a full target, so a #requested row asked today sat on the board. ask_top_up queues it first.
 @test "ask floor: a #requested row asked inside DISPATCH_ASK_FRESH_H is queued and starts past the weekly pace; an old one, an agent's and a plain one wait" {
   pace_shut
+  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
+  export DISPATCH_LOW_WATER=0
   export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl" DISPATCH_ASK_FRESH_H=24
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   row game human old-ask "- [ ] fix(game): an old ask #requested since:$(date -d '-3 days' +%F) $T <!-- id:old-ask -->"
@@ -365,6 +367,8 @@ load 'fleet_dispatch_run_floors'
 
 @test "ask floor: a fresh ask row is queued behind a full pace target; DISPATCH_ASK_FRESH_H=0 turns it off" {
   full_fleet
+  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
+  export DISPATCH_LOW_WATER=0
   export DISPATCH_ASK_FRESH_H=0
   row game human new-ask "- [ ] fix(game): a new ask #requested since:$(date +%F) $T <!-- id:new-ask -->"
   verdict game human new-ask dispatch S 1 new-ask

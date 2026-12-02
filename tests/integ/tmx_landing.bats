@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# `tmx root <world>` -- Prefix+N (hub's landing page, today's daily), "take me to this page".
+# `tmx root <world>` -- Prefix+C-n (hub's landing page, today's daily), "take me to this page";
+# `tmx page <world>` -- Prefix+N, the same window left on whatever note was open.
 #
 # integ tier: servers.sh runs as a subprocess against the recording tmux stub, so every
 # assertion is "which tmux command did it actually issue". Nothing here needs a real
@@ -323,4 +324,42 @@ real_shape() {
   refute_output --partial "?platform"
   refute_output --partial ":e "
   assert_output --partial "attach -t =dotfiles-agent-1"
+}
+
+# --- page: the landing window as you left it (Prefix+N) ---
+
+@test "page hub selects the notes window and types nothing into it" {
+  # Prefix+N's contract: you come back to the note you had open, so the editor gets no keys.
+  # The root case above is the control: same session, same pane, and root does type.
+  boards_declared
+  windows "1 board" "2 master"
+  in_landing hub hub
+  STUB_PANE_CMD=nvim STUB_PANE_TITLE="some other note.md" run "$TMX" land hub page
+  assert_success
+  run bash -c "cat '$NOTES_FIXTURE/calls.log'"
+  assert_output --partial "select-window -t hub:2"
+  # The refresh types into the session's window as `send-keys -t hub:` (the root tests read the
+  # same); ensure building the declared board sends its own keys to that window's id.
+  refute_output --partial "send-keys -t hub:"
+  refute_output --partial ":e "
+}
+
+@test "page on a pane back at a shell still restarts the notes editor" {
+  # Only the :e is root's; an editor that exited comes back on N too, or N lands on a bare shell.
+  in_landing hub hub
+  STUB_PANE_CMD=bash run "$TMX" land hub page
+  assert_success
+  run bash -c "cat '$NOTES_FIXTURE/calls.log'"
+  assert_output --partial 'send-keys -t hub: nvim "$(fake_notes_path)" Enter'
+  refute_output --partial ":e "
+}
+
+@test "page from another world hops there with page, not root" {
+  # Inside tmux on lab, page must detach into `land hub page`: a far side running root
+  # would reset the note the key exists to keep.
+  export TMUX="/tmp/tmux-1000/lab,1,0" STUB_SOCKET="/tmp/tmux-1000/lab" STUB_SESSION=lab
+  run "$TMX" page hub
+  assert_success
+  run bash -c "cat '$NOTES_FIXTURE/calls.log'"
+  assert_output --regexp "detach-client -E .*land hub page"
 }

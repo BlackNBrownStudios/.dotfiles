@@ -550,7 +550,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     // i takes the selected row's fix to its queue item; a row with no fix keeps the key.
     a.av.table.sel = 0;
     a.handle(key('i'));
-    assert_eq!((a.tab, a.qv.table.view.q.as_str()), (Tab::Queue, "ar-9"));
+    assert_eq!((a.tab, a.qv.table.view.q.as_str()), (Tab::Flow, "ar-9"));
 }
 
 #[test]
@@ -1102,7 +1102,7 @@ fn esc_quits_a_popup_only_when_nothing_is_left_to_close() {
     a.handle(esc());
     assert!(a.quit);
     // An armed confirm keeps its Esc.
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.popup = true;
     a.qv.confirm = Some("x".into());
     a.handle(esc());

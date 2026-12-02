@@ -103,36 +103,16 @@ day_picks() {
 # row_task <candidate row> -> the task promote gives its item: the row's own words.
 row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
 
-# finding_held_rows <picks> -> the picks, in order, each one whose item a firing finding would hold (finding_hold, the
-# test pick_item puts a queued item to) carrying that hold as `held_by`. The item read is what promote files: the
-# row's project and priority, `requested` for a #requested row and its asker (asker_map), each read once per
-# project, urgent and ask. rc 1 when the findings cannot be read.
-finding_held_rows() {
-  local it holds='{}'
-  load_findings || return 1
-  [ -n "$FIRING$DEEP_LANDING" ] || { printf '%s\n' "$1"; return 0; }
-  asker_map
-  # shellcheck disable=SC2016
-  local view="$HUMAN_ASK_JQ"'def item_view($askers): {project, priority,
-      tags: (if ((.text // "") | split("<!--")[0] | test("(^|\\s)#requested(\\s|$)")) then "requested" else "" end),
-      asker: ($askers[.key // ""] // "")} | . + {k: "\(.project)|\(.priority == "urgent")|\(human_ask)"};'
-  while IFS= read -r it; do
-    holds=$(jq -c --arg k "$(jq -r .k <<<"$it")" --arg h "$(finding_hold "$it")" '. + {($k): $h}' <<<"$holds")
-  done < <(jq -sc --argjson askers "$ASKER_MAP" "$view"'map(item_view($askers)) | unique_by(.k)[]' <<<"$1")
-  jq -c --argjson askers "$ASKER_MAP" --argjson holds "$holds" "$view"'
-    $holds[item_view($askers).k] as $h | if ($h // "") == "" then . else . + {held_by: $h} end' <<<"$1"
-}
-
-# held_fill -- while the dispatch hold stops starts (stage_held dispatch), top the queue up to the low water as a pass's fill would, so
-# the release finds the work queued: the dispatch stage's hold stops starts only, and the promote hold stops this
-# fill (fill_day). The run verb calls it after the pass, under its lock, just before the judge (main); the gates that pace starts are not read.
-held_fill() {
+# top_up_fill -- after every pass, top the queue up to the low water from the board (under the queue cap), whatever
+# held the pass's starts: the dispatch hold, a closed gate, a full pace target or a finding stops starts only. Only
+# the promote hold, a board behind origin (fill_day) and the cap stop it (the human, 2026-12-01: nothing stops
+# board -> queue but the cap). The run verb calls it after the pass, under its lock, just before the judge (main).
+top_up_fill() {
   local want qroom lw
-  stage_held dispatch >/dev/null || return 0
   lw=$(low_water); want=$(( lw - $(queue_depth) )); qroom=$(queue_headroom)
   [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
-  say "held fill: dispatch is held, so the queue is topped up to the low water $lw and nothing starts"
+  say "top-up: the queue is under the low water $lw, so $want row(s) may be promoted whatever holds starts"
   fill_day "$want"
 }
 
@@ -150,7 +130,7 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). A full project share (share_full) leaves that project's rows out, the tier-3 gate's too.
+# (floor_row). Neither a full project share nor a firing finding leaves a row out: each holds starts, never the queue.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
   [[ " ${2:-} " != *" cleanup "* ]] || CLEANUP_ONLY=1
@@ -161,7 +141,7 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 ROWS_HELD='' FILLED_PROJECTS='' FLOOR_SHORT=''
+  FILLED=0 FILLED_PROJECTS='' FLOOR_SHORT=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
@@ -169,35 +149,6 @@ fill_day() {
   load_pool_idle   # once, before the judge's and the picks' subshells
   [ "${2:-}" = gated ] || judge_once || return 1
   picked=$(day_picks 999)
-  # While a project's share is full, the fill passes over that project's rows but #red ones and #requested ones in
-  # the human's words (no `agent` in asker_map), the cleanup floor's included: a row's item comes from
-  # the board, so share_held would hold any other. It lets go when nothing else can start: a low-water
-  # fill with no other row and nothing runnable in the queue takes the held rows too.
-  if share_full; then
-    local kept
-    asker_map
-    kept=$(jq -c --argjson s "$SHARE_STATE" --argjson askers "$ASKER_MAP" '(.project // "") as $p
-      | (.key // "") as $id
-      | select(($s.projects[$p].full // false | not) or ((.text // "") | test("(^|\\s)#red(\\s|$)"))
-          or (((.text // "") | test("(^|\\s)#requested(\\s|$)")) and $askers[$id] != "agent"))' <<<"$picked")
-    if [ -n "$kept" ] || [ -n "${2:-}" ] || [ -n "$(runnable 2>/dev/null)" ]; then
-      [ "$kept" = "$picked" ] || say "the project share is full for $(share_full_names), so the board fills from other projects"
-      picked=$kept
-    fi
-  fi
-  # A row a firing finding would hold stays on the board with its rank, and is promoted once the finding clears:
-  # queued, it could not start and still counted against the admission cap. On 2026-11-28 26 of 29 queued items
-  # were unity-core-playground rows promoted while starved pool:unity and the repo's landing queue (20 PRs over
-  # 15) held them, so the queue sat at the cap and each exempt add carried it past (queue-over-cap, ar-5767).
-  # A pass that promotes nothing for it is BLOCKED by the finding (ROWS_HELD, settle_board), as a held queue is.
-  if [ -n "$picked" ]; then
-    local held
-    picked=$(finding_held_rows "$picked") || { FILL_HELD="fleet-bench findings unreadable, which would hold whatever is promoted"; say "fill: $FILL_HELD"; return 0; }
-    held=$(jq -rs '[.[] | select(.held_by != null) | "\(.key) (\(.held_by))"]
-      | select(length > 0) | .[:3] + (if length > 3 then ["\(length - 3) more"] else [] end) | join(", ")' <<<"$picked")
-    picked=$(jq -c 'select(.held_by == null)' <<<"$picked")
-    [ -z "$held" ] || { ROWS_HELD="finding firing: $held, every board row it holds waits"; say "fill: $ROWS_HELD"; }
-  fi
   if [ -n "${3:-}" ]; then
     local committed rest
     committed=$(jq -c 'select(.gated == true)' <<<"$picked"); committed=$(head -n "$3" <<<"$committed")

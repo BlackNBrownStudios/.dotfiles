@@ -81,7 +81,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           projects takes a project: `hub tab projects agent-runtime` opens its rows (a name
           no card has opens every project's rows searched for it, as `/` would); sessions takes
           `runners/RUNNER` (`hub tab sessions runners/inbox-triage` opens its page, as the
-          retired `fleet RUNNER` does), `sessions/ID` a session or an inner tab, queue an
+          retired `fleet RUNNER` does), `sessions/ID` a session or an inner tab, flow an
           item's slug, and board a row's `id:=ar-1`: what each link in hub_core::links opens
   tabs    the landed tabs as id<TAB>title<TAB>question, in layout order (control-menu)
   ci      the CI runners board: one line per slot and queued job (hub_core::ci); --json gives it
@@ -1036,7 +1036,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     if app.tab == Tab::Home {
         app.read_home();
     }
-    if app.tab == Tab::Queue {
+    if app.tab == Tab::Flow {
         app.read_candidates();
     }
     if app.tab == Tab::Sessions {

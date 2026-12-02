@@ -209,6 +209,13 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .rdetail { order: 99; flex-basis: 100%; padding: 6px 2px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .rstop { color: var(--b-needs); font-weight: 600; } .rphead { font-weight: 600; margin-top: 4px; }
 .rprob { display: block; font: var(--fs-xs) var(--mono); color: inherit; text-decoration: none; padding: 1px 0; } a.rprob:hover { text-decoration: underline; }
+/* An arrow is a square on the rail where a state is a dot; a loop or an exit is one button on its own line. */
+.rnode.arrow .rdot { border-radius: 2px; width: 10px; height: 10px; margin-left: -5px; top: 4px; }
+.rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
+.rmoves { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 2px 0; font-size: var(--fs-sm); }
+.rmhead { color: var(--muted); min-width: 7.5em; }
+.rmove { border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; color: inherit; font: inherit; padding: 0 8px; cursor: pointer; }
+.rmove.sel { outline: 2px solid var(--accent); outline-offset: 1px; } .rmove:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }
   .rnode { flex-direction: row; gap: 10px; padding: 4px 2px 4px 22px; flex: none; }

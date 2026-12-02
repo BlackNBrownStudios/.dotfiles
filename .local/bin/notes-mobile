@@ -2,7 +2,7 @@
 # notes-mobile: one-tap entry into today's daily note.
 #
 # With a PC named in ~/.config/notes-mobile/host, a tap opens that PC's hub on today's
-# daily note (`tmx root hub`, what Prefix+N does there): one note, one editor, nothing to
+# daily note (`tmx root hub`, what Prefix+C-n does there): one note, one editor, nothing to
 # sync. Without one, or when the PC cannot be reached, it pulls, opens today's `~/.notes`
 # daily note in neovim inside a persistent tmux session here, then pushes on exit.
 # Designed for the Termux:Widget home-screen shortcut (~/.shortcuts/notes) but works on
@@ -61,7 +61,7 @@ HUB_HOST=""
 # with "the hub session's connection dropped" (both are ssh exit 255).
 hub_reachable() { ssh "${SSH_OPTS[@]}" "$HUB_HOST" true </dev/null >/dev/null 2>&1; }
 
-# The PC's hub landing (`tmx root hub`, Prefix+N there) inside a phone tmux session, for the
+# The PC's hub landing (`tmx root hub`, Prefix+C-n there) inside a phone tmux session, for the
 # reason the phone copy uses one: a tap kills the previous tap's session, whose Termux client
 # then exits 0 and Termux closes it, and the fresh `tmx root` re-points the hub at today.
 # Prefix and status off, so every key reaches the PC's tmux. A failure on the PC stays on

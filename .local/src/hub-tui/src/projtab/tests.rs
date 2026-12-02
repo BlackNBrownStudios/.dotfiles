@@ -182,7 +182,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     let flight = draw(&busy, Some(&pg), &pv).join("\n");
     assert!(
         flight.contains(&format!(
-            "In flight: 1 running -> Queue (project:{0})  (hub --tab queue --q 'project:{0}')",
+            "In flight: 1 running -> Flow (project:{0})  (hub --tab flow --q 'project:{0}')",
             busy.name
         )),
         "{flight}"

@@ -145,17 +145,6 @@ share_count() {
   share_set "$(jq -c --argjson it "$1" '($it.project // "") as $p | .total += 1 | if .projects[$p] then .projects[$p].n += 1 else . end' <<<"$SHARE_STATE")"
 }
 
-# share_full -- rc 0 while any project's share is at or over its cap.
-share_full() { share_state; [ "$(jq -r .full <<<"$SHARE_STATE")" = true ]; }
-
-# share_full_names -> the projects whose share is full, each with its count: "agent-runtime (54 of 467
-# starts in 24h, cap 10%)", comma-joined.
-share_full_names() {
-  share_state
-  jq -r --argjson h "$DISPATCH_PROJECT_SHARE_H" '.total as $t | [.projects | to_entries[] | select(.value.full)
-    | "\(.key) (\(.value.n) of \($t) starts in \($h)h, cap \(.value.cap)%)"] | join(", ")' <<<"$SHARE_STATE"
-}
-
 # share_floor -> the floor a pass starts on whose items the project share never holds, its door: `sprint`
 # (SPRINT_PASS, which runs with HUMAN_PASS), `human floor` (HUMAN_PASS), `chain floor` (CHAIN_PASS; live_chains counts
 # by this door) or `trainee` (TRAINEE_PASS); off those floors, nothing.
@@ -191,42 +180,11 @@ share_door_of() {
   return 0
 }
 
-# held_return -- each queued item from a board row that has waited DISPATCH_STARVED_MIN or longer and that
-# the project share cap (share_why) or a firing finding (finding_hold) holds goes back to its row (agent-queue
-# return): a share-held item does not sit in the queue's order, and the fill promotes the row again once the hold
-# clears (a finding-held row stays on the board, ar-5767). Held in queued/, a let-go fill's leftovers sat
-# behind every other project's fresh row: ar-3412 and four more 9h on 2026-11-21, the queued age p90 494m
-# against its 420m bound (watch queue-age, ar-4554); on 2026-11-28 the landing-queue finding held 19
-# unity-core-playground items 5h and more, and the p90 read 667m. A finding returns no item the share cap
-# would pass (share_passes: work held, red, the human's ask, urgent or plan phase) and no urgent one. A
-# canary has no row: one its pinned source holds goes back to its lane first (canary_return), and canary_top_up
-# skips a Claude lane's task of a full project (--off-claude <projects>, ar-5406). A sprint row is left to its
-# floor (sprint_floor_start). Unread findings return only what the share cap holds. Run after the pass, so the
-# floors and the let-go have started what they would.
+# held_return -- a canary queue item its pinned source holds goes back to its lane (canary_return) once it has
+# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: a finding or the project share cap
+# holds starts, never the queue (the human, 2026-12-01: nothing stops board -> queue but the cap). Run after the pass.
 held_return() {
-  local cut it slug why err share=0 found=0
-  cut=$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)
-  canary_return "$cut"
-  share_full && share=1
-  load_findings && [ -n "${FIRING}${DEEP_LANDING}" ] && found=1
-  [ "$share$found" != 00 ] || return 0
-  while IFS= read -r it; do
-    [ -n "$it" ] || continue
-    why=''
-    [ "$share" = 0 ] || why=$(share_why "$it")
-    if [ -z "$why" ] && [ "$found" = 1 ] &&
-      jq -e "$SHARE_JQ"'(share_passes or .priority == "urgent") | not' <<<"$it" >/dev/null 2>&1; then
-      why=$(finding_hold "$it"); why=${why:+finding $why}
-    fi
-    [ -n "$why" ] || continue
-    slug=$(jq -r .slug <<<"$it")
-    if ! err=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "queued ${DISPATCH_STARVED_MIN}m or more and held by the $why: its row waits for room" 2>&1 >/dev/null); then
-      say "queue item $slug stays queued, held by the $why: agent-queue return refused it${err:+: ${err//$'\n'/; }}"; continue
-    fi
-    say "returned queue item $slug to its board row: the $why"
-    logline "returned queue item $slug to its board row: held by the $why"
-  done < <(agent-queue list --json --state queued 2>/dev/null |
-    jq -c --arg cut "$cut" 'select((.from // "") | startswith("board:")) | select((" " + (.tags // "") + " ") | contains(" sprint ") | not) | select((.queued // "") != "" and .queued <= $cut)' 2>/dev/null)
+  canary_return "$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)"
   return 0
 }
 
@@ -234,8 +192,7 @@ held_return() {
 # `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work, else "finding <held_by>"), and clears
 # it with an `outside_cleared` stamp once that red no longer holds it, so `ready` and the queued age
 # count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The landing queue (DEEP_LANDING) is a
-# dispatch gate, not another red, so it is left out, as are the starved pools an urgent item goes past
-# (pool_pass). The item keeps no hold, so the pass weighs it as before. Unread findings change no mark.
+# dispatch gate, not another red, so it is left out. The item keeps no hold, so the pass weighs it as before. Unread findings change no mark.
 # Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
 # a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
 # made the p90 436m against its 420m bound, while each outage had its own watch.
@@ -250,7 +207,7 @@ outside_mark() {
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
     fi
-    [ -n "$why" ] || { why=$(DEEP_LANDING='' POOL_PASSED=0 finding_hold "$it"); why=${why:+finding $why}; }
+    [ -n "$why" ] || { why=$(DEEP_LANDING='' finding_hold "$it"); why=${why:+finding $why}; }
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
     slug=$(jq -r .slug <<<"$it")
@@ -450,21 +407,18 @@ sync_sprint_tags() {
 # turned dispatchable could wait behind queued off-sprint low items, and an urgent one the sprint floor never
 # saw (ar-3816). <room> is the pass's room: it queues up to that or low_water, whichever is more,
 # as the low-water fill does, under the queue cap. Nothing to do with no unstarted open sprint row
-# (SPRINT_PROJECT), under a gate the sprint floor's start would stop at (gate under HUMAN_PASS), at the queue
-# cap, or in a dry run. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
+# (SPRINT_PROJECT), at the queue cap, or in a dry run: a gate stops the floor's start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
 # pass's own fill still judges every new row; a judge that fails here fails rc 1 with SPRINT_JUDGE_RC and
 # SPRINT_JUDGE_WHY set, which cmd_run makes the pass's, so the pass calls a failing judge once.
 sprint_top_up() {
-  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0 ROWS_HELD=''
+  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   sprint_rows_ready
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
-  [ -z "$(HUMAN_PASS=1 gate)" ] || return 0
   want=$(low_water); [ "${1:-0}" -le "$want" ] || want=$1
   qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
-  load_findings || return 0
   if ! fill_day "$want" sprint; then
     SPRINT_JUDGE_RC=$JUDGE_RC SPRINT_JUDGE_WHY=$JUDGE_WHY
     say "sprint: $(judge_failed), so no sprint row was queued ahead of the queue pass"
@@ -517,19 +471,17 @@ ask_rows_load() {
 # the human floor and the preempt only ever saw a QUEUED fresh ask, and the board fill does not run at a full
 # target or past a gate, so a row asked today sat as a row until the pace cleared (ar-3471, as sprint_top_up
 # for ar-3816). It only queues: what starts is the human floor's and the preempt's, past the same gates.
-# Nothing to do with no fresh ask row, under a gate the human floor's start would stop at (gate under
-# HUMAN_PASS), at the queue cap, or in a dry run. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
+# Nothing to do with no fresh ask row, at the queue cap, or in a dry run: a gate stops the floor's start,
+# never the queueing. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
 # a judge that fails rc 1 with ASK_JUDGE_RC and ASK_JUDGE_WHY set, which cmd_run makes the pass's.
 ask_top_up() {
-  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0 ROWS_HELD=''
+  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   ask_rows_load
   want=${#ASK_ROW[@]}
   [ "$want" -gt 0 ] || return 0
-  [ -z "$(HUMAN_PASS=1 gate)" ] || return 0
   qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
-  load_findings || return 0
   if ! fill_day "$want" ask; then
     ASK_JUDGE_RC=$JUDGE_RC ASK_JUDGE_WHY=$JUDGE_WHY
     say "ask: $(judge_failed), so no fresh ask row was queued ahead of the queue pass"
@@ -766,44 +718,23 @@ landing_deep() {
     | select(.d > $max) | "\(.p)\t\(.d)"' "$FLEET_STATE_FILE" 2>/dev/null)
 }
 
-# pool_pass <item json> <held_by output> -- an urgent item held by starved pools alone goes past them,
-# one a pass (POOL_PASSED, set by the start it made): its few CI jobs cost the pool less than the red
-# it fixes left open. On 11-22 the hold kept urgent ucp-3033 queued 100 min while 25 other items
-# started (ar-3172, ask hqkYtZ). Any other finding still holds it.
-pool_pass() {
-  [ -n "$2" ] && [ "${POOL_PASSED:-0}" = 0 ] && [ "$(jq -r .priority <<<"$1")" = urgent ] &&
-    ! tr ',' '\n' <<<"$2" | grep -qv '^starved pool:'
-}
-
-# finding_hold <item json> -> the findings in FIRING that hold the item (held_by), less the starved
-# pools an urgent item goes past (pool_pass): the test the reserve, preempt and starved share with the pick.
-finding_hold() {
-  local h; h=$(held_by "$1" "$FIRING")
-  pool_pass "$1" "$h" || printf '%s' "$h"
-}
+# finding_hold <item json> -> the findings in FIRING that hold the item (held_by): the test the reserve,
+# preempt and starved share with the pick.
+finding_hold() { held_by "$1" "$FIRING"; }
 
 # held_by <item json> <findings> -> "<rule> <scope>" of each firing finding that holds this item,
-# comma-joined, else nothing. A starved pool holds the items whose repo has jobs waiting in it (all
-# of them when the finding names no repos), and only when capacity or admission binds: a pool starved on labels
-# (bind "labels": slots sit free, or the jobs are pinned to one host; bind "off": the pool has no slots at all, ar-7201) gains nothing from a session
-# not starting, since its gate asks for a different label. On 2026-11-05 a frame sweep pinned to the
-# razer laptop held 6 unity-core-playground items for 7h with the box 80% idle.
-# Admission holds as capacity does: the admitted slots are full, so another session's gate only queues behind them (ar-3132).
+# comma-joined, else nothing. Every firing finding holds every item (firing_findings leaves out the
+# ones that hold nothing).
 # A landing queue deeper than DISPATCH_LANDING_QUEUE_MAX (landing_deep) holds its repo's items too, all
 # but an urgent one (gate-line.py seats an urgent PR ahead of the queue, so it does not wait behind it),
 # a red one (the red on main is often why the queue backs up) and the human's own ask (human_ask), the
 # items the project share cap lets through too.
 held_by() {
-  local repo f rule scope d out=()
+  local repo f d out=()
   repo=$(item_repo "$(jq -r .project <<<"$1")")
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    rule=$(jq -r .rule <<<"$f"); scope=$(jq -r .scope <<<"$f")
-    case "$rule:$scope" in
-      starved:pool:*)
-        jq -e --arg r "$repo" '(.bind | IN("labels", "off") | not) and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
-    esac
-    out+=("$rule $scope")
+    out+=("$(jq -r '"\(.rule) \(.scope)"' <<<"$f")")
   done <<<"$2"
   if [ -n "$repo" ] && [ -n "${DEEP_LANDING:-}" ] && ! jq -e "$HUMAN_ASK_JQ"'
       .priority == "urgent" or ((" " + (.tags // "") + " ") | contains(" red ")) or human_ask' <<<"$1" >/dev/null; then
@@ -819,13 +750,15 @@ held_by() {
 # A blind finding is not one: it says a reader has a gap (a worktree name the merges source cannot
 # map, say), not that new work would make anything worse, so it holds nothing. Nor is a throughput
 # drop: it names no stage that binds, so holding starts on it lowers the merges and live sessions
-# it waits on, and it clears only once the fleet has starved to its demand floor (ar-3991); the
-# stage it could mean holds on its own (a starved pool that binds on capacity or admission).
-# Each line is {rule, scope, repos, bind}; held_by decides which items a finding is about.
+# it waits on, and it clears only once the fleet has starved to its demand floor (ar-3991). Nor is a
+# starved CI pool, on any bind: CI queues its own jobs and each PR waits at its gate, so a session held
+# back frees no slot, it only idles. On 2026-12-01 starved pool:unity held every game row on the board
+# from 20:41 while the fleet ran under its pace target (the human: block none).
+# Each line is {rule, scope}.
 firing_findings() {
   jq -c --argjson now "$(date +%s)" --argjson fresh "$DISPATCH_FINDING_FRESH_MIN" '
-    select(.rule == "starved")
-    | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope, repos, bind}'
+    select(.rule == "starved" and ((.scope // "") | startswith("pool:") | not))
+    | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope}'
 }
 
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)

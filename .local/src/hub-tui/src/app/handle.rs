@@ -93,7 +93,7 @@ impl App {
         if (home || self.tab == Tab::Schedules) && self.schedules_due() {
             self.read_schedules();
         }
-        if self.tab == Tab::Queue {
+        if self.tab == Tab::Flow {
             self.read_pipeline();
         }
         if self.tab == Tab::Log {
@@ -549,7 +549,7 @@ impl App {
         if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('d' | 'u'))
         {
             let half = (self.page / 2).max(1);
-            if self.tab == Tab::Queue {
+            if self.tab == Tab::Flow {
                 self.queue_key(k);
                 self.read_history();
             } else if k.code == KeyCode::Char('d') {
@@ -582,7 +582,7 @@ impl App {
         if self.tab == Tab::Sessions && self.sessions_key(k) {
             return true;
         }
-        if self.tab == Tab::Queue {
+        if self.tab == Tab::Flow {
             let took = self.queue_key(k);
             self.read_history();
             if took {
@@ -695,7 +695,7 @@ impl App {
         if self.tab == Tab::Costs {
             self.read_costs();
         }
-        if self.tab == Tab::Queue {
+        if self.tab == Tab::Flow {
             self.read_candidates();
             self.read_pipeline();
         }
@@ -772,7 +772,7 @@ impl App {
         true
     }
 
-    /// `hub tab 'queue <word>'`: the Queue table under that word; an item's slug also selects
+    /// `hub tab 'flow <word>'`: the Flow table under that word; an item's slug also selects
     /// the item and opens its record, as `#queue/<slug>` does on the web.
     pub(super) fn open_queue(&mut self, q: &str) {
         self.qv.open(q);
@@ -928,7 +928,7 @@ impl App {
                     }
                 }
             }
-            (Tab::Queue, Some(q)) => self.open_queue(&q),
+            (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
             // tab; any other word is a session to open.
             (Tab::Sessions, Some(q)) => match crate::innertabs::named(sessions_tab(), &q) {

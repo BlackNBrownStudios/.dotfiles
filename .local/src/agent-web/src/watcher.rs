@@ -346,7 +346,7 @@ pub(super) fn renamed_state_dirs() -> Vec<PathBuf> {
 pub(super) const STAGES_EVENT: &str = r#"{"kind":"stages"}"#;
 pub(super) static STAGES_FILE: std::sync::LazyLock<PathBuf> =
     std::sync::LazyLock::new(|| hub_core::stages::Paths::from_env().stages);
-/// fleet-dispatch wrote its Candidates snapshot: the Queue tab reads the counts afresh.
+/// fleet-dispatch wrote its Candidates snapshot: the Flow tab reads the counts afresh.
 pub(super) const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
 /// A Sentinel watch changed state: the Alerts tab reads afresh.
 pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
@@ -374,7 +374,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     if p == *STAGES_FILE {
         return Some(STAGES_EVENT.to_string());
     }
-    // fleet-dispatch's ranked snapshot, replaced by a rename: the Queue tab's Candidates counts.
+    // fleet-dispatch's ranked snapshot, replaced by a rename: the Flow tab's Candidates counts.
     if p == boards::candidates_file() {
         return Some(CANDIDATES_EVENT.to_string());
     }

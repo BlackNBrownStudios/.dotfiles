@@ -335,7 +335,7 @@
         "exec": "$HOME/.config/waybar/modules.sh gate custom/queue $HOME/.config/waybar/queue.sh",
         "signal": 10,
         "hide-empty-text": true,
-        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab queue",
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup",
         "tooltip": true
     },
