@@ -21,6 +21,8 @@ CURL
 # feed <host> <incidents json array>
 feed() { printf '{"incidents":%s}' "$2" > "$SANDBOX/feeds/$1.json"; }
 inc() { printf '{"name":"%s","impact":"%s","components":[%s]}' "$1" "$2" "$3"; }
+# cf <product>...: Cloudflare components from its "Sites and Services" group, comma-joined
+cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id":"1km35smx8p41"}' "$n")"); done; local IFS=,; echo "${out[*]}"; }
 
 @test "no incidents anywhere is all clear" {
   run "$REPO_ROOT/.local/bin/provider-status"
@@ -48,32 +50,41 @@ inc() { printf '{"name":"%s","impact":"%s","components":[%s]}' "$1" "$2" "$3"; }
   assert_line 'Cloudflare: Network issues (major)'
 }
 
-@test "a major Cloudflare incident trips unless it names only products we do not run" {
-  feed www.cloudflarestatus.com "[$(inc 'Magic Transit degraded' major '{"name":"Magic Transit"}')]"
+@test "a major Cloudflare incident trips only on a product the fleet uses or a region" {
+  feed www.cloudflarestatus.com "[$(inc 'Magic Transit degraded' major "$(cf 'Magic Transit')")]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_success
   assert_output ''
 
-  feed www.cloudflarestatus.com "[$(inc 'Spectrum down' critical '{"name":"Spectrum"},{"name":"Magic Transit"}')]"
+  feed www.cloudflarestatus.com "[$(inc 'Spectrum down' critical "$(cf Spectrum 'Magic Transit')"),$(inc 'Elevated errors for R2 uploads' major "$(cf R2)"),$(inc 'Workers down' critical "$(cf Workers)")]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_success
+  assert_output ''
 
-  feed www.cloudflarestatus.com "[$(inc 'Magic Transit degraded' major '{"name":"Magic Transit"}'),$(inc 'Edge errors' major '{"name":"Magic Transit"},{"name":"CDN/Cache"}'),$(inc 'Workers down' critical '{"name":"Workers"}'),$(inc 'Tunnel flaps' minor '{"name":"Tunnel"}')]"
+  feed www.cloudflarestatus.com "[$(inc 'Magic Transit degraded' major "$(cf 'Magic Transit')"),$(inc 'Edge errors' major "$(cf 'Magic Transit' 'CDN/Cache')"),$(inc 'Workers AI down' critical "$(cf 'Workers AI')"),$(inc 'IAD degraded' major '{"name":"Ashburn, VA, United States - (IAD)","group_id":"4l01sk5cdn5c"}'),$(inc 'Tunnel flaps' minor "$(cf Tunnel)")]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Cloudflare: Edge errors (major)'
-  assert_line 'Cloudflare: Workers down (critical)'
+  assert_line 'Cloudflare: Workers AI down (critical)'
+  assert_line 'Cloudflare: IAD degraded (major)'
   assert_line 'Cloudflare: Tunnel flaps (minor)'
   refute_line --partial 'Magic Transit degraded'
+
+  # a component with no group, or a region beside an unused product, still counts
+  feed www.cloudflarestatus.com "[$(inc 'Ungrouped' major '{"name":"New thing"}'),$(inc 'R2 and IAD' major "$(cf R2),{\"name\":\"Ashburn, VA, United States - (IAD)\",\"group_id\":\"4l01sk5cdn5c\"}")]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Cloudflare: Ungrouped (major)'
+  assert_line 'Cloudflare: R2 and IAD (major)'
 }
 
 @test "a Cloudflare Dashboard-only incident stays clear, Dashboard plus API trips" {
-  feed www.cloudflarestatus.com "[$(inc 'Email Delivery Delays' critical '{"name":"Dashboard"}')]"
+  feed www.cloudflarestatus.com "[$(inc 'Email Delivery Delays' critical "$(cf Dashboard)")]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_success
   assert_output ''
 
-  feed www.cloudflarestatus.com "[$(inc 'Dashboard and API issues' major '{"name":"Dashboard"},{"name":"API"}')]"
+  feed www.cloudflarestatus.com "[$(inc 'Dashboard and API issues' major "$(cf Dashboard API)")]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Cloudflare: Dashboard and API issues (major)'
