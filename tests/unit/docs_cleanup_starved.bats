@@ -224,10 +224,14 @@ STUB
   [ ! -e "$AGENTCTL_INBOX/held" ] || fail "the held streak outlived a filed night"
 }
 
-@test "an intake gate refusal (exit 6 that is not the cap) still fails the night" {
+@test "an intake gate refusal (exit 6 that is not the cap) is a NOOP night naming the gate, no held streak (ar-5131)" {
   GATE_REFUSAL='the agent-runtime board is gated' ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
-  assert_failure 1
-  assert_output --partial "the board's intake gate refused pass docs-cleanup-pass-docs"
+  assert_success
+  assert_output --partial "docs-cleanup-pass-docs refused by the board's intake gate, not filed"
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output NOOP
+  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "a gated pass kept a row line"
+  [ ! -e "$AGENTCTL_INBOX/held" ] || fail "a gate refusal started the cap's held streak"
 }
 
 @test "one area filed and one held by the cap is a WORKED night naming both" {
