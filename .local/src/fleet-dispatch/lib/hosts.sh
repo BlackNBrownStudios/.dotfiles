@@ -400,7 +400,7 @@ host_fails() {
 # view runs ssh. After the pass, from the probe it and headroom hold: a worker neither probed has a null free.
 # Written whole or not at all: rows that do not build leave the last one, whose age the bar names.
 hosts_write() {
-  local rows
+  local rows HOST_FAILS
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
   HOST_FAILS=$(host_fails)
