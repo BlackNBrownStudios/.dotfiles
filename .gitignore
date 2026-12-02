@@ -265,6 +265,8 @@ test_notifications.sh
 .config/firefox/bookmarks/
 .config/firefox/simpletabgroups/
 .config/firefox/policies.vdi.json
+# kblab-app: the front door and section hosts (views.conf is public).
+.config/kblab-app/sites.conf
 .local/src/ticket
 .local/src/meeting-notes
 # personal MCP config + agent/notes tooling kept in place but private-overlaid

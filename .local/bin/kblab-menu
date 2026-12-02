@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# kblab-menu: fuzzy-pick a home-lab site and open it. Bound to Super+K in
+# kblab-menu: fuzzy-pick a home-lab site and open it in the kblab panel. Bound to Super+K in
 # hypr/conf/keybindings.lua. Type any part of the name, group or address.
 #
 # Sites come from the ingress manifests through home-config's gen-ha-launcher.py
-# --list-sites, so the list is never kept by hand and no host lives in this repo.
-# Opening a site that is already open lands in its tab through the tab-keeper
-# extension (.config/firefox/tab-keeper).
+# --list-sites, so the list is never kept by hand and no host lives in this repo. The
+# panel's sections (kblab-app sections) come first, then every other site. kblab-app
+# focuses a site's window when it is open and opens one in the panel when it is not.
 set -euo pipefail
 
 MENU_TITLE=kblab MENU_WIDTH=700
@@ -15,15 +15,17 @@ MENU_TITLE=kblab MENU_WIDTH=700
 gen="${HOME_CONFIG:-$HOME/dev/home/home-config}/scripts/ingress/gen-ha-launcher.py"
 [ -f "$gen" ] || { notify "home-config not found: $gen"; exit 1; }
 
+app="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/kblab-app"
+
 # One line per site: name | group | url. The url stays last so the selection can
-# be cut back to it.
-lines=$("$gen" --list-sites | awk -F'\t' '{print $1 "  |  " $2 "  |  " $3}') \
-    || { notify "could not list sites from $gen"; exit 1; }
-choice=$(sort -f <<<"$lines" | menu "kblab") || exit 0
+# be cut back to it. A site that is also a section is listed once, as the section.
+sites=$("$gen" --list-sites) || { notify "could not list sites from $gen"; exit 1; }
+sections=$("$app" sections) || sections=""
+lines=$(awk -F'\t' '$2 != "" { print $1 "  |  section  |  " $2 }' <<<"$sections"
+    awk -F'\t' 'NR == FNR { s[$2] = 1; next } !($3 in s) { print $1 "  |  " $2 "  |  " $3 }' \
+        <(printf '%s\n' "$sections") <(printf '%s\n' "$sites") | sort -f)
+choice=$(menu "kblab" <<<"$lines") || exit 0
 url=${choice##*  |  }
 [ -n "$url" ] || exit 0
 
-xdg-open "$url" >/dev/null 2>&1
-if command -v hyprctl >/dev/null 2>&1; then
-    hyprctl dispatch 'hl.dsp.focus({ window = "class:^(firefox)$" })' >/dev/null
-fi
+exec "$app" open "$url"
