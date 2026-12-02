@@ -8,7 +8,7 @@
 #     --why "reason"    why you recommend it, one sentence; shown under that option
 #     --context "why"   the background the human needs; the question itself stays one line.
 #                       It opens with one plain-words line defining every session term the
-#                       question, options and --why use; post refuses a term it never names
+#                       question, options and --why use; post warns on a term it never names
 #     --session s       the asking session; default the caller's tmux session
 #     --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
 #                       outage, auth): a pending ask on the same blocker takes this session instead
