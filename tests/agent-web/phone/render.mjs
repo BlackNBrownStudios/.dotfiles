@@ -477,7 +477,9 @@ async function appsCheck(browser, page0) {
           expect((await visibleLinks(page)) === 0, `${name}: the app links show before the button is used`);
           expect((await state(page)).expanded === "false", `${name}: aria-expanded is not false when closed`);
           let reached = false;
-          await page.evaluate(() => document.activeElement?.blur());
+          // The walk starts at the top of the page: a blur alone leaves Chromium's Tab start at the
+          // `#home` fragment once its section is shown, and Home holds more links than the walk.
+          await page.evaluate(() => { const b = document.body; document.activeElement?.blur(); b.tabIndex = -1; b.focus(); b.removeAttribute("tabindex"); });
           for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press("Tab"); reached = (await state(page)).focused; }
           expect(reached, `${name}: Tab does not reach the Apps button`);
           if (reached) {
