@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # pool-test-failures: the runner pool's failing-test ledger, read from red Tests runs' summary
-# artifacts (ar-171, ucp-2536). gh is a stub on PATH that serves a canned run list; the playground's
-# summaries come from a stub of its artifactStore lister (the home store), and a project with no
-# artifactStore reads GitHub's artifacts through gh. Each call is logged, so a run is never read twice.
+# artifacts (ar-171, ucp-2536, ar-5734). gh is a stub on PATH that serves a canned run list; the
+# summaries come from a stub of the playground's artifactStore lister (the home store), and a project
+# with no artifactStore is refused. Each call is logged, so a run is never read twice.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -20,7 +20,7 @@ setup() {
   git -C "$SANDBOX/pg" worktree add -q -b feat/x "$SANDBOX/pg-agent-1" 2>/dev/null
   export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
   # unity-core-playground declares its artifactStore, so its summaries are read from the home store;
-  # "other" has none, so its are read from GitHub.
+  # "other" has none, so it is refused.
   printf '{"paths":{"%s":"unity-core-playground"},"trackers":{"unity-core-playground":{"github":"Org/pg","artifactStore":".github/actions/artifact/artifact.py"},"other":{"github":"Org/other"}}}\n' "$SANDBOX/pg" > "$PROJECT_MAP_FILE"
   mkdir -p "$SANDBOX/pg/.github/actions/artifact"
   cat > "$SANDBOX/pg/.github/actions/artifact/artifact.py" <<'PY'
@@ -46,26 +46,14 @@ case "$1 $2" in
   "run list") [ -f "$GHD/list.fail" ] && exit 1
     while [ $# -gt 0 ] && [ "$1" != --jq ]; do shift; done
     jq -r "$2" "$GHD/runs.json" ;;
-  "api "*) id="${2#*runs/}"; id="${id%%/*}"
-    while [ $# -gt 0 ] && [ "$1" != --jq ]; do shift; done
-    jq -r "$2" "$GHD/artifacts.$id.json" ;;
-  "run download") id="$3"; [ -f "$GHD/download.$id.fail" ] && exit 1
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        -D) dir="$2"; shift 2 ;;
-        -n) mkdir -p "$dir/$2"; cp "$GHD/$id.$2.txt" "$dir/$2/summary.txt"; shift 2 ;;
-        *) shift ;;
-      esac
-    done ;;
 esac
 SH
 }
 
-# artifacts <run id> <name>...: the run's artifacts, in the store (live ones only) and in GitHub's list (with an expired one that is never read).
+# artifacts <run id> <name>...: the run's artifacts in the store.
 artifacts() {
   local id="$1"; shift
   printf '%s\n' "$@" > "$GHD/store.$id"
-  jq -n --args '{artifacts: ([$ARGS.positional[] | {name: ., expired: false}] + [{name: "playmode-shard-9", expired: true}])}' "$@" > "$GHD/artifacts.$id.json"
 }
 
 @test "cases: each failed case once, from FAIL lines only, across a full run's summary and its shards" {
@@ -99,13 +87,12 @@ artifacts() {
   assert_success
   # oldest first; a branch with no worktree here is -
   [ "$(cat "$LEDGER")" = "$(printf '%s\tpg-agent-1\tfeat/x\tP.B.One\n%s\t-\tfeat/y\tP.E.One' "$t1" "$t2")" ]
-  # only the summary artifacts are read, never the logs, the plan or an expired one; one get each, and GitHub is never asked
+  # only the summary artifacts are read, never the logs or the plan; one get each, and GitHub is never asked for one
   run grep 'store get' "$GHD/calls.log"
   assert_output --partial 'get playmode-shard-1 --run 101'
   assert_output --partial 'get playmode-shard-2 --run 101'
   refute_output --partial 'test-runs'
   refute_output --partial 'playmode-plan'
-  refute_output --partial 'shard-9'
   run grep -E 'runs/|run download' "$GHD/calls.log"
   assert_failure
   run grep -E 'runs/(505|606)|run (505|606)' "$GHD/calls.log"
@@ -161,21 +148,14 @@ artifacts() {
   assert_output --partial 'no checkout of nope'
 }
 
-@test "sync: a project with no artifactStore reads its summaries from GitHub's artifacts, the store is never asked" {
-  local at; at="$(date -u -d '-10 min' +%FT%TZ)"
+@test "sync: a project with no artifactStore exits 2 before any run is listed: GitHub holds no summaries" {
   git init -q -b main "$SANDBOX/ot"
   jq --arg p "$SANDBOX/ot" '.paths[$p] = "other"' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.tmp" && mv "$PROJECT_MAP_FILE.tmp" "$PROJECT_MAP_FILE"
-  jq -n --arg at "$at" '[{databaseId: 808, attempt: 1, event: "workflow_dispatch", headBranch: "feat/o", updatedAt: $at}]' > "$GHD/runs.json"
-  artifacts 808 playmode-shard-1 playmode-plan
-  printf 'FAIL  BPlayTests  ==> 1/3 passed\tcases:\tP.B.One\n' > "$GHD/808.playmode-shard-1.txt"
+  echo '[]' > "$GHD/runs.json"
   POOL_FAILURES_PROJECT=other run "$SUBJECT" sync
-  assert_success
-  [ "$(cut -f3,4 "$LEDGER")" = "$(printf 'feat/o\tP.B.One')" ]
-  run grep 'run download 808' "$GHD/calls.log"
-  assert_output --partial '-n playmode-shard-1'
-  refute_output --partial 'playmode-plan'
-  run grep -c '^store ' "$GHD/calls.log"
-  assert_output 0
+  assert_failure 2
+  assert_output --partial 'other declares no artifactStore'
+  [ ! -e "$GHD/calls.log" ]
 }
 
 @test "sync: a failed store listing is an unreadable run, tried again; a missing lister or slug exits 2" {

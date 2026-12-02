@@ -154,7 +154,8 @@ keyed_row_left() {
   printf '%s\n' '#!/usr/bin/env bash' 'echo called >> "$NOTES_FIXTURE/model.log"' 'cat > "$NOTES_FIXTURE/prompt.txt"' \
     'if [ "$(grep -cE "^[0-9]+\. \[" "$NOTES_FIXTURE/prompt.txt")" -gt 2 ]; then exit 76; fi' \
     'cat "$NOTES_FIXTURE/model.out"' >"$SANDBOX/bin/model-stub"
-  INBOX_TRIAGE_MAX=8 INBOX_TRIAGE_PASSES=2 run "$TRIAGE"
+  agent_conf_set inbox-triage INBOX_TRIAGE_MAX 8
+  INBOX_TRIAGE_PASSES=2 run "$TRIAGE"
   assert_success
   assert_output --partial 'route: the call stopped at its per-call cap with 5 items; the next carries 2'
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" = 2 ] || fail "model calls: $(wc -l < "$NOTES_FIXTURE/model.log")"
@@ -166,7 +167,8 @@ keyed_row_left() {
 @test "a failed call that is not a cap leaves the batch at its max (negative control)" {
   sheet '- one\n- two\n- three\n' ''
   printf '#!/usr/bin/env bash\necho called >> "$NOTES_FIXTURE/model.log"\nexit 1\n' >"$SANDBOX/bin/model-stub"
-  INBOX_TRIAGE_MAX=8 run "$TRIAGE"
+  agent_conf_set inbox-triage INBOX_TRIAGE_MAX 8
+  run "$TRIAGE"
   assert_failure
   assert_output --partial 'batch 8'
   [ ! -e "$HOME/.local/state/agentctl/inbox-triage/batch" ] || fail "a plain failure resized the batch"
@@ -905,10 +907,10 @@ keyed_row_left() {
   assert_output --partial 'Open rows read: 0 (agent 0, human 0) on 0 projects. Judged: 0. Not judged yet: 0.'
 }
 
-@test "--report without --backlog, or with --priority, is refused and asks no model" {
+@test "a bare --report is the intake report, --report with --priority is refused, and neither asks a model" {
   run "$TRIAGE" --report
-  assert_failure 2
-  assert_output --partial '--report goes with --backlog'
+  assert_success
+  assert_output --partial '# Intake answers'
   run "$TRIAGE" --backlog --report --priority
   assert_failure 2
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a model was asked"

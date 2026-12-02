@@ -99,7 +99,7 @@ function fleetBody(d) {
 
 function fleetHead(d) {
   const errs = [...(fst.err ? [fst.err] : []), ...(d.errors || [])];
-  return pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).join(" | ") || "-")}</div>`) +
+  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` + pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).join(" | ") || "-")}</div>`) +
     (errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "") +
     (d.unled ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(d.unled)}</a></div>` : "");
 }
@@ -112,7 +112,8 @@ function dispatchTiles(d) {
   const floor = d.partial ? "+" : "";
   const tiles = kinds.map((k) => tile(k.toUpperCase(), d.counts_24h[k] || 0, verdictColor(k), `${d.counts_7d[k] || 0}${floor} in 7d`)).join("") +
     tile("STARTED", d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
-    tile("REAPED", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h");
+    tile("REAPED", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
+    tile("FILLED", d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
   return `<div class="tiles">${tiles}</div>`;
 }
 
@@ -121,10 +122,10 @@ const firstRows = (list, cap) => (cap == null ? list : list.slice(0, cap));
 
 // The dispatch judge's verdicts the server sent, newest first.
 function dispatchList(d) {
-  const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${cut(v.key)}</td>` +
-    `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
+  const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.lane || "-")}</td><td>${cut(v.key)}</td>` +
+    `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td>${esc(v.exit || "-")}</td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason), v.reason)}</td></tr>`).join("");
-  return `<div class="panel scroll" data-list="dispatch">${rows ? `<table class="tbl"><tr><th class="n" data-role="glance">when</th><th>project</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>${rows}</table>` : `<div class="empty">No verdicts yet.</div>`}</div>`;
+  return `<div class="panel scroll" data-list="dispatch">${rows ? `<table class="tbl"><tr><th class="n" data-role="glance">when</th><th>project</th><th>lane</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th>exit</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>${rows}</table>` : `<div class="empty">No verdicts yet.</div>`}</div>`;
 }
 
 // The runner whose page draws a judge's tiles is the one whose conf names that extras block
@@ -238,11 +239,14 @@ function renderRunner(el) {
   const rv = tblParams(st.views.sessions, RUNNERS_PRE).toString();
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "sessions/runners"), rv)}">All runners</a>`;
   const r = rst.data;
-  if (!r) { paint(el, `<div class="bhead"><span>${esc(runnerName())}</span>${back}</div>${readPanel(rst.err, "Loading...")}`); return; }
+  if (!r) { paint(el, `<div class="bhead"><span>${esc(runnerName())}</span>${back}</div>${readPanel(rst.err, "Loading...")}`, rst.folds); return; }
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
   if (r.errors.length) h += `<div class="panel down">${r.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   if (r.description) h += `<div class="muted">${esc(r.description)}</div>`;
+  // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
+  const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
+  h += `<div class="ovbar">${actBar(`runner:${r.name}`, [...verbs, "runners-reload"], verbs.length ? { target: r.name } : {}, refreshRunner)}</div>`;
   const state = r.state === "running" ? `since ${when(r.running_since)}` : r.enabled ? "" : "disabled in its conf";
   const detail = r.status.detail || "";
   h += `<div class="tiles roomy">` +
@@ -290,7 +294,7 @@ function renderRunner(el) {
     h += fold("sec-d", secHead("", "Instructions"), `<div class="panel"><div class="muted">judge-eval prompts ${esc(r.name)}: its prompt files, schema and the gates it is held to</div>` +
       `<pre class="instr">${esc(r.instructions)}</pre></div>`, { k: "instructions", open: !!rst.folds.instructions });
   }
-  paint(el, h);
+  paint(el, h, rst.folds);
 }
 
 // Log's Judges' verdicts section: the dispatch judge's newest verdicts, then everything the answer
@@ -342,10 +346,6 @@ $("scroll").addEventListener("click", (e) => {
   const row = t.closest("tr.wr");
   if (row) location.hash = row.dataset.href;
 });
-
-$("scroll").addEventListener("toggle", (e) => {
-  if (e.target.closest?.("#ov-runners") && e.target.dataset?.k) rst.folds[e.target.dataset.k] = e.target.open;
-}, true);
 
 const logFleetFeed = pushed("log", ["fleet", "asks", "sessions"], vst.refresh, () => logShows("verdicts"));
 LOG_PARTS.push({ sec: "verdicts", show() { vst.render(); logFleetFeed.show(!vst.data || vst.moved()); }, onEvent: logFleetFeed.onEvent });

@@ -285,6 +285,8 @@ ask_stub() {
   run "$TRIAGE" --dry-run
   assert_success
   refute_output --partial 'did not parse'
+  # The dry run's kept answers dropped, so the sweep asks the model and its prompt is this sweep's.
+  rm -f -- "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"/inbox-triage/intake-*.jsonl
   { jq -cn '{ts: "2026-11-09T20:00:00-05:00", action: "left", from: "outbox", to: "", text: "an old line", why: "x", near: 7, stage: "intake"}'
     jq -cn --arg ts "$(date --iso-8601=seconds)" '{ts: $ts, action: "refused", from: "outbox", to: "", text: "a refused line", why: "x", stage: "intake"}'
   } >"$HOME/.local/state/notes/ingest.jsonl"
@@ -484,7 +486,7 @@ ask_stub() {
   sheet '- a pause menu i can open mid match\n- make the credits roll\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #size/m"], "epic": "epic(ui): a pause menu the player can open mid-match"}' \
     '{"n": 2, "action": "file", "rows": ["feat(credits): roll the credits #size/s"], "epic": "epic(credits): credits that roll"}'
-  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE"
+  AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-triage.service"}' run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
   grep -q '"epic": "epic(<system>)' "$NOTES_FIXTURE/prompt.txt" || fail "the new-epic rule never reached the model"

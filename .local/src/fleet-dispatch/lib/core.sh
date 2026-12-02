@@ -46,6 +46,8 @@ dispatch_conf_load() {
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
+# shellcheck source=../../../lib/accounts.sh
+. "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 
@@ -57,9 +59,34 @@ stage_of() {
   lab_head_tag "$page" $LAB_STAGES
 }
 
-# dispatchable <stage>: agents build from dev on; a draft is still a concept, and no stage is
-# a question for the human, so neither gets a session.
+# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
+# dispatch, draft_scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
+
+# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
+# rollup row and the rows under it (draft_scope) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
+stage_scope() {
+  dispatchable "$1" && return 0
+  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
+}
+
+# draft_scope <board: "<id>\t<row text>" lines> -> the ids a draft project's board dispatches, one a line: its stage rollup rows
+# and every row under one by `#of/`. A rollup is `chore(<area>): meet the <target> stage standard` (project-stage-check files it
+# `chore(stage)`; an older reconcile wrote the first gap's area, mkt-32). It is a parent once a child is filed under it, and
+# dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18). Agent lane only: the
+# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing.
+draft_scope() {
+  awk -F'\t' '
+    { t = $2; sub(/^- \[.\] /, "", t)
+      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) in_scope[$1] = 1
+      if (match(tolower(t), /#of\/[a-z]+-[0-9]+/)) up[$1] = tolower(substr(t, RSTART + 4, RLENGTH - 4)) }
+    END { do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
+          for (k in in_scope) print k }' <<<"$1"
+}
+
+# in_draft_scope <scope: draft_scope's ids> <id> -> rc 0 when the id is one of them.
+in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
@@ -89,19 +116,15 @@ in_repo_dir() {
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
-# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap or
-# settle on the chain log; it has no queue item or session of its own, so it names itself.
+# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
+# rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
+# steps go under their own stage of the registry (stages.json): promote_event, settle_event.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
-
-# tag_of <text> <namespace> -> sets TAG to the value of the row's first `#<namespace>/<value>` tag,
-# or empty. Only the text before a `<!--` marker counts: a tag inside a proof stamp is record, not
-# routing. It sets a global, with no fork: the board walks read several tags a row (ar-3988).
-tag_of() {
-  local body=" ${1%%<!--*}" re="[[:space:]]#$2/([A-Za-z0-9_.-]+)"
-  TAG=''
-  [[ "$body" =~ $re ]] && TAG=${BASH_REMATCH[1]}
-  return 0
-}
+# promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
+promote_event() { chain_event promote "$@" --by fleet-dispatch; }
+# settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
+# (merged -> done), which the registry folds into the land stage.
+settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
@@ -159,12 +182,13 @@ row_kind_set() {
 row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling,
-# only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields.
+# only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields. The file with each
+# live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
+# malformed override row prints nothing, so every caller's "no workers" stop names it.
 workers() {
-  jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
+  settings_json_overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
     | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
-       (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' \
-    "$DISPATCH_WORKERS" 2>/dev/null
+       (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null
 }
 
 # re_icase <text> <ERE> -> 0 when the ERE matches the one-line text case-blind, as `grep -qiE` does, with
@@ -262,22 +286,26 @@ cmd_item_tier() {
   item_tier "$it"
 }
 
-# rows <profile> <project> <lane> -> "<key>\t<raw line>" for each OPEN row on the open version. The
-# key is the row's id, which outlives an edit to its text; a row with no id yet goes by its text
-# until promote starts it, which stamps one.
+# rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
+# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
-  local flag=()
+  local flag=() all=()
   [ "$3" = agent ] && flag=(--agent)
-  np "$1" ptask "$2" "${flag[@]}" list 2>/dev/null | cut -f3- |
+  [ "${4:-}" != all ] || all=(--all)
+  np "$1" ptask "$2" "${flag[@]}" list "${all[@]}" 2>/dev/null | cut -f3,4 |
     sed -E 's/^[^\t]*\t(.*<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*)$/\3\t\1/'
 }
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. The board is read whole first: piped into something that stops early, a large board dies
-# of SIGPIPE and pipefail reads the 141 as "not there".
+# of SIGPIPE and pipefail reads the 141 as "not there". It reads every release, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
+# every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() {
   local board
-  board=$(rows "$1" "$2" "$3")
+  board=$(rows "$1" "$2" "$3" all)
   K="$4" awk -F'\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2); exit }' <<<"$board"
 }
 
@@ -382,9 +410,13 @@ item_headline() {
 
 # item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
 # board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# any case, as row_size_set reads it; nothing for an unsized or `xl` item, a size model-lane does not
-# take. The one read lane_pick and start's `size=` header share.
-item_size() { jq -r '[(.task // "") | match("#size/([sml])\\b"; "i").captures[0].string | ascii_downcase][0] // empty' <<<"$1"; }
+# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take. The one
+# read lane_pick and start's `size=` header share.
+item_size() {
+  local SIZE
+  row_size_set "$(jq -r '.task // ""' <<<"$1")"
+  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
+}
 
 # item_kind <item json> -> the item's row type: its `type:` (promote copies it from the board row),
 # else its title or task parsed as a row (row_kind); nothing for a bare one. The kind the session
@@ -419,11 +451,27 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
+# low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
+# when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
+# so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
+# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). The cap is read as agent-queue's aq_cap reads it
+# (AGENT_QUEUE_CAP, else the setting queue.cap; 0 is no cap), not by `agent-queue admission`, which takes 0.8s
+# against 0.04s and held CI shards past their 10 minutes. Unreadable or 0, it is DISPATCH_LOW_WATER.
+low_water() {
+  local cap
+  cap=${AGENT_QUEUE_CAP:-$(settings get queue.cap 2>/dev/null)}
+  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
+}
+
+# usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
+# the first `lines`: --help prints all of it, an error path the first 19 as before.
+usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
+
 main() {
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
-    run) lease_guard "$1" || return $(($? == 2)) ;;   # another holder is no fault, a lease no remote can say is
+    run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
     reap | start | fill | promote | pull-after | exits | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
@@ -437,15 +485,15 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || held_return
       pass_mark share
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || ! adopt_due || cmd_adopt_prs >/dev/null || true
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || { load_pool_idle; judge_once; } || true
+      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Under the dispatch hold its fill tops the queue up first (held_fill).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; held_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
@@ -501,7 +549,7 @@ main() {
     canary-close) shift; cmd_canary_close "$@" ;;
     run-log) shift; cmd_run_log "$@" ;;
     backfill-end) shift; cmd_backfill_end "$@" ;;
-    -h | --help) sed -n '2,48p' "$0" ;;
-    *) sed -n '2,20p' "$0" >&2; return 2 ;;
+    -h | --help) usage ;;
+    *) usage 19 >&2; return 2 ;;
   esac
 }

@@ -946,9 +946,15 @@ cmd_compact() {
 Write a concise digest to $out with these markdown sections: \
 '# Session digest ${id}', '## What happened', '## Files touched', '## Key decisions', '## Next step'. \
 Plain ASCII only, no em dashes, no emoji. Keep it under ~40 lines. Overwrite the file if it exists."
-  agentctl-run --agent session-compact -p "$prompt" >/dev/null 2>&1 \
-    && echo "Digest written: $out" >&2 \
-    || echo "sessions: compact run failed (see claude output)" >&2
+  # stdout is the model's reply (the digest is the file). stderr is shown only when the run did not
+  # write it: agentctl-run names a refusal there, such as runner.session-compact.ENABLED being no.
+  local rc=0 err
+  err="$(agentctl-run --agent session-compact -p "$prompt" 2>&1 >/dev/null)" || rc=$?
+  case "$rc" in
+    0) echo "Digest written: $out" >&2 ;;
+    *) [ -z "$err" ] || printf '%s\n' "$err" >&2
+       echo "sessions: compact not run (exit $rc)" >&2; return "$rc" ;;
+  esac
 }
 
 # ------------------------------------------------------------------ usage ---

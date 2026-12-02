@@ -14,5 +14,5 @@ anyhow = "1"
 project-map = { path = "../project-map" }
 
 [features]
-# The sample dialog panes (`dialog::fixtures`), for a dependent crate's tests.
+# The sample dialog panes (`dialog::fixtures`) and the stage registry fixture (`stages::fixture`), for a dependent crate's tests.
 fixtures = []

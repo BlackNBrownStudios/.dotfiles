@@ -219,15 +219,21 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
 /// The write actions a row's opened view offers, by the verb a surface sends back.
 pub const ACTION_DONE: &str = "done";
 pub const ACTION_DROP: &str = "drop";
+pub const ACTION_REOPEN: &str = "reopen";
 
 impl Row {
-    /// The actions an open row takes: a closed row is the record and takes none; a playtest
-    /// check has no version and no edit, so `notes` takes add, done and drop there; any other
-    /// open row can also be started (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
+    /// The actions a row takes. A closed row is the record: it takes only a reopen, by its id,
+    /// and a playtest check or a row with no id takes none. A playtest check has no version and
+    /// no edit, so `notes` takes add, done and drop there; any other open row can also be started
+    /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
     /// re-prioritised and re-tagged.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
-            return Vec::new();
+            return if self.lane != "playtest" && self.id.as_deref().is_some_and(is_row_id) {
+                vec![ACTION_REOPEN]
+            } else {
+                Vec::new()
+            };
         }
         let mut a = Vec::new();
         let versioned = self.lane != "playtest";
@@ -494,7 +500,8 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
+/// or doing, on the human, agent and playtest sheets, never a Focus, closed or held row (an open
+/// row whose `#at/` date is ahead counts from that date). Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
@@ -504,6 +511,13 @@ pub struct FocusOpen {
 pub struct Totals {
     pub open: usize,
     pub doing: usize,
+    /// `doing` split by whether its marker carries `run:` (notes-cli `board/running.rs`):
+    /// `running + queued == doing`. Absent from a notes that predates the split, so 0.
+    pub running: usize,
+    pub queued: usize,
+    /// The same split over the agent board (`agent`); its rest is open rows waiting.
+    pub agent_running: usize,
+    pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
     pub playtest: usize,
@@ -768,6 +782,14 @@ impl Feed {
         })
     }
 
+    /// Every open row not held: a held row (its `#at/` date is ahead) is on the Held chip, not
+    /// among the places to look, until the feed stops carrying `held_until` on its date.
+    pub fn unheld_rows(&self) -> Vec<&Row> {
+        let mut rows = self.open_rows(None);
+        rows.retain(|r| !r.held());
+        rows
+    }
+
     pub fn open_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
         let mut rows: Vec<&Row> = self
             .rows
@@ -996,12 +1018,11 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
 /// What a write does to one row, or the row it adds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verb {
-    /// `to` aims it at a later release (`vX.Y.Z`); `game` is the playtest heading.
+    /// `to` aims it at a later release (`vX.Y.Z`).
     Add {
         text: String,
         priority: String,
         to: Option<String>,
-        game: Option<String>,
     },
     /// Exactly one of `proof` and `unverified`; `notes` refuses a bare done.
     Done {
@@ -1020,18 +1041,31 @@ pub enum Verb {
         dup: Option<String>,
     },
     /// Onto another project's sheet (aimed at release `to` if given), or with no project aimed
-    /// at release `to` on its own sheet. At least one of the two.
+    /// at release `to` on its own sheet. At least one of the two. `children` (with a project
+    /// only) is what happens to its open children, which stay behind: `drop` closes them, a row
+    /// id moves them under that row; without it `notes` refuses a row that has open children.
     Move {
         raw: String,
         project: Option<String>,
         to: Option<String>,
+        children: Option<String>,
     },
     /// One release sooner (clamped at the open version).
     Promote { raw: String },
     /// One release later (the next patch past the last).
     Demote { raw: String },
-    /// New text; the checkbox, place and tags stay.
-    Edit { raw: String, text: String },
+    /// New text, or words added to its end (not both), and detail lines added under it; at
+    /// least one of the three. The checkbox, place and tags stay.
+    Edit {
+        raw: String,
+        text: Option<String>,
+        append: Option<String>,
+        detail: Vec<String>,
+    },
+    /// A closed row back to todo, picked by its id (`notes ptask reopen`); `why` says what made
+    /// the close false. `notes` refuses an id whose row is not closed, so a stale click writes
+    /// nothing.
+    Reopen { id: String, why: String },
     /// Tags added and removed, at least one of either. A row has one size, so adding a
     /// `size/<s>` replaces its old one; a release tag is `Move`'s.
     Tag {
@@ -1039,6 +1073,28 @@ pub enum Verb {
         add: Vec<String>,
         remove: Vec<String>,
     },
+}
+
+impl Verb {
+    /// A move with no word on open children: onto `project`, at release `to`, or both.
+    pub fn moved(raw: &str, project: Option<String>, to: Option<String>) -> Verb {
+        Verb::Move {
+            raw: raw.into(),
+            project,
+            to,
+            children: None,
+        }
+    }
+
+    /// An edit to new text, and nothing else.
+    pub fn new_text(raw: &str, text: &str) -> Verb {
+        Verb::Edit {
+            raw: raw.into(),
+            text: Some(text.into()),
+            append: None,
+            detail: vec![],
+        }
+    }
 }
 
 /// The write that sets a row's one priority: a `Tag` add of the level, which `ptask tag` swaps
@@ -1112,6 +1168,99 @@ fn is_row(s: &str) -> bool {
     one_line(s) && s.starts_with("- [")
 }
 
+/// A row id as `notes` reads one: 2-4 lowercase letters, a hyphen, a number (`ar-142`).
+pub fn is_row_id(s: &str) -> bool {
+    crate::text::is_id(s)
+        && s.split_once('-')
+            .is_some_and(|(c, n)| c.len() >= 2 && c.len() <= 4 && !n.contains('-'))
+}
+
+/// A value a form left blank is no value.
+fn given(v: &Option<String>) -> Option<&str> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A move's `--exact move` flags: onto a project, at a release, or both, and with a project
+/// where its open children go.
+fn move_flags(
+    project: &Option<String>,
+    to: &Option<String>,
+    children: &Option<String>,
+) -> Result<Vec<String>, String> {
+    let (project, to, children) = (given(project), given(to), given(children));
+    if project.is_none() && to.is_none() {
+        return Err("move to a project, a version (vX.Y.Z), or both".into());
+    }
+    if children.is_some_and(|c| c != "drop" && !is_row_id(c)) {
+        return Err("open children go: drop, or a row id (ar-142) to move under".into());
+    }
+    if children.is_some() && project.is_none() {
+        return Err("open children stay behind only on a move to another project".into());
+    }
+    let mut a: Vec<String> = vec!["--exact".into(), "move".into()];
+    if let Some(p) = project {
+        if !is_name(p) {
+            return Err("that is not a project name".into());
+        }
+        a.extend(["--project".into(), p.into()]);
+    }
+    if let Some(v) = to {
+        if !is_version(v) {
+            return Err("a version is vX.Y.Z".into());
+        }
+        a.extend(["--to".into(), v.into()]);
+    }
+    if let Some(c) = children {
+        a.extend(["--children".into(), c.into()]);
+    }
+    Ok(a)
+}
+
+/// An edit's `--exact edit` flags: new text or words to add (not both), and detail lines.
+fn edit_flags(
+    text: &Option<String>,
+    append: &Option<String>,
+    detail: &[String],
+) -> Result<Vec<String>, String> {
+    let detail: Vec<&String> = detail.iter().filter(|d| !d.trim().is_empty()).collect();
+    let mut a: Vec<String> = vec!["--exact".into(), "edit".into()];
+    match (given(text), given(append)) {
+        (Some(_), Some(_)) => return Err("new text or words to add, not both".into()),
+        (None, None) if detail.is_empty() => {
+            return Err("type the new text, words to add, or a detail line".into())
+        }
+        (Some(t), None) if one_line(t) => a.push(format!("--text={t}")),
+        (None, Some(w)) if one_line(w) => a.push(format!("--append={w}")),
+        (None, None) => {}
+        _ => return Err("type the new text, on one line".into()),
+    }
+    for d in detail {
+        if !one_line(d) {
+            return Err("a detail line is one line".into());
+        }
+        a.push(format!("--detail={}", d.trim()));
+    }
+    Ok(a)
+}
+
+/// `a` (the `notes ptask <project>` head) with the reopen of the closed row `id`.
+fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, String> {
+    let id = id.trim();
+    if !is_row_id(id) {
+        return Err("reopen needs the row's id (ar-142)".into());
+    }
+    if !one_line(why) {
+        return Err("say what made the close false, on one line".into());
+    }
+    a.extend([
+        "reopen".into(),
+        format!("--why={}", why.trim()),
+        "--".into(),
+        id.into(),
+    ]);
+    Ok(a)
+}
+
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
 /// row's `- [ ]` and a text starting with `-` stay values; Start's is the value of `--raw`.
 pub fn argv(w: &Write) -> Result<Vec<String>, String> {
@@ -1132,12 +1281,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
         _ => {}
     }
     let tail = match &w.verb {
-        Verb::Add {
-            text,
-            priority,
-            to,
-            game,
-        } => {
+        Verb::Add { text, priority, to } => {
+            if playtest {
+                return Err("nothing adds a playtest check: the lane is retired".into());
+            }
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
@@ -1146,16 +1293,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             a.push("add".into());
             if let Some(v) = to.as_deref().filter(|v| !v.is_empty()) {
-                if playtest || !is_version(v) {
-                    return Err("a version is vX.Y.Z, and a playtest check has none".into());
+                if !is_version(v) {
+                    return Err("a version is vX.Y.Z".into());
                 }
                 a.extend(["--to".into(), v.into()]);
-            }
-            if let Some(g) = game.as_deref().filter(|g| !g.is_empty()) {
-                if !playtest || !one_line(g) {
-                    return Err("a game heading is for a playtest check".into());
-                }
-                a.extend(["--game".into(), g.trim().into()]);
             }
             with_priority(text, priority)
         }
@@ -1164,15 +1305,11 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             proof,
             unverified,
         } => {
-            let proof = proof.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let why = unverified
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let (proof, why) = (given(proof), given(unverified));
             a.extend(["--exact".into(), "done".into()]);
             match (proof, why) {
-                (Some(p), None) if one_line(p) => a.extend(["--proof".into(), p.into()]),
-                (None, Some(u)) if one_line(u) => a.extend(["--unverified".into(), u.into()]),
+                (Some(p), None) if one_line(p) => a.push(format!("--proof={p}")),
+                (None, Some(u)) if one_line(u) => a.push(format!("--unverified={u}")),
                 _ => return Err("done needs a proof (pr:N, a URL) or why it has none".into()),
             }
             raw.clone()
@@ -1202,42 +1339,33 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             return Ok(a);
         }
         Verb::Drop { raw, why, dup } => {
-            let why = why.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let dup = dup.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
             match (why, dup) {
-                (Some(y), None) if one_line(y) => a.extend(["--why".into(), y.into()]),
-                (None, Some(d)) if one_line(d) => a.extend(["--dup".into(), d.into()]),
+                (Some(y), None) if one_line(y) => a.push(format!("--why={y}")),
+                (None, Some(d)) if one_line(d) => a.push(format!("--dup={d}")),
                 _ => return Err("drop needs why, or the id of the row it duplicates".into()),
             }
             raw.clone()
         }
-        Verb::Move { .. } | Verb::Promote { .. } | Verb::Demote { .. } | Verb::Edit { .. }
+        Verb::Move { .. }
+        | Verb::Promote { .. }
+        | Verb::Demote { .. }
+        | Verb::Edit { .. }
+        | Verb::Reopen { .. }
             if playtest =>
         {
             return Err(
                 "a playtest check has no version and no edit: drop it and add it again".into(),
             );
         }
-        Verb::Move { raw, project, to } => {
-            let project = project.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            let to = to.as_deref().map(str::trim).filter(|s| !s.is_empty());
-            if project.is_none() && to.is_none() {
-                return Err("move to a project, a version (vX.Y.Z), or both".into());
-            }
-            a.extend(["--exact".into(), "move".into()]);
-            if let Some(p) = project {
-                if !is_name(p) {
-                    return Err("that is not a project name".into());
-                }
-                a.extend(["--project".into(), p.into()]);
-            }
-            if let Some(v) = to {
-                if !is_version(v) {
-                    return Err("a version is vX.Y.Z".into());
-                }
-                a.extend(["--to".into(), v.into()]);
-            }
+        Verb::Move {
+            raw,
+            project,
+            to,
+            children,
+        } => {
+            a.extend(move_flags(project, to, children)?);
             raw.clone()
         }
         Verb::Tag { raw, add, remove } => {
@@ -1261,18 +1389,16 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             a.extend(["--exact".into(), "demote".into()]);
             raw.clone()
         }
-        Verb::Edit { raw, text } => {
-            if !one_line(text) {
-                return Err("type the new text, on one line".into());
-            }
-            a.extend([
-                "--exact".into(),
-                "edit".into(),
-                "--text".into(),
-                text.trim().into(),
-            ]);
+        Verb::Edit {
+            raw,
+            text,
+            append,
+            detail,
+        } => {
+            a.extend(edit_flags(text, append, detail)?);
             raw.clone()
         }
+        Verb::Reopen { id, why } => return reopen_argv(a, id, why),
     };
     if !matches!(w.verb, Verb::Add { .. }) && !is_row(&tail) {
         return Err("that is not a row's line".into());
@@ -1287,15 +1413,10 @@ impl Write {
     pub fn audit_entry(&self, actor: &str, via: &str) -> crate::audit::Entry {
         use serde_json::{json, Value};
         let (verb, raw, to) = match &self.verb {
-            Verb::Add {
-                text,
-                priority,
-                to,
-                game,
-            } => (
+            Verb::Add { text, priority, to } => (
                 "add",
                 "",
-                json!({"text": text, "priority": priority, "to": to, "game": game}),
+                json!({"text": text, "priority": priority, "to": to}),
             ),
             Verb::Done {
                 raw,
@@ -1308,12 +1429,29 @@ impl Write {
             ),
             Verb::Start { raw } => ("start", raw.as_str(), Value::Null),
             Verb::Drop { raw, why, dup } => ("drop", raw.as_str(), json!({"why": why, "dup": dup})),
-            Verb::Move { raw, project, to } => {
-                ("move", raw.as_str(), json!({"project": project, "to": to}))
-            }
+            Verb::Move {
+                raw,
+                project,
+                to,
+                children,
+            } => (
+                "move",
+                raw.as_str(),
+                json!({"project": project, "to": to, "children": children}),
+            ),
             Verb::Promote { raw } => ("promote", raw.as_str(), Value::Null),
             Verb::Demote { raw } => ("demote", raw.as_str(), Value::Null),
-            Verb::Edit { raw, text } => ("edit", raw.as_str(), json!({ "text": text })),
+            Verb::Edit {
+                raw,
+                text,
+                append,
+                detail,
+            } => (
+                "edit",
+                raw.as_str(),
+                json!({"text": given(text), "append": given(append), "detail": detail.iter().map(|d| d.trim()).filter(|d| !d.is_empty()).collect::<Vec<_>>()}),
+            ),
+            Verb::Reopen { id, why } => ("reopen", id.as_str(), json!({ "why": why })),
             Verb::Tag { raw, add, remove } => {
                 ("tag", raw.as_str(), json!({"add": add, "remove": remove}))
             }

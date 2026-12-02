@@ -195,6 +195,31 @@ esac'
   assert_output 2
 }
 
+@test "an add that only reached the outbox owns no shared red, so it is escalated, never told to sessions as a queue item (ar-5878)" {
+  # since #4298 a runner's board-only add prints `inboxed <slug> -> inbox`; check read that slug as a live item, and
+  # every branch waited on an item that never existed (unity-core-playground-agent-7 STALLED 5h, 2026-12-01)
+  stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
+case "$1" in
+  list) echo "{\"slug\":\"other\",\"task\":\"x\"}" ;;
+  add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
+       echo "agent-queue: a session'"'"'s follow-up is no board row: it is in the outbox, and inbox-triage files it or joins its twin" >&2
+       echo "inboxed shared-red-FooTests.Bar -> inbox"
+       exit 5 ;;
+esac'
+  shared_doc '["sid-1"]'
+  run checked
+  assert_success
+  assert_line 'shared red: P.Tests.FooTests.Bar("x") red on 3 branches in 2h: a, b, c; then: fleet-sessions escalate shared-P_Tests "SHARED P.Tests.FooTests.Bar("x") @100"'
+  refute_output --partial 'nudge SHARED'
+  refute_output --partial 'owned by queue item'
+  [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
+  grep -q 'could not file an owner for P.Tests.FooTests.Bar("x"): its row went to the outbox, not the queue' "$FLEET_SHEPHERD_DIR/log.md"
+  # the next sample still finds no owner: it files to the outbox again and records nothing, until the pass escalates it
+  run checked
+  assert_line --partial 'shared red: P.Tests.FooTests.Bar("x") red on 3 branches'
+  [ ! -s "$FLEET_SHEPHERD_DIR/.shared" ]
+}
+
 # class_doc <test>...: one shared red on three branches per test, each with sid-1 in it
 class_doc() {
   printf '%s\n' "$@" | jq -Rn '{schema: 1, sessions: [], main: [], shared: [inputs | {test: ., id: ("shared-" + .),
@@ -803,7 +828,8 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   # The park names its owner, so unpark --all and the pace line leave it to the human it pages.
   assert_equal "$(cat "$HOME/park.calls")" 'lab/w-agent-1:1 --why budget'
   grep -q 'budget: parked lab/w-agent-1:1 (q1 spent \$13, 1x its \$12 s budget, STALLED)' "$FLEET_SHEPHERD_DIR/log.md"
-  assert_equal "$(grep -c 'lab/w-agent-1:1 parked at its budget' "$HOME/pages")" 1
+  # The title leads with what happened, the tmux target after it (comms-lint item-id, ar-3865).
+  assert_equal "$(grep -c 'Session parked at its budget: lab/w-agent-1:1' "$HOME/pages")" 1
   grep -q 'claude-acct unpark lab/w-agent-1:1' "$HOME/pages"
   export STUB_COST='{"s-now":25}'   # resumed and spent a second budget: the next checkpoint parks again
   run checked
@@ -818,6 +844,7 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   run checked
   assert_equal "$(parks)" 2
   grep -q 'budget: lab/w-agent-1:1 (q1 spent \$80, 3x its \$25 unsized budget, WORKING) parks once its turn ends' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'Session past its budget: lab/w-agent-1:1' "$HOME/pages"
   unset STUB_PARK_BUSY
   run checked
   assert_equal "$(parks)" 3

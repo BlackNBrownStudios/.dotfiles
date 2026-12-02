@@ -208,9 +208,10 @@ impl Tab {
 /// Log's sections after Work, the day and its history, their keys and headings, in the page's
 /// order (hub_core::layout's Log sections; `log_folds_are_the_layout` checks). A key opens the
 /// inner tab holding its section.
-const FOLDS: [(&str, char, &str); 6] = [
+const FOLDS: [(&str, char, &str); 7] = [
     ("actions", 'a', "ACTIONS"),
     ("changes", 'c', "CHANGES"),
+    ("intake", 'i', "INTAKE TRACE"),
     ("rundowns", 's', "RUNDOWNS"),
     ("verdicts", 'v', "JUDGES' VERDICTS"),
     ("ranked", 'w', "RANKED SESSIONS"),
@@ -471,6 +472,8 @@ pub enum Msg {
     InfraPage(Box<InfraPage>),
     /// The pipeline summary from `agent_chain_*` (hub_core::pipeline); Ok(None) when absent.
     Pipeline(Result<Option<hub_core::pipeline::Pipeline>, String>),
+    /// The stage registry joined to the holds, read beside the pipeline for the flow strip's arrows.
+    Stages(Box<hub_core::stage_switch::Stages>),
     /// The machinery's actions over the last `logtab::ACTIONS_HOURS`, for Log's Actions section.
     Actions(Box<hub_core::actions::Gathered>),
     /// Log's Work table, every project's done and not done.
@@ -560,6 +563,14 @@ impl<T> Polled<T> {
     }
 }
 
+/// The pipeline line's sources: fleet-bench's snapshot (None until the first read) and the stage
+/// registry with its holds (empty until then), read together by `read_pipeline`.
+#[derive(Default)]
+pub struct LineRead {
+    pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
+    pub stages: hub_core::stage_switch::Stages,
+}
+
 pub struct App {
     pub tab: Tab,
     pub p: Palette,
@@ -618,8 +629,8 @@ pub struct App {
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
-    /// The Queue tab's pipeline line: None until the first read.
-    pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
+    /// The Queue tab's pipeline line's sources.
+    pub line: LineRead,
     /// Sessions' Runners table: `/` query, `f` state, `s`/`S` sort, `x` clear (datatable), and
     /// the row j/k pick and Enter opens, an index into `fleettab::shown`.
     pub fleet_table: DataTable,
@@ -651,8 +662,8 @@ pub struct App {
     pub outbox_said: Option<Result<String, String>>,
     /// The Reports tab's view; None until the first read.
     pub reports: Option<Result<hub_core::reports::View, String>>,
-    /// The Reports inner tab shown, Today or Archive.
-    pub reports_inner: &'static str,
+    /// The inner tab shown on Reports and on Settings.
+    pub on: InnerOn,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
     /// agent-queue's items and week, for the Queue tab and Home's running list and numbers.
@@ -791,7 +802,31 @@ mod keys;
 
 mod draw;
 
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InnerOn {
+    /// Reports: Today or Archive.
+    pub reports: &'static str,
+    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    pub settings: &'static str,
+}
+
+impl Default for InnerOn {
+    fn default() -> Self {
+        InnerOn {
+            reports: "today",
+            settings: "fleet",
+        }
+    }
+}
+
 impl App {
+    /// The Queue tab's pipeline line over the queue `q` at `now`.
+    pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
+        let l = &self.line;
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
+    }
+
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
             tab,
@@ -830,7 +865,7 @@ impl App {
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
-            pipeline: None,
+            line: LineRead::default(),
             focus: None,
             daily_outbox: false,
             fleet_table: DataTable::default(),
@@ -844,7 +879,7 @@ impl App {
             outbox: None,
             outbox_said: None,
             reports: None,
-            reports_inner: "today",
+            on: InnerOn::default(),
             focus_day: None,
             queue: None,
             qv: QueueView::default(),

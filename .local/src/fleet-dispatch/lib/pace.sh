@@ -123,11 +123,15 @@ share_state() {
       | {total: ($st | length), projects: ($caps | map(.key as $p | [$st[] | select((.project // "") == $p)] as $ps
           | .value = {cap: .value, n: ($ps | length), doors: ($ps | share_doors)}) | from_entries)}') &&
     [ -n "$s" ] || return 0
-  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ).
+  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ);
+  # the slotted projects are load_sprints' (share_slotted), never a board read of their own.
   s=$(jq -c --argjson src "$(jq -c '[.harnesses // {} | to_entries[] | select(.value.source) | .key]' "$HARNESSES" 2>/dev/null || echo '[]')" \
-    '.sourced = $src' <<<"$s") || return 0
+    --argjson sl "$(slotted_json)" '.sourced = $src | .slotted = $sl' <<<"$s") || return 0
   share_set "$s"
 }
+
+# slotted_json -> the projects whose open sprint has slots (SPRINT_SLOTS), as a JSON array: SHARE_STATE's .slotted.
+slotted_json() { printf '%s\n' "${!SPRINT_SLOTS[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 
 # share_set <state json> -- SHARE_STATE from its counts, each project's `full` and the whole's worked out again.
 share_set() {
@@ -163,7 +167,7 @@ share_floor() {
 }
 
 # share_why <item json> -> why the project share cap holds the item, or nothing: share_held (which passes an
-# item that already holds work: a PR, a handoff or a requeue, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, and outside the
+# item that already holds work: a PR, a handoff or a requeue, or a sprint item its sprint's slots hold instead, SHARE_JQ), outside the human and sprint floors (HUMAN_PASS), which are the human's own work and never cut off, and outside the
 # trainee floor (TRAINEE_PASS), whose start runs on a free trainee key and spends no session the cap
 # guards. A Claude canary waits like any other item of its project. pick_item lets the first held item go when nothing
 # else can start, so the cap never leaves a slot idle.
@@ -342,6 +346,32 @@ human_plan_phases() {
 # the sprint floor's count.
 live_sprints() { live_where '((" " + (.tags // "") + " ") | contains(" sprint ")) and .priority == "urgent"'; }
 
+# sprint_slots_full -> "<project>\t<live>\t<slots>", one line per project whose open sprint runs as many of its
+# `sprint` items as its slots: the live sessions dispatch started of them, on any harness. pick_item reads it
+# once a pick, after sprint_rows_ready in its own shell, so a start earlier in the pass counts.
+sprint_slots_full() {
+  local p n
+  for p in "${!SPRINT_SLOTS[@]}"; do
+    n=$(live_where "(.project // \"\") == $(jq -cn --arg p "$p" '$p') and ((\" \" + (.tags // \"\") + \" \") | contains(\" sprint \"))" | grep -c . || true)
+    [ "$n" -lt "${SPRINT_SLOTS[$p]}" ] || printf '%s\t%s\t%s\n' "$p" "$n" "${SPRINT_SLOTS[$p]}"
+  done
+  return 0
+}
+
+# sprint_slots_why <item json> <sprint_slots_full> -> why a sprint's slots hold the item, or nothing: a `sprint`
+# item of a project whose open sprint runs its N slots (`--slots N`) waits for one to end. The slots are the
+# sprint's share of the pace target, never more: an item under them still needs room under the target and its
+# account's, and the project share cap does not hold it (share_slotted). A red or the human's own item (share_exempt
+# `red`, `human`) passes it, as it passes the share; no floor or let-go passes it otherwise.
+sprint_slots_why() {
+  local p
+  [ -n "$2" ] && [[ "$1" == *sprint* ]] || return 0
+  p=$(jq -r "$SHARE_JQ"'select((" " + (.tags // "") + " ") | contains(" sprint "))
+    | select(share_exempt | . != "red" and . != "human") | .project // empty' <<<"$1" 2>/dev/null)
+  [ -n "$p" ] || return 0
+  awk -F'\t' -v p="$p" '$1 == p { printf "sprint slots: the open sprint of %s runs %s of its %s (notes projects --commit --slots)\n", p, $2, $3 }' <<<"$2"
+}
+
 # sync_sprint_tags -- keep each queued board item's `sprint` tag in step with row_sprint so an item
 # promoted during an open sprint loses `sprint` when the sprint closes or its row leaves it, and one
 # queued before its row joined an open sprint gains it. Skips when the board read failed (SPRINT_LOADED
@@ -385,7 +415,7 @@ sync_sprint_tags() {
 # the sprint floor take them ahead of the queued items off the sprint. The low-water fill reads the board only
 # after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows that
 # turned dispatchable could wait behind queued off-sprint low items, and an urgent one the sprint floor never
-# saw (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
+# saw (ar-3816). <room> is the pass's room: it queues up to that or low_water, whichever is more,
 # as the low-water fill does, under the queue cap. Nothing to do with no unstarted open sprint row
 # (SPRINT_PROJECT), under a gate the sprint floor's start would stop at (gate under HUMAN_PASS), at the queue
 # cap, or in a dry run. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
@@ -398,7 +428,7 @@ sprint_top_up() {
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
   [ -z "$(HUMAN_PASS=1 gate)" ] || return 0
-  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
+  want=$(low_water); [ "${1:-0}" -le "$want" ] || want=$1
   qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
   load_findings || return 0
@@ -722,7 +752,7 @@ finding_hold() {
 # held_by <item json> <findings> -> "<rule> <scope>" of each firing finding that holds this item,
 # comma-joined, else nothing. A starved pool holds the items whose repo has jobs waiting in it (all
 # of them when the finding names no repos), and only when capacity or admission binds: a pool starved on labels
-# (bind "labels": slots sit free, or the jobs are pinned to one host) gains nothing from a session
+# (bind "labels": slots sit free, or the jobs are pinned to one host; bind "off": the pool has no slots at all, ar-7201) gains nothing from a session
 # not starting, since its gate asks for a different label. On 2026-11-05 a frame sweep pinned to the
 # razer laptop held 6 unity-core-playground items for 7h with the box 80% idle.
 # Admission holds as capacity does: the admitted slots are full, so another session's gate only queues behind them (ar-3132).
@@ -738,7 +768,7 @@ held_by() {
     rule=$(jq -r .rule <<<"$f"); scope=$(jq -r .scope <<<"$f")
     case "$rule:$scope" in
       starved:pool:*)
-        jq -e --arg r "$repo" '.bind != "labels" and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
+        jq -e --arg r "$repo" '(.bind | IN("labels", "off") | not) and (.repos == null or (.repos | index($r)) != null)' <<<"$f" >/dev/null || continue ;;
     esac
     out+=("$rule $scope")
   done <<<"$2"
@@ -765,19 +795,34 @@ firing_findings() {
     | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope, repos, bind}'
 }
 
-# pending_load -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
+# pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
 # (the `started` lines the log already holds) and the load they have
-# not yet put on the 1-min average. A start's load arrives minutes late, so a loop of starts that
+# not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
 # pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
 # restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
 # count instead, and it stops where the real pass would. An unreadable window refuses, like every gate.
+# When the cores busy now are the lower reading (pace_load), a start counts only until that reading
+# shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
+# old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
+# the span. Counted whole for the window on top of the busy reading it was counted twice, and the
+# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). The log keeps a start
+# to its minute, so its age is taken as the least it can be (the minute's end), counting a start in the
+# last minute whole rather than short. A start whose time cannot be parsed counts whole too.
 pending_load() {
-  local n
+  local cores=${1:-$(pace_cores)} lines eps unparsed busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
-  n=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c' "$LOG" 2>/dev/null | grep -c . || true)
-  [ "${DRY:-0}" != 1 ] || n=$(( ${n:-0} + ${STARTED:-0} ))
-  LC_ALL=C awk -v n="${n:-0}" -v l="$DISPATCH_START_LOAD" 'BEGIN { printf "%d %.1f\n", n, n * l }'
+  lines=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null)
+  eps=$(date -f - +%s 2>/dev/null <<<"$lines" || true)
+  unparsed=$(( $(grep -c . <<<"$lines" || true) - $(grep -c . <<<"$eps" || true) ))
+  read -r busy span < <(cpu_busy "$cores") || true
+  load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
+  if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
+  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + unparsed ))" '
+    NF { age = now - $1 - 59; if (age < 0) age = 0
+         w = (decay && span > 0) ? 1 - age / span : 1
+         if (w > 0) { n++; s += w } }
+    END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
 }
 
 # load_why <red 0|1> -> why this machine's load holds a start, or nothing; a red floor start goes past it.
@@ -820,15 +865,16 @@ cpu_sample() {
   { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 4 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
 }
 
-# cpu_busy <cores> reads only the samples taken over its own CPU set: a delta between two sets (a pinned
+# cpu_busy <cores> -> "<busy cores> <span>", span the age in seconds of the sample it read against (pending_load
+# decays a start over it). It reads only the samples taken over its own CPU set: a delta between two sets (a pinned
 # timer's sample read from an unpinned shell, or a line from before the set was recorded) means nothing.
 cpu_busy() {
   local j
   j=$(cpu_jiffies) && [ -n "$j" ] || return 0
   awk -v now="$(date +%s)" -v j="$j" -v c="$1" -v lo="$CPU_SPAN_MIN" -v hi="$CPU_SPAN_MAX" '
     BEGIN { split(j, n, " ") }
-    NF == 4 && $4 == n[3] && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; got = 1 }
-    END { if (got && n[2] > t) printf "%.1f\n", (n[1] - b) / (n[2] - t) * c }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
+    NF == 4 && $4 == n[3] && now - $1 >= lo && now - $1 <= hi { b = $2; t = $3; ts = $1; got = 1 }
+    END { if (got && n[2] > t) printf "%.1f %d\n", (n[1] - b) / (n[2] - t) * c, now - ts }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
 # pace_load <cores> -> "<load> <load1> <busy>": the load this machine's pace judges, the lower of the
@@ -839,7 +885,7 @@ cpu_busy() {
 pace_load() {
   local load1 busy
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
-  busy=$(cpu_busy "$1")
+  busy=$(cpu_busy "$1"); busy=${busy%% *}
   if [ -n "$busy" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then
     echo "$busy ${load1:--} $busy"
   else
@@ -851,7 +897,7 @@ load_why() {
   local load load1 busy cores starts pend
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   [ "$1" = 0 ] && over_pace "$load" "$cores" "$pend" &&
     echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0
@@ -960,9 +1006,10 @@ load_gateway_down() {
 # every trainee run went to razer-laptop at load 4 (ar-3507).
 gate() {
   local load github rc out hold why=()
-  # A hold names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
-  hold=$(agent-hold check dispatch 2>/dev/null) ||
-    { hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return; }
+  # The dispatch stage's hold (stage_held) names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
+  if hold=$(stage_held dispatch); then
+    hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return
+  fi
   # A restore walk is reopening sessions: like a hold, nothing else matters until it ends. session-snapshot
   # up releases its dispatch hold once it hands the walk over (restore_defer), so this keeps its order.
   ! restore_walking || { echo "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)"; return; }

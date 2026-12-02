@@ -1,5 +1,6 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
-//! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`), the
+//! page reads it and calls that writer instead of keeping a registry row. Each pipeline stage's switch
+//! (one row per stage of the stage registry, `stage_switch`), holds (`agent-hold`), the
 //! fleet pause (`agentctl pause|resume`), the machine mode (`machine-mode`) and a Sentinel watch's
 //! pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`). Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
@@ -16,8 +17,6 @@ use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::at;
 use crate::vocab::Level;
 
-/// The one resource the page holds: the full stop of new sessions (`agent-hold set dispatch`).
-pub const HOLDABLE: &str = "dispatch";
 /// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
 pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
 /// A pause this old is a forgotten one: `agentctl liveness` reports it at the same age.
@@ -41,6 +40,8 @@ pub struct Paths {
     /// Sentinel's manifests, and the state its loop writes.
     pub watches: PathBuf,
     pub state: PathBuf,
+    /// The stage registry (`agent_core::stages::file`).
+    pub stages: PathBuf,
 }
 
 impl Paths {
@@ -52,6 +53,7 @@ impl Paths {
                 .join("PAUSED"),
             watches,
             state,
+            stages: agent_core::stages::file(),
         }
     }
 }
@@ -77,8 +79,6 @@ pub struct HoldRow {
 pub struct Holds {
     pub error: Option<String>,
     pub rows: Vec<HoldRow>,
-    /// Whether `dispatch` is held now, which decides Hold or Release on its row.
-    pub dispatch_held: bool,
     /// What a hold lasts, in hours, for the picker.
     pub hours: Vec<u32>,
 }
@@ -115,8 +115,9 @@ pub struct Mode {
     pub window: String,
     /// The mode the clock runs in this part.
     pub clock_mode: String,
-    /// Who holds `dispatch`, empty when nobody does.
-    pub dispatch_held_by: String,
+    /// The id of the hand switch `machine-mode undo` can still take back, empty when none can.
+    #[serde(default)]
+    pub undo_at: String,
     pub modes: Vec<ModeRow>,
     /// The mode in force is not the one the clock wants: a hand switch, which `auto` gives back.
     #[serde(skip_deserializing)]
@@ -163,6 +164,8 @@ pub struct Watches {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Live {
+    /// Each stage's switch: its hold, shown and set per stage.
+    pub stages: crate::stage_switch::Stages,
     pub holds: Holds,
     pub pause: Pause,
     pub mode: Mode,
@@ -196,7 +199,6 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         .collect();
     Holds {
         error: None,
-        dispatch_held: rows.iter().any(|r| r.resource == HOLDABLE),
         rows,
         hours: HOLD_HOURS.to_vec(),
     }
@@ -355,8 +357,10 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
 
 /// Read every switch: each section is its own store, so a failure is that section's error.
 pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
+    let holds = holds_of(paths, now);
     Live {
-        holds: holds_of(paths, now),
+        stages: crate::stage_switch::Stages::of(agent_core::stages::read_at(&paths.stages), &holds),
+        holds,
         pause: pause_of(paths, now),
         mode: mode_of(runner),
         watches: watches_of(paths, now),
@@ -379,24 +383,20 @@ fn reason_of(raw: &str) -> Result<String, String> {
     })
 }
 
-/// A request to hold dispatch for a span.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A request to hold a resource for a span.
+#[derive(Clone, Debug, Default)]
 pub struct HoldReq {
     pub resource: String,
     pub hours: u32,
-    #[serde(default)]
     pub reason: String,
 }
 
-/// `agent-hold set dispatch --by human --until @<epoch> <reason>`: the human's hold ends on its own
-/// within a day, as `agent-hold` demands of one set by the human (agent-web is no agent session, so
-/// it needs no quote).
+/// `agent-hold set <resource> --by human --until @<epoch> <reason>`: the human's hold ends on its
+/// own within a day, as `agent-hold` demands of one set by the human (agent-web is no agent
+/// session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
-    if req.resource != HOLDABLE {
-        return Err(format!(
-            "only {HOLDABLE} is held from here; other holds are set with agent-hold"
-        ));
+    if !crate::session_actions::is_word(&req.resource) {
+        return Err(format!("{:?} is not a resource name", req.resource));
     }
     if !HOLD_HOURS.contains(&req.hours) {
         return Err(format!(
@@ -406,7 +406,14 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     }
     let reason = reason_of(&req.reason)?;
     let until = format!("@{}", now + i64::from(req.hours) * 3600);
-    let mut a = argv_of(&["agent-hold", "set", HOLDABLE, "--by", "human", "--kind"]);
+    let mut a = argv_of(&[
+        "agent-hold",
+        "set",
+        &req.resource,
+        "--by",
+        "human",
+        "--kind",
+    ]);
     a.extend([
         "resource".into(),
         "--until".into(),
@@ -418,8 +425,7 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
 }
 
 /// A request to release a hold.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub struct ReleaseReq {
     pub resource: String,
 }
@@ -459,20 +465,30 @@ pub fn resume_argv() -> Vec<String> {
     argv_of(&["agentctl", "resume"])
 }
 
-/// A request to switch the machine mode; `auto` gives it back to the clock.
+/// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
+/// state before the last hand switch (`machine-mode` refuses it once the mode has moved since).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModeReq {
     pub mode: String,
+    /// With `undo`: the switch the Undo was shown for (`Mode::undo_at`), so a newer one is not taken back.
+    #[serde(default)]
+    pub at: String,
 }
 
 /// The verbs `machine-mode` reads before a mode name, which a mode may not be called.
-const MODE_VERBS: [&str; 5] = ["auto", "next", "hours", "clock", "--json"];
+const MODE_VERBS: [&str; 6] = ["auto", "next", "hours", "clock", "undo", "--json"];
 
-/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto`.
+/// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto` or `undo`.
 pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
     if req.mode == "auto" {
         return Ok(argv_of(&["machine-mode", "auto"]));
+    }
+    if req.mode == "undo" {
+        if req.at.is_empty() || !req.at.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("no switch '{}' to undo", req.at));
+        }
+        return Ok(argv_of(&["machine-mode", "undo", &req.at]));
     }
     if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.name == req.mode) {
         return Err(format!(
@@ -597,18 +613,9 @@ pub fn unquarantine_argv(w: &Watches, req: &UnquarantineReq) -> Result<Vec<Strin
     ]))
 }
 
-/// Set a hold on dispatch.
-pub fn hold(runner: &dyn Runner, req: &HoldReq) -> Result<String, String> {
-    runner.run(&hold_argv(req, chrono::Utc::now().timestamp())?)
-}
-
-/// Release a hold in force.
-pub fn release(runner: &dyn Runner, req: &ReleaseReq) -> Result<String, String> {
-    let h = holds_of(&Paths::from_env(), chrono::Utc::now().timestamp());
-    if let Some(e) = h.error {
-        return Err(e);
-    }
-    runner.run(&release_argv(&h, req)?)
+/// The holds in force now (`action_table`'s `hold-release` checks its target against them).
+pub fn holds_now() -> Holds {
+    holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
 }
 
 pub fn pause(runner: &dyn Runner, req: &PauseReq) -> Result<String, String> {

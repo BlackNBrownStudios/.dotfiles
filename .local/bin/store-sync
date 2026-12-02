@@ -7,6 +7,7 @@
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
+#   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
 #   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
 #   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
@@ -212,6 +213,8 @@ apply_merge_drivers() {
   # bring back a bullet `lessons supersede`, `archive` or `compact` removed on the other host. Set
   # here, as the lines above are, so no peer waits on another's tracked .gitattributes.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=lesson')
+  # A plan merge=plan (ar-7188): two hosts tick one phase, or append Results, in one sync window.
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('plans/**/*.md merge=plan')
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask')
@@ -247,27 +250,14 @@ apply_merge_drivers() {
   # rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.
   [ "$(g config --get merge.directoryRenames)" = false ] || g config merge.directoryRenames false
-  [ "$(g config --get merge.item.driver)" = "$me merge-item %O %A %B %P" ] ||
-    { g config merge.item.driver "$me merge-item %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.note.driver)" = "$me merge-note %O %A %B %P" ] ||
-    { g config merge.note.driver "$me merge-note %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.lesson.driver)" = "$me merge-lesson %O %A %B %P" ] ||
-    { g config merge.lesson.driver "$me merge-lesson %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.ask.driver)" = "$me merge-ask %O %A %B %P" ] ||
-    { g config merge.ask.driver "$me merge-ask %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  [ "$(g config --get merge.overrides.driver)" = "$me merge-overrides %O %A %B %P" ] ||
-    { g config merge.overrides.driver "$me merge-overrides %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  if [ "$STORE_NAME" = notes ]; then
-    [ "$(g config --get merge.board.driver)" = "$me --store notes merge-board %O %A %B %P" ] ||
-      { g config merge.board.driver "$me --store notes merge-board %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-    [ "$(g config --get merge.ids.driver)" = "$me merge-ids %O %A %B %P" ] ||
-      { g config merge.ids.driver "$me merge-ids %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  fi
-  [ "$(g config --get merge.lease.driver)" = "$me merge-lease %O %A %B %P" ] ||
-    { g config merge.lease.driver "$me merge-lease %O %A %B %P" && rm -f "$CONFLICT" "$CONFLICT"-*; }
-  want="$me merge-derived %O %A %B %P"
-  [ "$(g config --get merge.derived.driver)" = "$want" ] && return 0
-  g config merge.derived.driver "$want" && rm -f "$CONFLICT" "$CONFLICT"-*
+  local d drivers=(item note lesson ask overrides lease derived)
+  [ "$STORE_NAME" = agent ] && drivers+=(plan)
+  [ "$STORE_NAME" = notes ] && drivers+=(board ids)
+  for d in "${drivers[@]}"; do
+    want="$me merge-$d %O %A %B %P"
+    [ "$d" = board ] && want="$me --store notes merge-$d %O %A %B %P"
+    [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+  done
 }
 
 # cmd_merge_item <base> <ours> <theirs> <path>: the driver for a queue item, leaving the result in
@@ -527,6 +517,31 @@ cmd_merge_lesson() {
   return "$rc"
 }
 
+# cmd_merge_plan <base> <ours> <theirs> <path>: the driver for a plan (`plans/**/*.md`), leaving the
+# result in <ours>. A clean text merge stands; otherwise .local/src/store-sync/merge-plan.awk settles each
+# conflicted hunk, keeping the furthest tick of each phase line once and both sides' appended lines.
+# Why: two hosts ticked one phase with their own proof, or appended Results, in one sync window, and the
+# text merge stopped the store three times on 2026-11-30, holding every reap until merged by hand; a
+# plain union keeps both ticked copies of the phase line (ar-7188).
+cmd_merge_plan() {
+  [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
+  local tmp rc=0
+  tmp=$(mktemp) || return 1
+  git merge-file -q -p "$2" "$1" "$3" > "$tmp" || rc=$?
+  if [ "$rc" != 0 ]; then
+    # A count of conflicts is 1..127; an error (a binary side) is 255 and settles nothing.
+    [ "$rc" -lt 128 ] || { rm -f "$tmp"; return 1; }
+    rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$tmp.d3" || rc=$?
+    [ "$rc" -lt 128 ] || { rm -f "$tmp" "$tmp.d3"; return 1; }
+    awk -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$tmp.d3" > "$tmp" || { rm -f "$tmp" "$tmp.d3"; return 1; }
+    rm -f "$tmp.d3"
+  fi
+  cat "$tmp" > "$2"
+  rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
 # cmd_merge_ids <base> <ours> <theirs> <path>: the driver for a project's `.ids` (`id:<code>-<n>`, one
 # line per code), leaving the result in <ours>: the higher n of each code, as `notes ptask` raises it.
 # Two hosts that each minted ids moved it on both sides, and a text merge stopped on the clash.
@@ -774,18 +789,22 @@ remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null
 #   git's rename detector missed the move (short body, <50% similarity), leaving a modify/delete
 #   conflict on the old path (ar-4101). The two copies go through merge-item with the moved one as
 #   ours, so its keep_ours fallback keeps the header that matches the new path and the edit goes to lost/.
+# - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
+#   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
+#   furthest state wins whole (done > running > queued), as a close does above; a waiting or review
+#   copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
+#   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
-  local ref="$1" tree p q side other base at idx t rc=0 paths=() keep=() mb="" in_head in_ref
-  local tmp blob mode mlist=()
-  declare -A done_at=() in_paths=() move_from=()
+  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how
+  local tmp blob mode
+  declare -A done_at=() move_from=()
   tree=$(head -n 1 <<<"$2")
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
   [ "${#paths[@]}" -gt 0 ] || return 1
   for p in "${paths[@]}"; do
     [[ "$p" =~ ^queue/(queued|running|waiting|review|done/[^/]+)/[^/]+\.md$ ]] || return 1
-    in_paths[$p]=1
     [[ "$p" = queue/done/* ]] || continue
     for side in HEAD "$ref"; do
       g cat-file -e "$side:$p" 2>/dev/null || continue
@@ -795,24 +814,11 @@ settle_closes() {
     done
   done
   for p in "${paths[@]}"; do
-    [ -z "${done_at[${p##*/}]:-}" ] || continue
+    base=${p##*/}
+    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] || continue
     # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
     [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
-    g cat-file -e "$mb:$p" 2>/dev/null || return 1
-    in_head=0; g cat-file -e "HEAD:$p" 2>/dev/null && in_head=1
-    in_ref=0; g cat-file -e "$ref:$p" 2>/dev/null && in_ref=1
-    [ "$in_head" != "$in_ref" ] || return 1
-    if [ "$in_head" = 1 ]; then side=HEAD; other="$ref"; else side="$ref"; other=HEAD; fi
-    base=${p##*/}
-    mapfile -t mlist < <(g ls-tree -r --name-only "$other" -- queue/ |
-      awk -F/ -v b="$base" '$NF == b && /^queue\/(queued|running|waiting|review|done\/[^/]+)\/[^/]+\.md$/')
-    [ "${#mlist[@]}" -eq 1 ] || return 1
-    q=${mlist[0]}
-    [ -z "${in_paths[$q]:-}" ] || return 1
-    ! g cat-file -e "$side:$q" 2>/dev/null || return 1
-    # A copy the base already had is an older record of the slug, not this move.
-    ! g cat-file -e "$mb:$q" 2>/dev/null || return 1
-    move_from[$p]="$side $other $q"
+    move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
   done
   # A name only: read-tree writes the index, and an empty file is not one.
   idx=$(mktemp) && rm -f "$idx" || return 1
@@ -825,27 +831,77 @@ settle_closes() {
     keep+=("$base")
     g ls-tree "$side" -- "$p" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
   done
-  for p in "${!move_from[@]}"; do
+  for base in "${!move_from[@]}"; do
     [ "$rc" = 0 ] || break
-    read -r side other q <<<"${move_from[$p]}"
+    # <merge|whole> <winning side> <its path> <losing side> <its path> <base path>
+    read -r how side win other lose bp <<<"${move_from[$base]}"
+    # A clean side of the merge put the winner's or loser's path in the tree: neither may stay as it is.
+    GIT_INDEX_FILE=$idx g update-index --force-remove -- "$win" "$lose" "$bp" || { rc=1; break; }
+    keep+=("$base")
+    if [ "$how" = whole ]; then
+      g ls-tree "$side" -- "$win" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
+      continue
+    fi
     tmp=$(mktemp -d) || { rc=1; break; }
-    g cat-file -p "$mb:$p" > "$tmp/base" 2>/dev/null || : > "$tmp/base"
-    g cat-file -p "$other:$q" > "$tmp/ours" 2>/dev/null || rc=1
-    g cat-file -p "$side:$p" > "$tmp/theirs" 2>/dev/null || rc=1
-    [ "$rc" = 0 ] && cmd_merge_item "$tmp/base" "$tmp/ours" "$tmp/theirs" "$q" >/dev/null || rc=1
+    g cat-file -p "$mb:$bp" > "$tmp/base" 2>/dev/null || : > "$tmp/base"
+    g cat-file -p "$side:$win" > "$tmp/ours" 2>/dev/null || rc=1
+    g cat-file -p "$other:$lose" > "$tmp/theirs" 2>/dev/null || rc=1
+    [ "$rc" = 0 ] && cmd_merge_item "$tmp/base" "$tmp/ours" "$tmp/theirs" "$win" >/dev/null || rc=1
     [ "$rc" = 0 ] && blob=$(g hash-object -w -- "$tmp/ours") || rc=1
     rm -rf "$tmp"
     [ "$rc" = 0 ] || break
-    mode=$(g ls-tree "$other" -- "$q" | awk '{print $1; exit}')
-    keep+=("${p##*/}")
-    printf '%s blob %s\t%s\n' "${mode:-100644}" "$blob" "$q" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
+    mode=$(g ls-tree "$side" -- "$win" | awk '{print $1; exit}')
+    printf '%s blob %s\t%s\n' "${mode:-100644}" "$blob" "$win" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
   done
   [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
-  local how="the close kept for"
+  how="the close kept for"
   [ "${#move_from[@]}" -eq 0 ] || how=settled
   g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}"
+}
+
+# move_winner <ref> <merge base> <file name> <conflict path>... -> `<merge|whole> <winning side> <its
+# path> <losing side> <its path> <base path>` for the queue item <file name> that HEAD and <ref> each
+# hold once, at two paths, with every conflict path of it among those and the base's; rc 1 otherwise.
+# A side that left it where the base had it loses to the move, merged (ar-4101); two moves settle to
+# the furthest state, whole (ar-7188).
+move_winner() {
+  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q
+  shift 3
+  hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
+  [ "$hp" != "$rp" ] || return 1
+  for q in "$@"; do
+    [ "${q##*/}" != "$base" ] || [ "$q" = "$hp" ] || [ "$q" = "$rp" ] || [ "$q" = "$bp" ] || return 1
+  done
+  if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
+  elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
+  else
+    # Both moves go forward from the base; a requeue (back from running, waiting or review) is a decision.
+    rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
+    [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
+    if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi
+  fi
+}
+
+# item_path <rev> <file name> -> the one path under queue/ (open or closed) that holds <file name> at
+# <rev>; rc 1 when none or more than one does.
+item_path() {
+  local hits
+  hits=$(g ls-tree -r --name-only "$1" -- queue/ |
+    awk -F/ -v b="$2" '$NF == b && /^queue\/(queued|running|waiting|review|done\/[^\/]+)\/[^\/]+\.md$/')
+  [ -n "$hits" ] && [ "$(wc -l <<<"$hits")" = 1 ] && printf '%s\n' "$hits"
+}
+
+# state_rank <queue path> -> how far its state is along a run: queued 0, running 1, done 2; rc 1 for
+# waiting and review, which a move to a further state does not settle.
+state_rank() {
+  case "$1" in
+    queue/queued/*) echo 0 ;;
+    queue/running/*) echo 1 ;;
+    queue/done/*) echo 2 ;;
+    *) return 1 ;;
+  esac
 }
 
 # open_twins <tree> -> the paths in <tree> of an item open (queued, running, waiting, review) that
@@ -1061,6 +1117,14 @@ reload_on_pull() {
 }
 
 # sync_one <remote>: fetch it, merge it into HEAD, push HEAD to it.
+# record_conflict <file> <pair>: writes the pair, keeping the file's mtime when it exists. store-sync-age reads
+# the mtime as when the stall began (ar-7281: a stall from 09:58 paged as "since 17:27").
+record_conflict() {
+  printf '%s\n' "$2" > "$1.new"
+  [ ! -e "$1" ] || touch -r "$1" "$1.new"
+  mv -f "$1.new" "$1"
+}
+
 # 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push
 # failed (rejected because another machine pushed first, or a transient error).
 sync_one() {
@@ -1123,7 +1187,7 @@ sync_one() {
         [ "$trc" = 1 ] || CONFLICT_FILES="(git merge-tree exit $trc) "
         # Page on entering the stuck state only: a notes conflict once sat unseen for two days.
         [ -f "$cf" ] || notify high "The $STORE_NAME store on $HOST_TAG hit a merge conflict with $r in ${CONFLICT_FILES:-some files} and stopped syncing with $r; local commits are kept. Resolve it in $STORE; see $LOG"
-        printf '%s %s\n' "$(g rev-parse HEAD)" "$ref" > "$cf"
+        record_conflict "$cf" "$(g rev-parse HEAD) $ref"
         return 2
       # Clean in memory, so this merge fails when the working tree refuses it (a write here on a
       # path it changes); the next round commits that write and tries again.
@@ -1331,6 +1395,7 @@ case "${1:-}" in
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
   merge-lesson) shift; cmd_merge_lesson "$@" ;;
+  merge-plan) shift; cmd_merge_plan "$@" ;;
   merge-ask) shift; cmd_merge_ask "$@" ;;
   merge-overrides) shift; cmd_merge_overrides "$@" ;;
   merge-board) shift; cmd_merge_board "$@" ;;

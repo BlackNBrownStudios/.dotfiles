@@ -104,7 +104,7 @@ load 'common'
   [ -z "$(field "$(item running holder)" host)" ]
   FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
   [ -z "$(field "$(item running unknown)" host)" ]
-  # a non-holder the roster does not list (the workstation) records none: reap reads an unlisted host as gone
+  # a non-holder the roster does not list records none: reap reads an unlisted host as gone
   FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug unlisted "not in the roster"
   [ -z "$(field "$(item running unlisted)" host)" ]
   FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"
@@ -308,8 +308,11 @@ load 'common'
 }
 
 @test "a session that takes or lands an item by hand records its account; a --sid claim and a queued add do not" {
+  # the account is the accounts file's name for the config dir, never the dir's basename
+  export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
+  printf 'main -\nbnb /h/.claude-bnb\nmax4 /h/.claude-max4\n' > "$CLAUDE_ACCT_CONFIG"
   CLAUDE_CONFIG_DIR=/h/.claude-bnb CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug hand "taken by hand"
-  [ "$(field "$(item running hand)" account)" = .claude-bnb ]
+  [ "$(field "$(item running hand)" account)" = bnb ]
   CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --priority high --slug later "queued for another session"
   f="$(item queued later)"
   [ -z "$(field "$f" account)" ]

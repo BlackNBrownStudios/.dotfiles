@@ -99,10 +99,23 @@ relay_fixture() { # <kind> <text> <shown>
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'merge it' "$id" park
   assert_failure 1; assert_output --partial 'contain: merge it'
   refute_output --partial "line per ask"
-  # The quote is there, but about another ask: the id is in neither what they saw nor said.
-  relay_fixture answer 'Park them' 'Ask zzzzzz: park something else?'
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
+  # The quote is there but the session showed another ask: a plain ask still takes it (an upfront "do it"
+  # covers asks shown later), and one at the human floor does not (ar-7270).
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  local fl; fl="$("$AGENT_ASK" post --project demo --options 'go=go|no=no' 'change the ask-judge policy?')"
+  relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
   assert_failure 1; assert_output --partial 'is in neither what the human was shown nor their words'
+  run "$AGENT_ASK" show "$fl"; assert_line 'status: pending'; refute_output --partial 'relayed'
+  relay_fixture typed 'do it' "Ask $fl: change the ask-judge policy? go or no"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
+  assert_success
+  unset AGENT_ASK_PROMPT
+  local pl; pl="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait?')"
+  relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$pl" park
+  assert_success
+  relay_fixture answer 'Park them' "Ask $id: park the 611 rows?"
   # No human entry after the ask (agent-panel prints nothing and exits 1): refused.
   rm "$NOTES_FIXTURE/agent-panel.human"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
@@ -136,7 +149,7 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'wait for CI' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'wait for CI' "$id" park
   assert_failure 1; assert_output --partial "does not pick 'park'"
-  assert_output --partial "line per ask and take their yes"
+  refute_output --partial "line per ask"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
   # A fragment of a longer message that names the option does not pick it when the whole message names another.
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"
@@ -408,7 +421,7 @@ relay_fixture() { # <kind> <text> <shown>
 # 2026-11-10 audit: an answer to a held ask filed a board row for work the queue already held, and the
 # item waited up to 15 minutes for the timer's dispatch pass. Now the answer is a wake (dispatch-event-wake).
 @test "answer: the human's answer to an ask queue items hold files no board row and wakes a dispatch kick; a dead-end ask files one row" {
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   wake="$FLEET_DISPATCH_DIR/.wake"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
@@ -437,7 +450,7 @@ relay_fixture() { # <kind> <text> <shown>
 }
 
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local a
   a="$("$AGENT_ASK" post --project demo --options 'go=run it now|later=run it later' 'held?')"
@@ -450,7 +463,7 @@ relay_fixture() { # <kind> <text> <shown>
 # ar-6242: VZtnyM's answer ran its reopen resume, which deferred to a board row held on the ask, and
 # the asker's own waiting item ar-5519 sat 11 hours unstarted until a session requeued it by hand.
 @test "answer: each waiting item the ask names goes back to the queue with the decision; a live or still-asking one stays" {
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local AQ="$AGENT_ASK_QUEUE_CMD" id task s
@@ -524,7 +537,7 @@ relay_fixture() { # <kind> <text> <shown>
     assert_line 'status: answered'
     assert_line 'answer: a'
     assert_line 'answered_by: human'
-    assert_line "answer_note: in session: $msg (a bare yes: the recommendation)"
+    assert_line "answer_note: in session: $msg (a yes: the recommendation)"
   done
   # Negative controls: a yes with a question, a negation or words of its own (an answer to some
   # other part of the ask), and a bare yes to an ask that recommends nothing, all cancel as before.
@@ -558,6 +571,41 @@ relay_fixture() { # <kind> <text> <shown>
   printf 'claude_session: sid-7\n' >> "$HOME/.agent/asks/demo/$x.md"
   "$AGENT_ASK" settle-session sid-6 answered "yes" >/dev/null
   run "$AGENT_ASK" show "$x"; assert_line 'answer: '
+}
+
+# 2026-11-30 (ar-7267): the human's "why ask me, do it" missed the bare yes, so the drop ask closed
+# unanswered and the session posted it again; seven of eleven approvals were such repeats.
+@test "settle-session: a longer reply holding a yes phrase answers the recommend; a veto, a lone yes word or a question does not" {
+  local opts='close=close it as done|leave=leave it queued' id msg
+  for msg in "why ask me, do it" "already landed. go ahead" $'saw it in #4436\ndo it please' "why ask me, do it, thanks"; do
+    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend close 'drop the duplicate?')"
+    "$AGENT_ASK" settle-session sid-1 answered "$msg" >/dev/null
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: answered'
+    assert_line 'answer: close'
+    assert_line 'answered_by: human'
+    assert_line --partial '(a yes: the recommendation)'
+  done
+  # Negative controls: a question anywhere (even before a yes phrase), a veto word anywhere (a no,
+  # a hold, a condition or a later; "don't" with a curly apostrophe too), a yes phrase that does
+  # not end the reply, a yes word alone in its clause, and a reply naming both options, all cancel
+  # with no answer.
+  for msg in "ok how many phases left?" "what does the drain delete? go ahead" "don't do it" $'don\u2019t do it' \
+             "do it, keep it" "go ahead, but wait for #4436" "do it, but only after the PR merges" \
+             "fix the tests, then do it" "go ahead, unless CI is red" "do it. the PR covers the rest" \
+             "ok, added the login, please try" "yes, i have two ryzen 9s" "do it? not sure" "do it, close or leave"; do
+    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend close 'drop the duplicate?')"
+    "$AGENT_ASK" settle-session sid-1 answered "$msg" >/dev/null
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: cancelled'
+    assert_line 'answer: '
+  done
+  # An ask with no recommend records no answer.
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'drop the duplicate?')"
+  "$AGENT_ASK" settle-session sid-1 answered "why ask me, do it" >/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: cancelled'
+  assert_line 'answer: '
 }
 
 # 2026-11-07: "ok thanks, can you wind down" cancelled KZhaE0, and upwork-p2..p5 queued behind it

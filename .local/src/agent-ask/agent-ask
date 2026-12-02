@@ -8,7 +8,7 @@
 #     --why "reason"    why you recommend it, one sentence; shown under that option
 #     --context "why"   the background the human needs; the question itself stays one line.
 #                       It opens with one plain-words line defining every session term the
-#                       question, options and --why use; post refuses a term it never names
+#                       question, options and --why use; post warns on a term it never names
 #     --session s       the asking session; default the caller's tmux session
 #     --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
 #                       outage, auth): a pending ask on the same blocker takes this session instead
@@ -154,8 +154,9 @@
 # can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
 # the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
 # whose resume failed to start, and `resumed_at` empty on an answered ask is still the "your answer went nowhere" signal.
-# AGENT_ASK_NO_RESUME=1 records the answer only (the test sandbox sets it, so no test
-# can start a real run by answering a gate).
+# With runner.ask-resume.ENABLED no (agentctl disable ask-resume) an answer starts no model resume; it is
+# still typed into a live asker and still wakes dispatch for held items. The test sandbox switches it off, so no test
+# can start a real run by answering a gate.
 #
 # A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
 # e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
@@ -195,12 +196,12 @@
 # (`judge_evidence`), and `judge_call`, its line in calls.jsonl. The human's latest disagreements
 # (`precedents`) go in with the ask, so a past answer changes the next verdict. A type listed in
 # the conf's DELAY_RULES, at or under that row's impact level, is answered live (`answered_by:
-# judge`, see "live answers" below), at once or after its wait, and a sample of those answers goes
-# back to the human as an audit; every other rule is shadow, and the human answers. An approval
+# judge`, see "live answers" below), at once or after its wait, and the human's messages review
+# those answers; every other rule is shadow, and the human answers. An approval
 # is never sent to the model, and an ask flagged `judge_human_only` is never answered live; both
-# are the human's by rule. AGENT_ASK_NO_JUDGE=1 skips the call (the
-# test sandbox sets it), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES replaces the
-# conf's table (tests).
+# are the human's by rule. With runner.ask-judge.ENABLED no (agentctl disable ask-judge) post skips the
+# call (the test sandbox switches it off), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES
+# replaces the conf's table (tests).
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -236,7 +237,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
 # The scored rows a judge lane's 7-day score and runner KPI need before they show a percent
 # (judge-eval), and the window of live answers a demote counts. A cell goes live on the human's
-# call (ask-judge.conf), weighed by judge-eval promote against PROMOTE_BARS for its level.
+# call (ask-judge.conf), weighed by judge-eval promote against the setting
+# runner.ask-judge.PROMOTE_BAR_<LEVEL>.
 : "${AGENT_ASK_LIVE_BAR:=30}"
 # A live type goes back to shadow when precision over its last AGENT_ASK_LIVE_BAR live answers
 # falls under AGENT_ASK_DEMOTE_PRECISION percent, counted once it has AGENT_ASK_DEMOTE_MIN.
@@ -249,6 +251,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_ACTIONS_CONF:=$HOME/.config/agent-ask/human-actions.conf}"
 # shellcheck source=../lib/exit-codes.sh
 . "$ASK_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a pane another send holds
+# shellcheck source=../lib/settings.sh
+. "$ASK_BIN/../lib/settings.sh"   # settings_runner_enabled: ask_runner_off; settings_require: runner.ask-judge.PRECEDENTS and PROMOTE_BAR_<LEVEL>
 # shellcheck source=../lib/judge.sh
 . "$ASK_BIN/../lib/judge.sh"
 # shellcheck source=../lib/fmt.sh
@@ -400,6 +404,11 @@ REOPEN_RESUME='run: agent-ask reopen'
 # replies like these.
 AGENT_ASK_YES_WORDS='yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation'
 AGENT_ASK_YES_FILLER='it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship'
+# AGENT_ASK_YES_VETO: a word that keeps a longer reply from agreeing (agrees), however it ends: a
+# no, a hold, or a word that makes the yes conditional or later ("do it, keep it", "fix the tests,
+# then do it", "go ahead unless CI is red"). `don` is "don't" typed with a curly apostrophe, which
+# splits the word. A whole bare yes is read before the veto, so "ok then" still agrees.
+AGENT_ASK_YES_VETO='no not dont don nope nah never wait keep hold stop skip cancel later but then first after before until unless instead except only once when if'
 
 # --- dispatch --------------------------------------------------------------
 

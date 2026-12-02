@@ -4,7 +4,7 @@ use tokio::sync::{oneshot, Notify};
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 24] = [
+const WARMED: [&str; 25] = [
     "actions",
     "agents",
     "alerts",
@@ -14,6 +14,7 @@ const WARMED: [&str; 24] = [
     "epics",
     "home",
     "infra",
+    "intake",
     "judge-eval",
     "projects",
     "queue",
@@ -60,7 +61,7 @@ const ON_OPEN: [(&str, &str); 14] = [
         ),
         (
             "settings-apps",
-            "Settings' Apps section, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; the registry groups draw without it",
+            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
         ),
         ("session-capacity", "Sessions' header, read with the table"),
         ("session-page", "one per session, keyed by the one opened"),

@@ -214,7 +214,7 @@ EOF2
   assert_line --index 0 --partial 'item-line: gh pr view 42 --json body, then gh pr edit 42 --body-file -'
   assert_line --index 1 --partial 'head: git rev-parse HEAD must equal the PR'
   assert_line --index 2 --partial 'review: fleet-dispatch item-tier ship'
-  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows stops here, before the checks, exit 7'
+  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read'
   assert_line --index 4 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
   assert_line --index 5 --partial 'checks: gh pr checks 42 --watch'
   assert_line --index 6 --partial 'fetch: git fetch origin'
@@ -441,6 +441,7 @@ EOF2
 @test "end to end: a promoted row closes by id after its text was edited" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   sheet="$HOME/.notes/lab/projects/current/game/README.md"
   mkdir -p "${sheet%/*}" "$HOME/.config/notes"
   : >"${sheet%/*}/summary.md"

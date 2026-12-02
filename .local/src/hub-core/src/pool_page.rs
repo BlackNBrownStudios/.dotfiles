@@ -7,17 +7,17 @@
 //! |---------|---------------------------------------------------------------------------------|
 //! | history | `cc:pool_{busy,waiting}{pool}`: its own jobs running and the jobs waiting; the local gates (`gates`, once `unity-local`) count `cc:host_local_gate` and have no waiting series, as `machines::pools` counts them |
 
-use crate::display::fmt::counted;
+use agent_core::fmt::counted;
 use serde::Serialize;
 
 use crate::ci::Queued;
-use crate::display::fmt::{age, dur_secs};
 use crate::host_history::{self, Hours, BUCKET, DAYS, STEP};
 use crate::infra::Infra;
 use crate::links::Link;
 use crate::machines::{Machine, Pool, LOCAL_POOL, LOCAL_POOL_OLD};
 use crate::prom::{self, Series};
 use crate::session_page::Part;
+use agent_core::fmt::{age, dur_secs};
 
 /// What the page says for a name the Pools table does not have.
 pub const NO_POOL: &str = "no pool named";

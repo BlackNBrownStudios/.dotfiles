@@ -396,6 +396,33 @@ load 'common'
   [ -z "$(qitem queued gm-2)" ] || fail "restarted a row whose item records a PR"
 }
 
+# 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
+# own code (parent_gate, sprint_rows_ready, the brief), on top of the one agent-queue gate makes.
+@test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
+  row game agent 'fix the saver' '- [ ] fix the saver <!-- id:gm-2 -->'
+  row game agent 'drop the cache' '- [ ] drop the cache <!-- id:gm-3 -->'
+  boards() { grep -c '^notes board --json' "$NOTES_FIXTURE/calls.log" || true; }
+  local b0 b1 b2 b3
+  b0=$(boards)
+  DISPATCH_FEED_TTL=60 run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [ ] tidy the loader <!-- id:gm-1 -->'
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "gm-1 was not queued"
+  b1=$(boards)
+  DISPATCH_FEED_TTL=60 run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [ ] fix the saver <!-- id:gm-2 -->'
+  assert_success
+  [ -n "$(qitem queued gm-2)" ] || fail "gm-2 was not queued"
+  b2=$(boards)
+  # negative control: no time to live, every read goes to the board
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [ ] drop the cache <!-- id:gm-3 -->'
+  assert_success
+  [ -n "$(qitem queued gm-3)" ] || fail "gm-3 was not queued"
+  b3=$(boards)
+  assert_equal "$(( (b1 - b0) - (b2 - b1) ))" 1
+  [ $(( b3 - b2 )) -ge $(( b1 - b0 + 1 )) ] || fail "reads: $(( b1 - b0 )) with the cache cold, $(( b2 - b1 )) warm, $(( b3 - b2 )) with none"
+}
+
 # 2026-11-19: a start of an open agent row without --agent was told "row no longer open".
 @test "start --brief without --agent finds an agent row on the agent board; a row on neither board is named as missing" {
   project game beta "$SANDBOX/repos/game"
@@ -923,4 +950,22 @@ load 'common'
   # The pane new-window opened, not =dotfiles: (the session's active window, maybe the human's).
   assert_called 'tmux -L default set-option -w -t %42 @dispatch game: fix-crash'
   assert_not_called 'set-option -t =dotfiles: @dispatch'
+}
+
+# ar-7240: one door from board to queue. `agent-queue add --row` without --running queues nothing and names
+# this form, so a row is queued by its id through the same promote as the Board tab's Start (--raw).
+@test "promote --row queues a row by its id as --raw does; an id not on the board, or both forms, is refused" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row GM-1
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "gm-1 was not queued"
+  # NEGATIVE CONTROL: an id the board does not have queues nothing.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row gm-9
+  assert_failure
+  assert_output --partial 'gm-9 is not on the game agent board'
+  [ -z "$(qitem queued gm-9)" ] || fail "an id not on the board was queued"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --agent --row gm-1 --raw '- [ ] tidy the loader <!-- id:gm-1 -->'
+  assert_failure 2
+  assert_output --partial 'not both'
 }

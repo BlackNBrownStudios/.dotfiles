@@ -147,10 +147,6 @@ $("reports").addEventListener("click", (e) => {
   location.hash = tr.dataset.href;
 });
 
-$("reports").addEventListener("toggle", (e) => {
-  if (e.target.dataset && e.target.dataset.k) rps.open[e.target.dataset.k] = e.target.open;
-}, true);
-
 const pollReports = poll("reports", refreshReports, REPORTS_REFRESH_MS);
 TABS.reports = {
   show() { openArg(); renderReports(); pollReports(); },

@@ -2,20 +2,25 @@
 # fleet-lease - the one machine that runs the fleet's singleton lanes, chosen by a lease in the agent store.
 #
 #   fleet-lease <lane>           exit 0 when this machine may run <lane> now: the units' ExecCondition
-#   fleet-lease renew            renew the lease when held, take it when free, and start or stop the
+#   fleet-lease renew            renew each lease when held, take it when free, and start or stop the
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
-#                                a machine another holds it from removes the singletons' textfiles
-#   fleet-lease held             what this machine last read, no network: exit 0 it holds the lease,
+#                                a machine another holds a lease from removes that lease's textfiles; the
+#                                fleet holder hands `fleet` to a peer with more headroom (PREFER_* below)
+#   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
-#   fleet-lease status [--json]  who holds it, until when, on which remote
-#   fleet-lease check            the watch probe, run on the holder: exit 0 the lease is live on the
+#   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
+#   fleet-lease check [--lease L]  the watch probe, run on the holder: exit 0 the lease is live on the
 #                                remote that decides and this machine is its holder with more than
 #                                MARGIN_S left; 1 a line per fault; 2 `unreadable:` no remote answered
 #
-# Any peer of the store may hold the lease; every singleton lane shares it. A lane's conf says
-# SCOPE=singleton or every-node; no conf, or no SCOPE, is a singleton. The lease is the branch
-# lease/fleet on the store's remotes, taken by a push without force, so exactly one of two takers
-# lands. <lane> exits 0 run, 1 another machine holds it, 2 cannot tell; systemd skips on 1 and 2.
+# Any peer of the store may hold a lease. Singleton lanes share one of two: `fleet` (the portable
+# lanes) and `tools` (the lanes that need rbw, codex, the sops age key or the admin cluster
+# contexts: only a machine `fleet-node tools` passes takes it). A lane's conf says SCOPE=singleton
+# or every-node and LEASE=fleet|tools; no conf, no SCOPE or no LEASE is a singleton on `fleet`. A
+# lease is the branch lease/<name> on the store's remotes, taken by a push without force, so exactly
+# one of two takers lands. <lane> exits 0 run, 1 another machine holds its lease, 2 cannot tell;
+# systemd skips on 1 and 2. `fleet` goes where the room is: its holder hands it over to the ready peer
+# that has published the most headroom (fleet-node headroom), once that lead held a margin for a window.
 # Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
 set -uo pipefail
 
@@ -26,8 +31,10 @@ STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
-NAME=fleet
-REF="refs/heads/lease/$NAME"
+# The leases, and the one `use_lease` points the functions below at (NAME, REF, LOCAL).
+LEASES="${FLEET_LEASE_NAMES:-fleet tools}"
+# fleet-node: what `tools` asks of a machine before it takes the tools lease (tests point it at a stub).
+NODE="${FLEET_LEASE_NODE:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/fleet-node}"
 # A lapsed holder's lanes move within TTL_S. Renewal writes only once half of it is gone, so the
 # branch grows by under 600 small commits a day.
 TTL_S="${FLEET_LEASE_TTL_S:-300}"
@@ -42,7 +49,19 @@ UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
 # from removes them: its lanes no longer run, and a copy left behind is a second, frozen reading
 # of each fleet gauge (razer's fleet_bench.prom from the 2026-11-19 handover, ar-4358). A new
 # writer goes here or in fleet_lease.bats's every-node list, which fails until it is in one.
-TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_sessions.prom claude_acct.prom store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom day_log.prom}"
+TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
+# product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
+TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom}"
+# The fleet holder hands `fleet` to a ready peer that has published PREFER_MARGIN more cores of headroom
+# (fleet-node headroom: cores less the 15-minute load) than this machine has now (fleet-node lead), for PREFER_WINDOW_S
+# straight, so the portable lanes run where the room is. Both are the hysteresis: the margin is over twice
+# the singletons' own load (Sentinel and agent-web, about 4 cores between them on 2026-11-30), so the move
+# cannot turn the lead around, and the window outlasts a load spike. `tools` never moves this way: it
+# stays where the tools are.
+# mechanism: the hysteresis against flapping, sized by the singletons' load above, no operator choice
+PREFER_MARGIN="${FLEET_LEASE_PREFER_MARGIN:-8}"
+# mechanism: the hysteresis window, longer than a load spike lasts
+PREFER_WINDOW_S="${FLEET_LEASE_PREFER_WINDOW_S:-1800}"
 SYNC_DIR="$STORE/.sync"
 PEER="$SYNC_DIR/peer"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
@@ -50,8 +69,15 @@ PEER="$SYNC_DIR/peer"
 NOLEASE="$SYNC_DIR/no-lease"
 # Its own bare repo, so a lease fetch never touches the store's refs or races store-sync's fetch.
 LDIR="$SYNC_DIR/lease.git"
-# "<holder> <expires> <remote>" of the last lease this machine wrote or read.
-LOCAL="$SYNC_DIR/lease-$NAME"
+
+# use_lease <name>: the lease the functions below act on. LOCAL is "<holder> <expires> <remote>" of
+# the last lease of that name this machine wrote or read.
+use_lease() {
+  NAME=$1
+  REF="refs/heads/lease/$NAME"
+  LOCAL="$SYNC_DIR/lease-$NAME"
+}
+use_lease fleet
 
 die() { echo "fleet-lease: $*" >&2; exit 2; }
 now() { printf '%s' "${FLEET_LEASE_NOW:-$(date +%s)}"; }
@@ -63,6 +89,37 @@ scope() {
   local s
   s=$(sed -n 's/^SCOPE=["'\'']\{0,1\}\([a-z-]*\).*/\1/p' "$CONF_DIR/$1.conf" 2>/dev/null | tail -n 1)
   [ "$s" = every-node ] && echo every-node || echo singleton
+}
+
+# lease_of <lane> -> the lease its conf names (LEASE=), fleet when it names none or one that is not a lease.
+lease_of() {
+  local l
+  l=$(sed -n 's/^LEASE=["'\'']\{0,1\}\([a-z-]*\).*/\1/p' "$CONF_DIR/$1.conf" 2>/dev/null | tail -n 1)
+  [[ " $LEASES " == *" $l "* ]] && echo "$l" || echo fleet
+}
+
+# pick_lease <args...>: take `--lease <name>` out of the arguments, point at that lease, and leave the
+# rest in ARGS.
+pick_lease() {
+  ARGS=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --lease)
+        [[ " $LEASES " == *" ${2:-} "* ]] || die "usage: --lease <${LEASES// /|}>"
+        use_lease "$2"; shift 2 ;;
+      *) ARGS+=("$1"); shift ;;
+    esac
+  done
+}
+
+# lacks -> why this machine may not take the current lease, nothing when it may: the tools lease asks
+# `fleet-node tools` (local, no network), and any other lease asks nothing more.
+lacks() {
+  [ "$NAME" = tools ] || return 0
+  local out
+  out=$("$NODE" tools 2>&1) && return 0
+  printf '%s\n' "${out%%$'\n'*}"
+  [ -n "$out" ] || echo "fleet-node tools failed"
 }
 
 # url_of <remote> -> its URL: store.env's, else the store clone's own.
@@ -100,20 +157,22 @@ read_lease() {
   echo "$tip ${h:--} $e"
 }
 
-# push <remote> <parent tip or -> <expires>: a lease commit on that tip, pushed without force. Rc 0
-# only when the remote took it.
+# push <remote> <parent tip or -> <expires> [holder]: a lease commit on that tip naming <holder> (this
+# machine by default), pushed without force. Rc 0 only when the remote took it.
 push() {
-  local blob tree commit p=()
+  local blob tree commit p=() who="${4:-$ME}" msg
   [ "$2" = - ] || p=(-p "$2")
-  blob=$(printf 'holder=%s\nexpires=%s\n' "$ME" "$3" | L hash-object -w --stdin) &&
+  msg="$who holds $NAME until $(hm "$3")"
+  [ "$who" = "$ME" ] || msg="$msg, handed over by $ME"
+  blob=$(printf 'holder=%s\nexpires=%s\n' "$who" "$3" | L hash-object -w --stdin) &&
     tree=$(printf '100644 blob %s\tlease\n' "$blob" | L mktree) &&
-    commit=$(L commit-tree "$tree" "${p[@]}" -m "$ME holds $NAME until $(hm "$3")") || return 1
+    commit=$(L commit-tree "$tree" "${p[@]}" -m "$msg") || return 1
   net "$1" -C "$LDIR" push -q "$(url_of "$1")" "$commit:$REF" 2>/dev/null
 }
 
-# take_on <remote> <expires> [over] -> rc 0 this machine holds it there until <expires>, 1 another
-# holds it (HOLDER, HELD_TO), 3 the remote did not answer, 4 it refused both writes. With `over` it
-# writes whatever is there.
+# take_on <remote> <expires> [over] [holder] -> rc 0 this machine (or <holder>, a handover) holds it there
+# until <expires>, 1 another holds it (HOLDER, HELD_TO), 3 the remote did not answer, 4 it refused both
+# writes. With `over` it writes whatever is there.
 take_on() {
   local r="$1" exp="$2" tip h e
   for _ in 1 2; do
@@ -123,7 +182,7 @@ take_on() {
       HOLDER=$h HELD_TO=$e
       return 1
     fi
-    push "$r" "$tip" "$exp" && return 0
+    push "$r" "$tip" "$exp" "${4:-$ME}" && return 0
     # Rejected: another machine moved the branch since the fetch; the next fetch reads who.
   done
   # It answered but never took a write: no other remote may decide for it.
@@ -139,63 +198,143 @@ held() {
   [ "$h" = "$ME" ] && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt $(( $(now) + ${1:-0} )) ]
 }
 
-# take -> rc 0 this machine holds the lease (on SOURCE), 1 another does (HOLDER, HELD_TO), 2 no
-# remote answered. origin decides while it answers, and its holder's lease goes over backup's.
+# observe: record who holds the lease, writing nothing, on a machine that may not take it. Without
+# it `held` there says no holder is known (exit 2), which liveness and the stop hook read as a fault.
+observe() {
+  local r tip h e
+  load_conf
+  for r in origin backup; do
+    url_of "$r" >/dev/null && fetch "$r" || continue
+    read -r tip h e < <(read_lease "$r")
+    [ "$tip" = - ] || [ "$e" -le "$(now)" ] || save "$h" "$e" "$r"
+    return 0
+  done
+}
+
+# take [holder] -> rc 0 this machine (or <holder>, a handover) holds the lease (on SOURCE), 1 another
+# does (HOLDER, HELD_TO), 2 no remote answered. origin decides while it answers, and its holder's lease
+# goes over backup's.
 take() {
-  local exp rc
+  local exp rc who="${1:-$ME}"
   exp=$(( $(now) + TTL_S ))
   load_conf
   HOLDER='' HELD_TO=0 SOURCE=''
   if url_of origin >/dev/null; then
-    take_on origin "$exp"; rc=$?
+    take_on origin "$exp" '' "$who"; rc=$?
     case "$rc" in
       0) SOURCE=origin
-         ! url_of backup >/dev/null || take_on backup "$exp" over || :
-         save "$ME" "$exp" origin; return 0 ;;
+         ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
+         save "$who" "$exp" origin; return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; return 1 ;;
       4) return 2 ;;
     esac
   fi
   url_of backup >/dev/null || return 2
-  take_on backup "$exp"; rc=$?
+  take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
-    0) SOURCE=backup; save "$ME" "$exp" backup; return 0 ;;
+    0) SOURCE=backup; save "$who" "$exp" backup; return 0 ;;
     1) save "$HOLDER" "$HELD_TO" backup; return 1 ;;
   esac
   return 2
+}
+
+# busy -> the first oneshot singleton lane of the current lease running here (agentctl@<lane>), nothing when
+# none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once. A unit in
+# its gate (ExecCondition) is activating, so it counts as running too.
+busy() {
+  local n
+  while IFS= read -r n; do
+    case "$(systemctl --user is-active "agentctl@$n.service" 2>/dev/null)" in
+      active | activating | deactivating | reloading | refreshing) echo "$n"; return 0 ;;
+    esac
+  done < <(lanes oneshot)
+  return 0
+}
+
+# hand_over <peer>: take the lease for <peer> (take <peer>: origin decides, backup goes over), so its next
+# renew or gate renews it as its own; rc 1 when a third machine holds it (HOLDER), rc 2, the lease left as
+# it was, when a lane started meanwhile or no remote answered. This machine's record names <peer> first, so a gate
+# here stops passing before the peer can start a lane.
+hand_over() {
+  local h e r rc=2
+  read -r h e r 2>/dev/null < "$LOCAL" || :
+  # Named first, before busy looks: a gate that passed on the old record has its unit activating by now.
+  save "$1" "$(( $(now) + TTL_S ))" origin
+  if [ -z "$(busy)" ]; then take "$1"; rc=$?; fi
+  case "$rc" in
+    0 | 1) return "$rc" ;;   # 1: take saved the holder it found
+  esac
+  # A lane that started, or no remote that answered: the old record, or none.
+  if [ -n "${r:-}" ]; then save "$h" "$e" "$r"; else rm -f "$LOCAL"; fi
+  return 2
+}
+
+# prefer -> rc 0 when this machine no longer holds the current lease: it handed it to a peer with more
+# headroom (PREFER_*), or found a third holder while it tried; rc 1 when it keeps it. fleet-node lead reads
+# the peers' records; prefer-<lease> ("<since> <last seen> <peer>") times one peer's lead, and a lead seen
+# again after a gap over the TTL (the renewer stopped), or by another peer, starts its window over.
+prefer() {
+  local st="$SYNC_DIR/prefer-$NAME" to theirs mine since='' last='' was='' t
+  [ "$NAME" = fleet ] && [[ "$PREFER_MARGIN" =~ ^[1-9][0-9]*$ ]] || return 1
+  read -r to theirs mine < <("$NODE" lead "$PREFER_MARGIN" 2>/dev/null) || :
+  [ -n "${to:-}" ] || { rm -f "$st"; return 1; }
+  t=$(now)
+  read -r since last was 2>/dev/null < "$st" || :
+  [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] && [ "$was" = "$to" ] || since=$t
+  printf '%s %s %s\n' "$since" "$t" "$to" > "$st"
+  [ $(( t - since )) -ge "$PREFER_WINDOW_S" ] && [ -z "$(busy)" ] || return 1
+  hand_over "$to"
+  case $? in
+    1) echo "fleet-lease: $HOLDER holds the $NAME lease until $(hm "$HELD_TO"), so $ME handed it to no one"; return 0 ;;
+    2) return 1 ;;
+  esac
+  echo "fleet-lease: handed the $NAME lease to $to: it published $theirs cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
 }
 
 # lock: this machine's lease lock, held to exit, so the timer and a gate never race each other.
 lock() { mkdir -p "$SYNC_DIR" && exec 8>"$SYNC_DIR/lease.lock" && flock -w "$LOCK_WAIT_S" 8; }
 
 cmd_gate() {
-  local lane="$1" rc
+  local lane="$1" rc why
   [[ "$lane" =~ ^[A-Za-z0-9@._-]+$ ]] || die "usage: fleet-lease <lane> | renew | held | status [--json] | check"
   [ "$(scope "$lane")" = singleton ] || exit 0
-  [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the fleet lease ($NOLEASE), so it skips $lane" >&2; exit 1; }
+  use_lease "$(lease_of "$lane")"
+  [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the $NAME lease ($NOLEASE), so it skips $lane" >&2; exit 1; }
   held "$MARGIN_S" && exit 0
-  [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the fleet lease and skips $lane" >&2; exit 2; }
+  [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease and skips $lane" >&2; exit 2; }
   lock || { echo "fleet-lease: the lease lock is busy past ${LOCK_WAIT_S}s, so $ME skips $lane this time" >&2; exit 2; }
   # Another gate or the timer may have taken it while this one waited.
   held "$MARGIN_S" && exit 0
+  why=$(lacks)
+  [ -z "$why" ] || { echo "fleet-lease: $lane needs the $NAME lease and $ME lacks what it holds ($why), so it skips $lane" >&2; exit 1; }
   take; rc=$?
   case "$rc" in
-    0) echo "fleet-lease: $ME took the fleet lease on $SOURCE until $(hm "$(( $(now) + TTL_S ))") for $lane" >&2; exit 0 ;;
-    1) echo "fleet-lease: $lane is a singleton and $HOLDER holds the fleet lease until $(hm "$HELD_TO"), so $ME skips it" >&2; exit 1 ;;
-    *) echo "fleet-lease: no remote of the store answered, so $ME cannot tell who holds the fleet lease and skips $lane" >&2; exit 2 ;;
+    0) echo "fleet-lease: $ME took the $NAME lease on $SOURCE until $(hm "$(( $(now) + TTL_S ))") for $lane" >&2; exit 0 ;;
+    1) echo "fleet-lease: $lane is a singleton and $HOLDER holds the $NAME lease until $(hm "$HELD_TO"), so $ME skips it" >&2; exit 1 ;;
+    *) echo "fleet-lease: no remote of the store answered, so $ME cannot tell who holds the $NAME lease and skips $lane" >&2; exit 2 ;;
   esac
 }
 
-# units -> the persistent singleton units: UNITS, and each KIND=persistent agentctl lane not every-node.
+# units -> the current lease's persistent singleton units: UNITS (fleet's), and each KIND=persistent
+# agentctl lane not every-node whose conf names this lease.
 units() {
-  local c n
+  local n
   # shellcheck disable=SC2086 # a word list
-  printf '%s\n' $UNITS
+  [ "$NAME" != fleet ] || printf '%s\n' $UNITS
+  while IFS= read -r n; do echo "agentctl@$n.service"; done < <(lanes persistent)
+}
+
+# lanes <persistent|oneshot> -> each agentctl lane of that KIND (oneshot: any other) that is a singleton
+# of the current lease, by its conf.
+lanes() {
+  local c n
   for c in "$CONF_DIR"/*.conf; do
-    [ -f "$c" ] && grep -qE "^KIND=[\"']?persistent" "$c" || continue
+    [ -f "$c" ] || continue
+    if grep -qE "^KIND=[\"']?persistent" "$c"; then [ "$1" = persistent ]; else [ "$1" != persistent ]; fi || continue
     n=${c##*/}; n=${n%.conf}
-    [ "$(scope "$n")" = singleton ] && echo "agentctl@$n.service"
+    [ "$(scope "$n")" = singleton ] && [ "$(lease_of "$n")" = "$NAME" ] && echo "$n"
   done
+  return 0
 }
 
 # follow <0|1>: start the enabled persistent singleton units on the holder (1), stop them elsewhere.
@@ -207,31 +346,37 @@ follow() {
       systemctl --user is-enabled -q "$u" 2>/dev/null && ! systemctl --user is-active -q "$u" 2>/dev/null &&
         systemctl --user start --no-block "$u" && echo "fleet-lease: started $u"
     elif systemctl --user is-active -q "$u" 2>/dev/null; then
-      systemctl --user stop --no-block "$u" && echo "fleet-lease: stopped $u: $ME does not hold the fleet lease"
+      systemctl --user stop --no-block "$u" && echo "fleet-lease: stopped $u: $ME does not hold the $NAME lease"
     fi
   done < <(units)
   return 0
 }
 
-# unpublish: remove this machine's copy of each singleton textfile. renew calls it where it stops
-# the holder's units: another machine holds the lease, or this one never takes it (not a peer, or
-# no-lease). A peer that cannot tell (no remote answered) keeps its copy until one answers.
+# unpublish: remove this machine's copy of each textfile of the current lease's lanes. renew calls it
+# where it stops the holder's units: another machine holds the lease, or this one never takes it (not a
+# peer, no-lease, or lacking what the lease needs). A peer that cannot tell (no remote answered) keeps
+# its copy until one answers.
 unpublish() {
-  local d f
+  local d f files=$TEXTFILES
+  [ "$NAME" = fleet ] || files=$TOOLS_TEXTFILES
   d=$(prom_textfile_target) || return 0
   # shellcheck disable=SC2086 # a word list
-  for f in $TEXTFILES; do
-    [ -e "$d/$f" ] && rm -f "$d/$f" && echo "fleet-lease: removed $f: $ME does not hold the fleet lease"
+  for f in $files; do
+    [ -e "$d/$f" ] && rm -f "$d/$f" && echo "fleet-lease: removed $f: $ME does not hold the $NAME lease"
   done
   return 0
 }
 
-cmd_renew() {
+# renew_one: the current lease, renewed when held, taken when free and this machine may, and its
+# units started or stopped to match.
+renew_one() {
   local rc h=0
   # Not a peer, or never a holder: this machine runs none of the holder's units.
-  [ -f "$PEER" ] && [ ! -f "$NOLEASE" ] || { follow 0; unpublish; exit 0; }
-  lock || exit 0
+  [ -f "$PEER" ] && [ ! -f "$NOLEASE" ] || { follow 0; unpublish; return; }
   if held $(( TTL_S / 2 )); then h=1
+  # A holder keeps renewing what it holds even if a tool lapsed (a locked rbw): only a machine that
+  # lacks what the lease needs does not take it, so the lanes there never start and fail.
+  elif ! held && [ -n "$(lacks)" ]; then observe; follow 0; unpublish; return
   else
     take; rc=$?
     case "$rc" in
@@ -241,7 +386,21 @@ cmd_renew() {
       *) held && h=1 ;;
     esac
   fi
+  if [ "$h" = 1 ] && prefer; then h=0; unpublish; fi
+  # A lead's window counts only while this machine holds the lease.
+  [ "$h" = 1 ] || rm -f "$SYNC_DIR/prefer-$NAME"
   follow "$h"
+}
+
+# cmd_renew: every lease, one lock, so the timer and a gate never race each other.
+cmd_renew() {
+  local l
+  if [ -f "$PEER" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
+  for l in $LEASES; do
+    use_lease "$l"
+    renew_one
+  done
+  exit 0
 }
 
 # cmd_held: the lease as this machine last wrote or read it (renew, every minute; a gate), with no
@@ -249,12 +408,12 @@ cmd_renew() {
 cmd_held() {
   local h e r
   held && exit 0
-  [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the fleet lease ($NOLEASE)"; exit 1; }
-  [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the fleet lease"; exit 2; }
+  [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the $NAME lease ($NOLEASE)"; exit 1; }
+  [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease"; exit 2; }
   if read -r h e r 2>/dev/null < "$LOCAL" && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt "$(now)" ]; then
-    echo "fleet-lease: $h holds the fleet lease until $(hm "$e") (on $r)"; exit 1
+    echo "fleet-lease: $h holds the $NAME lease until $(hm "$e") (on $r)"; exit 1
   fi
-  echo "fleet-lease: no machine is known to hold the fleet lease${e:+ (the last one read lapsed at $(hm "$e"))}: fleet-lease status"
+  echo "fleet-lease: no machine is known to hold the $NAME lease${e:+ (the last one read lapsed at $(hm "$e"))}: fleet-lease status --lease $NAME"
   exit 2
 }
 
@@ -277,11 +436,11 @@ cmd_status() {
       '{remote: $r, reached: true, holder: (if $h == "-" then null else $h end), expires: $e, live: ($e > $t)}')")
   done
   if [ "${1:-}" = --json ]; then
-    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, held: $held, candidate: $cand, remotes: .}'
+    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, lease: $lease, held: $held, candidate: $cand, remotes: .}'
   else
-    if held; then echo "this machine ($ME) holds the fleet lease"
-    elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the fleet lease ($NOLEASE)"
-    else echo "this machine ($ME) does not hold the fleet lease"; fi
+    if held; then echo "this machine ($ME) holds the $NAME lease"
+    elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"
+    else echo "this machine ($ME) does not hold the $NAME lease"; fi
     printf '%s\n' "${out[@]}"
   fi
 }
@@ -296,7 +455,7 @@ cmd_check() {
     { echo "unreadable: no lease remote answered"; exit 2; }
   faults=$(jq -r --argjson t "$(now)" --argjson m "$MARGIN_S" '
     ([.remotes[] | select(.reached)][0]) as $d
-    | (if .held then empty else "\(.me) does not hold the fleet lease on its own record (fleet-lease held)" end),
+    | (if .held then empty else "\(.me) does not hold the \(.lease) lease on its own record (fleet-lease held --lease \(.lease))" end),
       (if $d.holder == .me then empty else "\($d.remote) names \($d.holder // "no one") as holder, not \(.me)" end),
       (if $d.holder != .me then empty
        elif $d.expires <= $t then "\($d.remote) lease lapsed at \($d.expires | strftime("%H:%M")) UTC, so the renewer has stopped (fleet-lease.timer)"
@@ -308,10 +467,10 @@ cmd_check() {
 
 case "${1:-}" in
   renew) cmd_renew ;;
-  held) cmd_held ;;
-  status) shift; cmd_status "$@" ;;
-  check) cmd_check ;;
+  held) shift; pick_lease "$@"; cmd_held ;;
+  status) shift; pick_lease "$@"; cmd_status "${ARGS[@]}" ;;
+  check) shift; pick_lease "$@"; cmd_check ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;
-  "") die "usage: fleet-lease <lane> | renew | held | status [--json] | check" ;;
+  "") die "usage: fleet-lease <lane> | renew | held | status [--json] | check (held, status and check take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac

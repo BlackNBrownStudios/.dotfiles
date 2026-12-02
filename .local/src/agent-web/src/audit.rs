@@ -106,15 +106,11 @@ pub const ROUTES: &[Route] = &[
                 |d| action_table::audit_action(&d),
             )
         },
-        &["target"],
-        &["account"],
-    ),
-    route(
-        "POST",
-        "/api/sessions/timer/{name}/start",
-        |_| "timer.started".into(),
-        &["name"],
-        &[],
+        &["profile", "target", "line", "session_id"],
+        &[
+            "account", "hours", "queue", "stage", "promise", "level", "server", "why", "to", "tag",
+            "untag", "usd", "label", "fact", "reason",
+        ],
     ),
     route(
         "POST",
@@ -173,7 +169,7 @@ pub const ROUTES: &[Route] = &[
         "/api/queue",
         |_| "queue.added".into(),
         &["project"],
-        &["task", "priority", "mode", "tags"],
+        &["task", "priority", "mode", "tags", "after", "row"],
     ),
     route(
         "POST",
@@ -209,20 +205,6 @@ pub const ROUTES: &[Route] = &[
         |_| "settings.project-set".into(),
         &["name"],
         &["profile", "field", "value"],
-    ),
-    route(
-        "POST",
-        "/api/settings/hold",
-        |_| "hold.set".into(),
-        &["resource"],
-        &["hours", "reason"],
-    ),
-    route(
-        "POST",
-        "/api/settings/release",
-        |_| "hold.released".into(),
-        &["resource"],
-        &[],
     ),
     route(
         "POST",
@@ -523,11 +505,12 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        // main.rs routes most; a tab's own `routes()` (settings.rs) is merged into it.
+        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs) is merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
             include_str!("settings.rs"),
-            include_str!("action.rs")
+            include_str!("action.rs"),
+            include_str!("outbox.rs")
         ));
         for (method, path) in &found {
             assert!(
@@ -550,6 +533,21 @@ mod tests {
                 ("PUT".into(), "/api/y".into())
             ]
         );
+    }
+
+    #[test]
+    fn a_project_action_names_its_profile_and_project() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/sprint-lock",
+            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("project.sprint-locked", "personal dotfiles")
+        );
+        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
     }
 
     #[test]
@@ -603,6 +601,21 @@ mod tests {
             (e.action.as_str(), e.target.as_str(), &e.to),
             ("note.saved", "status/inbox", &Value::Null)
         );
+    }
+
+    #[test]
+    fn a_notes_action_names_the_row_it_acts_on_and_where_it_goes() {
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/focus-move",
+            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
+        );
+        assert_eq!(
+            (e.action.as_str(), e.target.as_str()),
+            ("note.focus-moved", "- [ ] a")
+        );
+        assert_eq!(e.to, serde_json::json!({"to": "work"}));
     }
 
     #[test]

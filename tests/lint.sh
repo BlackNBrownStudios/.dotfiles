@@ -163,6 +163,31 @@ else
 fi
 ran+=("house-rules")
 
+# RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
+# .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
+# tests/policy-defaults.baseline, which only shrinks; tests/lint-policy-defaults.py holds the rule. The
+# base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
+# (CI), else the merge base with origin/main. The planted default is the negative control.
+if command -v python3 >/dev/null 2>&1; then
+  pd_base=${LINT_BASE:-}
+  [ -n "$pd_base" ] || ! git rev-parse -q --verify HEAD^2 >/dev/null || pd_base=$(git rev-parse HEAD^1)
+  [ -n "$pd_base" ] || pd_base=$(git merge-base HEAD origin/main 2>/dev/null) || pd_base=''
+  pd_plant=$(mktemp -d)
+  printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
+  printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
+  if tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/planted" >/dev/null 2>&1 \
+    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the policy-default lint missed its planted default or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    rc=1
+  elif ! tests/lint-policy-defaults.py ${pd_base:+--base "$pd_base"}; then
+    rc=1
+  fi
+  rm -rf "$pd_plant"
+else
+  echo "policy-defaults: python3 NOT INSTALLED (skipped)"
+  skipped+=("policy-defaults")
+fi
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file named (--only)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then

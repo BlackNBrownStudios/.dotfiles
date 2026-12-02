@@ -80,17 +80,19 @@ case "$1 $2" in
   mv "$NOTES_FIXTURE/review.json.new" "$NOTES_FIXTURE/review.json"
   echo '{}' ;;
 # files: the PR's changed paths, one a line (none when absent); files.fail: the call fails;
-# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout)
+# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout);
+# workflow.lines: what the workflow-patch query (its jq names .patch) prints (nothing when absent)
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
+  case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
 'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
-# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails
-'search prs') [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
+# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
+'search prs') [ ! -f "$NOTES_FIXTURE/search.noowner" ] || { printf 'Invalid search query "( Item:\\" ship\\" ) in:body state:open type:pr user:o".\nThe listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.\n' >&2; exit 1; }; [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
@@ -410,6 +412,7 @@ while [ $# -gt 1 ]; do
 done
 path=${url#https://forgejo.example/api/v1/repos/o/r/}
 path=${path#https://forgejo.example/api/v1/repos/o/hc/}
+path=${path#https://forgejo.example/api/v1/repos/}
 printf 'curl %s %s%s\n' "$method" "$path" "${data:+ $data}" >>"$F/calls.log"
 case "$method $path" in
 'GET pulls/42')
@@ -438,6 +441,13 @@ case "$method $path" in
 'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
+# fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
+# fj.search.noowner: Forgejo has no user named as the owner; fj.search.bad400: another 400
+'GET issues/search'*) [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
+  [ ! -f "$F/fj.search.noowner" ] || { echo '{"message":"user does not exist [uid: 0, name: o]","url":"https://forgejo.example/api/swagger"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
+  [ ! -f "$F/fj.search.bad400" ] || { echo '{"message":"invalid limit"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
+  [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
+  cat "$F/fj.search.json" 2>/dev/null || echo '[]' ;;
 'GET pulls/42/files'*) cat "$F/fj.files" 2>/dev/null || echo '[{"filename":"a.sh"}]' ;;
 *) echo "curl: (22) The requested URL returned error: 404" >&2 && exit 22 ;;
 esac

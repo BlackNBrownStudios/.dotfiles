@@ -22,8 +22,6 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::fmt::usd;
-use crate::display::fmt::{age, plural};
 use crate::display::{Role, Shown};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
@@ -32,6 +30,8 @@ use crate::queue::{self, Item, Queue, State};
 use crate::reading::State as Reading;
 use crate::releases::Release;
 use crate::text::cap;
+use agent_core::fmt::usd;
+use agent_core::fmt::{age, plural};
 
 mod shipped;
 use shipped::*;
@@ -276,7 +276,7 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
                 .collect();
             return next_line(
                 &format!("Raise {n} runner budgets: {}", names(&ids, 3)),
-                " (agentctl budget <name> raise <usd>)",
+                " (Raise today on each card in Home, agent-web)",
             );
         }
         _ => format!("{n} more like this"),
@@ -366,7 +366,7 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: agent-ask batch --take takes each ask's pick; open asks park at the next batch."
+        "Reply once: Take all picks (Briefing, agent-web) answers each ask with its pick; the rest park."
             .into(),
     );
     lines
@@ -520,7 +520,7 @@ fn sessions(i: &Inputs) -> Area {
         line,
         details: stuck
             .iter()
-            .map(|(n, m)| format!("{n} idle {}", age(m * 60)))
+            .map(|(n, m)| format!("Idle {}: {n}", age(m * 60)))
             .collect(),
         link: "#sessions",
     }

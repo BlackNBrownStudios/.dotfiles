@@ -284,3 +284,32 @@ outcome() {
   assert_line 'fleet: no machine is known to hold the fleet lease: fleet-lease status'
   refute_output --partial 'alpha:'
 }
+
+@test "on the lease holder with no pause, LIVENESS_SKIP_STREAK skipped starts in a row are a fault; fewer, a pause or another holder are not" {
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
+  show agentctl@alpha.service Result exec-condition
+  outcome alpha WORKED 90000
+  skips() { printf '%s' "$1" > "$AGENTCTL_STATE_DIR/alpha/skip_streak"; }
+  # Two skips is a lock that was busy once: today's forgiveness stands.
+  skips 2
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  skips 3
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder with no pause on'
+  assert_output --partial 'alpha.stderr.log'
+  # A count left from before a run that was not a skip reads nothing.
+  show agentctl@alpha.service Result success
+  run "$AGENTCTL_BIN" liveness
+  refute_output --partial 'starts in a row skipped'
+  show agentctl@alpha.service Result exec-condition
+  # The pause skips every start on purpose; on another machine the lease skips a singleton.
+  pause_for 600
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  rm "$AGENTCTL_STATE_DIR/PAUSED"
+  # Off the holder the singleton is out of scope, so only the fail-closed "no runner" line is left.
+  FLEET_LEASE_STUB_RC=1 run "$AGENTCTL_BIN" liveness
+  refute_output --partial 'starts in a row skipped'
+}

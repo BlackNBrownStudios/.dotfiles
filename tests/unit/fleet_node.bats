@@ -19,6 +19,9 @@ setup() {
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
+  # A fixed load (4.00 over 15 minutes) on 16 cores, so a record's headroom is 12.0 on every run.
+  echo '1.00 2.00 4.00 1/100 100' >"$SANDBOX/loadavg"
+  export FLEET_LOADAVG="$SANDBOX/loadavg" FLEET_NODE_CORES=16
 }
 
 # sign_in_all -> a token for every account, gh, the overlay and codex present.
@@ -284,7 +287,7 @@ dot_origin() {
 @test "ready with an unknown argument is a usage error, not a full check" {
   run "$FLEET_NODE" ready bogus
   assert_failure 2
-  assert_output --partial 'usage: fleet-node ready [claude]'
+  assert_output --partial 'usage: fleet-node ready [claude|tools]'
 }
 
 @test "an unknown verb is a usage error" {
@@ -304,6 +307,12 @@ peer_record() {
   mkdir -p "$HOME/.agent/lease-ready"
   jq -cn --arg h "$host" --argjson c "$cand" --argjson r "$ready" --argjson at "$(($(date +%s) - age))" '$ARGS.positional as $n |
     {host: $h, at: $at, candidate: $c, ready: $r, needs: $n}' --args "$@" >"$HOME/.agent/lease-ready/$host"
+}
+
+# with_headroom <host> <cores>: that peer_record publishes <cores> of headroom.
+with_headroom() {
+  local f="$HOME/.agent/lease-ready/$1"
+  jq -c --argjson hr "$2" '.headroom = $hr' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
 }
 
 # a store-sync that logs its calls
@@ -425,4 +434,153 @@ stub_store_sync() {
   run "$FLEET_NODE" peers
   assert_failure 1
   assert_line 'bad: its record does not parse'
+}
+
+# tools_all -> every need of the tools lease present: rbw unlocked, codex, the age key, both admin contexts.
+tools_all() {
+  # Unlocked, and holding a setup token for every claude-acct account.
+  printf '#!/bin/sh\ncase "$1" in unlocked) exit 0 ;; get) echo sk-ant-oat01-fake ;; *) exit 1 ;; esac\n' >"$SANDBOX/bin/rbw"
+  mkdir -p "$HOME/.codex" "$HOME/.config/sops/age"
+  echo '{}' >"$HOME/.codex/auth.json"
+  echo 'AGE-SECRET-KEY-1X' >"$HOME/.config/sops/age/keys.txt"
+  export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
+  export FLEET_TOOLS_CONTEXTS_FILE="$SANDBOX/tools-contexts"
+  printf '# the admin contexts\nhome-k3s\nprod-ctx\n' >"$FLEET_TOOLS_CONTEXTS_FILE"
+  # Both contexts for `config get-contexts`, yes for every can-i the ready check asks.
+  printf '#!/bin/sh\nif [ "$1" = config ]; then printf "home-k3s\\nprod-ctx\\n"; else echo yes; fi\n' >"$SANDBOX/bin/kubectl"
+  chmod +x "$SANDBOX/bin/kubectl"
+}
+
+@test "tools names each need of the tools lease a worker lacks, and nothing when every one is there" {
+  export FLEET_TOOLS_CONTEXTS_FILE="$SANDBOX/tools-contexts"
+  printf 'home-k3s\nprod-ctx\n' >"$FLEET_TOOLS_CONTEXTS_FILE"
+  run "$FLEET_NODE" tools
+  assert_failure 1
+  assert_output --partial 'rbw is locked'
+  assert_output --partial 'sign in to codex'
+  assert_output --partial 'the sops age key is missing'
+  assert_output --partial 'no admin kubeconfig context home-k3s'
+  assert_output --partial 'no admin kubeconfig context prod-ctx'
+  tools_all
+  run "$FLEET_NODE" tools
+  assert_success
+  assert_output ''
+}
+
+@test "one missing admin context is the only line tools prints" {
+  tools_all
+  printf '#!/bin/sh\nprintf "home-k3s\\n"\n' >"$SANDBOX/bin/kubectl"
+  run "$FLEET_NODE" tools
+  assert_failure 1
+  assert_output --partial 'no admin kubeconfig context prod-ctx'
+  refute_output --partial 'rbw'
+  assert_equal "${#lines[@]}" 1
+}
+
+@test "ready tools is ready plus the tools lease's needs" {
+  lease_ready_all
+  run "$FLEET_NODE" ready
+  assert_success
+  run "$FLEET_NODE" ready tools
+  assert_failure 1
+  assert_output --partial 'the sops age key is missing'
+  tools_all
+  run "$FLEET_NODE" ready tools
+  assert_success
+}
+
+@test "publish records tools_ready, and peers --tools counts only a machine that has the tools" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.ready, .tools_ready, (.tools_needs | length > 0)]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,false,true]'
+  run "$FLEET_NODE" peers --tools
+  assert_failure 1
+  assert_line 'node1: lease-ready, not tools-ready: rbw is locked: rbw unlock'
+  assert_line --partial '0 tools-ready of 1 peers'
+  tools_all
+  rm "$HOME/.agent/lease-ready/node1"
+  run "$FLEET_NODE" publish
+  assert_success
+  run "$FLEET_NODE" peers --tools
+  assert_success
+  assert_line 'node1: lease-ready and tools-ready'
+  run "$FLEET_NODE" peers --tools --names
+  assert_output node1
+}
+
+@test "headroom is the cores less the 15-minute load, and an unreadable load is an error, not a number" {
+  run "$FLEET_NODE" headroom
+  assert_success
+  assert_output 12.0
+  echo '30.5 29.0 27.30 1/100 100' >"$SANDBOX/loadavg"
+  run "$FLEET_NODE" headroom
+  assert_output -- -11.3
+  FLEET_LOADAVG="$SANDBOX/none" run "$FLEET_NODE" headroom
+  assert_failure 1
+  assert_output --partial 'cannot read the load'
+}
+
+@test "publish records the headroom, and rewrites a record for a move of 2 cores, not a smaller one" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  "$FLEET_NODE" publish
+  # Compared as numbers: jq 1.7 keeps the literal 12.0, older ones print 12.
+  jq -e '.headroom == 12' "$HOME/.agent/lease-ready/node1"
+  # 1.5 cores less: inside the step, so the record and its reading stay as they were.
+  echo '1.00 2.00 5.50 1/100 100' >"$SANDBOX/loadavg"
+  "$FLEET_NODE" publish
+  jq -e '.headroom == 12' "$HOME/.agent/lease-ready/node1"
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 1
+  # 2 cores from the published 12: rewritten at once.
+  echo '1.00 2.00 6.00 1/100 100' >"$SANDBOX/loadavg"
+  "$FLEET_NODE" publish
+  jq -e '.headroom == 10' "$HOME/.agent/lease-ready/node1"
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 2
+  # A load it cannot read is recorded as null, and is a change too.
+  FLEET_LOADAVG="$SANDBOX/none" "$FLEET_NODE" publish
+  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" null
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 3
+}
+
+@test "lead names the fresh, ready candidate with the most headroom over this machine's by the margin" {
+  peer_record razer true true 100 && with_headroom razer 20.5
+  peer_record asus true true 100 && with_headroom asus 25
+  run "$FLEET_NODE" lead 8
+  assert_success
+  assert_output 'asus 25 12.0'
+  # Not ready, so razer leads; 20.5 is under 12 + 9.
+  peer_record asus true false 100 && with_headroom asus 25
+  run "$FLEET_NODE" lead 8
+  assert_output 'razer 20.5 12.0'
+  run "$FLEET_NODE" lead 9
+  assert_success
+  assert_output ''
+  # Never a lease holder, published over 40 minutes ago, no headroom, this machine, a record that does not parse.
+  peer_record razer false true 100 && with_headroom razer 30
+  run "$FLEET_NODE" lead 8
+  assert_output ''
+  peer_record razer true true 2500 && with_headroom razer 30
+  run "$FLEET_NODE" lead 8
+  assert_output ''
+  peer_record razer true true 100
+  peer_record node1 true true 100 && with_headroom node1 40
+  echo 'not json' >"$HOME/.agent/lease-ready/bad"
+  run "$FLEET_NODE" lead 8
+  assert_success
+  assert_output ''
+  # The negative control: razer fresh and ready again leads, the rest as they are.
+  with_headroom razer 30
+  run "$FLEET_NODE" lead 8
+  assert_output 'razer 30 12.0'
+  FLEET_LOADAVG="$SANDBOX/none" run "$FLEET_NODE" lead 8
+  assert_failure 1
+  run "$FLEET_NODE" lead x
+  assert_failure 1
+  run "$FLEET_NODE" lead
+  assert_failure 2
 }

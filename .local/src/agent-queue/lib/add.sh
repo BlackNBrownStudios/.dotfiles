@@ -126,11 +126,12 @@ row_brief() {
 # <keep> non-empty files the row un-started (an add over the cap, see overflow_row). <gates>, board gate
 # tags with no #, go on the row it files, and onto an open twin it links (gate_row). <tags>, the item's,
 # add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
-# Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) file directly, and so does
-# the row of work already on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed): its own record,
-# not new work. Any other row names no origin: notes judges it by its writer, and the daily cap holds it
-# like any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0); a
-# queue item's or runner's such row goes to the outbox (exit 4) and the item is queued with no row.
+# Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
+# on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
+# daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
+# any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
+# way notes files it only from the human, a hand session or an ingest runner (its unit): a queue item's
+# or any other runner's row goes to the outbox (exit 4) and the item is queued with no row.
 # A kept row from a queue item or runner is its follow-up: notes sends
 # it to the outbox (exit 4), and this prints `inbox` instead of a row; from a session the human opened,
 # notes checks it first and a shortlist of similar rows (exit 5) is reported on stderr, with no row, and an
@@ -207,7 +208,7 @@ file_story() {
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
   out="$(notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${checked[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
-  id="$(sed -nE '/.*<!--.*\bid:([a-z0-9]+-[0-9]+).*/{s//\1/p;q;}' <<<"$out")"
+  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2
@@ -215,7 +216,7 @@ file_story() {
        return 0 ;;
     5) printf '%s\n' "$out" >&2
        [ -n "$keep" ] || { printf 'similar\n'; return 0; }
-       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); join the one that is this work, or file it with notes ptask $project --agent add --checked <their ids>" >&2
+       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); start the one that is this work with $(promote_cmd "$project" "<id>"), or file it with notes ptask $project --agent add --checked <their ids>" >&2
        return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||
@@ -484,7 +485,7 @@ board_row_priority() {
   if prio_valid "$p"; then echo "$p"; else echo "$3"; fi
 }
 
-# add_row_prio <file> <priority> -- a row filed before this add (--row, its title's row, a re-queue's
+# add_row_prio <file> <priority> -- a row filed before this add (--running --row, its title's row, a re-queue's
 # row) takes the --priority the human's own add named, since the order reads the row (row_prios); a
 # story row was filed at it already. A session's add leaves a linked row as it is: every session names
 # a priority (ar-2943), and its "low" would demote the human's #urgent row. It retags with bump.
@@ -605,6 +606,7 @@ add_check_args() {
   local row_id='^[a-z0-9]+-[0-9]+$'
   [ -z "$epic" ] || [[ "$epic" =~ $row_id ]] || die "--epic is a row id, <code>-<N>, not $epic"
   row_guard "$row" "$epic$want" "$from"
+  row_door "$row" "$running" "$project"
   check_tags "$tags"
 }
 
@@ -663,7 +665,9 @@ add_admit() {
     auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
   esac
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
-  ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
+  # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
+  # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
+  ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
   [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
   [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
@@ -790,6 +794,14 @@ add_story() {
   fi
 }
 
+# self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
+# promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger counts every row that
+# reached the queue, not only dispatch's (ar-7277). Written once the item has its row:, as item-added is, and best effort
+# like every chain_event: a failed write is a stderr line, never a failed add. A title that names a row is no --row.
+self_door() {
+  chain_event promote promoted "$1" "$2" --id "$3" --item "$4" --to running --why "door=self"
+}
+
 # add_write: back under the lock, the item written, its row marked and, for a running add, the session started.
 add_write() {
   lock
@@ -806,6 +818,8 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
+  # Under the lock, like item_event: every ingest record is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
   [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
@@ -818,8 +832,8 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
-# cmd_add: an add over the admission cap that already has its row (--row, or a board pull from
-# promote) leaves that row where it is. Only one with no row gets an overflow row: a board pull's
+# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
+# that row where it is. Only one with no row gets an overflow row: a board pull's
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
@@ -937,9 +951,33 @@ own_plan_item() {
     [ "$(realpath -m "$(fm_get "$f" plan)")" = "$(realpath -m "$1")" ]
 }
 
+# waiting_item_slugs <board json file> -> a JSON array of the slugs on `item: <slug>` lines in the outbox
+# and in each project's `## Inbox`: an automated add's story row goes to the outbox (file_story, exit 4),
+# inbox-triage moves it to a project's inbox and files it from there, linking the item (link_item). Any
+# read that fails fails the whole list, so no item reads as row-less for want of it.
+waiting_item_slugs() {
+  local lists pf p
+  lists="$(notes outbox list --json)" || return 1
+  while IFS=$'\t' read -r pf p; do
+    lists+=$'\n'"$(notes --profile "$pf" ptask "$p" inbox --json </dev/null)" || return 1
+  done < <(jq -r '.projects[]? | "\(.profile)\t\(.project)"' "$1")
+  jq -sc '[.[][] | .details[]? | select(startswith("item: ")) | ltrimstr("item: ")] | unique' <<<"$lists"
+}
+
+# backfill_matches <dir>: BRIEF_JQ's records in <dir>/matches, from the queue, the board and the items
+# whose row waits in the outbox or an inbox. Files, not arguments: the whole store is past the kernel's
+# argument limit. One list: --since widens done to every day and leaves the open states whole.
+backfill_matches() {
+  "$0" list --json --state all --since 3650d | jq -sc . >"$1/items" &&
+    notes board --json >"$1/board" &&
+    waiting_item_slugs "$1/board" >"$1/outbox" &&
+    jq -j -n --slurpfile i "$1/items" --slurpfile b "$1/board" --slurpfile o "$1/outbox" \
+      '$i[0] as $items | $b[0] as $board | $o[0] as $outboxed | '"$BRIEF_JQ" >"$1/matches"
+}
+
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
-  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0
+  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0 inbox=0
   case "${1:-}" in
     --dry-run) dry=1 ;;
     --check) dry=1 check=1 ;;
@@ -950,16 +988,12 @@ cmd_backfill_briefs() {
   # which would truncate a log the caller appends to.
   if [ -n "$check" ]; then exec 4>/dev/null; else exec 4>&1; fi
   command -v notes >/dev/null || die "backfill-briefs: no notes on PATH"
-  # Files, not arguments: the whole store is past the kernel's argument limit. One list: --since
-  # widens done to every day and leaves the open states whole.
   tmp="$(mktemp -d)" || die "backfill-briefs: no temp dir"
-  if ! { "$0" list --json --state all --since 3650d | jq -sc . >"$tmp/items" &&
-    notes board --json >"$tmp/board" &&
-    jq -j -n --slurpfile i "$tmp/items" --slurpfile b "$tmp/board" '$i[0] as $items | $b[0] as $board | '"$BRIEF_JQ" >"$tmp/matches"; }; then
+  if ! backfill_matches "$tmp"; then
     rm -rf "$tmp"
     # The doctor's line still, so a busy lock reads as a FAIL that says so, not as no check at all.
-    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue or the board (a busy queue lock?), so not checked"; return 1; }
-    die "backfill-briefs: could not read the queue, the board, or match them"
+    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue, the board or the outbox (a busy queue lock?), so not checked"; return 1; }
+    die "backfill-briefs: could not read the queue, the board or the outbox, or match them"
   fi
   # One record is nine NUL-ended fields (BRIEF_JQ's out), read on fd 3 so no child eats the stream.
   while IFS= read -r -d '' -u 3 kind && IFS= read -r -d '' -u 3 key && IFS= read -r -d '' -u 3 prof &&
@@ -968,6 +1002,7 @@ cmd_backfill_briefs() {
     case "$kind" in
     bare) bare=$((bare + 1)) ;;
     none) none=$((none + 1)) ;;
+    outbox) inbox=$((inbox + 1)) ;;
     row | prefix)
       if [ -n "$dry" ]; then
         if [ "$kind" = row ]; then echo "$key <- $slug $stamp: $(grep -c '' <<<"$brief") lines"; n=$((n + 1))
@@ -998,7 +1033,7 @@ cmd_backfill_briefs() {
   rm -rf "$tmp"
   if [ -n "$check" ]; then
     # The nightly doctor's line (agentctl-project-index): fleet-bench's doctor_fail counts a FAIL.
-    [ $((n + unpre + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has"; return 0; }
+    [ $((n + unpre + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has$([ "$inbox" = 0 ] || echo "; $inbox open items wait on a row in the outbox, an inbox or not yet linked")"; return 0; }
     echo "FAIL  briefs: $n rows lack the brief their item has, $unpre carry brief: lines, $filed open items have no row (agent-queue backfill-briefs writes them)"
     return 1
   fi
@@ -1007,6 +1042,6 @@ cmd_backfill_briefs() {
   else
     printf 'filled %s rows with a brief, stripped brief: from %s, filed %s rows for items with none; %s not written (why is above);' "$n" "$unpre" "$filed" "$failed"
   fi
-  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board"
+  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $inbox whose row waits in the outbox, an inbox or not yet linked"
   [ "$failed" -eq 0 ]
 }

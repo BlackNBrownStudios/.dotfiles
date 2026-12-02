@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike};
 use serde::{Deserialize, Serialize};
 
-use crate::display::fmt::age;
 use crate::fleet::{self, runner, runner::Watch, Conf};
 use crate::jobs::{self, Job, State};
 use crate::prom::{self, Series};
@@ -22,6 +21,7 @@ use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::tasks;
 use crate::vocab::Level;
+use agent_core::fmt::age;
 
 /// How far back a streak looks; agentctl's ledger and the journal both hold a week.
 const WEEK: i64 = 7 * 86400;

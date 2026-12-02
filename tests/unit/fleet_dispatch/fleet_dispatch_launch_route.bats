@@ -539,7 +539,7 @@ stale_fixture() {
   # 2026-11-18: 27 sessions sat on razer-laptop's first-run screen for hours and nothing paged.
   project game beta "$SANDBOX/repos/game"
   worker '2.0 16 1 50'
-  remote_item working; sed -i 's/^session: .*/&\nsessions: aaa-1 aaa-2\naccount: .claude-bnb/' "$(qitem running working)"
+  remote_item working; sed -i 's/^session: .*/&\nsessions: aaa-1 aaa-2\naccount: bnb/' "$(qitem running working)"
   remote_item picker;  sed -i 's/^session: .*/&\nsessions: bbb-1\naccount: main/' "$(qitem running picker)"
   remote_item booting; sed -i "s/^started: .*/started: $(date -u +%FT%TZ)/; s/^session: .*/&\nsessions: ccc-1/" "$(qitem running booting)"
   remote_item plain;   sed -i 's/^session: .*/&\nsessions: ddd-1/' "$(qitem running plain)"

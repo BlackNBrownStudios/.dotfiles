@@ -130,17 +130,33 @@ chain_of() {
 # runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,
 # so a worker whose ~/.notes does not sync lost it (ar-6517: razer-laptop's notes sat in a merge conflict from
 # 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
+# A plan row, which no item's row: names, goes by the newest done item on its plan (plan_row_last_done): its close.
 cmd_reclose() {
-  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close_row_on_item
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
   f="$(row_last_done "$row")"
-  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
+  if [ -z "$f" ] || [ "$(fm_get "$f" status)" != ok ] || [ -n "$(fm_get "$f" pr)" ]; then
+    f="$(plan_row_last_done "${row#*:}")" close=close_plan_rows_on_item
+    [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
+  fi
   row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
   [ "$rc" != 0 ] || return 1
   [ "$rc" = 1 ] || return 2
-  out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
+  out="$("$close" "$(fm_get "$f" slug)" "$f")"
   [ -z "$out" ] || printf '%s\n' "$out"
-  [[ "$out" == *": board row ${row#*:} closed" || "$out" == *": board row ${row#*:} un-started, "* ]]
+  grep -qE -- ": board row ${row#*:} (closed\$|un-started, )" <<<"$out"
+}
+
+# plan_row_last_done <key> -> the newest done item on a plan whose `rows:` line names row <key>: a plan row is
+# named by its plan, never by an item's row:, so its close lost (the item closed before ar-6517) is found here.
+plan_row_last_done() {
+  local l f p
+  local -A has=()
+  grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
+    f=${l%%:plan: *} p=$(plan_canon "${l#*:plan: }")
+    [ -n "${has[$p]+x}" ] || { has[$p]=0; plan_rows "$p" | grep -qxF -- "$1" && has[$p]=1; }
+    [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
+  done | newest_done
 }
 
 # return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:
@@ -150,22 +166,53 @@ cmd_reclose() {
 # after: closed cancelled), and a cleanup that cancelled the dead ones one by one lost about 40 chains on
 # 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
+# --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
+# the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
+# caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
+# because it waits on something, and a row with no gate is promoted again on the next pass (ar-7205:
+# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate).
 cmd_return() {
-  local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--drop]"
-  local slug="${1:?$usage}" why="" ask="" drop="" f g s
+  local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]"
+  local slug="${1:?$usage}" why="" ask="" drop="" f g s t st gw
+  local -a gtags=()
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --why) why="${2:?--why needs a reason}"; shift 2 ;;
       --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      --gate) gtags+=("${2:?--gate needs a board gate tag}"); shift 2 ;;
       --drop) drop=1; shift ;;
       *) die "$usage" ;;
     esac
   done
   [ -n "$why" ] || die "a return says why: $usage"
   cancel_check "$why"
+  [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
+  local AQ_RETURN_GATES="" own=""
+  [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
+  for t in "${gtags[@]}"; do
+    t="${t#\#}"
+    # A row gated after itself waits on its own close, which never comes; its open row reads pending.
+    [ -z "$own" ] || [ "$t" != "after/${own#*:}" ] || die "cannot return $slug behind $t: that is its own row, which would wait on itself for good"
+    gw="$( (cmd_gate --json "$t") 2>/dev/null)"
+    IFS=$'\x1f' read -r st gw < <(jq -r '[.state, .why] | join("\u001f")' <<<"$gw" 2>/dev/null)
+    case "$st" in
+      pending) [[ " $AQ_RETURN_GATES " == *" $t "* ]] || AQ_RETURN_GATES+="${AQ_RETURN_GATES:+ }$t" ;;
+      clear) die "cannot return $slug behind $t: that gate is already clear${gw:+ ($gw)}, so its row would start again on the next pass; name a gate that still waits" ;;
+      dead) die "cannot return $slug behind $t: that gate can never clear${gw:+ ($gw)}" ;;
+      '') die "cannot return $slug behind $t: agent-queue gate could not read it; try again once notes answers" ;;
+      *) die "cannot return $slug behind $t: not a board gate tag (after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>)" ;;
+    esac
+  done
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
+  local row; row="$(item_row "$f")"
+  if [ -n "$AQ_RETURN_GATES" ] && [ -z "$row" ]; then
+    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; agent-queue requeue $slug --ask <id> | --hold <resource> waits in the queue instead"
+  fi
+  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
+    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), ask/<id> (an open ask: agent-ask post one for a blocker that has no row yet), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
+  fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
   # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.
   local -a chain=() files=()
@@ -179,7 +226,7 @@ cmd_return() {
 # the chain is only the items after that failed item, each recording <cause>, and a row's wait on the failed
 # item's row is kept (AQ_KEEP_AFTER, pending_gates): its row runs again, and they start once it lands.
 return_chain() {
-  local slug=$1 why=$2 ask=$3 drop=$4 failed=${5-} fcause=${6-} by i cause
+  local slug=$1 why=$2 ask=$3 drop=$4 failed=${5-} fcause=${6-} by i cause g
   # The failed item stays an after: of the items it returns only when it has a row to run again; without one it is settled.
   local AQ_KEEP_AFTER=""
   [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
@@ -203,6 +250,10 @@ return_chain() {
   for i in "${!chain[@]}"; do
     gt=""
     if [ -z "$drop" ] && [ -n "${rows[i]}" ]; then gt="$(return_gates "${files[i]}" " ${chain[*]} ")" || exit 1; fi
+    # The root also takes the gates its return named (cmd_return --gate), each once.
+    if [ "$i" -eq 0 ] && [ -z "$failed" ]; then
+      for g in ${AQ_RETURN_GATES-}; do [[ " $gt " == *" $g "* ]] || gt+="${gt:+ }$g"; done
+    fi
     gates+=("$gt")
   done
   for i in "${!chain[@]}"; do
@@ -387,7 +438,7 @@ settle_ask() {
 }
 
 # settle_stamp <slug> <ask id> -- each queued item after the failed <slug> that does not name the ask yet gets
-# dead_ask: <id>, and the record an `asked` line for it.
+# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, stages.json).
 settle_stamp() {
   local slug=$1 aid=$2 i SF
   local -a chain=() files=()
@@ -396,7 +447,7 @@ settle_stamp() {
   for i in "${!files[@]}"; do
     [ "$(fm_get "${files[i]}" dead_ask)" != "$aid" ] || continue
     fm_set "${files[i]}" dead_ask "$aid"
-    item_event asked "${files[i]}" --why "ask $aid: $slug failed"
+    item_event item-set "${files[i]}" --why "dead_ask=$aid: $slug failed"
   done
   unlock
 }
@@ -447,14 +498,17 @@ cancel_record_only() {
   added=$(notes log --days 3650 --item "$slug" --json 2>/dev/null | jq -sc 'map(select(.action == "item-added")) | last // {}')
   chain_event queue item-cancelled "$(jq -r '.from // "-"' <<<"$added")" "$(jq -r '.text // "-"' <<<"$added")" \
     --item "$slug" --to done ${by:+--by "$by"} ${why:+--why "$why"}
-  # chain_event swallows a failed write, and here the write is the whole cancel
+  # chain_event reports a refused or failed write on stderr but returns 0, and here the write is the whole cancel
   ! record_active "$slug" || die "$slug is still active in the record: notes ingest record did not close it"
   echo "cancelled $slug in the record: its file was already gone"
 }
 
+# record_active <slug> -> 0 when the chain replay holds <slug> short of done. A replay that fails (no stage
+# registry) dies here, so a cancel never reads "not active" from an empty read.
 record_active() {
-  notes log --steps --json 2>/dev/null |
-    jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null
+  local steps
+  steps=$(notes log --steps --json) || die "notes log --steps failed, so the record cannot say whether $1 is active"
+  jq -e --arg s "$1" 'any(.steps[]? | select(.step != "done"); (.items // []) | index($s))' >/dev/null <<<"$steps"
 }
 
 # cancel_who -> who a cancel is attributed to: the Claude session, else the item the caller works,

@@ -34,7 +34,10 @@ cap_full() { local r; r="$(cap_room "$1")"; [ -n "$r" ] && [ "$r" -lt "$2" ]; }
 # agent_new <text> <file args>...: whether this filing writes new agent rows, the rows the board's
 # daily cap counts: not the person's words (`--want human`; a machine channel, `--want outbox` or
 # `ask`, is no one's want and counts, MACHINE_WANTS in notes-cli shape.rs), not a dup (--dup, it
-# joins an open row and files none), and on the agent board.
+# joins an open row and files none), not work already on the board (a queue session's plan phase or
+# story row, whose outbox line notes tagged #origin/plan or #origin/agent-queue, while its admission
+# row notes-cap-plan or notes-cap-story is active, the rows notes' followup_refusal reads too), and on
+# the agent board.
 agent_new() {
   local text="$1" a prev=''; shift
   for a in "$@"; do
@@ -42,6 +45,11 @@ agent_new() {
     case "$prev:$a" in --want:outbox | --want:ask) ;; --want:*) return 1 ;; esac
     prev="$a"
   done
+  if [[ "$text" =~ (^|[[:space:]])#origin/(plan|agent-queue)([[:space:]]|$) ]]; then
+    local row=notes-cap-story
+    [ "${BASH_REMATCH[2]}" != plan ] || row=notes-cap-plan
+    ! admission_exempt "$row" || return 1
+  fi
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
 }
 
@@ -58,16 +66,12 @@ record_seen() {
   since="$(for f in "$@"; do stat -c %Y "$(readlink -f "$f")" 2>/dev/null; done | sort -n | tail -1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
-  jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" '
+  jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" "$JQ_EPOCH"'
     def full: (.why // "") as $w
       | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
       | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber));
-    def epoch: (.ts // "") as $t | try (
-      ($t[0:19] + "Z" | fromdateiso8601)
-      - (($t | capture("(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")? // {s: "+", h: "0", m: "0"})
-         | (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60))) catch 0;
     [inputs | select((.action == "refused" or .action == "left") and (.text | type) == "string")] as $r
-    | {seen: ([$r[] | select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full else epoch >= $since end))
+    | {seen: ([$r[] | select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full else ((.ts | epoch) // 0) >= $since end))
                | {key: ((.from // "") + "\t" + .text), value: true}] | from_entries),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \

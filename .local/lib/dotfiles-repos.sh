@@ -6,7 +6,8 @@
 #
 # $DOTFILES and $DOTFILES_PRIVATE are the one env name per repo: they point a script at a worktree
 # or a test sandbox. PUB and PRIV are the resolved paths. PUB_STOWED and PRIV_STOWED are the checkouts
-# stow links into $HOME, whatever $DOTFILES says.
+# stow links into $HOME, whatever $DOTFILES says. dotfiles-autopull reads only those two (ar-6970): a
+# sandbox points it elsewhere through $HOME.
 
 PUB_STOWED="$HOME/.dotfiles"
 PRIV_STOWED="$HOME/.dotfiles-private"

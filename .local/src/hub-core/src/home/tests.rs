@@ -130,11 +130,11 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
     let text = |k: Kind| h.needs.iter().find(|n| n.kind == k).unwrap().text.clone();
     assert_eq!(
             text(Kind::Budget),
-            "dream stopped at its daily budget: day $10.20 of $10. To go on today: agentctl budget dream raise <usd>."
+            "dream stopped at its daily budget: day $10.20 of $10. To go on today: Raise today on its card in Home (agent-web)."
         );
     assert_eq!(
             text(Kind::Hold),
-            "Hold critical, held 2d by human: lockdown. Release it once its work is done: agent-hold release critical (agent-hold show critical)."
+            "Hold critical, held 2d by human: lockdown. Release it once its work is done: Release on its card in Home or Settings (agent-web)."
         );
     assert_eq!(
         text(Kind::Night),
@@ -1301,4 +1301,34 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
     assert!(h.decisions.iter().all(|n| n.rank >= 1));
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
+}
+
+#[test]
+fn the_human_only_kinds_come_from_kinds_json() {
+    for kind in ["run", "decide", "check"] {
+        assert!(human_only(kind), "{kind}");
+    }
+    for kind in ["fix", "feat", "epic", "nope"] {
+        assert!(!human_only(kind), "{kind}");
+    }
+}
+
+/// Each level word sends its tone beside it, the word agent-web colours a chip by.
+#[test]
+fn a_chip_sends_its_level_and_the_tone_of_that_level() {
+    for (level, word, tone) in [
+        (Level::Ok, "ok", "ok"),
+        (Level::Warn, "warn", "warn"),
+        (Level::Red, "red", "bad"),
+        (Level::Nodata, "nodata", "neutral"),
+    ] {
+        let c = Chip {
+            name: "ci".into(),
+            level,
+        };
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            json!({"name": "ci", "level": word, "tone": tone})
+        );
+    }
 }

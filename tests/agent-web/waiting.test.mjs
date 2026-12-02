@@ -20,7 +20,7 @@ const ctx = vm.createContext({
   window: { addEventListener() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "app.js", "waiting.js", "table.js", "actions.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "waiting.js", "table.js", "actions.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
 const KINDS = { perm: "Permission", turn: "Your turn", plan: "Plan to approve" };
@@ -68,7 +68,7 @@ test("a session card with no summary is titled by its plan, then its target; its
 
 test("an ask card: first sentence as title, age, who filed it, then the rest of the question", () => {
   const html = askHtml(ask());
-  assert.match(html, /^<div class="card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h<\/span><\/div>/);
+  assert.match(html, /^<div class="card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h00m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle">Ship it\?<\/div>/);
   assert.match(html, /<div class="q md">.*CI is green\..*<\/div>/s);
   assert.doesNotMatch(html, /<div class="q md">[^<]*<p>Ship it/, "the title sentence is not repeated");
@@ -133,10 +133,12 @@ test("the Full log reads its trace when you open it, not when a redraw re-insert
   const toggle = (open) => ({ target: { dataset: { k: "trace:a1" }, open } });
   const fetch0 = ctx.fetch;
   ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ timeline: [], call: null, langfuse: null, raw: "" }) });
-  run("globalThis.drew = 0; askst.trace = {}; askst.open['trace:a1'] = true");
+  run("globalThis.drew = 0; askst.trace = {}; askst.seen = { 'trace:a1': true }; askst.open['trace:a1'] = true");
   await run("askTrace(input, () => drew++)", toggle(true));
   assert.equal(run("drew"), 0, "a redraw of an open fold reads nothing");
-  run("askst.open['trace:a1'] = false");
+  await run("askTrace(input, () => drew++)", toggle(false));
+  // ui.js's listener has written the map before askTrace runs: the read must not depend on it.
+  run("askst.open['trace:a1'] = true");
   await run("askTrace(input, () => drew++)", toggle(true));
   assert.equal(run("drew"), 1);
   assert.match(run("askst.trace.a1"), /No judge call line/);

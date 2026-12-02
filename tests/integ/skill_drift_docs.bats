@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# skill-drift --docs: DEADPATH, NOCMD, ADMIT, KNOB and LINEREF over the global doc set, the deterministic
+# skill-drift --docs: DEADPATH, NOCMD, ADMIT, KNOB, LINEREF and WORDS over the global doc set, the deterministic
 # baseline the nightly docs-cleanup pass starts from. Each test builds a doc with a
 # real and a dead reference and asserts only the dead one is reported.
 
@@ -201,4 +201,82 @@ knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-
   assert_failure 1
   run jq -r '[.findings[] | select(.type == "ADMIT") | "\(.item) \(.detail | split("`")[1])"] | join("\n")' <<< "$output"
   assert_output "$(printf 'doc.md:1 --from board:p:<owner row>\ndoc.md:3 --from board:p:2\ndoc.md:7 --from auto:x')"
+}
+
+# WORDS reads the Words section of $AGENTCTL_CONF/ARCHITECTURE.md; the fixture has two entries.
+words_fixture() {
+  mkdir -p "$HOME/ac/agents" "$HOME/bin"
+  : > "$HOME/ac/agents/runner.conf"
+  printf '#!/usr/bin/env bash\ncase "$1" in\n  fill|promote) echo ok ;;\nesac\n' > "$HOME/bin/flow-tool"
+  chmod +x "$HOME/bin/flow-tool"
+  printf '%s\n' '# Arch' '' '## Words' '' \
+    '- `board`: the ranked list of rows. code: `flow-tool promote`; not: `backlog`, `ingest record`.' \
+    '- `intake`: inbox to row. code: `agents/runner.conf`; not: -.' \
+    '- `lane`: a kind of work, no code or not fields.' '' '## Related' \
+    '- `x`: after the section. code: `no-such-tool`; not: `zzword`.' > "$HOME/ac/ARCHITECTURE.md"
+  export AGENTCTL_CONF="$HOME/ac" PATH="$HOME/bin:$PATH"
+}
+
+@test "WORDS: a clean doc and live entry points report nothing" {
+  words_fixture
+  printf 'The board holds rows. `backlog` in a span and ingest.jsonl and ingest-prs are exempt.\n```\nbacklog in a fence\n```\n' > "$HOME/doc.md"
+  DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
+  assert_success
+  run jq -r '.drift' <<< "$output"
+  assert_output 0
+}
+
+@test "WORDS: a retired word in prose is reported with its replacement and first line (negative control)" {
+  words_fixture
+  printf '# doc\nThe Backlog is long.\nAn ingest record was written.\n' > "$HOME/doc.md"
+  DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
+  assert_failure 1
+  run jq -r '.findings[] | select(.type == "WORDS") | "\(.item)|\(.detail)"' <<< "$output"
+  assert_line 'backlog|retired: say `board` (ARCHITECTURE.md Words), 1 line(s), first at line 2'
+  assert_line 'ingest record|retired: say `board` (ARCHITECTURE.md Words), 1 line(s), first at line 3'
+}
+
+@test "WORDS: a retired word in a lesson, or on an ignored line, is not reported" {
+  words_fixture
+  mkdir -p "$HOME/.agent/lessons"
+  printf 'the backlog\n' > "$HOME/.agent/lessons/p.md"
+  printf 'the backlog row skill-drift: ignore\n' > "$HOME/doc.md"
+  DRIFT_DOCS="$HOME/doc.md
+$HOME/.agent/lessons/p.md" run "$DRIFT" --docs
+  assert_success
+}
+
+@test "WORDS: a code: entry point that does not exist is reported, a live one is not (negative control)" {
+  words_fixture
+  sed -i 's/flow-tool promote/flow-tool promot/; s#agents/runner.conf#agents/gone.conf#' "$HOME/ac/ARCHITECTURE.md"
+  printf 'clean\n' > "$HOME/doc.md"
+  DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
+  assert_failure 1
+  run jq -r '.findings[] | select(.type == "WORDS") | .item + ": " + .detail' <<< "$output"
+  assert_line --partial 'board: code: `flow-tool promot` of `board` does not exist (no subcommand flow-tool promot)'
+  assert_line --partial 'intake: code: `agents/gone.conf` of `intake` does not exist (no file agents/gone.conf)'
+  refute_output --partial 'no-such-tool'
+}
+
+@test "WORDS: a real run that reads no Words entry is a finding, a fixture run is not" {
+  mkdir -p "$HOME/ac"; printf '# Arch\n' > "$HOME/ac/ARCHITECTURE.md"
+  printf 'clean\n' > "$HOME/doc.md"
+  AGENTCTL_CONF="$HOME/ac" DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs
+  assert_success
+  AGENTCTL_CONF="$HOME/ac" DRIFT_DOCS= HOME="$HOME" run "$DRIFT" --docs
+  assert_output --partial 'no Words entry with code: and not: was read'
+}
+
+@test "WORDS: a malformed entry and a phrase two entries retire are findings, not silence" {
+  words_fixture
+  sed -i '/^## Related/,$d' "$HOME/ac/ARCHITECTURE.md"
+  printf '%s\n' '- `lane`: work. code: `agents/runner.conf`; not: `backlog` (see QUEUE.md)' \
+    '- `chain`: runs. code: `agents/runner.conf`; not: `ingest record`.' >> "$HOME/ac/ARCHITECTURE.md"
+  printf 'clean\n' > "$HOME/doc.md"
+  DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
+  assert_failure 1
+  run jq -r '.findings[] | select(.type == "WORDS") | .item + ": " + .detail' <<< "$output"
+  assert_line --partial 'lane: line '
+  assert_line --partial 'so it is not enforced'
+  assert_line --partial 'which `board` already retires'
 }

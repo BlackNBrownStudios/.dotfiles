@@ -1,4 +1,5 @@
-//! The writes the hub offers over agent-queue: add, cancel and bump.
+//! The writes the hub offers over agent-queue: add (with its `--after` hold), cancel and bump.
+//! A board row reaches the queue through promote alone (the Start list), never an add (ar-7240).
 
 use super::*;
 
@@ -53,6 +54,10 @@ pub struct Add {
     /// The task's words. A `job` item may leave it empty: agent-queue titles it from its `run`.
     #[serde(default)]
     pub task: String,
+    /// Hold the item until each named item or board row closed ok (`--after`): slugs or row ids,
+    /// a comma or space list.
+    #[serde(default)]
+    pub after: String,
 }
 
 /// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
@@ -106,12 +111,13 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if !is_tags(&a.tags) {
         return Err("tags are words, or at:HH:MM");
     }
+    let links = links(priority, &a.after)?;
     let task = a.task.trim();
     if task.is_empty() && !job {
         return Err("type the task");
     }
     let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
-    args.extend(["--mode", mode, "--priority", priority].map(String::from));
+    args.extend(["--mode".into(), mode.into()].into_iter().chain(links));
     if job {
         args.extend([
             "--run".into(),
@@ -127,7 +133,24 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     Ok(args)
 }
 
-/// `agent-queue add`: what it printed (the new slug), or why it was refused.
+/// An add's `--priority` and `--after`, or why they are refused.
+fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
+    let after: Vec<&str> = after.split([' ', ',']).filter(|t| !t.is_empty()).collect();
+    if !after.iter().all(|t| is_slug(t)) {
+        return Err("after is item slugs or row ids");
+    }
+    let mut args = vec!["--priority".into(), priority.into()];
+    if !after.is_empty() {
+        args.extend(["--after".into(), after.join(",")]);
+    }
+    Ok(args)
+}
+
+/// agent-queue's exit for an add it held (`AQ_EX_HELD`): over the cap, or after a board row,
+/// filed as that row gated on it. It printed `held <slug> -> <row>`, an answer, not a refusal.
+const HELD: i32 = 5;
+
+/// `agent-queue add`: what it printed (the new slug, or where it was held), or why it was refused.
 pub fn add(runner: &dyn Runner, a: &Add) -> Result<String, String> {
-    runner.run(&add_argv(a)?)
+    runner.run_ok(&add_argv(a)?, &[HELD])
 }

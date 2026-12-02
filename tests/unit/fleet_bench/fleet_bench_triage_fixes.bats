@@ -717,7 +717,9 @@ final_item() {
   day=$(date -d "@$((T0 - 25200))" +%F)
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c "fix(tests): tests-x flipped red $day, expected: tests-x is healthy" "$BOARD"
+  run grep -c "fix(tests): tests-x flipped red $day" "$BOARD"
+  assert_output 1
+  run grep -c -- "--agent add fix(tests): tests-x flipped red $day .*--detail expected: tests-x is healthy" "$NLOG"
   assert_output 1
   run grep -c 'check(watch)' "$BOARD"
   assert_output 0
@@ -897,7 +899,7 @@ final_item() {
   refute_output --partial FAILED
 }
 
-# Exit 4: notes sent the row to the outbox, where inbox-triage files it (QUEUE.md "Intake channels"); that is no row
+# Exit 4: notes sent the row to the outbox, where inbox-triage files it (QUEUE.md "Doors"); that is no row
 # yet, and no failed write. The stub fakes the exit (notes' own routing is cargo's ptask_writer tests), so this holds
 # only fleet-bench's handling of it.
 @test "triage: a row notes sends to the outbox for triage to judge is said, not a failed write" {
@@ -940,6 +942,40 @@ final_item() {
   refute_output --partial FAILED
 }
 
+# 2026-12-01: the agent board refuses a session's add whose title is over 80 chars, and triage added each
+# red's whole finding as its title, so every row of a pass failed. The title is now the key and its state,
+# and the rest of the finding is the row's detail line.
+@test "triage: a long finding is filed with a short title and the rest on its detail line" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  run "$SUBJECT_TRIAGE" triage
+  refute_output --partial 'board write failed'
+  run grep -E -- '--agent add check\(watch\): links tripped since [0-9-]+ #size/[a-z]+ #[a-z]+ --detail expected: ' "$NLOG"
+  assert_success
+  # the whole finding is no row's title
+  run grep -E -- '--agent add check\(watch\): links tripped since [0-9-]+, expected' "$NLOG"
+  assert_failure
+  run outcome
+  refute_output --partial FAILED
+  # a re-trip moves the title, and the edit adds no second detail line: the row's title holds no rest
+  printf '%s' $((T0 - 200000)) > "$TRIAGE_WATCH_STATE/links.since"
+  : > "$NLOG"
+  run "$SUBJECT_TRIAGE" triage
+  run grep -E -- "--agent edit .* --text check\(watch\): links tripped since $(date -d "@$((T0 - 200000))" +%F) #size/s$" "$NLOG"
+  assert_success
+  # negative control: a title notes cuts short of the key cannot be found by its key, so it is a failed write
+  printf '#!/usr/bin/env bash\n[ "$4" = propose ] && { echo "check(watch): li"; exit 0; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-cut"
+  chmod +x "$SANDBOX/bin/notes-cut"
+  : > "$BOARD"; : > "$NLOG"
+  BENCH_NOTES_CMD=notes-cut run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "notes gave no title of the board's length that keeps its key"
+  assert_output --partial 'board write failed for check(watch): links tripped since'
+  run grep -c -- '--agent add check(watch): links' "$NLOG"
+  assert_output 0
+}
+
 # ar-5747: a key's open row aimed at a later release is its row: read from the open release alone it was
 # missing, the add was refused as its twin, and every pass read FAILED (three check rows placed at v0.3.1).
 @test "triage: a key's open row aimed at a later release is edited in place, with no add and no failure" {
@@ -953,6 +989,9 @@ final_item() {
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
   run grep -c -- '--agent edit ar-777 --text check(watch): links tripped since' "$NLOG"
+  assert_output 1
+  # the old row held the whole finding in its title: the edit cuts it and moves the rest to a detail line
+  run grep -Ec -- '--agent edit ar-777 --text check\(watch\): links tripped since [0-9-]+ #size/s --detail expected: ' "$NLOG"
   assert_output 1
   run grep -c -- '--agent add check(watch): links' "$NLOG"
   assert_output 0

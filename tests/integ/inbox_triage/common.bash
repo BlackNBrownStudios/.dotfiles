@@ -16,6 +16,7 @@ setup() {
   agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   TRIAGE="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   PROJ="$HOME/.notes/lab/projects/current"
   SHEET="$PROJ/scratch/README.md"
@@ -87,7 +88,7 @@ agent_board() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
 # test reads the posted ask and answers it by hand.
 ask_setup() {
   ln -sf "$AGENT_ASK" "$SANDBOX/bin/agent-ask"
-  export AGENT_ASK_NO_JUDGE=1 AGENT_ASK_NO_RESUME=1
+  sandbox_runner_off ask-judge; sandbox_runner_off ask-resume
 }
 
 # the_ask: the one posted ask's file.

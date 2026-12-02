@@ -421,6 +421,38 @@ fn the_briefing_fixture_passes_its_lint() {
     .any(|c| c == "item-id"));
 }
 
+/// A stalled session's detail leads with how long it idled, its name after: the old
+/// "dotfiles-agent-14 idle 6d" opened with an id and failed briefing-agents (ar-3865).
+#[test]
+fn a_stalled_session_detail_leads_with_the_idle_time() {
+    let mut i = green();
+    i.state["counts"]["STALLED"] = json!(1);
+    i.state["sessions"] = json!([
+        {"bucket": "STALLED", "idle_min": STALL_MIN * 36, "target": "lab/dotfiles-agent-14:1"}
+    ]);
+    let b = build(&i);
+    let s = area(&b, "Sessions");
+    assert_eq!(s.level, Level::Warn);
+    assert!(
+        s.details.iter().all(|d| d.starts_with("Idle ")),
+        "{:?}",
+        s.details
+    );
+    assert!(
+        s.details[0].ends_with(": dotfiles-agent-14"),
+        "{:?}",
+        s.details
+    );
+    let md = b.agents_markdown();
+    let found = grader::grade(&["--channel", "briefing-agents"], &md);
+    assert!(!found.iter().any(|c| c == "item-id"), "{found:?}\n{md}");
+    // Negative control: the old order fails the same lint.
+    let old = md.replace(&s.details[0], "dotfiles-agent-14 idle 3d");
+    assert_ne!(old, md);
+    let found = grader::grade(&["--channel", "briefing-agents"], &old);
+    assert!(found.iter().any(|c| c == "item-id"), "{found:?}\n{old}");
+}
+
 #[test]
 fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_you() {
     let mut i = green();
@@ -472,7 +504,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         b.decisions
     );
     assert!(
-        b.decisions[3].starts_with("Reply once: agent-ask batch --take"),
+        b.decisions[3].starts_with("Reply once: Take all picks"),
         "{:?}",
         b.decisions
     );

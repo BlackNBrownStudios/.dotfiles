@@ -218,7 +218,7 @@ load 'common'
   id="$(post demo 'ship it?')"
   assert [ -f "$HOME/.agent/asks/.changed" ]
   rm "$HOME/.agent/asks/.changed"
-  AGENT_ASK_NO_RESUME=1 "$AGENT_ASK" answer "$id" yes 2>/dev/null
+  "$AGENT_ASK" answer "$id" yes 2>/dev/null
   assert [ -f "$HOME/.agent/asks/.changed" ]
   id2="$(post demo 'and this?')"
   rm "$HOME/.agent/asks/.changed"

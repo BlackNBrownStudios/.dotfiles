@@ -244,6 +244,21 @@ load 'common'
   assert_failure
 }
 
+@test "a live classes.<class>.min_live and classes.<class>.share setting lays over classes.json for the mix, the file staying as it was" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  jq -n '{on: true, window_days: 7, classes: [
+    {name: "feature", share: 10, default: true},
+    {name: "unity", share: 20, projects: ["unity-core-playground"], min_live: 0}]}' > "$AGENT_QUEUE_CLASSES"
+  run "$AQ" mix --json
+  assert_success
+  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[20,0]'
+  printf 'classes.unity.min_live|3|0||t\nclasses.unity.share|35|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$AQ" mix --json
+  assert_success
+  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[35,3]'
+  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' "$AGENT_QUEUE_CLASSES")" '[20,0]'
+}
+
 # ar-4436: once a cpu hold lifted (2026-11-30), the P1 of a plan (class feature) waited 33m behind 11 starts of
 # classes under their min_live, and tripped chain-lag: the mix ranked the next step of started work as fresh intake.
 @test "order: a ready urgent or high chain successor goes first in its tier, ahead of a class under its min_live; a held phase, a plain --after follow-up and a low phase keep their place (ar-4436)" {
@@ -494,14 +509,14 @@ load 'common'
 
 @test "ar-3011: the human's add that links a filed row gives it the --priority it names; one with no --priority, or a session's, leaves the row's" {
   story_notes
-  run "$AQ" add --project level --row lv-7 --priority urgent --slug linked "work lv-7"
+  run "$AQ" add --running --project level --row lv-7 --priority urgent --slug linked "work lv-7"
   assert_success
   grep -q -- 'ptask level --agent tag --add urgent lv-7' "$NOTES_FIXTURE/calls.log"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --row lv-8 --running --slug mine "work lv-8"
   assert_success
   # NEGATIVE CONTROL: a session's add names a priority every time, so its low never demotes the row.
-  CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 run "$AQ" add --project level --row lv-9 --priority low --slug sess "work lv-9"
+  CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 run "$AQ" add --running --project level --row lv-9 --priority low --slug sess "work lv-9"
   assert_success
   run grep -c ' tag ' "$NOTES_FIXTURE/calls.log"
   assert_output 0

@@ -10,7 +10,8 @@
 # sentence when there is none. reasons is ok, or every refusal joined by commas (pace, reserve,
 # five_hour, committed, capped, unread); why is the first refusal's words, a stock sentence when not
 # given. Each ask is counted in room.n, and acct.<n>.json, when present, answers ask n (from 0).
-# Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0.
+# Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0. The same accounts,
+# `<name> <dir>` a line, are the accounts file (CLAUDE_ACCT_CONFIG) the account= a start records is read from.
 acct() {
   local spec name reasons dir why rank=0 rows='[]'
   for spec in "$@"; do
@@ -31,6 +32,7 @@ acct() {
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
              elif $c == null then "no account has room under its weekly pace and after its live sessions"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
+  jq -r '.[] | "\(.name) \(if .dir == "" then "-" else .dir end)"' <<<"$rows" > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
   stub claude-acct 'if [ "$1 ${2:-}" = "room --source" ]; then
   echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"
@@ -116,6 +118,7 @@ setup() {
   export DISPATCH_PROC_MEMINFO="$SANDBOX/meminfo"
   printf 'MemTotal: 1000 kB\nMemAvailable: 900 kB\n' > "$DISPATCH_PROC_MEMINFO"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
+  export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
   export DISPATCH_PER_PASS=1   # one start a pass unless a test is about it; the shipped default, 0, is no cap
   printf '%s\n' 'policy' '- (fits) dispatch' '- (unclear) not clear' > "$DISPATCH_POLICY"
@@ -133,6 +136,7 @@ setup() {
   stub fleet-bench 'exit 0'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
+  export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
@@ -264,7 +268,13 @@ case "${args[0]}" in
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"   # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the daily cap)
     [ -f "$f" ] || exit 0
     case "${args[2]}" in
-      list) awk -F'\t' -v f="$f" '$2 ~ /^- \[[ \/]\]/ { print f "\t" NR "\t" $1 "\t" $2 }' "$f" ;;
+      # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
+      # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
+      list) all=0; [[ " ${args[*]} " != *" --all "* ]] || all=1
+        awk -F'\t' -v f="$f" -v all="$all" -v later="$(cat "$F/later.version" 2>/dev/null)" '$2 ~ /^- \[[ \/]\]/ {
+          v = (later != "" && index($2, "#" later)) ? later : "v1.0.0"
+          if (v != "v1.0.0" && !all) next
+          print f "\t" NR "\t" $1 "\t" $2 (all ? "\t" v : "") }' "$f" ;;
       start|unstart)
         n=$(cat "$F"/rows.*.* | grep -c 'id:gm-'); [ ! -f "$F/nocode.$p" ] || n=''
         Q="${args[3]}" awk -F'\t' -v OFS='\t' -v exact="$exact" -v n="$n" -v out="$f.out" -v verb="${args[2]}" '
@@ -405,7 +415,7 @@ plan_fixture() {
 board_workers() {
   echo '{"requested": {"max_tier": 2, "only_tag": "requested"},
          "fleet": {"max_tier": 1},
-         "board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+         "board": {"max_tier": 2, "untagged": true}}' > "$DISPATCH_WORKERS"
 }
 
 # c_area <key> <feed rank>: a candidate on project game
@@ -421,7 +431,7 @@ kinds_match() {
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
     and (.rung | IN("build", "propose", "human")) and (.exit | type) == "string"
-    and (.enabled | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
+    and (.enabled | type) == "boolean" and (.human_only // false | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
   # The project's stage decides where a row dispatches (dispatchable), so no kind repeats it.
   jq -e 'to_entries | all(.value | has("stages") or has("off") | not)' "$1" >/dev/null || { echo "an entry has stages or off: the stage is dispatchable's"; return 1; }
 }

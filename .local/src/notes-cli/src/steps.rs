@@ -15,10 +15,12 @@ use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-/// The chain's steps, in order. `done` is terminal: it counts arrivals, never what sits in it.
-pub const STEPS: [&str; 7] = [
-    "inbox", "backlog", "queued", "running", "review", "waiting", "done",
-];
+/// The chain's steps, in order: the stage registry's states (`stages.json`, [`crate::stages`]). `done` is
+/// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
+/// [`print`] refuses before any replay.
+fn steps() -> &'static [&'static str] {
+    crate::stages::registry().map_or(&[], |r| r.states())
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Key {
@@ -36,38 +38,12 @@ struct Move {
 }
 
 fn step(name: &str) -> Option<&'static str> {
-    STEPS.iter().copied().find(|s| *s == name)
+    steps().iter().copied().find(|s| *s == name)
 }
 
-/// An intake line's subject: its words without any `#tag`, case, spacing and punctuation folded,
-/// so the outbox line, the inbox line it moved to and the line the sweep filed are one subject.
-/// Triage tags a line as it moves it (`#of/<epic>`, a priority), so a key that kept the tags left
-/// every such outbox line open for good: 482 of them on 2026-11-25, against about 8 waiting
-/// (ar-4388). A tag is cut where it starts, mid-word too, and ends at the first character no tag
-/// holds, because the record writes `tag#v0.5.6` where the sheet has `tag #v0.5.5/#v0.5.6`, and a
-/// tag put before a `)` reads `both #c1123);` where the line said `both);`. Not `md::tag_span`:
-/// its tags stop at the `:` of a `#p:<project>` tag, which this cut must take whole.
+/// An intake line's subject: its folded words ([`agent_core::lines::fold_line`]).
 fn line_key(text: &str) -> Key {
-    let mut words = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '#' {
-            while chars
-                .next_if(|c| c.is_alphanumeric() || matches!(c, '_' | '/' | ':' | '.' | '-'))
-                .is_some()
-            {}
-        } else if c.is_alphanumeric() {
-            words.extend(c.to_lowercase());
-        } else if !words.is_empty() && !words.ends_with(' ') {
-            words.push(' ');
-        }
-    }
-    words.truncate(words.trim_end().len());
-    if words.is_empty() {
-        // A line of tags alone has no words, and one empty key would make every such line one.
-        words = text.trim().to_string();
-    }
-    Key::Line(words)
+    Key::Line(agent_core::lines::fold_line(text))
 }
 
 /// The moves one event makes. The action-to-step table lives here and only here.
@@ -204,6 +180,10 @@ fn problem(e: &Event) -> Option<(&'static str, &'static str, String)> {
             step(why.split(" -> ").next()?).map(|s| (s, "failed", String::new()))
         }
         "reaped" if why == "item was running" => Some(("running", "reaped", e.text.clone())),
+        // A promotion dispatch could not make (agent-queue add refused it) leaves the row on the board.
+        "refused" if e.stage.as_deref() == Some("promote") => {
+            Some(("backlog", "not promoted", why))
+        }
         "refused" => Some(("inbox", "refused", why)),
         "left" => Some(("inbox", "left", why)),
         "asked" => Some(("inbox", "asked you", why)),
@@ -281,7 +261,7 @@ fn pct(v: &[i64], p: usize) -> Option<i64> {
 
 /// One empty row per step; `done` also holds its ok, failed and cancelled counts and its lead.
 fn blank_rows() -> Vec<Row> {
-    STEPS
+    steps()
         .iter()
         .map(|s| {
             let done = (*s == "done").then_some(0);
@@ -338,8 +318,8 @@ pub fn replay(
 ) -> Vec<Row> {
     let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
     let mut rows = blank_rows();
-    let mut dwell: Vec<Vec<i64>> = vec![vec![]; STEPS.len()];
-    let idx = |s: &str| STEPS.iter().position(|x| *x == s).unwrap_or(0);
+    let mut dwell: Vec<Vec<i64>> = vec![vec![]; steps().len()];
+    let idx = |s: &str| steps().iter().position(|x| *x == s).unwrap_or(0);
     let back = |h| (to - Duration::hours(h)).max(from);
     let (h1, h6, h24) = (back(1), back(6), from);
     let mut notes: HashMap<String, String> = HashMap::new();
@@ -483,6 +463,9 @@ pub fn run(p: &crate::config::Profile, cmd: crate::Cmd) -> anyhow::Result<i32> {
     let crate::Cmd::Log { json, window, .. } = cmd else {
         unreachable!("dispatched on Cmd::Log")
     };
+    if let Err(why) = crate::stages::registry() {
+        anyhow::bail!("notes log --steps: {why}");
+    }
     print(p, json, window)
 }
 
@@ -588,6 +571,35 @@ mod tests {
 
     fn now() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-11-05T20:00:00-08:00").unwrap()
+    }
+
+    #[test]
+    fn a_refused_promotion_is_a_backlog_problem_and_an_intake_refusal_an_inbox_one() {
+        let mut e = with(
+            ev("10:00", "refused", "game", "", "fix the door"),
+            Some("ga-2"),
+            None,
+            Some("room"),
+        );
+        assert_eq!(problem(&e).map(|p| (p.0, p.1)), Some(("inbox", "refused")));
+        e.stage = Some("promote".into());
+        assert_eq!(
+            problem(&e),
+            Some(("backlog", "not promoted", "room".into()))
+        );
+    }
+
+    #[test]
+    fn the_steps_are_the_registrys_states_and_every_step_the_tables_name_is_one() {
+        assert_eq!(
+            steps(),
+            ["inbox", "backlog", "queued", "running", "review", "waiting", "done"]
+        );
+        // moves, problem and the done row name these by hand: each must be a registry state, done last.
+        for s in ["inbox", "backlog", "running", "done"] {
+            assert!(step(s).is_some(), "{s} is no state of the registry");
+        }
+        assert_eq!(steps().last(), Some(&"done"));
     }
 
     /// The default window: the 24 hours before `now()`.

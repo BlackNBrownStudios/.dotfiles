@@ -85,7 +85,7 @@
     {
       "id": "aq-cap-hand-start",
       "layer": "agent-queue",
-      "who": "the human running fleet-dispatch by hand (caller_start)",
+      "who": "the human running fleet-dispatch by hand (caller_start) on no queue item",
       "trigger": "fleet-dispatch start or promote",
       "skips": "cap",
       "reason": "the human's own start",
@@ -263,12 +263,12 @@
       "active": true
     },
     {
-      "id": "notes-gate-direct-filer",
+      "id": "notes-gate-hand-tool",
       "layer": "notes-cli",
-      "who": "a plan's phases and the names in agent_direct_filers",
-      "trigger": "a vouched --origin",
+      "who": "a hand session's own tool: a plan's phases or agent-queue's story row",
+      "trigger": "a vouched --origin plan or agent-queue from a hand session, or inbox-triage filing an outbox line that carries #origin/plan or #origin/agent-queue",
       "skips": "gate",
-      "reason": "a reviewed filer checked its rows as a whole",
+      "reason": "the plan or item was admitted as a whole; its rows are that work, not new work",
       "owner": "human",
       "active": true
     },
@@ -343,12 +343,22 @@
       "active": true
     },
     {
-      "id": "notes-similar-direct-filer",
+      "id": "notes-similar-hand-tool",
       "layer": "notes-cli",
-      "who": "a plan's phases and the names in agent_direct_filers",
-      "trigger": "a vouched --origin",
+      "who": "a hand session's own tool: a plan's phases or agent-queue's story row",
+      "trigger": "a vouched --origin plan or agent-queue from a hand session",
       "skips": "similar-rows",
-      "reason": "a plan was checked as a whole; a direct filer keys its own rows (--key)",
+      "reason": "a plan was checked as a whole; a story row is the item's own copy",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-inbox-bypass",
+      "layer": "notes-cli",
+      "who": "fleet-bench's own shell (the runner fleet-triage files watch reds as)",
+      "trigger": "--key 'check(watch): <w>' with <w> in ingest_bypass (config.toml)",
+      "skips": "inbox, cap",
+      "reason": "the red that says ingest itself is broken cannot wait in the ingest it reports",
       "owner": "human",
       "active": true
     }

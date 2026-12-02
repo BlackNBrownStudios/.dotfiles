@@ -7,64 +7,7 @@ impl App {
         match m {
             Msg::Input(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Msg::Input(_) => {}
-            Msg::Tick => {
-                self.read_infra();
-                self.read_jobs();
-                if self.tab == Tab::Releases {
-                    self.sync_changelog();
-                }
-                // Home's cards read each tab's reads at that tab's own cadence.
-                let home = self.tab == Tab::Home;
-                if (home || self.tab == Tab::Alerts)
-                    && self.reds_at.is_none_or(|t| t.elapsed() >= REDS_REFRESH)
-                {
-                    self.read_reds();
-                }
-                self.read_deliverables_due();
-                if (home || self.tab == Tab::Costs)
-                    && self.costs_at.is_none_or(|t| t.elapsed() >= COSTS_REFRESH)
-                {
-                    self.read_costs();
-                }
-                self.read_polled(self.tab, true);
-                if self.tab == Tab::Home {
-                    self.read_night();
-                    self.read_pipeline();
-                }
-                // With no file watch, the board files are only read here.
-                if self.watch_failed.is_some() {
-                    self.boards_changed();
-                    self.read_queue();
-                    if home || self.tab == Tab::Releases {
-                        self.read_releases();
-                    }
-                    if reads_runs(self.tab) {
-                        self.read_builds();
-                    }
-                }
-                if self.tab == Tab::Sessions {
-                    self.read_sessions_shown();
-                } else if home {
-                    self.read_sessions();
-                }
-                if (home || self.tab == Tab::Schedules) && self.schedules_due() {
-                    self.read_schedules();
-                }
-                if self.tab == Tab::Queue {
-                    self.read_pipeline();
-                }
-                if self.tab == Tab::Log {
-                    self.read_log_tab();
-                }
-                self.read_dated();
-                if self.tab == Tab::Projects {
-                    self.read_projects();
-                }
-                if home {
-                    self.read_home();
-                    self.read_cards();
-                }
-            }
+            Msg::Tick => self.on_tick(),
             Msg::Files => {
                 self.read_jobs();
                 if self.tab == Tab::Sessions && self.sessions_inner == "runners" {
@@ -89,6 +32,87 @@ impl App {
                 self.go(t);
                 self.open_query(q);
             }
+            Msg::WatchFiles => {
+                if self.tab == Tab::Alerts {
+                    self.read_alerts();
+                }
+            }
+            Msg::StagesFile if self.ladder_shown() => self.read_ladder(),
+            Msg::StagesFile => {}
+            Msg::ShepherdFiles => {
+                if self.tab == Tab::Sessions && self.sessions_inner == "shepherd" {
+                    self.read_shepherd();
+                }
+            }
+            Msg::QueueFiles => self.read_queue(),
+            m => self.handle_boards(m),
+        }
+    }
+
+    /// The timer: each tab's reads that are due, and the board files when no watch is on.
+    fn on_tick(&mut self) {
+        self.read_infra();
+        self.read_jobs();
+        if self.tab == Tab::Releases {
+            self.sync_changelog();
+        }
+        // Home's cards read each tab's reads at that tab's own cadence.
+        let home = self.tab == Tab::Home;
+        if (home || self.tab == Tab::Alerts)
+            && self.reds_at.is_none_or(|t| t.elapsed() >= REDS_REFRESH)
+        {
+            self.read_reds();
+        }
+        self.read_deliverables_due();
+        if (home || self.tab == Tab::Costs)
+            && self.costs_at.is_none_or(|t| t.elapsed() >= COSTS_REFRESH)
+        {
+            self.read_costs();
+        }
+        self.read_polled(self.tab, true);
+        if self.tab == Tab::Home {
+            self.read_night();
+            self.read_pipeline();
+        }
+        // With no file watch, the board files are only read here.
+        if self.watch_failed.is_some() {
+            self.boards_changed();
+            self.read_queue();
+            if home || self.tab == Tab::Releases {
+                self.read_releases();
+            }
+            if reads_runs(self.tab) {
+                self.read_builds();
+            }
+        }
+        if self.tab == Tab::Sessions {
+            self.read_sessions_shown();
+        } else if home {
+            self.read_sessions();
+        }
+        if (home || self.tab == Tab::Schedules) && self.schedules_due() {
+            self.read_schedules();
+        }
+        if self.tab == Tab::Queue {
+            self.read_pipeline();
+        }
+        if self.tab == Tab::Log {
+            self.read_log_tab();
+        }
+        self.read_dated();
+        if self.tab == Tab::Projects {
+            self.read_projects();
+        }
+        if home {
+            self.read_home();
+            self.read_cards();
+        }
+    }
+
+    /// The board, forecast, ranked, costs, stack, settings and schedules reads; the rest go on to
+    /// `handle_alerts`.
+    fn handle_boards(&mut self, m: Msg) {
+        match m {
             Msg::Boards(b) => {
                 self.controls.read(Some(&b.watch.state), None);
                 self.boards = Some(*b);
@@ -128,6 +152,24 @@ impl App {
                     self.read_settings();
                 }
             }
+            Msg::Schedules(s) => {
+                let id = self.selected_schedule().map(schedules::row_id);
+                self.schedules = Some(*s);
+                self.schedules_at = Some(std::time::Instant::now());
+                if let Some(s) = &self.schedules {
+                    self.sv.reselect(s, id);
+                }
+                if self.schedules_read.done() && matches!(self.tab, Tab::Schedules | Tab::Home) {
+                    self.read_schedules();
+                }
+            }
+            m => self.handle_alerts(m),
+        }
+    }
+
+    /// The reds, alerts and infra reads; the rest go on to `handle_projects`.
+    fn handle_alerts(&mut self, m: Msg) {
+        match m {
             Msg::Reds(r) => {
                 self.reds = Some(r);
                 self.reds_at = Some(std::time::Instant::now());
@@ -157,11 +199,35 @@ impl App {
                     self.read_infra_page();
                 }
             }
-            Msg::WatchFiles => {
-                if self.tab == Tab::Alerts {
+            Msg::InfraPage(b) => {
+                // A late answer for another page does not land on this one.
+                if let Some(open) = self.infra_page.as_mut().filter(|p| p.is(&b)) {
+                    *open = *b;
+                }
+                if self.infra_page_read.done() {
+                    self.read_infra_page();
+                }
+            }
+            Msg::Infra(i) => {
+                self.infra = Some(*i);
+                if self.infra_read.done() {
+                    self.read_infra();
+                }
+                if self.infra_page.is_some() {
+                    self.read_infra_page();
+                }
+                if matches!(self.tab, Tab::Alerts | Tab::Home) {
                     self.read_alerts();
                 }
             }
+            m => self.handle_projects(m),
+        }
+    }
+
+    /// The Projects tab's reads (ladder, coverage, sprint, deliverables, tasks, projects); the
+    /// rest go on to `handle_builds`.
+    fn handle_projects(&mut self, m: Msg) {
+        match m {
             Msg::Ladder(l) => {
                 self.ladder = Some(*l);
                 if self.ladder_read.done() && self.ladder_shown() {
@@ -177,8 +243,6 @@ impl App {
             }
             Msg::SprintPage(version, r) => self.sprint_page_in(version, *r),
             Msg::SprintAcross(scope, a) => self.sprint_across_in(&scope, *a),
-            Msg::StagesFile if self.ladder_shown() => self.read_ladder(),
-            Msg::StagesFile => {}
             Msg::Deliverables(r) => {
                 self.deliverables = Some(r);
                 self.deliverables_at = Some(std::time::Instant::now());
@@ -189,17 +253,33 @@ impl App {
                     self.read_deliverables();
                 }
             }
-            Msg::Schedules(s) => {
-                let id = self.selected_schedule().map(schedules::row_id);
-                self.schedules = Some(*s);
-                self.schedules_at = Some(std::time::Instant::now());
-                if let Some(s) = &self.schedules {
-                    self.sv.reselect(s, id);
-                }
-                if self.schedules_read.done() && matches!(self.tab, Tab::Schedules | Tab::Home) {
-                    self.read_schedules();
+            Msg::Tasks(f) => self.tasks_in(*f),
+            Msg::TasksActed(r) => {
+                self.tv.running = None;
+                self.tv.said = Some(r);
+                self.read_projects();
+            }
+            Msg::Projects(l) => {
+                self.projects = Some(*l);
+                self.open_wanted();
+                self.want_proj_page();
+                if self.projects_read.done() {
+                    self.read_cards();
                 }
             }
+            Msg::ProjPage(pg) => {
+                self.proj_page = Some(*pg);
+                if self.proj_page_read.done() {
+                    self.read_proj_page();
+                }
+            }
+            m => self.handle_builds(m),
+        }
+    }
+
+    /// The releases, changelog, builds and pipelines reads; the rest go on to `handle_fleet`.
+    fn handle_builds(&mut self, m: Msg) {
+        match m {
             Msg::Releases(s) => {
                 let id = self.selected_release().map(releases::row_id);
                 self.releases = Some(*s);
@@ -244,6 +324,18 @@ impl App {
                 self.pipe_src = Some(*s);
                 self.build_pipes();
             }
+            Msg::BuildDetail(gen, d) => {
+                if let Some(p) = self.ci.detail.as_mut().filter(|p| p.gen == gen) {
+                    p.read = Some(*d);
+                }
+            }
+            m => self.handle_fleet(m),
+        }
+    }
+
+    /// The runners, shepherd, pipeline and night shift reads; the rest go on to `handle_daily`.
+    fn handle_fleet(&mut self, m: Msg) {
+        match m {
             Msg::Fleet(f) => {
                 self.fleet = Some(*f);
                 if self.fleet_read.done() {
@@ -251,11 +343,6 @@ impl App {
                 }
             }
             Msg::Shepherd(d) => self.took_shepherd(*d),
-            Msg::ShepherdFiles => {
-                if self.tab == Tab::Sessions && self.sessions_inner == "shepherd" {
-                    self.read_shepherd();
-                }
-            }
             Msg::Runner(b) => {
                 let (name, r) = *b;
                 if self.fleet_page.as_deref() == Some(name.as_str()) {
@@ -265,21 +352,33 @@ impl App {
                     self.read_runner();
                 }
             }
-            Msg::InfraPage(b) => {
-                // A late answer for another page does not land on this one.
-                if let Some(open) = self.infra_page.as_mut().filter(|p| p.is(&b)) {
-                    *open = *b;
-                }
-                if self.infra_page_read.done() {
-                    self.read_infra_page();
-                }
-            }
+            Msg::Stages(s) => self.line.stages = *s,
             Msg::Pipeline(r) => {
-                self.pipeline = Some(r);
+                self.line.pipeline = Some(r);
                 if self.pipeline_read.done() {
                     self.read_pipeline();
                 }
             }
+            Msg::Night(n) => {
+                if self.night.as_ref().is_some_and(|o| o.since != n.since) {
+                    self.fixes.clear();
+                }
+                self.night = Some(*n);
+                self.night_at = Some(std::time::Instant::now());
+                if self.night_read.done() && self.tab == Tab::Home {
+                    self.read_night();
+                }
+            }
+            Msg::FixQueued(name, r) => {
+                self.fixes.insert(name, Some(r));
+            }
+            m => self.handle_daily(m),
+        }
+    }
+
+    /// The actions, work, focus, outbox and reports reads; the rest go on to `handle_sessions`.
+    fn handle_daily(&mut self, m: Msg) {
+        match m {
             Msg::Actions(g) => {
                 self.actions = Some(*g);
                 if self.actions_read.done() {
@@ -305,18 +404,13 @@ impl App {
                 }
             }
             Msg::Reports(v) => self.got_reports(*v),
-            Msg::Infra(i) => {
-                self.infra = Some(*i);
-                if self.infra_read.done() {
-                    self.read_infra();
-                }
-                if self.infra_page.is_some() {
-                    self.read_infra_page();
-                }
-                if matches!(self.tab, Tab::Alerts | Tab::Home) {
-                    self.read_alerts();
-                }
-            }
+            m => self.handle_sessions(m),
+        }
+    }
+
+    /// The jobs, logs and sessions reads and acts; the rest go on to `handle_queue`.
+    fn handle_sessions(&mut self, m: Msg) {
+        match m {
             Msg::Jobs(j) => {
                 let id = self.selected().map(row_id);
                 self.jobs = Some(*j);
@@ -333,6 +427,12 @@ impl App {
                     self.read_jobs();
                 }
             }
+            Msg::Log(gen, text) => {
+                let logs = [self.jv.log.as_mut(), self.ci.log.as_mut()];
+                if let Some(l) = logs.into_iter().flatten().find(|l| l.gen == gen) {
+                    l.text = Some(text);
+                }
+            }
             Msg::SessionFeed(f) => {
                 self.controls.read_feed(*f);
                 // A wanted session the feed does not have yet stays wanted until the page moves.
@@ -344,22 +444,10 @@ impl App {
                 self.read_page();
             }
             Msg::SessionPage(p) => self.controls.read_page(p.0, p.1),
-            Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Capacity(c) => {
                 self.controls.capacity = Some(*c);
                 if self.feed_read.done() {
                     self.read_sessions();
-                }
-            }
-            Msg::Log(gen, text) => {
-                let logs = [self.jv.log.as_mut(), self.ci.log.as_mut()];
-                if let Some(l) = logs.into_iter().flatten().find(|l| l.gen == gen) {
-                    l.text = Some(text);
-                }
-            }
-            Msg::BuildDetail(gen, d) => {
-                if let Some(p) = self.ci.detail.as_mut().filter(|p| p.gen == gen) {
-                    p.read = Some(*d);
                 }
             }
             Msg::Sessions(s) => {
@@ -373,7 +461,13 @@ impl App {
                 self.controls.said = Some(r);
                 self.read_sessions();
             }
-            Msg::QueueFiles => self.read_queue(),
+            m => self.handle_queue(m),
+        }
+    }
+
+    /// The queue, candidates and proposals reads and acts, the last of `handle`'s steps.
+    fn handle_queue(&mut self, m: Msg) {
+        match m {
             Msg::Queue(q) => {
                 let now = jobs::now();
                 let was = self
@@ -394,6 +488,7 @@ impl App {
                 self.read_queue();
                 self.read_candidates();
             }
+            Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
                 if let Some(q) = &self.queue {
@@ -405,7 +500,6 @@ impl App {
                     self.read_candidates();
                 }
             }
-            Msg::Tasks(f) => self.tasks_in(*f),
             Msg::Proposals(r) => {
                 self.proposals = Some(*r);
                 let n = self.prv.shown(open_rows(&self.proposals)).len();
@@ -414,42 +508,12 @@ impl App {
                     self.read_proposals();
                 }
             }
-            Msg::Night(n) => {
-                if self.night.as_ref().is_some_and(|o| o.since != n.since) {
-                    self.fixes.clear();
-                }
-                self.night = Some(*n);
-                self.night_at = Some(std::time::Instant::now());
-                if self.night_read.done() && self.tab == Tab::Home {
-                    self.read_night();
-                }
-            }
-            Msg::FixQueued(name, r) => {
-                self.fixes.insert(name, Some(r));
-            }
             Msg::ProposalActed(r) => {
                 self.prv.said = Some(r);
                 self.read_proposals();
             }
-            Msg::TasksActed(r) => {
-                self.tv.running = None;
-                self.tv.said = Some(r);
-                self.read_projects();
-            }
-            Msg::Projects(l) => {
-                self.projects = Some(*l);
-                self.open_wanted();
-                self.want_proj_page();
-                if self.projects_read.done() {
-                    self.read_cards();
-                }
-            }
-            Msg::ProjPage(pg) => {
-                self.proj_page = Some(*pg);
-                if self.proj_page_read.done() {
-                    self.read_proj_page();
-                }
-            }
+            // Every other variant has its arm in an earlier step of the chain.
+            _ => {}
         }
     }
 
@@ -463,6 +527,23 @@ impl App {
             self.quit = true;
             return;
         }
+        if self.half_page_key(k) || self.tab_key(k) {
+            return;
+        }
+        // A Ctrl or Alt chord is never one of the tab's letters, nor text for its query.
+        if self.tab == Tab::Costs
+            && !k
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && self.costs_key(k)
+        {
+            return;
+        }
+        self.global_key(k);
+    }
+
+    /// Ctrl-d/Ctrl-u, true when `k` is one of them.
+    fn half_page_key(&mut self, k: KeyEvent) -> bool {
         // Ctrl-d/Ctrl-u: vim's half page, ahead of every tab's own keys so a tab's plain d or u
         // (a Sessions action) never sees them. Queue moves its selection.
         if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('d' | 'u'))
@@ -476,31 +557,36 @@ impl App {
             } else {
                 self.scroll = self.scroll.saturating_sub(half);
             }
-            return;
+            return true;
         }
+        false
+    }
+
+    /// The shown tab's own keys, true when the tab took `k`.
+    fn tab_key(&mut self, k: KeyEvent) -> bool {
         if self.tab == Tab::Home && self.home_key(k) {
-            return;
+            return true;
         }
         if self.tab == Tab::Infra && self.infra_key(k) {
-            return;
+            return true;
         }
         if self.tab == Tab::Alerts && self.alerts_key(k) {
-            return;
+            return true;
         }
         if self.tab == Tab::Log && self.log_key(k) {
-            return;
+            return true;
         }
-        if self.tab == Tab::Daily && self.daily_key(k) || self.reports_key(k) {
-            return;
+        if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {
+            return true;
         }
         if self.tab == Tab::Sessions && self.sessions_key(k) {
-            return;
+            return true;
         }
         if self.tab == Tab::Queue {
             let took = self.queue_key(k);
             self.read_history();
             if took {
-                return;
+                return true;
             }
         }
         if self.tab == Tab::Projects && self.projects_key(k) {
@@ -508,44 +594,44 @@ impl App {
             self.read_deliverables_due();
             self.read_ladder_due();
             self.read_coverage_due();
-            return;
+            return true;
         }
         if self.tab == Tab::Schedules && self.schedules_key(k) {
-            return;
+            return true;
         }
         if self.tab == Tab::Stack && self.stv.key(k, self.stack.data.as_ref(), self.page) {
-            return;
+            return true;
         }
-        if self.tab == Tab::Releases && self.releases_key(k) {
-            return;
-        }
-        // A Ctrl or Alt chord is never one of the tab's letters, nor text for its query.
-        if self.tab == Tab::Costs
-            && !k
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            let c = self.costs.as_ref();
-            let t = c.and_then(|c| c.tokens.as_ref());
-            // Only `K` needs the Consumers level, so only `K` builds the section for it.
-            let level = (k.code == KeyCode::Char('K'))
-                .then(|| c.map(|c| hub_core::costs::consumers(c, Default::default()).level))
-                .flatten();
-            let was = self.cv.inner;
-            if let Some(seek) = self.cv.fold(k.code, t, level) {
-                self.seek = seek;
-                // Another inner tab is another page: it opens at its top, not at this offset.
-                if self.cv.inner != was {
-                    self.scroll = 0;
-                }
-                return;
-            }
-            if self.cv.key(k.code) {
+        self.tab == Tab::Releases && self.releases_key(k)
+    }
+
+    /// Costs' fold and inner tab keys, true when they took `k`.
+    fn costs_key(&mut self, k: KeyEvent) -> bool {
+        let c = self.costs.as_ref();
+        let t = c.and_then(|c| c.tokens.as_ref());
+        // Only `K` needs the Consumers level, so only `K` builds the section for it.
+        let level = (k.code == KeyCode::Char('K'))
+            .then(|| c.map(|c| hub_core::costs::consumers(c, Default::default()).level))
+            .flatten();
+        let was = self.cv.inner;
+        if let Some(seek) = self.cv.fold(k.code, t, level) {
+            self.seek = seek;
+            // Another inner tab is another page: it opens at its top, not at this offset.
+            if self.cv.inner != was {
                 self.scroll = 0;
-                self.seek = crate::coststab::key_section(k.code);
-                return;
             }
+            return true;
         }
+        if self.cv.key(k.code) {
+            self.scroll = 0;
+            self.seek = crate::coststab::key_section(k.code);
+            return true;
+        }
+        false
+    }
+
+    /// The keys every tab shares: quit, tab moves, refresh, Grafana and scrolling.
+    fn global_key(&mut self, k: KeyEvent) {
         let n = self.page.max(1);
         let tabs = Tab::SHOWN.len();
         match k.code {
@@ -560,61 +646,7 @@ impl App {
             }
             KeyCode::Tab => self.go(Tab::SHOWN[(self.tab.index() + 1) % tabs]),
             KeyCode::BackTab => self.go(Tab::SHOWN[(self.tab.index() + tabs - 1) % tabs]),
-            KeyCode::Char('r') => {
-                self.read_infra();
-                self.read_jobs();
-                self.read_boards();
-                self.read_queue();
-                if self.tab == Tab::Alerts {
-                    self.read_reds();
-                    self.read_alerts();
-                }
-                if self.tab == Tab::Projects && self.pv.deliverables_shown(&self.tv) {
-                    self.read_deliverables();
-                }
-                if self.ladder_shown() {
-                    self.read_ladder();
-                }
-                if self.coverage_shown() {
-                    self.read_coverage();
-                }
-                if self.tab == Tab::Schedules {
-                    self.read_schedules();
-                }
-                self.read_polled(self.tab, false);
-                if self.tab == Tab::Releases {
-                    self.read_releases();
-                }
-                if reads_runs(self.tab) {
-                    self.read_builds();
-                }
-                if self.tab == Tab::Costs {
-                    self.read_costs();
-                }
-                if self.tab == Tab::Queue {
-                    self.read_candidates();
-                    self.read_pipeline();
-                }
-                if self.tab == Tab::Sessions {
-                    self.read_sessions_shown();
-                }
-                if self.tab == Tab::Log {
-                    self.read_log_tab();
-                }
-                if self.tab == Tab::Home {
-                    self.night_at = None;
-                    self.read_home();
-                    self.read_home_cards();
-                }
-                self.read_dated();
-                if self.tab == Tab::Projects {
-                    self.read_projects();
-                    self.read_proj_page();
-                }
-                if self.tab == Tab::Home {
-                    self.read_home();
-                }
-            }
+            KeyCode::Char('r') => self.refresh_all(),
             KeyCode::Char('o') => {
                 let g = self.infra.as_ref().and_then(|i| i.grafana.clone());
                 if let (Some(g), Some(d)) = (g, self.tab.dashboard()) {
@@ -628,6 +660,63 @@ impl App {
             KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
             KeyCode::Char('G') | KeyCode::End => self.scroll = usize::MAX / 2,
             _ => {}
+        }
+    }
+
+    /// `r`: every read the shown tab draws from, now.
+    fn refresh_all(&mut self) {
+        self.read_infra();
+        self.read_jobs();
+        self.read_boards();
+        self.read_queue();
+        if self.tab == Tab::Alerts {
+            self.read_reds();
+            self.read_alerts();
+        }
+        if self.tab == Tab::Projects && self.pv.deliverables_shown(&self.tv) {
+            self.read_deliverables();
+        }
+        if self.ladder_shown() {
+            self.read_ladder();
+        }
+        if self.coverage_shown() {
+            self.read_coverage();
+        }
+        if self.tab == Tab::Schedules {
+            self.read_schedules();
+        }
+        self.read_polled(self.tab, false);
+        if self.tab == Tab::Releases {
+            self.read_releases();
+        }
+        if reads_runs(self.tab) {
+            self.read_builds();
+        }
+        if self.tab == Tab::Costs {
+            self.read_costs();
+        }
+        if self.tab == Tab::Queue {
+            self.read_candidates();
+            self.read_pipeline();
+        }
+        if self.tab == Tab::Sessions {
+            self.read_sessions_shown();
+        }
+        if self.tab == Tab::Log {
+            self.read_log_tab();
+        }
+        if self.tab == Tab::Home {
+            self.night_at = None;
+            self.read_home();
+            self.read_home_cards();
+        }
+        self.read_dated();
+        if self.tab == Tab::Projects {
+            self.read_projects();
+            self.read_proj_page();
+        }
+        if self.tab == Tab::Home {
+            self.read_home();
         }
     }
 
@@ -777,11 +866,8 @@ impl App {
                     self.show_outbox(true);
                 }
             }
-            // `hub --tab 'reports archive'`, or a day's date: Archive; any other word, Today.
-            (Tab::Reports, Some(q)) => {
-                let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                self.reports_inner = reportstab::inner_of(&q, &today);
-            }
+            // `hub --tab 'reports archive'` or a day's date, `hub tab 'settings watches'`.
+            (Tab::Reports | Tab::Settings, Some(q)) => self.name_inner(&q),
             // `hub tab 'infra runs pr:=o/r#7'`: the runs table under that query (a PR's CI runs).
             (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {
                 self.open_runs(q.trim()["runs ".len()..].trim().to_string());

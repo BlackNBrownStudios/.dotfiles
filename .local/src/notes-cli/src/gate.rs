@@ -5,19 +5,23 @@
 //! a `#why/<slug>` whose reason is urgent or high in `priority-reasons.tsv` (a red, an outage, a
 //! runtime fault that happens now or recurs) or is `sot`, or the row is health work as
 //! `notes improve --check` judges it (`improve::health_of`, which `notes improve` itself refuses).
-//! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick.
+//! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick. A plan's
+//! phases come through `agent-queue add --plan`: from a hand session they file as its own tool and
+//! from a queue item they wait in the outbox, carrying `#origin/plan`.
 //!
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
-//! ([`verify_gap`]; ar-6520), a direct filer and the person at a terminal each have one. The table
-//! says who, trigger and why; this file holds only the mechanism.
+//! ([`verify_gap`]; ar-6520), a hand session's own tool and the person at a terminal each have one.
+//! The table says who, trigger and why; this file holds only the mechanism.
 //!
 //! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them, and 0 takes none.
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
+//! The `intake` stage's hold (`agent-hold set intake`, the switch stages.json names) is the same for
+//! every board at once, read before the per-project tag.
 //! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
 //! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
 //! the board, a story row or a plan's phase (`Writer::capped`); every
@@ -124,7 +128,8 @@ fn split_reason(row: &str) -> bool {
 }
 
 /// Whether a session's follow-up `line` is part of a plan phase: its `#from/<id>` names a row a
-/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`). A follow-up from any
+/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`, or `filed` with it
+/// when its line waited in the outbox as `#origin/plan`). A follow-up from any
 /// other item, or with no `#from/`, is not. The tie is the record's, not the phase row's state: the
 /// phase's session often lands before the sweep files its split.
 fn plan_phase(p: &Profile, line: &str) -> bool {
@@ -135,10 +140,10 @@ fn plan_phase(p: &Profile, line: &str) -> bool {
     phase_of(&ingest::matching(p, |l| l.contains(&mark)), &from)
 }
 
-/// Whether `events` hold the `added` event of row `id` with origin `plan`.
+/// Whether `events` hold the `added` or `filed` event of row `id` with origin `plan`.
 fn phase_of(events: &[Event], id: &str) -> bool {
     events.iter().any(|e| {
-        e.action == "added"
+        (e.action == "added" || e.action == "filed")
             && e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
             && e.id.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(id))
     })
@@ -258,6 +263,15 @@ fn paused_why(project: &str) -> String {
     )
 }
 
+/// Why every board is closed (the `intake` stage is held): the per-project pause for all of them, with
+/// the hold's own line and the way back named.
+fn closed_why(project: &str, hold: &str) -> String {
+    let hold = hold.strip_prefix("held: ").unwrap_or(hold);
+    format!(
+        "intake is closed for every board (the intake hold, {hold}; reopen it with `agent-hold release intake` or on the Settings tab, Switches): {project} takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+    )
+}
+
 /// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
 /// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row.
@@ -273,7 +287,9 @@ pub(crate) fn cap_refusal(
     }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let events = ingest::on_day(p, &today);
-    let why = if crate::projects::intake_paused(p, project) {
+    let why = if let Some(hold) = crate::stages::intake_held()? {
+        Some(closed_why(project, &hold))
+    } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
         let cap = crate::config::intake_daily_cap()? as usize;
@@ -501,16 +517,23 @@ mod tests {
             e.origin = origin.map(str::to_string);
             e
         };
+        let mut filed = added("ar-5610", Some("plan"));
+        filed.action = "filed".into();
         let events = [
             added("ar-5604", Some("plan")),
             added("ar-5773", Some("agent-queue")),
             added("ar-9", None),
+            filed,
         ];
         assert!(
             phase_of(&events, "ar-5604"),
             "the row a plan filed (ar-5824)"
         );
         assert!(phase_of(&events, "AR-5604"));
+        assert!(
+            phase_of(&events, "ar-5610"),
+            "a phase that waited in the outbox as #origin/plan and triage filed"
+        );
         // NEGATIVE CONTROLS: a row another writer filed, one with no origin, one not in the record.
         for id in ["ar-5773", "ar-9", "ar-1"] {
             assert!(!phase_of(&events, id), "{id}");

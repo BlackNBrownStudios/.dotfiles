@@ -318,6 +318,7 @@ pub struct Alerts {
     pub at: i64,
     /// The tab's hue: the worst row's (`Alert::hue`: a high or urgent row red, a normal one or an
     /// error amber), no data when nothing fires but a firing source could not be read, else ok.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     /// `cc:domain_status`, in Home's strip order.
     pub health: Vec<Chip>,
@@ -336,6 +337,44 @@ pub struct Alerts {
     pub strip: BTreeMap<&'static str, usize>,
     /// One line per source that could not be read, `<source>: <why>`.
     pub errors: Vec<String>,
+    /// The pages and clears ntfy has not taken yet, oldest first (`with_pending`); empty until a
+    /// surface reads them.
+    pub pending: Vec<Pending>,
+}
+
+/// One page or clear waiting in agent-notify's spool for ntfy, as `agent-notify pending` lists it.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Pending {
+    /// When it was raised, as agent-notify wrote it (RFC 3339).
+    pub at: String,
+    /// The page's priority, or `-` for a clear.
+    pub priority: String,
+    /// The page's title, or `clear <title>` for a delete of its card.
+    pub title: Shown,
+}
+
+/// `agent-notify pending`'s lines, `<at>\t<priority>\t<title>`; a line of another shape is skipped.
+pub fn parse_pending(out: &str) -> Vec<Pending> {
+    out.lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(3, '\t');
+            let (at, priority, title) = (f.next()?, f.next()?, f.next()?);
+            (!at.is_empty()).then(|| Pending {
+                at: at.into(),
+                priority: priority.into(),
+                title: Shown::name(title),
+            })
+        })
+        .collect()
+}
+
+/// Add what `agent-notify pending` lists, the one reader of its spool, so the page can offer
+/// `agent-notify flush` beside it; a failed read is one more error line.
+pub fn with_pending(a: &mut Alerts, r: &dyn crate::session_actions::Runner) {
+    match r.run(&crate::session_actions::argv(&["agent-notify", "pending"])) {
+        Ok(out) => a.pending = parse_pending(&out),
+        Err(e) => a.errors.push(format!("agent-notify pending: {e}")),
+    }
 }
 
 impl Alerts {
@@ -393,7 +432,7 @@ impl StuckRun<'_> {
     /// The age as a surface says it, `-` when the series had none.
     pub fn age_text(&self) -> String {
         self.age
-            .map_or("-".into(), |v| crate::display::fmt::age(v as i64))
+            .map_or("-".into(), |v| agent_core::fmt::age(v as i64))
     }
 
     /// `app main` for one branch, `app, 3 branches` for several.
@@ -695,9 +734,8 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 about: h.reason.clone(),
                 place: format!("~/.agent/holds/{} ({})", h.resource, h.show()),
                 action: format!(
-                    "{}; release it once its work is done (agent-hold release {}), or ask its setter. Nothing releases a hold on its age.",
-                    h.show(),
-                    h.resource
+                    "{}; release it once its work is done (Release, here or in Settings), or ask its setter. Nothing releases a hold on its age.",
+                    h.show()
                 ),
                 evidence: h.held(now),
                 ..Default::default()
@@ -866,14 +904,7 @@ pub fn join(
         red_now: if infra_ok { red_now(infra).len() } else { 0 },
         ..counted(&firing, fixes.as_ref(), &watches)
     };
-    let strip = BTreeMap::from([
-        ("firing", counts.firing),
-        ("fixes", counts.fixes_open),
-        (
-            "watches",
-            counts.watches_tripped + counts.watches_error + counts.watches_new,
-        ),
-    ]);
+    let strip = strip(&counts);
     let hue = |l: Level| firing.iter().any(|a| a.hue() == l);
     let level = if hue(Level::Red) {
         Level::Red
@@ -899,7 +930,20 @@ pub fn join(
         counts,
         strip,
         errors,
+        pending: vec![],
     }
+}
+
+/// Each inner tab's count needing a look, for its label.
+fn strip(c: &Counts) -> BTreeMap<&'static str, usize> {
+    BTreeMap::from([
+        ("firing", c.firing),
+        ("fixes", c.fixes_open),
+        (
+            "watches",
+            c.watches_tripped + c.watches_error + c.watches_new,
+        ),
+    ])
 }
 
 /// The tab over the caller's `infra` and `fixes` (`reds::read`, about 6s: each surface keeps

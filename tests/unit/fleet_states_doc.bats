@@ -483,20 +483,20 @@ check_owner_copies() { # <doc> <file>...
 @test "negative controls for debt: a copy not listed, a stale entry, a missing file, a count above the pin and one below it all fail" {
   local t="$BATS_TEST_TMPDIR" n
   n=$(DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" count --debt)
-  # a debt entry dropped without lowering the pin
-  sed '/^| `agent-verdicts`/ s/`.local\/bin\/agent-mqtt-publish` (ar-6967); //' "$DOC" > "$t/dropped.md"
+  # a pin above the count, as a debt entry dropped without lowering the pin leaves it (no real entry: debt reaches 0)
+  sed "s/^Debt pinned: .*/Debt pinned: $((n + 1))/" "$DOC" > "$t/dropped.md"
   run FACT_OWNERS check --doc "$t/dropped.md" --debt
   assert_failure
   assert_output --partial "are below Debt pinned"
-  # an entry whose file holds no copy any more, one whose file is gone, and a pin under the count
+  # an entry whose file holds no copy any more, one whose file is gone, and a pin under the count: the two
+  # entries put the count at n + 2 over a pin left at n, which holds at a debt of 0, where n - 1 is no pin
   sed -e '/^| `room-verdict`/ s/| - |$/| `.local\/bin\/fact-owners` (ar-6967) |/' \
-    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-6967) |/' \
-    -e "s/^Debt pinned: .*/Debt pinned: $((n - 1))/" "$DOC" > "$t/bad.md"
+    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-6967) |/' "$DOC" > "$t/bad.md"
   run FACT_OWNERS check --doc "$t/bad.md" --debt
   assert_failure
   assert_output --partial "debt .local/bin/fact-owners (ar-6967) is no longer a copy"
   assert_output --partial "debt .local/bin/no-such-file does not exist"
-  assert_output --partial "are above Debt pinned $((n - 1))"
+  assert_output --partial "are above Debt pinned $n"
   # a copy of the account list in a file no Debt cell lists
   mkdir -p "$t/hub-core/src"
   printf '%s\n' 'let names = ["main", "alt", "bnb"];' > "$t/hub-core/src/fresh.rs"
@@ -546,6 +546,19 @@ PY
   run check_owner_copies "$DOC" "$t/marker" "$t/active" "$t/size" "$t/prio"
   assert_failure
   for f in marker active size prio; do assert_output --partial "$t/$f:1:"; done
+}
+
+@test "iso-time: a hand-built offset sum and a UTC-only parse are found; a JQ_EPOCH reader is not" {
+  local t="$BATS_TEST_TMPDIR"
+  printf '%s\n' '    | (.d + "Z" | fromdateiso8601) - (if .s == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60)' > "$t/sum"
+  printf '%s\n' '  - (($o[0:1] + "1") | tonumber) * (($o[1:3] | tonumber)*3600 + ($o[4:6] | tonumber) * 60)' > "$t/tight"
+  printf '%s\n' '    def epoch: (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601);' > "$t/utc"
+  printf '%s\n' '  jq -r --argjson since "$s" "$JQ_EPOCH"'"'"'select((.at | epoch) >= $since)'"'"'' > "$t/reader"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/lib/fmt.sh" "$t/sum" "$t/tight" "$t/utc" "$t/reader"
+  assert_failure
+  for f in sum tight utc; do assert_output --partial "$t/$f:1:"; done
+  refute_output --partial "$t/reader"
+  refute_output --partial "fmt.sh:"
 }
 
 @test "number-formatters: a formatter written again and a hand-built plural either way round are found, a test helper is not" {

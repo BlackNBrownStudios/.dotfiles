@@ -9,9 +9,16 @@ frontmatter, so the process and the forms it retires have one home:
         - match: '\\s-executeMethod\\s'        # Python regex over the command as code
           use: scripts/authoring/unity-method.sh <Namespace.Class.Method>
           mode: deny                           # deny | report
+          setting: test-suite                  # instead of mode: the row's mode is hook.test-suite.MODE
           where: unity-core-playground         # optional regex over the working directory
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
           why: a bare -batchmode skips the hold and the run slots
+
+A row that names a `setting` in place of a `mode` takes its mode from the registry key
+hook.<setting>.MODE (deny, report or off), so the Settings page and `settings set` flip every row of
+that setting at once, with a window, and no skill edit or PR: the shell-test-harness rows are the
+`test-suite` setting. The guard as a whole is hook.hand-methods.MODE. Report logs the denial it
+would have made under the setting's name (hooklib.log_would_deny).
 
 Readers: this guard (a `deny` row is refused, naming `use` and the skill), claude-recall's
 `bypass` stats kind (every matching call, deny or report, counted per skill), and skill-drift's
@@ -80,7 +87,12 @@ def row_problems(row):
                 re.compile(row[key])
             except re.error as e:
                 out.append(f"replaces {key} is not a valid regex: {e}")
-    unknown = set(row) - {"match", "use", "mode", "where", "unless", "why"}
+    if "setting" in row:
+        if "mode" in row:
+            out.append("replaces row names a setting or a mode, not both")
+        if not isinstance(row["setting"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", row["setting"]):
+            out.append("replaces setting must be a lowercase name such as test-suite")
+    unknown = set(row) - {"match", "use", "mode", "where", "unless", "why", "setting"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -220,8 +232,12 @@ def decide(data):
         return None
     cmd = (data.get("tool_input") or {}).get("command") or ""
     for r in matches(cmd, data.get("cwd") or os.getcwd(), load_rules()):
+        name = r.get("setting")
+        mode = hooklib.hook_mode(name) if name else r["mode"]
+        if mode == "report" and name:
+            hooklib.log_would_deny(name, reason(r))
         # gate: hook-hand-methods
-        if r["mode"] == "deny":
+        if mode == "deny":
             return reason(r)
     return None
 
@@ -257,4 +273,4 @@ if __name__ == "__main__":
         for line in check_file(sys.argv[2]):
             print(line)
         sys.exit(0)
-    hooklib.run(decide)
+    hooklib.run(decide, "hand-methods")

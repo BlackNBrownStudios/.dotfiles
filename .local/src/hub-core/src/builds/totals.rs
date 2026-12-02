@@ -54,7 +54,7 @@ impl Window {
     pub fn words(&self) -> String {
         let mut out = format!(
             "{}, {:.1}h, {}",
-            crate::display::fmt::counted(self.runs, "run"),
+            agent_core::fmt::counted(self.runs, "run"),
             self.runner_hours(),
             money_text(self.cost_usd, self.unpriced_min)
         );

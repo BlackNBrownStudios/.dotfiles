@@ -98,7 +98,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
-. "${SELF%/*}/../../lib/fmt.sh" || exit 1                 # uri_enc, for wt_merged_pr_heads
+# shellcheck source=../../lib/main-state.sh
+. "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_merged_pr_heads
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 

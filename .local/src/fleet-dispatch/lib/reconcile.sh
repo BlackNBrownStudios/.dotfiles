@@ -62,7 +62,7 @@ row_done_items() {
   ROW_DONE_READ=1
 }
 
-# unstart_orphans -- a row started with no active queue item naming it (its `row`, on its lane) is an
+# unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in plan-phases.sh) is an
 # orphan: its session never filed an item, or died before reap could see one. If an item landed
 # (outcome landed) in the last DISPATCH_ORPHAN_HOURS plus a day names it, its PR decides first (land_orphan); a PR open
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
@@ -76,31 +76,26 @@ row_done_items() {
 # item runs (unstart and done take it off): the human flips their own `[/]` in nvim with none, and that
 # row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
 unstart_orphans() {
-  local items landed linked board feed chains brief plan prof name key lane first now slug marker tag out flag=() seen=''
+  local items landed board feed owners prof name key lane first now slug marker tag out flag=() seen=''
+  ! settle_held || return 0
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
-  # A plan row promote queued as its chain (plan_row_plan) is its plan's while the chain lives: an active
-  # item or a gated board row names that plan (PLAN_ITEMS_JQ). agent-land closes it with the last phase.
-  chains=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || chains='[]'
+  # A row an active item or a gated board row owns (row_owned: its row, its takes, or its plan's live chain) is no orphan.
+  owners=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || return 0
   landed=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || return 0
   landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
     | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$landed")
   mkdir -p "$DIR"
-  linked=$(jq -r 'select(.state != "done") | (if (.row // "") != "" then "\(.lane // "agent")\t\(.row | sub(":"; "\t"))" else empty end),
-    ((.takes // "") | split(" ")[] | select(. != "") | ("agent", "human") + "\t" + sub(":"; "\t"))' <<<"$items")
   now=$(date +%s)
-  # \x1f, not a tab: tab is IFS whitespace, so an empty marker would take the brief's place.
-  while IFS=$'\x1f' read -r prof lane name key marker brief; do
+  # \x1f, not a tab: tab is IFS whitespace, so an empty field would take the next one's place.
+  while IFS=$'\x1f' read -r prof lane name key marker; do
     [ "$prof" != - ] || prof=''
-    grep -qxF "$lane"$'\t'"$name"$'\t'"$key" <<<"$linked" && continue
     if [ "$lane" = human ]; then
       [[ " $marker " =~ [[:space:]]run:[0-9] ]] || continue
       flag=() tag=$'\thuman'
     else
       flag=(--agent) tag=''
     fi
-    plan=$(plan_row_plan "$brief") || plan=''
-    [ -z "$plan" ] || ! jq -e --arg p "$plan" "$PLAN_ITEMS_JQ"' any(.[]; names_plan($p))' <<<"$chains" >/dev/null || continue
     slug=$(K="$lane"$'\t'"$name"$'\t'"$key" awk -F'\t' '$1"\t"$2"\t"$3 == ENVIRON["K"] { s = $4 } END { print s }' <<<"$landed")
     [ -n "$slug" ] && land_orphan "$slug" && continue
     # An agent row's sighting has four columns (the form before human rows were swept), a human row's a fifth.
@@ -113,7 +108,7 @@ unstart_orphans() {
     # its item is filed.
     if [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && out=$(agent-queue reclose "$name:$key" 2>/dev/null); then
       logline "settled orphan $name agent row $key: its item closed ok with no PR (${out%%$'\n'*})"
-      dispatch_event settled "$name" "orphan row settled on its item: ${out#*" board row $key "}" --id "$key"
+      settle_event "$name" "orphan row settled on its item: ${out#*" board row $key "}" --id "$key"
       echo "settled $name: $key (${out#*" board row $key "})"
       continue
     fi
@@ -126,12 +121,12 @@ unstart_orphans() {
     jq -cn --arg p "$name" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg h "$DISPATCH_ORPHAN_HOURS" \
       '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "started \($h)h with no queue item", at: $at}' >> "$VERDICTS"
     logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_HOURS}h with no queue item): $key"
-    dispatch_event settled "$name" "orphan row un-started: ${DISPATCH_ORPHAN_HOURS}h with no queue item" --id "$key"
+    settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_HOURS}h with no queue item" --id "$key"
     echo "un-started $name: $key (started with no queue item)"
-  done < <(jq -r '.[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
+  done < <(jq -r --slurpfile own <(printf '%s' "$owners") "$ROW_OWNED_JQ"'$own[0] as $own | .[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
+    | select(row_owned($own) | not)
     | [(if (.profile // "") == "" then "-" else .profile end), .lane, .project, (.id // (.text | ascii_downcase)),
-       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // ""),
-       ((.details // []) | if type == "array" then join(" ") else tostring end)] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$board")
+       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // "")] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$board")
   printf '%s' "$seen" > "$DIR/orphans.tsv.new" && mv "$DIR/orphans.tsv.new" "$DIR/orphans.tsv"
 }
 
@@ -506,11 +501,9 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
-# epic_verify_task <profile> <project> <epic id> <title> [project dir] -> the task of a verify item
+# epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
 # item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
-# A game with a playtest.md in its dir puts a look only the human can judge on that sheet, never an
-# ask: the human, 2026-11-30, "remove the playtest!! ... from human needs" (zAXQz5, Shape City).
 epic_verify_task() {
   local pf=''
   [ -z "$1" ] || pf=" --profile $1"
@@ -518,9 +511,5 @@ epic_verify_task() {
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
   echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file), leave the epic open, and close this item with those gaps named as its proof: the rows triage files, once they land, queue the epic's next verify."
-  if [ -n "${5:-}" ] && [ -f "$5/playtest.md" ]; then
-    echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge), never ask: add one playtest row naming what to play and what counts as yes (notes$pf ptask $2 --playtest add --game \"<game>\" \"<what to play>: <what counts as yes>\"), and close the epic on the artifact evidence with --proof \"<evidence>; playtest: <that row>\". A no at the playtest comes back as feedback on that sheet."
-  else
-    echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
-  fi
+  echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }

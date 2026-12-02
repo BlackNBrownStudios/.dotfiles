@@ -95,25 +95,37 @@ quiet_before() {
 }
 
 # main_state: main_runs JSON (any order) on stdin -> one line per workflow whose latest
-# decided run failed: "workflow \t first_red_sha \t last_green_sha|-". The red sha is the
+# decided run failed: "workflow \t first_red_sha \t last_green_sha|- \t open_epoch|-". The red sha is the
 # FIRST failure after the last green (the oldest in the window when there is none), so the
 # fact holds still while a red streak runs on, and the suspect range ends where it broke.
 # Cancelled, skipped, running and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
 # and so is a workflow MAIN_LIVE drops (no run in MAIN_STALE_HOURS before the branch's newest run).
+# open_epoch is when the newest run after a one-run red started, while the ledger holds it open:
+# it may already be green on GitHub, which the ledger shows up to ~20 minutes later (main_health's
+# settle). The newest, so an older run stuck queued does not end the wait early; any decided red
+# after the first ends it. A second red in the streak, or no later open run, is -.
 main_state() {
   jq -r --arg partial "$FLEET_PARTIAL_RUNS" \
     'map(select(.workflowName // "" | test($partial) | not))
-     | '"$MAIN_LIVE | $MAIN_STREAKS"' | [.workflow, .red.headSha, (.green.headSha // "-")] | @tsv'
+     | '"$MAIN_LIVE"' | . as $runs | '"$MAIN_STREAKS"' | .red as $red
+     | [$runs[] | select(.workflowPath == $red.workflowPath and (.createdAt // "") > ($red.createdAt // "~"))] as $after
+     | (if any($after[]; .status == "completed" and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
+        else [$after[] | select(.status != "completed") | .createdAt // empty | fromdateiso8601] | max end) as $open
+     | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
 
 # main_health <dir> -> "RED \t <detail> \t <red sha>", "OK" or "UNKNOWN", cached per repo per
 # pass. The cache line adds the repo name, and for an UNKNOWN whose ledger is down for a shared cause
 # (branch_runs rc 4) a fifth field `ledger`: main_rows folds those repos into one run ledger row.
+# A RED's fifth field is its settle epoch, or -: when every red workflow is one red run with a later
+# run still open (main_state's open_epoch), the latest of those starts plus FLEET_NIGHTLY_SETTLE_MIN,
+# the NIGHTLY row's wait_until, so `fleet-shepherd due` does not escalate a red a later run already
+# cleared on GitHub (ar-7198). Suspects' main_red nudges do not wait.
 # A red workflow's range is last-green..red on this clone, and its (#N) squash subjects are
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
 main_health() {
-  local dir="$1" url key blame base b runs st wf red green wfs="" sha="" range one named p rc=0
+  local dir="$1" url key blame base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
   url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
   key="$CACHE/main_$(repo_slug "$dir")"
   blame="$CACHE/blame_$(repo_slug "$dir")"
@@ -132,9 +144,11 @@ main_health() {
       printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$key"
       cut -f1-3 "$key"; return
     fi
-    while IFS=$'\t' read -r wf red green; do
+    while IFS=$'\t' read -r wf red green open; do
       [ -n "$wf" ] || continue
       [ -n "$sha" ] || sha="$red"
+      if [ "$open" = - ] || [ "$settle" = - ]; then settle=-
+      elif (( open + FLEET_NIGHTLY_SETTLE_MIN * 60 > settle )); then settle=$(( open + FLEET_NIGHTLY_SETTLE_MIN * 60 )); fi
       named=""
       if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
       elif [ "$green" = - ]; then range="no green in window"
@@ -153,7 +167,7 @@ main_health() {
       for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
     done <<<"$st"
     # Every field non-empty: read with a tab IFS folds an empty field into the next.
-    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" > "$key"
+    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle" > "$key"
     else echo OK > "$key"; fi
   fi
   [ "$(cut -f1 "$key")" != UNKNOWN ] || blind_row   # a later row of the repo read the same failed ledger
@@ -650,7 +664,7 @@ remote_panel_lines() {
       continue
     fi
     [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
-  done < <(fleet_hosts | jq -r .name)
+  done < <(fleet_peers)
   printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
     echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
   return 0

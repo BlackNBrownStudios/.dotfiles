@@ -21,21 +21,46 @@ held_clears() {
     "no account has room"*) echo "Clears when an account is back under its pace" ;;
     "account usage unreadable"*) echo "Clears when claude-acct reads usage again" ;;
     "finding firing"*) echo "Clears when its finding stops firing" ;;
-    "fleet-assess says HOLD"* | "load "*) echo "Clears when the machine's load falls" ;;
+    "cluster"*) echo "Clears when fleet-shepherd infra reads the k3s cluster green" ;;
+    "fleet-assess says HOLD"* | "load "* | "machine pace"*) echo "Clears when the machine's load falls" ;;
     "github budget"*) echo "Clears when the GitHub API budget refills" ;;
     "budget: could not judge"*) echo "Clears when dispatch-judge's daily budget resets" ;;
     *) echo "fleet-dispatch run --dry-run names the gate" ;;
   esac
 }
 
-# stopped [--json] -- rc 1 and the Stopped line when a hold has stood DISPATCH_STARVED_MIN or longer:
+# stopped [--json] -- the pass's Stopped line (stopped_line, its rc), then, for a person, one line for each held
+# stage of the registry (stage_stopped): what the dispatcher stops, in one place. --json is the pass alone, since
+# Home shows each hold already.
+cmd_stopped() {
+  local rc=0
+  stopped_line "$@" || rc=$?
+  [ "${1:-}" = --json ] || stage_stopped
+  return "$rc"
+}
+
+# stage_stopped -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by <who>:
+# <reason>. Clears with agent-hold release promote." A registry that names no stage reads as one held line, and a
+# switch that cannot be read (no `since`) clears once it can, since there is no hold to release.
+stage_stopped() {
+  local ids s out res since why clears
+  ids=$(stage_ids); [ -n "$ids" ] || ids=registry
+  while IFS= read -r s; do
+    out=$(stage_held "$s") || continue
+    read -r _ res _ since why <<<"$out"
+    clears="Clears with agent-hold release $res."; [ "$since" != - ] || clears="Clears once its switch can be read."
+    echo "${s^} held since $since ${why:-by nobody named}. $clears"
+  done <<<"$ids"
+}
+
+# stopped_line [--json] -- rc 1 and the Stopped line when a hold has stood DISPATCH_STARVED_MIN or longer:
 # "Dispatch stopped 13h05m: <why>. <what clears it>." It is the one line every surface shows (hub Home's
 # Stopped row through fleet-sessions, the briefing, queue-starved's probe), at most 160 characters;
 # --json is {runner, since, line, why, clears}: why is the whole held_short reason and clears what ends
 # it, uncut, for the pipeline snapshot (fleet-bench pipeline_json). Any start, a floor or kick start too,
 # ends the hold, so the line counts only passes that started nothing (agent-proof.sh, settle). A hold under the threshold, or none, prints
 # nothing and is rc 0.
-cmd_stopped() {
+stopped_line() {
   local since why full held clears head max line
   read -r since why < <(held_state) || return 0
   [ -n "$since" ] || return 0
@@ -72,7 +97,7 @@ cmd_stopped() {
 # queue, so it trips when rows wait unjudged and no pass has judged any that long, the human here or
 # away (the fill judges either way; a fleet at its pace target holds them).
 # (2026-11-05, while the human was away: 220 rows, no judge since 11-02, every pass stopped at held queue items.) And the
-# low water starves: runnable under DISPATCH_LOW_WATER, rows a pass would pick, and no run start in
+# low water starves: runnable under the low water (low_water), rows a pass would pick, and no run start in
 # twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling.
 cmd_starved() {
   local items board low last cut started why stopped dead dry queue qrc human mine
@@ -86,14 +111,14 @@ cmd_starved() {
   mine=$(human_urgent "$queue" | jq -c --argjson cut "$cut" 'select(.t != null and .t < $cut)')
   local fmt='"\(.slug) (\(if (.plan // "") != "" then "a ready phase of a plan the human approved" else (if .priority == "urgent" then "urgent from the human" else "an ask the human made" end) end), queued \(.queued))"'
   human=$(jq -r "$fmt" <<<"$mine")
-  if ! agent-hold check dispatch >/dev/null 2>&1; then
+  if stage_held dispatch >/dev/null; then
     [ -n "$human" ] || { echo "dispatch is held (agent-hold), so nothing is starved"; return 0; }
     # gate stops at the hold and names it in the words the Stopped line uses.
     echo "dispatch is $(gate); the human's urgent items wait on it (agent-hold release dispatch clears it):"
     sed 's/^/  /' <<<"$human"
     return 1
   fi
-  stopped=$(cmd_stopped)
+  stopped=$(stopped_line)
   started=$(last_run_start)
   # A dry trainee pool is named but does not trip: only the board's supply clears it, and an idle free
   # key costs nothing (ask 0BQraJ, 2026-11-27: it re-tripped six times from 11-24 with nothing to fix, ar-5747).
@@ -211,18 +236,18 @@ dead_holds() {
   return 0
 }
 
-# low_starved <cut epoch> -> a line when runnable is under DISPATCH_LOW_WATER, no run pass has
+# low_starved <cut epoch> -> a line when runnable is under the low water (low_water), no run pass has
 # started a queue item since <cut> (twice DISPATCH_STARVED_MIN), and the board has rows a pass would
 # pick: the top-up is not happening. Else nothing. Rows waiting on a judge are board_starved's.
 low_starved() {
-  local depth started n
-  depth=$(queue_depth)
-  [ "$depth" -lt "$DISPATCH_LOW_WATER" ] 2>/dev/null || return 0
+  local depth started n lw
+  depth=$(queue_depth); lw=$(low_water)
+  [ "$depth" -lt "$lw" ] 2>/dev/null || return 0
   started=$(last_run_start)
   [ -z "$started" ] || [ "$(date -d "$started" +%s 2>/dev/null || echo 0)" -lt "$1" ] || return 0
-  n=$(picks "$(all_open)" "$DISPATCH_LOW_WATER" | grep -c . || true)
+  n=$(picks "$(all_open)" "$lw" | grep -c . || true)
   [ "$n" -gt 0 ] || return 0
-  echo "runnable $depth under the low water $DISPATCH_LOW_WATER with no run start since $(date -d "@$1" +%H:%M), and $n board row(s) a pass would pick"
+  echo "runnable $depth under the low water $lw with no run start since $(date -d "@$1" +%H:%M), and $n board row(s) a pass would pick"
 }
 
 # board_starved <cut epoch> -> a line naming the unjudged rows when the board has some and no verdict
@@ -244,16 +269,16 @@ board_starved() {
 # no gate pending or dead (a dead one is queue-starved's, dead_holds) and nothing row_off_set names. A verdict
 # holding the row, or no worker taking it, is the stall itself, so rows are read as suggest reads them, verdicts
 # ignored, and each line names the row's last verdict. First sightings live in $DIR/sprint-stalled.tsv, as
-# unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A dispatch
-# hold (agent-hold) is deliberate: nothing trips and the sightings restart. A failed read is rc 2 `unreadable:`
+# unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A promote or
+# dispatch hold (agent-hold) is deliberate: nothing trips and the sightings restart. A failed read is rc 2 `unreadable:`
 # (Sentinel's UNKNOWN). Event-free by necessity: an unowned row has no event, so the watch sprint-stalled
 # samples it. Why: on 2026-11-21 v0.5.5 held 25 open rows, none queued, and nothing paged (ar-4333).
 cmd_sprint_stalled() {
   local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0 pw
   mkdir -p "$DIR"
-  if ! agent-hold check dispatch >/dev/null 2>&1; then
+  if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     rm -f "$seen_f"
-    echo "dispatch is held (agent-hold), so no sprint row is stalled"; return 0
+    echo "promote or dispatch is held (agent-hold), so no sprint row is stalled"; return 0
   fi
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
@@ -292,7 +317,7 @@ cmd_sprint_stalled() {
         + (if .plan == true then "; \($pw)" else "" end)
         + (if $v != "" then "; last verdict \($v)" else "; never judged" end)' <<<"$cands"
   done <<<"$seen"
-  stopped=$(cmd_stopped)
+  stopped=$(stopped_line)
   [ -z "$stopped" ] || echo "$stopped"
   echo "$n open sprint row(s) stalled: $out (fleet-dispatch suggest says why each waits)"
   return 1
@@ -319,8 +344,8 @@ plan_wait() {
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
   local board linked facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
-  if ! agent-hold check dispatch >/dev/null 2>&1; then
-    echo "dispatch is held (agent-hold), so no requested row is stalled"; return 0
+  if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
+    echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
   fi
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
@@ -410,7 +435,7 @@ cmd_headroom() {
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   local items; items=$(next_items)
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
@@ -504,9 +529,7 @@ kick_lag() {
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
   [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
-  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
-    def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
-      | ((.d + "Z" | fromdateiso8601) - (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60));
+  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
@@ -533,7 +556,7 @@ kick_lag() {
 # the agent board's open rows (`notes board --json` totals: board_agent, the agent board (Today)), left out when the board
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
-# not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
+# not hold, which dispatch ranks as its own), rows_out (done), opened, due, slots (`--slots`, null without) and days_left (due minus
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
@@ -561,7 +584,7 @@ dispatch_stats() {
       + (if (.sprints | type) == "array" then
           {sprints: [.sprints[] | select(.queued != true) | . as $s
             | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),
-               rows_out: $s.done, opened: $s.opened, due: $s.due,
+               rows_out: $s.done, opened: $s.opened, due: $s.due, slots: $s.slots,
                days_left: (try (if $s.due == null then null else (($s.due | day) - $today) / 86400 end) catch null)}]}
          else {} end) + board_projects' 2>/dev/null)
   load_focus
@@ -577,7 +600,7 @@ dispatch_stats() {
     $4 == "started" && match($0, /queue item [^ ,]+/) { split(substr($0, RSTART, RLENGTH), w, " "); print "start", w[3], "-", "running" }' "$LOG" 2>/dev/null |
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
-      --argjson low "$DISPATCH_LOW_WATER" \
+      --argjson low "$(low_water)" \
       --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u

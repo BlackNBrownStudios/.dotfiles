@@ -58,6 +58,9 @@ unset AGENT_STORE_HOOK
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
+# The stage registry (~/.config/agentctl/stages.json, private): `notes ingest record` refuses every chain write
+# without it, so every suite reads the public fixture, which stages_registry.bats keeps equal to the private file.
+export AGENT_STAGES_FILE="$TESTS_DIR/fixtures/stages/stages.json"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
@@ -122,10 +125,10 @@ sandbox_tool_files() {
   # and a test of the read sets its own DISPATCH_SWITCHES_CMD.
   export DISPATCH_SWITCHES_CMD=true
   # Its tier-3 regexes are data in classes.json (load_tier3_policy exits 78 without them), and the sandbox HOME holds none: the repo's
-  # tier3 section and its `on` (the setting classes.on's default, so `settings --json` reads it) alone, so the idle_pool knob
-  # stays off unless a test turns it on.
+  # tier3 section, its `on` and its class mix (the defaults of the classes.* settings, so `settings --json` reads them) alone,
+  # so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  jq '{tier3, on}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
+  jq '{tier3, on, window_days, starve_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
@@ -251,14 +254,16 @@ sandbox_detach_env() {
   # colour sets it itself, after sandbox_init.
   unset NO_COLOR PANEL_NO_COLOR
 
-  # `agent-ask answer` runs the ask's resume command, which would start a real headless
-  # run. Off for every test; ask_resume.bats turns it back on, with agentctl-run stubbed,
-  # to assert exactly that behaviour.
-  export AGENT_ASK_NO_RESUME=1
-
-  # `agent-ask post` starts the answer judge, a real model call through agentctl-run. Off for
-  # every test; agent_ask/common.bash turns it on with a fake judge command.
-  export AGENT_ASK_NO_JUDGE=1
+  # `agent-ask answer` runs the ask's resume command, which would start a real headless run, and
+  # `agent-ask post` starts the answer judge, a real model call through agentctl-run. Both runners are
+  # switched off for every test, by the settings override a person's `agentctl disable` writes, in a
+  # sandbox file (sandbox_runner_on turns one back on: ask_resume.bats with agentctl-run stubbed,
+  # agent_ask/common.bash with a fake judge command; a call that needs both on runs under
+  # SETTINGS_OVERRIDES=/dev/null).
+  export SETTINGS_OVERRIDES="$SANDBOX/settings-overrides"
+  : > "$SETTINGS_OVERRIDES"
+  sandbox_runner_off ask-judge
+  sandbox_runner_off ask-resume
 
   # Detach from every real notification channel. agent-notify is stubbed below, but a few
   # subjects send on their own (watch-companion-loop curls NTFY_URL directly), and a Claude
@@ -371,7 +376,16 @@ agent_conf_seed() {
 inbox-plan INBOX_PLAN_MAX 3
 inbox-plan INBOX_PLAN_REVIEW_MAX 3
 inbox-triage INBOX_SWEEP_QUIET 30
+inbox-triage INBOX_TRIAGE_MAX 40
 shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
+shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 60
+shepherd FLEET_SHEPHERD_UNHANDLED_MIN 60
+shepherd FLEET_SHEPHERD_NUDGE_GAP_MIN 60
+shepherd FLEET_SHEPHERD_STUCK_MIN 60
+shepherd FLEET_SHEPHERD_BUDGET_S 12
+shepherd FLEET_SHEPHERD_BUDGET_M 25
+shepherd FLEET_SHEPHERD_BUDGET_L 50
+shepherd FLEET_SHEPHERD_BUDGET_USD 25
 SEED
 }
 
@@ -393,6 +407,11 @@ sandbox_terminal() {
   unset "${!FZF_@}" 2>/dev/null || true
   export FZF_DEFAULT_OPTS="--no-scrollbar --pointer='>' --marker='>'"
 }
+
+# sandbox_runner_off|sandbox_runner_on <id>: switch a runner off (a standing runner.<id>.ENABLED override) or back on, in
+# this test's SETTINGS_OVERRIDES.
+sandbox_runner_off() { sandbox_runner_on "$1"; printf 'runner.%s.ENABLED|no|0||sandbox\n' "$1" >> "$SETTINGS_OVERRIDES"; }
+sandbox_runner_on() { { grep -v "^runner\.$1\.ENABLED|" "$SETTINGS_OVERRIDES" || true; } > "$SETTINGS_OVERRIDES.new"; mv -f "$SETTINGS_OVERRIDES.new" "$SETTINGS_OVERRIDES"; }
 
 # sandbox_init [fixture-name]
 # Builds $SANDBOX with an isolated HOME/TMPDIR, puts stubs first on PATH, and seeds

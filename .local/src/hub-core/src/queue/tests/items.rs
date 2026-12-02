@@ -64,6 +64,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
         tags: "night".into(),
         run: run.into(),
         task: task.into(),
+        ..Add::default()
     };
     let args = add_argv(&job("game-build  cut 0.5.6 abc1234", "")).unwrap();
     assert_eq!(
@@ -84,6 +85,54 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
     let mut task = add_of("dotfiles", "oneshot", "", "", "x");
     task.run = "game-build cut 0.5.6".into();
     assert!(add_argv(&task).is_err(), "a run is only a job's");
+}
+
+#[test]
+fn add_holds_after_items() {
+    let mut a = add_of("dotfiles", "", "", "", "x");
+    a.after = "ar-7149, 20261130-fix-x".into();
+    let args = add_argv(&a).unwrap();
+    assert_eq!(
+        args[args.len() - 6..],
+        [
+            "--priority",
+            "high",
+            "--after",
+            "ar-7149,20261130-fix-x",
+            "--",
+            "x"
+        ]
+    );
+    a.after = "ar-1 --force".into();
+    assert!(add_argv(&a).is_err(), "an option in after");
+}
+
+// A board row is queued by promote (the Start list), never by an add: agent-queue refuses a bare
+// --row (ar-7240), so the hub's Add has no row to send, and a client that sends one is refused.
+#[test]
+fn add_takes_no_board_row() {
+    let r: Result<Add, _> =
+        serde_json::from_str(r#"{"project":"dotfiles","task":"x","row":"ar-7155"}"#);
+    assert!(r.is_err(), "row is not a field of Add");
+}
+
+#[test]
+fn an_add_agent_queue_held_is_its_answer() {
+    struct Held;
+    impl Runner for Held {
+        fn run(&self, _: &[String]) -> Result<String, String> {
+            Err("agent-queue: exit status: 5".into())
+        }
+        fn run_ok(&self, _: &[String], ok: &[i32]) -> Result<String, String> {
+            if ok.contains(&5) {
+                Ok("held x -> agent-runtime:ar-9".into())
+            } else {
+                self.run(&[])
+            }
+        }
+    }
+    let a = add_of("dotfiles", "", "", "", "x");
+    assert_eq!(add(&Held, &a).unwrap(), "held x -> agent-runtime:ar-9");
 }
 
 #[test]

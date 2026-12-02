@@ -63,9 +63,8 @@ _plan_sup() { if plan_superseded "$1"; then echo 1; else echo 0; fi; }
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (plan_pointer).
 plan_open() {
-  local f="$1" canon p
-  IFS=$'\t' read -r canon _ < <(plan_pointer "$f") || true
-  f="${canon:-$f}"
+  local f p
+  f=$(plan_canon "$1")
   [ -f "$f" ] && ! plan_superseded "$f" || return 1
   p=$(plan_phases "$f")
   case "$p" in
@@ -94,6 +93,17 @@ PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
          | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0);'
+# A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
+# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
+# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
+# row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
+# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
+ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
+  | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
+  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .lane as $l | (first(row_plan) // null) as $p
+  | any($items[]; ((.lane // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
+      or ($p != null and names_plan($p)));'
 # holds_plan (above): does the item hold phases of plan $p for a session reading its own plan's open
 # phases? Its `plan:` field, or a task whose "Phase N of <plan path>" names a phase of this plan. A task
 # that only cites the path (a bug report quoting it, "Execute <plan>", "start from the running plan"), or
@@ -128,10 +138,8 @@ plan_gated_rows() {
 # the chain's items will. A session that queued its plan from a dispatched run (one-shot step 1a) read
 # WORKING while its row waited (ar-5445). Nothing when the board cannot be read.
 plan_whole_rows() {
-  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
-    | .id as $id | (.details // []) | if type == "array" then join("\n") else tostring end
-    | capture("Run the open phases of the approved plan (?<p>/[^\n]*?[.]md) in order")
-    | {slug: $id, plan: .p}' 2>/dev/null || true
+  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$ROW_OWNED_JQ"'.rows[]? | select(.state == "open")
+    | {slug: .id, plan: first(row_plan)}' 2>/dev/null || true
 }
 
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
@@ -149,6 +157,13 @@ plan_pointer() {
   path="${path/#\~/$HOME}"
   [ -f "$path" ] || return 0
   printf '%s\t%s\n' "$(realpath -q -- "$path" || printf '%s' "$path")" "$((10#$n))"
+}
+
+# plan_canon <plan file> -> the plan a pointer stub names (plan_pointer), else the file itself.
+plan_canon() {
+  local canon
+  IFS=$'\t' read -r canon _ < <(plan_pointer "$1") || true
+  printf '%s\n' "${canon:-$1}"
 }
 
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the
@@ -320,11 +335,23 @@ epic_plans() {
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
-# open rows the plan answers (a request row like ucp-134), which agent-land closes once the plan's
-# last phase lands, so the row the human filed closes with the work and not by hand.
+# open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
+# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() {
   [ -f "$1" ] || return 0
   sed -nE '/^rows: *(.*)$/{s//\1/p;q;}' "$1" | tr -cs 'A-Za-z0-9-' '\n' | { grep -xiE '[a-z0-9]+-[0-9]+' || true; } | tr 'A-Z' 'a-z' | sort -u
+}
+
+# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
+# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
+# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
+# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
+plan_rows_due() {
+  local ids
+  ids=$(plan_rows "$1") && [ -n "$ids" ] && [ "$(plan_left "$1")" = 0 ] || return 1
+  ! plan_superseded "$1" || return 2
+  ! plan_phase_list "$1" | jq -e 'any(.[]; .state == "deferred")' >/dev/null || return 3
+  printf '%s\n' "$ids"
 }
 
 # phase_takes <phase text> -> each board row the phase line says it takes (`takes ucp-2701`, `takes board

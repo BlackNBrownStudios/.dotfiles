@@ -2,9 +2,9 @@
 //! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! per key, when a row opens. The Projects group's switches (intake, inbox, dispatch, share) are
+//! per key, when a row opens. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
 //! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
-//! one through `projects::set_switch`, the one writer. The Apps group is `hub_core::app_flags`: the
+//! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
 //! rolls out.
 
@@ -17,7 +17,7 @@ use hub_core::projects;
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_live::{
-    self, HoldReq, Live, ModeReq, PauseReq, QuarantineReq, ReleaseReq, UnquarantineReq, WatchReq,
+    self, Live, ModeReq, PauseReq, QuarantineReq, UnquarantineReq, WatchReq,
 };
 use hub_core::settings_page::{self, Event, Page};
 use serde::Deserialize;
@@ -55,8 +55,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/end", routing::post(end))
         .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
-        .route("/api/settings/hold", routing::post(hold))
-        .route("/api/settings/release", routing::post(release))
         .route("/api/settings/pause", routing::post(pause))
         .route("/api/settings/resume", routing::post(resume))
         .route("/api/settings/mode", routing::post(mode))
@@ -76,7 +74,7 @@ pub fn outdate() {
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read(&System));
     LAST.get_if((), read, |p| {
-        p.error.is_none() && p.projects.error.is_none()
+        p.error.is_none() && p.projects.error.is_none() && p.intake.error.is_none()
     })
     .await
 }
@@ -152,16 +150,6 @@ pub async fn live() -> ApiResult<Json<Live>> {
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json((*l).clone()))
-}
-
-/// Hold dispatch for a span (`agent-hold set dispatch --by human --until`).
-pub async fn hold(Json(b): Json<HoldReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::hold(&System, &b)).await
-}
-
-/// End a hold in force that is not a claim.
-pub async fn release(Json(b): Json<ReleaseReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::release(&System, &b)).await
 }
 
 /// `agentctl pause`: no runner starts a session.

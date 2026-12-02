@@ -111,19 +111,22 @@ told_at_post() {
 }
 
 # judge_guarded <file> <reason>: judge the ask behind AGENT_ASK_JUDGE_TIMEOUT. A call the guard
-# ends leaves the ask an error verdict with <reason>, unless the judge wrote one first. The old
-# verdict goes first, since cmd_judge keeps `judge` until it writes the next one.
+# verdict goes first, since cmd_judge keeps `judge` until it writes the next one; a switched-off judge
+# keeps it (cmd_judge returns before it drops anything).
+# keeps it (cmd_judge puts it back after the refused call).
 judge_guarded() {
   rm -f -- "$1.first"
-  drop_field "$1" judge judge_reason judged_at
-  timeout --kill-after=5 "$AGENT_ASK_JUDGE_TIMEOUT" "$ASK_SELF" judge "$(field "$1" id)" >/dev/null 2>&1 < /dev/null
-  case $? in
+  ask_runner_off ask-judge || drop_field "$1" judge judge_reason judged_at
+  local rc=0
+  timeout --kill-after=5 "$AGENT_ASK_JUDGE_TIMEOUT" "$ASK_SELF" judge "$(field "$1" id)" >/dev/null 2>&1 < /dev/null || rc=$?
+  case $rc in
     124|137)
       # A guard that ends the second human_fact call (cmd_judge) puts the first verdict back.
       if [ -f "$1.first" ] && [ "$(field "$1" status)" = pending ]; then verdict_restore "$1"
       else [ -n "$(field "$1" judge)" ] || judge_record "$1" error "" "$2" ""; fi ;;
   esac
   rm -f -- "$1.first"
+  return "$rc"
 }
 
 verdict_save() {
@@ -147,10 +150,12 @@ timed_out_reason() { printf '%s%ss%s' "$TIMED_OUT" "$AGENT_ASK_JUDGE_TIMEOUT" "$
 # cmd_answer's delivery (typed into a live session, else a board row, then resume), or armed when
 # its type waits. Prints the settle, `answered <x>`, `armed <x>`, or `yours`.
 rejudge() {
-  local f="$1" id ans settled said=yours
+  local f="$1" id ans settled said=yours rc=0
   id="$(field "$f" id)"
-  if [ -n "${2:-}" ]; then judge_guarded "$f" "$2"
-  else "$ASK_SELF" judge "$id" >/dev/null 2>&1 < /dev/null; fi
+  if [ -n "${2:-}" ]; then judge_guarded "$f" "$2" || rc=$?
+  else "$ASK_SELF" judge "$id" >/dev/null 2>&1 < /dev/null || rc=$?; fi
+  # A judge that did not run (its budget, or switched off: EX_OFF) acts on no verdict, not even a kept one.
+  if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
   elif ans="$(live_answer "$f")"; then
@@ -167,6 +172,8 @@ rejudge() {
 # TimeoutStartSec, and the pass runs every minute.
 rejudge_timed_out() {
   local f why
+  # A switched-off judge keeps the error verdict, so the first such ask would be picked every pass.
+  ! ask_runner_off ask-judge || return 0
   while IFS= read -r f; do
     why="$(field "$f" judge_reason)"
     [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]] && ! is_parked "$f" || continue
@@ -404,7 +411,7 @@ cmd_expire() {
       while IFS= read -r sid; do session_alive "$sid" && { live=1; break; }; done < <(ask_sessions "$f")
       [ -z "$live" ] || continue
       if [ "${ASK[parked_by]:-}" = idle ]; then
-        act=cancel why="closed: unanswered $((age / 86400))d with no session waiting; ask again when it matters"
+        act=cancel why="closed: unanswered $((age / 86400))d with no session waiting; post again only when a later step changes the question"
       else
         act=park why="idle $((age / 86400))d with no session waiting"
       fi

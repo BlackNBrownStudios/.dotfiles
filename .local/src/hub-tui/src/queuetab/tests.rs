@@ -34,6 +34,7 @@ pub fn fixture() -> Queue {
                 level: Level::Warn,
                 text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
                 act: "See the fleet-pace skill".into(),
+                run: "",
                 to: String::new(),
             }],
             ..Default::default()
@@ -49,6 +50,11 @@ fn now() -> i64 {
         .timestamp()
 }
 
+/// The public stage registry with no hold in force.
+fn stages() -> hub_core::stage_switch::Stages {
+    hub_core::stage_switch::Stages::of(Ok(agent_core::stages::fixture()), &Default::default())
+}
+
 fn text(q: &Queue, v: &QueueView, w: usize) -> String {
     text_with(q, v, None, w)
 }
@@ -58,7 +64,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (&Rail::build(Some(q), None, now()), false),
+        (&Rail::build(Some(q), None, &stages(), now()), false),
         Palette { no_color: true },
         now(),
         w,
@@ -190,7 +196,7 @@ fn the_flow_verdict_lines_wear_their_level() {
             q,
             &all(),
             None,
-            (&Rail::build(Some(q), None, now()), false),
+            (&Rail::build(Some(q), None, &stages(), now()), false),
             p,
             now(),
             160,
@@ -603,7 +609,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             &q,
             v,
             None,
-            (&Rail::build(Some(&q), None, now()), false),
+            (&Rail::build(Some(&q), None, &stages(), now()), false),
             Palette { no_color: true },
             now(),
             120,

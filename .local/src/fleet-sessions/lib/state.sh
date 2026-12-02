@@ -498,11 +498,15 @@ close_report() {
 # state document.
 holder_state_file() { echo "$(dirname "$STATE_FILE")/holder-state.json"; }
 
-# on_worker: this machine does not hold the fleet lease and is a fleet worker: the lease holder has pushed
-# it a state file, or the roster lists it. Its own pass reads no PR store and no run ledger, so a row it
-# builds is blind and close --self would never approve.
+# on_worker: another machine holds the fleet lease (fleet-lease held exit 1) and this one is a fleet
+# worker: the lease holder has pushed it a state file, or the roster lists it. Its own pass reads no PR
+# store and no run ledger, so a row it builds is blind and close --self would never approve. With no
+# holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
+# must not leave the usual holder waiting on a push nobody sends.
 on_worker() {
-  ! lease_held || return 1
+  local rc=0
+  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || return 1
   [ -e "$(holder_state_file)" ] && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }
@@ -675,7 +679,7 @@ json_rows() {
       model: (if (.[69] // "-") == "-" then null else .[69] end),
       # The harness agent-panel found running (claude, codex, opencode, agy); hub-core prefers the one of the queue item.
       harness: (if (.[70] // "-") == "-" then null else .[70] end),
-      # A NIGHTLY row the shepherd leaves until then (epoch), in its column 43: the run ledger row of a rate limit (main_rows).
+      # A NIGHTLY row the shepherd leaves until then (epoch), in its column 43: the run ledger row of a rate limit, or the settle of a one-run red (main_rows, ar-7198).
       wait_until: (if .[0] != "NIGHTLY" or (.[43] // "-") == "-" then null else .[43] | tonumber end)} | '"$CLOSE_JQ"
 }
 

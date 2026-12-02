@@ -28,7 +28,7 @@ const ctx = vm.createContext({
   history: { replaceState() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "" }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const alst = run("alst");
 
@@ -61,7 +61,7 @@ const watchesTable = { q: "", state: "", sort: "", dir: "", total: 3, shown: 3,
 const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "loud", n: 0 }, { name: "failed", n: 0 }],
   columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
 const data = (o = {}) => ({
-  at: NOW, level: "red", health: [{ name: "ci", level: "ok" }, { name: "k3s", level: "red" }],
+  at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
   firing, rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
   watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
   watches_table: watchesTable, history_table: historyTable, ...o,
@@ -80,7 +80,7 @@ test("the sections come in the layout's order, each open: the strip, then one in
   assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
   assert.match(h, /data-ts="trip"[^>]*><span class="tl">TRIP<\/span><span class="tv">1<\/span>/);
   assert.match(h, /<span class="cchip bad">FIRING<\/span><\/span><\/div>/, "the tab's head row is the level chip alone");
-  assert.match(show(data({ level: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
+  assert.match(show(data({ tone: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
   // Health and Firing show; the rest wait behind the strip.
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="health" id="sec-health"/);
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="firing" id="sec-firing"/);
@@ -121,6 +121,32 @@ test("a rule firing in many places is one row with its count, and opens its aler
   assert.equal(o.split("routed to ntfy").length, 2, "the shared action once, on the row");
 });
 
+test("a standing hold's row opens to Release, which runs the hold-release action for its resource after a confirm", async () => {
+  const hold = alert("hold dispatch", { source: "hold", sev: "high", state: "firing", place: "~/.agent/holds/dispatch (by human)", about: "deploy", action: "release it" });
+  const h = show(data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } }));
+  assert.ok(!h.includes("data-hrel"), "closed rows carry no button");
+  const tr = { dataset: { key: "hold|hold dispatch|~/.agent/holds/dispatch (by human)" } };
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  assert.match(box.innerHTML, /<button class="btn sm" data-hrel="dispatch">Release<\/button>/);
+  const alertRow = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "x" });
+  show(data({ firing: [alertRow], rows: [alertRow], counts: { ...counts, firing: 1 } }));
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
+  assert.ok(!box.innerHTML.includes("data-hrel"), "only a hold has one");
+  const asked = [], was = { fetch: ctx.fetch, confirm: ctx.confirm, refresh: alst.refresh };
+  let refreshed = 0;
+  alst.refresh = async () => { refreshed++; };
+  ctx.fetch = async (url, init) => { asked.push([url, init?.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "hold-release", output: "" }), text: async () => "" }; };
+  const click = () => run(`releaseHold({ dataset: { hrel: "dispatch" } }, "hold|hold dispatch|~/.agent/holds/dispatch (by human)")`);
+  ctx.confirm = () => false;
+  await click();
+  assert.deepEqual(asked, [], "declined: nothing is posted");
+  ctx.confirm = () => true;
+  await click();
+  assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
+  assert.equal(refreshed, 1, "the list is read again");
+  Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm }); alst.refresh = was.refresh;
+});
+
 test("a rule firing in one place keeps its row and names its alert's summary", () => {
   const one = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "nginx has 3" });
   const rule = alert("HomelabCriticalVulnerability", { source: "alertmanager", state: "firing", about: "nginx has 3", pages: [one] });
@@ -140,7 +166,7 @@ test("health names every domain, the red first, and lists no component row", () 
   const h = show(data());
   assert.ok(h.indexOf("k3s RED") < h.indexOf("ci OK"), h);
   assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red domain tones the head");
-  assert.match(show(data({ health: [{ name: "ci", level: "ok" }] })), /<h2 class="sec">Health <span class="n">1<\/span><\/h2>/);
+  assert.match(show(data({ health: [{ name: "ci", tone: "ok" }] })), /<h2 class="sec">Health <span class="n">1<\/span><\/h2>/);
   const read = new RegExp(`<div class="cline"><b>read</b> ${run(`clock(${NOW} * 1e3)`)}</div></div>`);
   assert.match(h, read, "when it was read is a fact in Health's box");
   assert.ok(!h.includes("k3s/nodes"), "the domain chip says it; a component row repeated it");
@@ -165,7 +191,7 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
 });
 
 test("a source that failed is an error line, and nothing firing says so", () => {
-  const h = show(data({ level: "nodata", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
+  const h = show(data({ tone: "neutral", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
   assert.match(h, /<div class="panel down"><div>watches: no such dir<\/div><\/div>/);
   assert.match(h, /Nothing is firing\./);
   assert.match(h, /cchip ">NO DATA<\/span>/);
@@ -183,7 +209,7 @@ test("fixes: open rows lead with their ticket, then outcome, red, run, PR, CI an
   assert.equal(openPart.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
   assert.match(openPart, /CI runs of Kblack0610\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
   assert.match(openPart, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
-  assert.match(openPart, /<span class="by">3h<\/span>/);
+  assert.match(openPart, /<span class="by">3h00m<\/span>/);
   assert.match(foldPart, /<summary class="muted fold">\+2 settled<\/summary>/);
   assert.ok(!openPart.includes("Fixed") && foldPart.includes("Fixed"));
 });
@@ -282,4 +308,86 @@ test("a page pick under the open fixes asks the server for that page by `fpg`, b
 test("an error body with no counts shows its error, not a blank tab", () => {
   const h = show({ rows: [], errors: ["join panicked"] });
   assert.match(h, /<div class="card err">join panicked<\/div>/);
+});
+
+// hub_core::action_table's rows as GET /api/action lists them (only what the page reads).
+const ACTION_ROWS = [
+  { name: "recheck", label: "Recheck", describe: "Probe the watch now.", confirm: "no", on: "watch" },
+  { name: "resolve", label: "Resolve", describe: "Count from the fix's merge.", confirm: "once", on: "watch" },
+  { name: "sentinel-run", label: "Run a pass", describe: "One Sentinel pass.", confirm: "once", on: "sentinel" },
+  { name: "flush", label: "Resend now", describe: "Resend the spooled pages.", confirm: "no", on: "pager" },
+];
+// A click on the element `b` carries: its data-* as attributes and dataset, as the browser builds them.
+const press = (attrs) => {
+  const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
+  for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
+  fire("click", { target: { closest: (sel) => (sel.includes("[data-act]") ? b : null), dataset: {} } });
+};
+
+test("Sentinel's and the pager's controls are the table's rows, each posted with its confirm after the asks it words", async () => {
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
+  const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170" })];
+  const page = data({ pending, firing: mine, rows: mine });
+  // Each run refreshes the page, so the read answers with the same alerts.
+  const posted = [];
+  ctx.fetch = async (url, o) => {
+    if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (o?.method === "POST" ? { output: "spend OK" } : page) };
+  };
+  let h = show(page);
+  assert.match(h, /data-act="recheck" data-at="disk"/, "each watch has its Recheck");
+  assert.match(h, /data-al-open="w:disk" data-pr="">Resolve</, "and its Resolve, which opens a form");
+  assert.match(h, /Recheck tripped<\/button>/);
+  assert.match(h, /data-act="sentinel-run" data-at=""/);
+  assert.match(h, /1 page waiting for ntfy<\/span> <button class="btn sm" data-act="flush"/);
+  assert.match(h, /Sentinel: spend/);
+
+  // Recheck asks nothing: one click posts it.
+  press({ "data-act": "recheck", "data-at": "disk" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk" }]);
+
+  // Run a pass asks once: the first click only asks.
+  press({ "data-act": "sentinel-run", "data-at": "" });
+  assert.equal(posted.length, 0);
+  h = box.innerHTML;
+  assert.match(h, /Sure\? <span class="muted">One Sentinel pass.<\/span>/);
+  press({ "data-act": "sentinel-run", "data-at": "" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted.shift(), ["/api/action/sentinel-run", { confirm: true }]);
+
+  // A firing watch's Resolve fills the fix PR it knows; the form posts the PR typed or kept.
+  run("alst.sel = alertKey(alst.data.firing[0])");
+  run("alst.render()");
+  assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610\/.dotfiles#1170"/);
+  press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610/.dotfiles#1170" });
+  assert.match(box.innerHTML, /data-al-pr value="Kblack0610\/.dotfiles#1170"/);
+  assert.equal(box.innerHTML.match(/data-al-pr /g).length, 1, "Watches draws no second form for the same watch");
+  press({ "data-act": "resolve", "data-at": "playground-nightly" });
+  press({ "data-act": "resolve", "data-at": "playground-nightly" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610/.dotfiles#1170", confirm: true }]);
+  assert.equal(run("alAct.open"), "", "a sent Resolve closes its form");
+  run("alst.sel = null; actionRows = null");
+});
+
+test("a refused action shows the server's words under its control, and Keep it drops an ask", async () => {
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  ctx.fetch = async (url, o) => (o?.method === "POST"
+    ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "watch-companion-loop: no watch named gone" }
+    : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() });
+  show(data());
+  press({ "data-act": "recheck", "data-at": "disk" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(run("alAct.msg['recheck:disk'].text"), /no watch named gone/);
+  press({ "data-act": "sentinel-run", "data-at": "" });
+  assert.equal(run("alAct.ask"), "sentinel-run:");
+  press({ "data-al-keep": "" });
+  assert.equal(run("alAct.ask"), "");
+  // With the table unread, no control is drawn.
+  run("actionRows = null");
+  assert.doesNotMatch(show(data()), /data-act=/);
 });

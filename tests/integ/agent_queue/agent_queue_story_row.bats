@@ -363,6 +363,67 @@ notes ptask game --agent unstart gm-5'
   assert_failure 1
 }
 
+# ar-6517: db-613, the whole-plan row of a finished plan, stayed [/] after the session of its last phase found that
+# phase landed by other work and closed its item ok with no PR: only agent-land closed a plan's rows: line.
+@test "an ok close on a plan with nothing left closes its rows: line; reclose settles one lost (ar-6517)" {
+  story_notes
+  plan="$SANDBOX/plan-x.md"
+  printf '%s\n' '# plan' 'rows: gm-20 gm-19' '' '## Phases' '' '- [x] 1. first (#1)' '- [ ] 2. last' > "$plan"
+  jq -n '{rows: [{project: "game", lane: "agent", id: "gm-20", state: "doing"}, {project: "game", lane: "agent", id: "gm-19", state: "open"}]}' > "$NOTES_FIXTURE/board.json"
+  "$AQ" add --project game --from board:game:gm-21 --running --slug p2 "feat(x): last phase" >/dev/null
+  "$AQ" set p2 plan="$plan" >/dev/null
+  # NEGATIVE CONTROL: with a phase still open the plan's row stays
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p2 done --status ok
+  assert_success
+  assert_line 'p2: board row gm-21 closed'
+  refute_output --partial 'gm-20'
+  refute_output --partial 'gm-19'
+  # Other work ticks the last phase after p2 closed: reclose, the orphan pass's path, finds the plan's newest item.
+  sed -i 's/^- \[ \] 2. last/- [x] 2. last (#2)/' "$plan"
+  rm -f "$NOTES_FIXTURE/reopened.jsonl"
+  : > "$NOTES_FIXTURE/calls.log"
+  # Every row on the line closes, and reclose answers for the one it was asked about, sorted first or not.
+  run "$AQ" reclose game:gm-20
+  assert_success
+  assert_output 'p2: board row gm-19 closed
+p2: board row gm-20 closed'
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ptask game --agent done gm-19 --proof item:p2
+notes ptask game --agent done gm-20 --proof item:p2'
+  # An item closing ok on the finished plan closes its rows itself, its PR as proof (settle_landed records one).
+  "$AQ" add --project game --running --slug p3 "feat(x): landed by other work" >/dev/null
+  "$AQ" set p3 plan="$plan" pr=o/r#7 merged=abc123 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p3 done --status ok
+  assert_success
+  assert_line 'p3: board row gm-20 closed'
+  run grep ' done gm-20 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ptask game --agent done gm-20 --proof pr:o/r#7'
+  # A plan row another active item works closes with that item.
+  "$AQ" add --project game --from board:game:gm-20 --running --slug worker "feat(x): works the plan row" >/dev/null
+  "$AQ" add --project game --running --slug p4 "feat(x): one more" >/dev/null
+  "$AQ" set p4 plan="$plan" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p4 done --status ok
+  assert_success
+  refute_output --partial 'gm-20'
+  assert_line 'p4: board row gm-19 closed'
+  run grep -c ' done gm-20 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # A row reopened since the plan's last tick is new work: it stays open.
+  touch -d '-1 hour' "$plan"
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  "$AQ" add --project game --running --slug p5 "feat(x): after a reopen" >/dev/null
+  "$AQ" set p5 plan="$plan" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p5 done --status ok
+  assert_success
+  refute_output --partial 'gm-19'
+  run grep -c ' done gm-19 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "a row two active items name closes with the last of them, not under the other (ar-6417)" {
   story_notes
   "$AQ" add --project game --from board:game:gm-8 --running --slug first-apply "chore(x): apply one" >/dev/null
@@ -722,39 +783,82 @@ notes ptask game --agent unstart gm-5'
 @test "--row refuses an id that is not an open row, a row a live item names and a project with no board, writing nothing" {
   story_notes
   touch "$NOTES_FIXTURE/closed.lv-7"
-  run "$AQ" add --project game --row lv-7 --slug shut "x"
+  run "$AQ" add --running --project game --row lv-7 --slug shut "x"
   assert_failure; assert_output --partial "--row lv-7: not an open row on the level agent board: no open task matches"
-  [ -z "$(item queued shut)" ]
-  "$AQ" add --project game --row lv-2 --slug first "x"
+  [ -z "$(item running shut)" ]
+  "$AQ" add --running --project game --row lv-2 --slug first "x"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project game --row lv-2 --slug second "y"
+  run "$AQ" add --running --project game --row lv-2 --slug second "y"
   assert_failure; assert_output --partial "--row lv-2: first already works that row; to take it over: agent-queue claim first"
-  [ -z "$(item queued second)" ]
+  [ -z "$(item running second)" ]
   run grep -c ' start ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  run "$AQ" add --project elsewhere --row el-1 --slug no-board "z"
+  run "$AQ" add --running --project elsewhere --row el-1 --slug no-board "z"
   assert_failure; assert_output --partial "--row el-1: elsewhere has no agent board"
-  [ -z "$(item queued no-board)" ]
+  [ -z "$(item running no-board)" ]
+}
+
+# One door from board to queue (ar-7240): --row links the row a --running session works; any other add
+# naming a row would start it, which is promote's, so it queues nothing, starts nothing and names promote.
+@test "--row without --running queues nothing, leaves the row as it is and names fleet-dispatch promote; --running --row still links" {
+  story_notes
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --row lv-2 --slug bare "feat(menu): the row's work"
+  assert_failure 5
+  assert_output --partial "nothing queued: --row without --running would start board row lv-2"
+  assert_output --partial "fleet-dispatch promote --project level --profile bnb --agent --row lv-2"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/*/*-bare.md 2>/dev/null)" ] || fail "a bare --row add wrote an item"
+  run grep -cE ' ptask level --agent (add|start|run) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  [ ! -e "$AGENT_QUEUE_DIR/admission.jsonl" ] || fail "a bare --row add reached admission"
+  # NEGATIVE CONTROL: the same add with --running is a session's record of its row, and links it.
+  run "$AQ" add --running --project level --row lv-2 --slug linked "feat(menu): the row's work"
+  assert_success
+  assert_line "story lv-2 on the level agent board"
+  [ "$(field "$(item running linked)" row)" = level:lv-2 ]
+}
+
+# ar-7277: the promote ledger counts every door, so a session's own --running --row record writes the promote
+# stage's step with door=self; the refused bare --row and a --running add of no row write none.
+@test "a --running --row record writes promote promoted door=self; a bare --row and a rowless --running write none" {
+  story_notes
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --row lv-2 --slug bare "feat(menu): the row's work"
+  assert_failure 5
+  run "$AQ" add --running --project level --slug rowless "feat(menu): own story"
+  assert_success
+  run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" add --running --project level --row lv-2 --slug linked "feat(menu): the row's work"
+  assert_success
+  assert_called "ingest record --stage promote --action promoted --from level --id lv-2 --item linked --to running --why door=self -- feat(menu): the row's work"
+  run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # A title that names an open row links it, but is no --row: no promote step.
+  run "$AQ" add --running --project game --slug named "fix(menu): close it for good (lv-3)"
+  assert_success
+  run grep -c -- '--stage promote' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
 }
 
 @test "--row links a row moved to the caller's game, which its code no longer names; open on neither is refused" {
   story_notes
   # ar-9 was moved from arena to level: it keeps its id, so the code sheet (arena) no longer has it.
   touch "$NOTES_FIXTURE/closed.arena.ar-9"
-  run "$AQ" add --project level --row ar-9 --slug moved "x"
+  run "$AQ" add --running --project level --row ar-9 --slug moved "x"
   assert_success
   assert_line "story ar-9 on the level agent board"
-  f="$(item queued moved)"
+  f="$(item running moved)"
   [ "$(field "$f" project)" = level ]
   [ "$(field "$f" row)" = level:ar-9 ]
   # Negative control: a row still on its code's sheet links there, whichever game the caller named.
-  run "$AQ" add --project level --row ar-8 --slug by-code "y"
+  run "$AQ" add --running --project level --row ar-8 --slug by-code "y"
   assert_success
-  [ "$(field "$(item queued by-code)" row)" = arena:ar-8 ]
+  [ "$(field "$(item running by-code)" row)" = arena:ar-8 ]
   touch "$NOTES_FIXTURE/closed.arena.ar-7" "$NOTES_FIXTURE/closed.level.ar-7"
-  run "$AQ" add --project level --row ar-7 --slug nowhere "z"
+  run "$AQ" add --running --project level --row ar-7 --slug nowhere "z"
   assert_failure; assert_output --partial "--row ar-7: not an open row on the arena agent board"
-  [ -z "$(item queued nowhere)" ]
+  [ -z "$(item running nowhere)" ]
 }
 
 @test "a title whose subject is one open row works that row; a mention, a closed row, two ids or an --epic file a story as before" {
@@ -836,7 +940,7 @@ notes ptask game --agent unstart gm-5'
   assert_line "story lv-2 on the level agent board"
   [ "$(field "$(item running linked)" row)" = level:lv-2 ]
   [ "$(field "$(item running linked)" project)" = app ]
-  run "$AQ" add --project app --row lv-2 --slug twice "y"
+  run "$AQ" add --running --project app --row lv-2 --slug twice "y"
   assert_failure; assert_output --partial "--row lv-2: linked already works that row"
   "$AQ" move linked done --status ok >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
@@ -878,7 +982,9 @@ OUT
   # Its row (from: board:) is marked too; that write failing warns and the move stands (mark_row).
   run "$AQ" move sturdy running
   assert_success
-  assert_line --index 0 "sturdy: queued -> running"
+  assert_line "sturdy: queued -> running"
+  # The event it could not record is said, never dropped silently (chain_event, ar-7246).
+  assert_line "chain_event: queue item-moved not recorded: notes ingest record failed"
   assert_output --partial "board row lv-2 on level not marked run"
   [ -n "$(item running sturdy)" ]
 }
@@ -983,6 +1089,8 @@ OUT
   "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up" 2>"$SANDBOX/err" || true
   grep -qF "similar open rows" "$SANDBOX/err"
   grep -qF "dm-4" "$SANDBOX/err"
+  # ar-7240: the start it names reaches the row: the board and its notes profile, as promote reads them
+  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
   run grep -c ' ptask level --agent start ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
@@ -999,6 +1107,7 @@ OUT
   grep -qF "dm-4" "$SANDBOX/err"
   grep -qF "mine is not queued" "$SANDBOX/err"
   grep -qF -- "--checked" "$SANDBOX/err"
+  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
   run "$AQ" show mine
   assert_failure
   rm "$NOTES_FIXTURE/story.rc"

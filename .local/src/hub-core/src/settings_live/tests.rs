@@ -19,6 +19,7 @@ fn paths(root: &Path) -> Paths {
         pause: root.join("PAUSED"),
         watches: root.join("watches"),
         state: root.join("state"),
+        stages: root.join("stages.json"),
     }
 }
 
@@ -39,7 +40,7 @@ impl Runner for Fake {
 }
 
 const MODE_JSON: &str = r#"{"mode":"quiet","level":"low","by":"hand","part":"day","window":"08:00-22:00",
-  "clock_mode":"full","dispatch_held_by":"","modes":[{"name":"full","level":"high"},{"name":"quiet","level":"low"}]}"#;
+  "clock_mode":"full","modes":[{"name":"full","level":"high"},{"name":"quiet","level":"low"}]}"#;
 
 fn fake(json: &str) -> Fake {
     Fake {
@@ -78,14 +79,54 @@ fn holds_in_force_are_listed_and_a_hold_past_its_until_is_not() {
     let h = holds_of(&p, NOW);
     let names: Vec<&str> = h.rows.iter().map(|r| r.resource.as_str()).collect();
     assert_eq!(names, ["dispatch", "mac-desktop"]);
-    assert!(h.dispatch_held);
     let claim = &h.rows[1];
     assert!(!claim.can_release, "a claim is its holder's to release");
     assert!(h.rows[0].can_release);
     assert_eq!(h.hours, HOLD_HOURS);
-    // Negative control: with no hold on dispatch the switch reads Hold.
-    std::fs::remove_file(root.join("holds/dispatch")).unwrap();
-    assert!(!holds_of(&p, NOW).dispatch_held);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
+    let root = scratch("stages");
+    let p = paths(&root);
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/stages/stages.json"
+    );
+    std::fs::copy(fixture, &p.stages).unwrap();
+    hold_file(
+        &root,
+        "promote",
+        "kind: resource\nby: human\nsince: 2027-01-14T08:00:00+0000\nuntil: 2099-01-01T00:00:00+0000\nreason: verify\n",
+    );
+    let live = read_at(&fake(MODE_JSON), &p, NOW);
+    let reg = agent_core::stages::fixture();
+    let rows: Vec<_> = live.stages.rows.iter().map(|r| r.stage.as_str()).collect();
+    let want: Vec<_> = reg.stages.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(
+        rows, want,
+        "one Switches row per registry stage, in its order"
+    );
+    assert_eq!(live.stages.error, None);
+    let held: Vec<_> = live
+        .stages
+        .rows
+        .iter()
+        .filter(|r| r.held.is_some())
+        .map(|r| r.stage.as_str())
+        .collect();
+    assert_eq!(held, ["promote"]);
+    // Negative control: with no registry there is no stage row and the section says why.
+    std::fs::remove_file(&p.stages).unwrap();
+    let live = read_at(&fake(MODE_JSON), &p, NOW);
+    assert!(live.stages.rows.is_empty());
+    assert!(live
+        .stages
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("stages.json"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -322,7 +363,7 @@ fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
 }
 
 #[test]
-fn a_hold_is_for_dispatch_for_a_listed_span_and_ends_on_its_own() {
+fn a_hold_is_for_a_listed_span_and_ends_on_its_own() {
     let req = |r: &str, h: u32| HoldReq {
         resource: r.into(),
         hours: h,
@@ -343,8 +384,14 @@ fn a_hold_is_for_dispatch_for_a_listed_span_and_ends_on_its_own() {
     };
     let a = hold_argv(&flag, NOW).unwrap();
     assert_eq!(a[a.len() - 2..], ["--", "--by agent"]);
-    // Negative controls: another resource, a span not offered, a reason over the cap.
-    assert!(hold_argv(&req("mac-desktop", 4), NOW).is_err());
+    // Any resource name may be held; a flag or a path is no name.
+    assert_eq!(
+        hold_argv(&req("mac-desktop", 4), NOW).unwrap()[2],
+        "mac-desktop"
+    );
+    assert!(hold_argv(&req("--by", 4), NOW).is_err());
+    assert!(hold_argv(&req("../x", 4), NOW).is_err());
+    // Negative controls: a span not offered, a reason over the cap.
     assert!(hold_argv(&req("dispatch", 48), NOW).is_err());
     let long = HoldReq {
         reason: "x".repeat(REASON_MAX + 1),
@@ -402,7 +449,10 @@ fn a_pause_reason_goes_after_the_dashes_so_a_dash_is_not_a_flag() {
 
 #[test]
 fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
-    let req = |m: &str| ModeReq { mode: m.into() };
+    let req = |m: &str| ModeReq {
+        mode: m.into(),
+        ..ModeReq::default()
+    };
     let m = mode();
     assert_eq!(
         mode_argv(&m, &req("full")).unwrap(),
@@ -411,6 +461,19 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
     assert_eq!(
         mode_argv(&m, &req("auto")).unwrap(),
         ["machine-mode", "auto"]
+    );
+    let undo = |at: &str| ModeReq {
+        mode: "undo".into(),
+        at: at.into(),
+    };
+    assert_eq!(
+        mode_argv(&m, &undo("1764")).unwrap(),
+        ["machine-mode", "undo", "1764"]
+    );
+    assert!(mode_argv(&m, &undo("1; rm")).is_err());
+    assert!(
+        mode_argv(&m, &undo("")).is_err(),
+        "an Undo names the switch it was shown for"
     );
     let err = mode_argv(&m, &req("turbo")).unwrap_err();
     assert!(err.contains("full, quiet"), "{err}");
@@ -465,9 +528,6 @@ fn a_watch_pause_names_a_watch_in_the_opposite_state() {
 
 #[test]
 fn a_request_with_a_field_it_does_not_know_is_refused() {
-    assert!(
-        serde_json::from_str::<HoldReq>(r#"{"resource":"dispatch","hours":1,"by":"x"}"#).is_err()
-    );
     assert!(serde_json::from_str::<ModeReq>(r#"{"mode":"full","force":true}"#).is_err());
     assert!(serde_json::from_str::<WatchReq>(r#"{"name":"a","paused":true}"#).is_ok());
     assert!(serde_json::from_str::<QuarantineReq>(
