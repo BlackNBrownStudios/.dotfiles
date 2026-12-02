@@ -818,10 +818,11 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
+  # Under the lock, like item_event: every ingest record is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
   [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
-  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   if [ -n "$running" ]; then mark_row "$f" run; elif [ -n "$takes" ] && [ -z "${AQ_ITEM_TAKES-}" ]; then mark_takes "$f" start; fi
   [ -z "$story" ] || [ -z "$priority_given" ] || add_row_prio "$f" "$priority"
   [ -z "$running" ] && [ "${AGENT_QUEUE_START:-1}" = 1 ] || return 0
