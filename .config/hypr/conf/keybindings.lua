@@ -23,6 +23,8 @@ k.exec(S .. "D", "app launcher", p.menu)
 k.exec("CTRL + ALT + D", "app launcher (no Super, for tablet clients)", p.menu)
 k.exec(S .. "B", "karakeep bookmarks", "~/.local/bin/karakeep-menu")
 k.exec(S .. "K", "kblab sites", "~/.local/bin/kblab-menu")
+k.exec(S .. "O", "show or hide the kblab panel", "~/.local/bin/kblab-app toggle")
+k.exec(S .. "ALT + O", "kblab panel view: side, wide, full", "~/.local/bin/kblab-app view cycle")
 k.exec(S .. "P", "display mode", SCRIPTS .. "display-mode.sh")
 
 -- Picture in picture: float, 640x360, pinned into a top corner.
