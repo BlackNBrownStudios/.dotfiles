@@ -809,6 +809,7 @@ check_tags() {
         case "$why" in
           "" | pending) ;;
           "no such ask") die "$tag: no agent-ask has that id; post the ask first" ;;
+          "asks unreadable" | *"option unreadable") die "$tag: its ask could not be read here ($why); try again once the asks are readable" ;;
           *) die "$tag: that ask can never release it ($why); post a new one with agent-ask post" ;;
         esac
         # With no option named, every answer releases the item, a "stop" among them.

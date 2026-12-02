@@ -514,23 +514,24 @@ settle_after_all() {
 # them: its row carries that #ask/ gate (return_gates), so the board settles it as any dead ask gate (fleet-dispatch
 # settle_answered_gates: posed again, followed to a joined ask, dropped or held). The board row owns a wait on the
 # human, not the queue. An item in that chain with no row cannot carry it, so one ask is filed instead (release
-# the item off the closed ask, or drop the chain), its id stamped as dead_ask: on the item; its resume runs this
-# again with the id. A slug not queued, or with no dead ask, is left alone.
+# the item off the closed ask, or drop the chain), its id stamped as hold_ask: on the item (not dead_ask:, which
+# settle_have reads for a failed after:); its resume runs this again with the id. A slug not queued, or with no
+# dead ask, is left alone.
 settle_dead_ask() {
-  local slug=$1 aid=${2-} have rowless="" i da err rc=0 why
+  local slug=$1 aid=${2-} have rowless="" stale="" i da err rc=0 why
   local -a chain=() files=()
   mkdir -p "$AQ_DIR" && exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 ||
     { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
   lock_read
   dead_ask_chain "$slug" || { unlock_read; return 0; }
-  have="$(fm_get "${files[0]}" dead_ask)"
+  have="$(fm_get "${files[0]}" hold_ask)"
   for i in "${!files[@]}"; do [ -n "$(item_row "${files[i]}")" ] || rowless+=" ${chain[i]}"; done
   unlock_read
   [ -z "$aid" ] || [ "$aid" = "$have" ] || return 0
   if [ -n "$have" ]; then
     case "$(ask_pending "$have")" in
       "") SETTLE_RESUME=$aid dead_ask_answer "$slug" "$have"; return ;;
-      cancelled* | "no such ask") ;;
+      cancelled* | "no such ask") stale=$have ;;
       *) return 0 ;;
     esac
   fi
@@ -544,9 +545,10 @@ settle_dead_ask() {
   # A return that refused before closing anything leaves the items queued: ask, or every tick refuses again.
   exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 || return "$rc"
   lock_read
-  dead_ask_chain "$slug" && have="$(fm_get "${files[0]}" dead_ask)" || have=gone
+  dead_ask_chain "$slug" && have="$(fm_get "${files[0]}" hold_ask)" || have=gone
   unlock_read
-  [ -n "$have" ] || dead_ask_post "$slug" "returning them failed: ${why#agent-queue: }" || true
+  # A stamp naming the closed ask this call found is no live ask either.
+  [ "$have" = gone ] || [ "${have:-$stale}" != "$stale" ] || dead_ask_post "$slug" "returning them failed: ${why#agent-queue: }" || true
   return "$rc"
 }
 
@@ -585,8 +587,8 @@ dead_ask_post() {
     { echo "agent-queue: the ask for $slug, held on dead $da, did not post ($aid), so it stays as it is for the next settle-after" >&2; return 1; }
   lock
   if dead_ask_chain "$slug"; then
-    fm_set "${files[0]}" dead_ask "$aid"
-    item_event item-set "${files[0]}" --why "dead_ask=$aid: $da never releases"
+    fm_set "${files[0]}" hold_ask "$aid"
+    item_event item-set "${files[0]}" --why "hold_ask=$aid: $da never releases"
   fi
   unlock
   echo "asked $aid: $slug waits on dead $da ($list)"
@@ -605,8 +607,9 @@ dead_ask_answer() {
       lock
       dead_ask_chain "$slug" || { unlock; return 0; }
       for t in $(fm_get "${files[0]}" tags); do [ "$t" = "$da" ] || tags+="${tags:+ }$t"; done
-      fm_set "${files[0]}" tags "$tags"
-      item_event item-set "${files[0]}" --why "tags without $da: ask $aid answered release"
+      # The stamp goes with the tag: left, it would read as answered release for the next dead ask: tag too.
+      fm_set "${files[0]}" tags "$tags" hold_ask ""
+      item_event item-set "${files[0]}" --why "tags without $da, hold_ask cleared: ask $aid answered release"
       unlock
       echo "released $slug off dead $da (ask $aid)" ;;
     drop)

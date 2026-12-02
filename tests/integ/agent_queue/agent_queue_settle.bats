@@ -366,7 +366,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   legacy dm "tags: ask:m1" --project game --from shepherd "missing ask"
   legacy dj "tags: ask:o1=go" --project game --from shepherd "judge answered stop"
   legacy dp "tags: ask:p1=go" --project game --from shepherd "pending ask"
-  legacy dn "tags: ask:c1=go" --project game --from shepherd "no row"
+  legacy dn "tags: ask:c1=go ask:m1" --project game --from shepherd "no row"
   "$AQ" set dc row=game:gm-1; "$AQ" set dd row=game:gm-2; "$AQ" set dm row=game:gm-3
   "$AQ" set dj row=game:gm-4; "$AQ" set dp row=game:gm-5
   run bash -c "'$AQ' show dc --json | jq -r .hold"
@@ -379,7 +379,14 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   run bash -c "'$AQ' show dp --json | jq -r .hold"
   assert_output --partial "ask:p1=go (pending)"
   refute_output --partial dead
+  # NEGATIVE CONTROL: with no asks root to read, an ask is unreadable, not dead, and nothing is returned.
+  run bash -c "AGENT_ASK_ROOT='$SANDBOX/no-asks' '$AQ' show dc --json | jq -r .hold"
+  assert_output --partial "asks unreadable"
+  refute_output --partial dead
   : > "$NOTES_FIXTURE/calls.log"
+  run env AGENT_ASK_ROOT="$SANDBOX/no-asks" "$AQ" settle-after --all
+  assert_success
+  assert_not_called "ptask"
   run "$AQ" settle-after --all
   assert_success
   for s in dc dd dm dj; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
@@ -400,7 +407,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   id="$(basename "$a" .md)"
   grep -q "^recommend: release" "$a"
   grep -q "dn has no board row to carry the gate" "$a"
-  [ "$(field "$(item queued dn)" dead_ask)" = "$id" ]
+  [ "$(field "$(item queued dn)" hold_ask)" = "$id" ]
   # A second pass, the ask pending, files nothing and touches no row.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" settle-after --all
@@ -412,8 +419,14 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   run "$AQ" settle-after dn "$id"
   assert_success
   assert_output --partial "released dn off dead ask:c1=go"
-  [ -z "$(field "$(item queued dn)" tags)" ]
-  [ -z "$("$AQ" show dn --json | jq -r '.hold // ""')" ]
+  [ "$(field "$(item queued dn)" tags)" = "ask:m1" ]
+  [ -z "$(field "$(item queued dn)" hold_ask)" ]
+  # Its other dead tag is not released on that answer: the next pass asks about it afresh.
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(grep -rl "dn waits on a closed ask" "$HOME/.agent/asks" | wc -l)" = 2 ]
+  [ "$(field "$(item queued dn)" tags)" = "ask:m1" ]
+  [ -n "$(field "$(item queued dn)" hold_ask)" ] && [ "$(field "$(item queued dn)" hold_ask)" != "$id" ]
 }
 
 # 2026-11-12: a cleanup cancelled 220 from: human items by looping a dead chain (mkt-17 after
