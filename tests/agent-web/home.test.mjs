@@ -400,7 +400,7 @@ test("a Home read names the open Needs you rows, which the server keeps on the p
   vm.runInContext(`st.views.home = ""`, ctx);
 });
 
-test("a retired tab name lands on its new tab, and anything unknown on the landing tab, Home", () => {
+test("a retired tab name lands on its new tab, and anything unknown on the landing tab, the Overview", () => {
   const of = (n) => vm.runInContext(`tabOf(${JSON.stringify(n)})`, ctx);
   assert.equal(of("waiting"), "home");
   assert.equal(of("asks"), "home");
@@ -408,8 +408,8 @@ test("a retired tab name lands on its new tab, and anything unknown on the landi
   assert.equal(of("home"), "home");
   assert.equal(of("outbox"), "daily");
   assert.equal(of("focus"), "daily");
-  assert.equal(of(""), "home");
-  assert.equal(of("nope"), "home");
+  assert.equal(of(""), "kblab", "the bare URL's tab is the Overview");
+  assert.equal(of("nope"), "kblab");
 });
 
 test("Proposals is one line when empty and follows Needs you", () => {
@@ -592,6 +592,9 @@ test("a search reads the Proposals section alone and lays it over the Home alrea
 test("a failed section read falls back to the full Home read, which shows the error", async () => {
   const seen = [];
   const before = ctx.fetch;
+  // Home is the open tab: refreshHome draws only the tab that shows, and the landing tab is the Overview.
+  const tab = vm.runInContext("st.tab", ctx);
+  vm.runInContext(`st.tab = "home"`, ctx);
   ctx.URLSearchParams = URLSearchParams;
   ctx.fetch = async (path) => {
     seen.push(path);
@@ -603,7 +606,7 @@ test("a failed section read falls back to the full Home read, which shows the er
     draw(home({ proposals: [prop("a1")], proposals_table: table(1) }));
     seen.length = 0;
     await vm.runInContext(`refreshProposals()`, ctx);
-  } finally { ctx.fetch = before; delete ctx.URLSearchParams; }
+  } finally { ctx.fetch = before; delete ctx.URLSearchParams; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   assert.match(seen[0], /^\/api\/home\/proposals/);
   assert.ok(seen.includes("/api/home"), seen.join());
   assert.match(vm.runInContext("$('home').innerHTML", ctx), /not read: proposals/);
@@ -633,6 +636,9 @@ test("a slow full read that started before a search cannot put the older rows ba
 test("after a failed proposals read the next search goes to the full read, so the recovery shows", async () => {
   const seen = [];
   const before = ctx.fetch;
+  // Home is the open tab: refreshHome draws only the tab that shows, and the landing tab is the Overview.
+  const tab = vm.runInContext("st.tab", ctx);
+  vm.runInContext(`st.tab = "home"`, ctx);
   ctx.URLSearchParams = URLSearchParams;
   ctx.fetch = async (path) => {
     seen.push(path);
@@ -643,7 +649,7 @@ test("after a failed proposals read the next search goes to the full read, so th
     draw(home({ proposals_failed: true, errors: ["agent-propose: boom, so no proposals are shown"] }));
     seen.length = 0;
     await vm.runInContext(`refreshProposals()`, ctx);
-  } finally { ctx.fetch = before; delete ctx.URLSearchParams; }
+  } finally { ctx.fetch = before; delete ctx.URLSearchParams; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   assert.ok(!seen.some((p) => p.startsWith("/api/home/proposals")), seen.join());
   assert.equal(vm.runInContext("hst.data.proposals_failed", ctx), undefined);
   assert.doesNotMatch(vm.runInContext("$('home').innerHTML", ctx), /not read: proposals/);

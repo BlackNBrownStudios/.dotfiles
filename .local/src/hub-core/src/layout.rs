@@ -70,7 +70,7 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
 
 pub const TABS: [Tab; 15] = [
     // The Overview, the front page: is everything OK? Vitals first, fleet-bench's KPIs against
-    // their targets, then Money (`cards::money`); the headline cards of each section follow it
+    // their targets, then Money (`cards::money_card`); the headline cards of each section follow it
     // (`cards::SECTION`).
     Tab {
         id: "kblab",

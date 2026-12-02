@@ -1351,7 +1351,7 @@ fn part<'a>(c: &'a Card, label: &str) -> &'a Part {
 #[test]
 fn money_sums_the_usd_read_with_a_sign_and_one_line_per_source() {
     use crate::money::PNL;
-    let c = money(&day(
+    let c = money_card(&day(
         Ok(vec![made("App Store", "proceeds", 12.5)]),
         vec![made("Alpaca (paper)", PNL, -3.0)],
     ));
@@ -1380,7 +1380,7 @@ fn money_sums_the_usd_read_with_a_sign_and_one_line_per_source() {
 #[test]
 fn a_money_source_not_read_is_amber_and_never_a_zero() {
     use crate::money::PNL;
-    let c = money(&day(
+    let c = money_card(&day(
         Ok(vec![made("App Store", "proceeds", 2.0)]),
         vec![
             unread("Alpaca (paper)", PNL),
@@ -1407,7 +1407,7 @@ fn a_money_source_not_read_is_amber_and_never_a_zero() {
 #[test]
 fn money_with_no_source_read_is_no_data_with_every_reason() {
     use crate::money::PNL;
-    let c = money(&day(
+    let c = money_card(&day(
         Err("store-sales: not found".into()),
         vec![unread("Alpaca (paper)", PNL)],
     ));
@@ -1421,7 +1421,7 @@ fn money_with_no_source_read_is_no_data_with_every_reason() {
 #[test]
 fn a_down_store_reader_leaves_stores_no_data_beside_a_read_trader() {
     use crate::money::PNL;
-    let c = money(&day(
+    let c = money_card(&day(
         Err("store-sales: not found".into()),
         vec![made("Alpaca (paper)", PNL, 0.0)],
     ));
@@ -1442,7 +1442,7 @@ fn a_store_paid_in_euros_is_amber_and_says_the_sum_leaves_it_out() {
         currency: "EUR".into(),
         amount: 120.0,
     }]);
-    let c = money(&day(Ok(vec![s]), vec![]));
+    let c = money_card(&day(Ok(vec![s]), vec![]));
     assert_eq!(c.level, Level::Warn, "a green zero would hide the euros");
     assert_eq!(c.error.as_deref(), Some("EUR is not in the USD sum"));
 }

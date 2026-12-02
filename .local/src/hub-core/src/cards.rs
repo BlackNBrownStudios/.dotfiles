@@ -1426,7 +1426,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
 }
 
 mod money_card;
-pub use money_card::money;
+pub use money_card::money_card;
 
 #[cfg(test)]
 mod tests;

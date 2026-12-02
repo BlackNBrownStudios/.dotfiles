@@ -1109,7 +1109,7 @@ pub(crate) mod tests {
             "nodes ",
             "heartbeats ",
             "ci 3 running, waiting 4",
-            "spend: Costs",
+            &format!("spend: {}", hub_core::layout::bar_label("costs")),
         ] {
             assert!(joined.contains(item), "{item} lost: {narrow:?}");
         }

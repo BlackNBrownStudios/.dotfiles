@@ -1,7 +1,7 @@
 "use strict";
 // The Overview tab (`kblab`): is everything OK? It holds the vitals, the fleet's front page, from
 // /api/vitals (hub_core::vitals), which Home drew until the sites split (Home asks "what needs me?").
-// Money follows from /api/money (hub_core::cards::money), its own read so a slow store never holds
+// Money follows from /api/money (hub_core::cards::money_card), its own read so a slow store never holds
 // the vitals; the other sites' headline cards come in later phases.
 
 // Prometheus is read on a minute's cache server-side, so a faster poll would only repeat it.

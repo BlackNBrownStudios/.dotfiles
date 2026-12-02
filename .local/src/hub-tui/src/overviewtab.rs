@@ -37,7 +37,7 @@ pub fn page(
     out
 }
 
-/// MONEY: `hub_core::cards::money` over yesterday's read, drawn as Home's cards are.
+/// MONEY: `hub_core::cards::money_card` over yesterday's read, drawn as Home's cards are.
 pub fn money_section(
     money: Option<&hub_core::money::Read>,
     p: Palette,
@@ -46,7 +46,7 @@ pub fn money_section(
     let Some(m) = money else {
         return vec![Line::styled("MONEY     reading...", p.dim())];
     };
-    crate::hometab::cards(&[hub_core::cards::money(m)], p, w)
+    crate::hometab::cards(&[hub_core::cards::money_card(m)], p, w)
 }
 
 /// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row

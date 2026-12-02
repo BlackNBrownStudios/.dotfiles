@@ -12,7 +12,7 @@ const COUNTED: &str = "yesterday's store sales and the trader's paper P&L, USD, 
 /// the stores' and the trader's own parts say which half is off when a source was not read; each
 /// source's line is the briefing's (`money::line`). AI spend stays the Costs card's number (rule 8)
 /// and the budget is finance in the Directory.
-pub fn money(m: &Read) -> Card {
+pub fn money_card(m: &Read) -> Card {
     let sources: Vec<&Source> = m.sales.iter().flatten().chain(&m.trader).collect();
     let mut why = m.unread();
     why.extend(foreign(&sources));

@@ -136,11 +136,11 @@ test("a hash routes to its tab and the note it opens, decoded", () => {
   assert.deepEqual(r("#projects/all"), { name: "projects", tab: "projects", arg: "all", query: "" });
   assert.deepEqual(r("#projects/Deliverables?dq=x"), { name: "projects", tab: "projects", arg: "deliverables", query: "dq=x" });
   assert.deepEqual(r("#projects/board"), { name: "projects", tab: "projects", arg: "all", query: "", section: "board" }, "a section opens the inner tab holding it");
-  assert.deepEqual(r(""), { name: "", tab: "home", arg: "", query: "" }, "the landing tab is the first");
+  assert.deepEqual(r(""), { name: "", tab: "kblab", arg: "", query: "" }, "the landing tab is the first, the Overview");
   assert.deepEqual(r("#queue?q=lab&s=open"), { name: "queue", tab: "flow", arg: "", query: "q=lab&s=open" }, "after a ? is the tab's view state");
   assert.deepEqual(r("#queue/ucp-412"), { name: "queue", tab: "flow", arg: "ucp-412", query: "" }, "an old Queue link keeps its slug and lands on Flow");
   assert.deepEqual(r("#flow/next"), { name: "flow", tab: "flow", arg: "next", query: "" });
-  assert.deepEqual(r("#nope"), { name: "nope", tab: "home", arg: "", query: "" });
+  assert.deepEqual(r("#nope"), { name: "nope", tab: "kblab", arg: "", query: "" }, "an unknown tab lands on the landing tab");
 });
 
 test("Daily writes nothing to the outbox; #daily/outbox shows the outbox view in the note's place", () => {

@@ -38,7 +38,7 @@ pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
     Json(page(read(&s).await).into_iter().map(Card::drawn).collect())
 }
 
-/// `/api/money`: the Overview's Money card (`hub_core::cards::money`) over yesterday's read. Its
+/// `/api/money`: the Overview's Money card (`hub_core::cards::money_card`) over yesterday's read. Its
 /// own read beside the vitals, so a slow store never holds the Overview's first section.
 pub async fn money() -> Json<Card> {
     let day = hub_core::briefing::date_before(hub_core::jobs::now(), 1);
@@ -48,7 +48,7 @@ pub async fn money() -> Json<Card> {
             .get(day, off(move || hub_core::money::read(&at)))
             .await
         {
-            Ok(m) => cards::money(&m),
+            Ok(m) => cards::money_card(&m),
             Err(e) => Card::failed("money", "Money", "", e),
         },
     )
