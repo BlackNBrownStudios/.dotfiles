@@ -1161,10 +1161,11 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// The reads that head the front pages: the Overview's vitals, then Home's chain strip and card grid.
+/// The reads that head the front pages: the Overview's vitals and Money, then Home's chain strip and card grid.
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
+        .route("/api/money", get(cards::money))
         .route("/api/home/chain", get(home_chain))
         .route("/api/home/cards", get(cards::get))
 }
