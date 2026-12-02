@@ -1424,7 +1424,9 @@ fleet-bench	release_kpis	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_counts	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_origins	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_defaults	.local/src/fleet-bench/lib/chain.sh
-fleet-bench	row_reopens	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	row_last	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_grace	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_links	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_release	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_board	.local/src/fleet-bench/lib/chain.sh
