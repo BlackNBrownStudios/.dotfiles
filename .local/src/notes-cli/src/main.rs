@@ -57,6 +57,7 @@ mod report;
 mod sheet;
 mod shipped;
 mod show;
+mod stages;
 mod standing;
 mod status;
 mod steps;
@@ -190,7 +191,7 @@ enum Cmd {
         #[arg(long, global = true)]
         agent: bool,
         /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `add` (with `--game`, `--pr`), `done` and `drop` only
+        /// Takes `list`, `done` and `drop` only: the lane is retired and nothing adds a row
         #[arg(long, conflicts_with = "agent")]
         playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
@@ -663,6 +664,9 @@ enum RowCmd {
     Parse,
     /// The types a filer may give a row, one space-separated line (`epic` is the human's)
     Types,
+    /// One line per stdin line -> the id in its `<!-- id: -->` marker, one a line, for each line
+    /// that has one (what `ptask add` printed, read for the row it filed); a line with none prints nothing
+    Id,
 }
 
 #[derive(Subcommand)]
@@ -781,12 +785,6 @@ enum PtaskCmd {
         /// Aim it at this release instead (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
         to: Option<String>,
-        /// With --playtest: the `## <game>` heading the check goes under (default General)
-        #[arg(long)]
-        game: Option<String>,
-        /// With --playtest: the PR the check is for, written as `<!-- pr:<n> -->`
-        #[arg(long, value_name = "N")]
-        pr: Option<u64>,
         /// A detail line under the row: evidence, file:line, the original words. Repeatable
         #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
         detail: Vec<String>,
@@ -1098,8 +1096,8 @@ enum OutboxCmd {
 enum IngestCmd {
     /// Record one step the CLI did not make itself: a line the sweep `left` for the human, one
     /// it `asked` the human about (`--why` is the ask's id), one whose write was `refused`, a row the planner `planned`, or a chain step a shell writer
-    /// made (agent-queue's `item-*`, fleet-dispatch's `started`, `reaped`, `settled`,
-    /// agent-land's `merged`, claude-acct's `parked` and `unparked`). An empty flag value is no value.
+    /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps, agent-land's `merged` and `land-failed`,
+    /// claude-acct's `parked` and `unparked`). A pair the stage registry does not name is refused (stages::check_write). An empty flag value is no value.
     Record(Box<RecordArgs>),
     /// Append the queue-item events of a fleet worker's record (JSONL on stdin) this record lacks,
     /// word for word once, then print the newest instant the input carried (fleet-dispatch's
@@ -1137,6 +1135,10 @@ fn ingest_record(prof: &config::Profile, r: RecordArgs) -> i32 {
         near,
         text,
     } = r;
+    if let Err(why) = stages::check_write(&stage, &action) {
+        eprintln!("notes ingest record: refused {stage} {action}: {why}");
+        return 2;
+    }
     let set = |v: Option<String>| ingest::set(v.as_deref());
     let mut ev = ingest::Event::new(&action, &from, to.as_deref().unwrap_or(""), &text.join(" "));
     ev.stage = Some(stage);
@@ -1198,11 +1200,7 @@ fn ingest_import(prof: &config::Profile) -> anyhow::Result<i32> {
 /// `notes ingest record`: boxed, so the enum stays small.
 #[derive(clap::Args)]
 struct RecordArgs {
-    #[arg(long, value_parser = [
-        "left", "asked", "refused", "planned", "item-added", "item-moved", "item-set",
-        "item-claimed", "item-cancelled", "started", "reaped", "settled", "merged",
-        "parked", "unparked", "land-failed", "sweep", "sweep-stopped",
-    ])]
+    #[arg(long)]
     action: String,
     /// `outbox`, or the project whose inbox holds the line (whose board holds the row)
     #[arg(long)]
@@ -1210,7 +1208,7 @@ struct RecordArgs {
     /// Where it went: the item's new state, the project a row moved to
     #[arg(long)]
     to: Option<String>,
-    #[arg(long, default_value = "intake", value_parser = ["intake", "queue", "dispatch", "land"])]
+    #[arg(long, default_value = "intake")]
     stage: String,
     #[arg(long)]
     why: Option<String>,
@@ -1310,7 +1308,7 @@ enum KnowledgeCmd {
         today: Option<chrono::NaiveDate>,
     },
     /// List the exported repo docs routed to a core or subject domain that the engine has not read
-    /// at their current content, oldest export first, as absolute paths (the gate's source lines)
+    /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
     RepoPending {
         /// At most this many (default: all)
         #[arg(long)]
@@ -1450,13 +1448,9 @@ mod tests {
     }
 
     #[test]
-    fn playtest_takes_four_verbs_and_refuses_the_rest() {
+    fn playtest_takes_three_verbs_and_refuses_the_rest() {
         assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
         assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
-        assert!(matches!(
-            ptask(&["add", "--game", "Dodgeball", "--pr", "7", "arena"]),
-            Ok(playtest::Op::Add { pr: Some(7), .. })
-        ));
         assert!(matches!(
             ptask(&["done", "--proof", "pr:7", "arena"]),
             Ok(playtest::Op::Done { .. })
@@ -1471,15 +1465,19 @@ mod tests {
             &["promote", "arena"],
             &["edit", "arena", "--text", "x"],
             &["list", "--all"],
+            &["add", "arena"],
             &["add", "--to", "v1.0.0", "arena"],
             &["add", "--detail", "why", "arena"],
         ] {
             let e = ptask(bad).err().expect("refused").to_string();
             assert!(
-                e.contains("--playtest takes list, add, done and drop only"),
+                e.contains("--playtest takes list, done and drop only"),
                 "{bad:?}: {e}"
             );
         }
+        // the add flags the lane had are gone: clap refuses them
+        let argv = ["notes", "ptask", "demo", "add", "--pr", "7", "x"];
+        assert!(Cli::try_parse_from(argv).is_err());
     }
 
     #[test]

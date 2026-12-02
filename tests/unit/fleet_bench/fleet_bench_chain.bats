@@ -160,7 +160,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -305,6 +305,12 @@ LIB
   run "$SUBJECT" prio-defaults --json
   run jq -c '[.total, .origins[0].origin]' <<<"$output"
   assert_output '[4,"agent-queue"]'
+  # a record whose origins map is past the 128 KB one-argument limit still counts: passed by --argjson, jq
+  # never started (E2BIG) and prio_default read ? (ar-6521, 3003 ids on 2026-12-01)
+  { cat "$BENCH_INGEST"; jq -cn 'range(4000) | {action: "added", id: "x-\(.)", by: "s9", origin: "agent-queue"}'; } > "$SANDBOX/ingest.big"
+  BENCH_INGEST="$SANDBOX/ingest.big" run "$SUBJECT" prio-defaults
+  assert_success
+  assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
   source "$SUBJECT"
   run bench_prom "$T0" '{"steps": []}'
@@ -328,17 +334,21 @@ LIB
   # the last pass tagged from 04:30Z to 04:36Z on the 30th, in the record's own form (nanoseconds, a local
   # offset); d-2 was added before it, d-3 while it ran (it read the board at the start, so never saw d-3);
   # d-4 has no event and was written on the 29th (a since day counts from its end, local time: UTC here),
-  # d-5 on the 30th, d-6 says neither; d-7 moved here after the pass read this board (ar-6525), d-8 before
+  # d-5 on the 30th, d-6 says neither; d-7 moved here after the pass read this board (ar-6525), d-8 before;
+  # d-9 was added before the pass and reopened after it (closed when it read the board; the record lists that
+  # reopen before an older one, the latest wins), d-10 reopened before
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
     {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
-    ("d-6", "d-7", "d-8" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+    ("d-6", "d-7", "d-8", "d-9", "d-10" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   {
     jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-7", by: "s1", origin: "agent-queue"}, ({ts: "2026-11-30T05:00:00Z", id: "d-7"}, {ts: "2026-11-29T12:00:00Z", id: "d-8"} | . + {action: "rehomed", from: "other", to: "game", by: "s2"})'
+    jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-9", by: "s1", origin: "agent-queue"}'
+    jq -cn '({ts: "2026-11-30T23:49:02.390554535-08:00", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-10"}) | . + {action: "reopened", by: "ask-u0flgw"}'
     jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
@@ -346,12 +356,12 @@ LIB
   } > "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
-  assert_output "$(printf '%s\n' 'prio_default 4' '  unrecorded 3  d-4 d-6 d-8' '  agent-queue 1  d-2')"
+  assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 4  d-4 d-6 d-8' '  agent-queue 1  d-2')"
   # negative control: with no pass in the record every row counts, as before
   sed -i '/inbox-priority/d' "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
-  assert_output "$(printf '%s\n' 'prio_default 7' '  unrecorded 4  d-4 d-5 d-6' '  agent-queue 3  d-2 d-3 d-7')"
+  assert_output "$(printf '%s\n' 'prio_default 9' '  unrecorded 5  d-4 d-5 d-6' '  agent-queue 4  d-2 d-3 d-7')"
 }
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
@@ -520,6 +530,23 @@ LIB
   # a started row no active item names
   jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
+  # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
+  # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
+  plan_row='{project: "game", lane: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],
+             details: ["Run the open phases of the approved plan /p/x.md in order, one PR each."]}'
+  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"doing\", id: \"g-7\", type: \"fix\", tags: [\"of/g-0\"]}]" "$BJSON.ok" > "$BJSON"
+  item x-p2 queued normal auto:plan-row '{"plan": "/p/x.md", "row": "game:g-8", "takes": "game:g-7"}' >> "$SANDBOX/items.jsonl"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  # a gated board row holding a phase of that plan (plan_gated_rows) owns it too
+  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"open\", id: \"g-9\", type: \"fix\", tags: [\"of/g-0\", \"after/g-6\"],
+                   details: [\"Phase 3 of the plan /p/x.md: the last step.\"]}]" "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore
+  jq -c ".rows += [$plan_row]" "$BJSON.ok" > "$BJSON"
+  check 'board_orphan_started 1 (max 0)'
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
@@ -536,7 +563,17 @@ LIB
   open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
-  restore
+  # a row another active item still works is that item's to close: agent-land leaves it open for that
+  # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
+  restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
+  run "$SUBJECT" chain --check
+  assert_success
+  # so is one another item takes (row_worker reads takes: too), matched without case
+  restore; open_g2; item g9 waiting high human '{"row":"game:g-9","takes":"Game:G-2","session":"lab:s9"}' >> "$SANDBOX/items.jsonl"
+  run "$SUBJECT" chain --check
+  assert_success
+  restore; open_g2
+  check 'merged_open_rows 1 (max 0)'
   # a row an open child names as its #of/ parent waits on that child: ptask done refuses its close (ar-6771).
   # The feed's open_of counts the child in any release, while .rows holds only the open one (ar-6521: ar-5600 in
   # #v0.3.1 held ar-1836 open); a child of another row frees nothing
@@ -855,6 +892,27 @@ lead_fixture() {
   mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+}
+
+@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of the newest night's stock.txt; a night with none reads ?" {
+  chain_fixture
+  printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
+  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
+  printf 'a_fn_over_cap=40\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
+  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --check
+  assert_success
+  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --check
+  assert_failure
+  assert_output --partial 'fn_over_cap 11 (max 10)'
+  # negative control: a night from before shape-grow printed the count is ?, never 0
+  printf 'a_sites=8\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.fn_over_cap["7d"]' <<<"$output")" null
+  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.fn_over_cap["7d"], .copy_stock_over["7d"]' <<<"$output" | tr '\n' ' ')" 'null null '
 }
 
 @test "chain: a CI row with no repo is a PR no item names, and the other KPIs still count" {

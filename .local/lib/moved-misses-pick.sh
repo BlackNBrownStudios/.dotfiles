@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # moved-misses-pick.sh - whether what a base gained since a head last had it can affect nothing the
 # head's own run ran, so a green run of the head stands for the merge. agent-land lands such a head
-# behind its base (moved_misses_pick), and tests/gated.sh skips main's push run on the squash it made.
-# One predicate for both, so main never re-runs what the landing already judged covered (ar-6774).
+# behind its base (moved_misses_pick) instead of re-running the PR's checks (ar-6774).
 #
 # moved_misses_pick_files <top> <merge base> <moved> <own> <rev>
 #   <top> the repo root whose tests/pick.sh answers; <moved> the files the base changed since the

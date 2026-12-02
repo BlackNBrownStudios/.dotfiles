@@ -43,11 +43,11 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(g.pending_line)}</div>` : "");
 
 // The tiles are hub_core::infra::Infra::kpis: the value, the lines and the hue, judged once for the
-// hub too. A tile's colour is its level; a count with no verdict (SESSIONS) is blue, and SPEND, a
-// link to Costs, is fixed.
-const KPI_HUE = { ok: "var(--b-done)", warn: "var(--b-stalled)", red: "var(--b-needs)", nodata: "var(--c-other)" };
+// hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue, and
+// SPEND, a link to Costs, is fixed.
+const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
 function kpis(list = []) {
-  const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.level ? KPI_HUE[k.level] : "var(--b-working)", esc(k.sub), k.href));
+  const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
   tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
   return `<div class="tiles roomy">${tiles.join("")}</div>`;
 }

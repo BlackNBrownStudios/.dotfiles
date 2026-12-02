@@ -55,13 +55,14 @@ quote_picks() {
 }
 
 # relay_proof <id> <quote> <answer>: why an attended session may record the human's answer to <id>, or
-# what is missing (stderr, rc 1). The quote passes human_words since the ask was posted, and the ask's
-# id is in that entry's words or in what they were shown. The answer is one of the ask's options when
-# it has any, and the words do not contradict it: neither the quote nor the human's whole entry names
-# another option ("don't keep them, drop them" does not pick keep). Words that name no option ("yes,
-# go off your recs") are the human answering in the session, and the session reads which option they
-# mean, because an attended session answers from the conversation; RELAY_NOTE then says so for the
-# answer note. Only a pending ask, or one the judge or a hold answered, takes it.
+# what is missing (stderr, rc 1). The quote passes human_words since the ask was posted, so a go typed
+# before the ask was shown counts; only an ask at the human floor also needs its id in that entry's
+# words or in what they were shown. The answer is one of the ask's options when it has any, and the
+# words do not contradict it: neither the quote nor the human's whole entry names another option
+# ("don't keep them, drop them" does not pick keep). Words that name no option ("yes, go off your
+# recs") are the human answering in the session, and the session reads which option they mean, because
+# an attended session answers from the conversation; RELAY_NOTE then says so for the answer note. Only
+# a pending ask, or one the judge or a hold answered, takes it.
 relay_proof() {
   local id="$1" quote="$2" answer="$3" f made hits why rc; RELAY_NOTE=""
   f="$(find_ask "$id")"; [ -n "$f" ] || { echo "no ask '$id'" >&2; return 1; }
@@ -79,7 +80,7 @@ relay_proof() {
     why="$(quote_picks "$f" "$opts" "$picked" "$quote")"; rc=$?
     case "$rc" in
       0) ;; 2) reading=1 ;;
-      *) echo "the quote '$quote' does not pick '$picked': $why; show the human one '<id> <option>' line per ask and take their yes (fleet-asks skill, Relay the human's answer)" >&2; return 1 ;;
+      *) echo "the quote '$quote' does not pick '$picked': $why" >&2; return 1 ;;
     esac
   fi
   hits="$(human_words "$quote" "$made")" || return 1
@@ -89,13 +90,17 @@ relay_proof() {
       why="$(quote_picks "$f" "$opts" "$picked" "$t")"; rc=$?
       [ "$rc" = 0 ] && reading=""
       [ "$rc" = 1 ] || continue
-      echo "the human's whole message does not pick '$picked': $why; show the human one '<id> <option>' line per ask and take their yes (fleet-asks skill, Relay the human's answer)" >&2; return 1
+      echo "the human's whole message does not pick '$picked': $why" >&2; return 1
     done < <(jq -r '.text | gsub("\\s+"; " ")' <<<"$hits")
   fi
-  jq -e -s --arg id "$id" '
-    def n: ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
-    any(.[]; ((.shown // "" | n) | contains($id | n)) or ((.text | n) | contains($id | n)))' <<<"$hits" >/dev/null 2>&1 ||
-    { echo "the quote is in the transcript, but ask $id is in neither what the human was shown nor their words there" >&2; return 1; }
+  # Only an ask at the human floor needs its id in what the human was shown or typed: an "okay, do it"
+  # given before the session showed it is no yes to a decision the human reserved.
+  if human_floor "$(field "$f" question) $(field "$f" options)" "$f" >/dev/null; then
+    jq -e -s --arg id "$id" '
+      def n: ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+      any(.[]; ((.shown // "" | n) | contains($id | n)) or ((.text | n) | contains($id | n)))' <<<"$hits" >/dev/null 2>&1 ||
+      { echo "ask $id is at the human floor: its id is in neither what the human was shown nor their words, so show it and take their yes" >&2; return 1; }
+  fi
   [ -z "$reading" ] || RELAY_NOTE="the session's reading of their words as '$picked': "
   return 0
 }

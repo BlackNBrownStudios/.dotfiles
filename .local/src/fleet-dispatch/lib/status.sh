@@ -410,7 +410,7 @@ cmd_headroom() {
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
-  read -r starts pend < <(pending_load)
+  read -r starts pend < <(pending_load "$cores")
   local items; items=$(next_items)
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
@@ -504,9 +504,7 @@ kick_lag() {
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
   [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
-  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" '
-    def epoch: capture("^(?<d>.{19})(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
-      | ((.d + "Z" | fromdateiso8601) - (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60));
+  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")

@@ -127,10 +127,11 @@ fj_pr_json() {
   run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
   # The reap and the settle are on the chain log, as the runner's own writes.
-  run grep -o 'stage dispatch --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
+  # The settle goes under the land stage, where the registry (stages.json) folds it.
+  run grep -o 'stage [a-z]* --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
   assert_output - <<OUT
 stage dispatch --action reaped --from game --item fix-crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
-stage dispatch --action settled --from game --item fix-crash --id fix crash --pr o/game#12 --sha $OID --by fleet-dispatch -- row closed on merge proof
+stage land --action settled --from game --item fix-crash --id fix crash --pr o/game#12 --sha $OID --by fleet-dispatch -- row closed on merge proof
 OUT
 }
 
@@ -774,6 +775,34 @@ OUT
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+@test "reap: a legal-pr item's PR never gets a lander, green or in conflict, whatever its pr_owner reads; a red one still gets fix-ci (ar-7194)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash tags=legal-pr pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  fix_ended "$h1" PASS CONFLICTING
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
+}
+
+@test "reap: negative control for legal-pr: the same green PR with pr_owner fix and no legal-pr tag gets its lander (ar-7194)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash"
 }
 
 @test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {

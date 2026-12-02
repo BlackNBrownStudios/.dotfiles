@@ -32,6 +32,7 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::fmt;
 use anyhow::{Context, Result};
 use chrono::Local;
 use std::fs;
@@ -50,6 +51,8 @@ mod later;
 use later::later_rows;
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
+// Running (`run:`) vs queued: the split of the totals' `doing`.
+mod running;
 
 pub(crate) mod id_rows;
 
@@ -143,8 +146,10 @@ fn playtest_line_for(dir: &std::path::Path, vault: &std::path::Path) -> Option<S
         return None;
     }
     let link = link_for("playtest.md", vault, Some(&crate::playtest::path(dir)));
-    let s = if n == 1 { "" } else { "s" };
-    Some(format!("- {n} playtest check{s} waiting -> {link}\n"))
+    Some(format!(
+        "- {} waiting -> {link}\n",
+        fmt::counted(n, "playtest check")
+    ))
 }
 
 /// The `N open` tail both renderers share, so the two counts cannot disagree. On the agent
@@ -195,17 +200,19 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     Totals::of(&rows, &projects).tiers()
 }
 
-/// A board holding more urgent rows than this has no urgent left: `notes doctor` warns.
-pub(crate) const URGENT_MAX: usize = 5;
-/// An urgent row open longer than this many days is not being treated as urgent.
-pub(crate) const URGENT_MAX_AGE_DAYS: i64 = 3;
-
-/// One line per agent board (project) that holds more than [`URGENT_MAX`] open `#urgent` rows,
-/// or any older than [`URGENT_MAX_AGE_DAYS`] days by its created tag, else its `since:` marker
+/// One line per agent board (project) that holds more than `max` open `#urgent` rows (a board
+/// holding more has no urgent left), or any older than `max_age_days` days (not being treated as
+/// urgent) by its created tag, else its `since:` marker. The two bars are `kpi.urgent_per_board_max`
+/// and `kpi.stale_urgent_d_max` in the settings registry (`config::urgent_bars`), not constants here
 /// (a row with neither has no age and is not counted old). An epic is not counted: its priority
 /// is derived from its children, which are counted themselves. Ordered by project name; empty
 /// when every board is clear.
-fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
+fn urgent_findings(
+    rows: &[FeedRow],
+    today: chrono::NaiveDate,
+    max: usize,
+    max_age_days: i64,
+) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
         if r.lane != "agent"
@@ -219,7 +226,7 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
             .since
             .as_deref()
             .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-            .is_some_and(|d| (today - d).num_days() > URGENT_MAX_AGE_DAYS);
+            .is_some_and(|d| (today - d).num_days() > max_age_days);
         let e = by_board
             .entry(r.project.as_deref().unwrap_or("?"))
             .or_default();
@@ -228,15 +235,17 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
     }
     by_board
         .into_iter()
-        .filter(|(_, (n, old))| *n > URGENT_MAX || *old > 0)
-        .map(|(name, (n, old))| {
-            format!("{name} {n} urgent ({old} older than {URGENT_MAX_AGE_DAYS}d)")
-        })
+        .filter(|(_, (n, old))| *n > max || *old > 0)
+        .map(|(name, (n, old))| format!("{name} {n} urgent ({old} older than {max_age_days}d)"))
         .collect()
 }
 
 /// [`urgent_findings`] over every project of `p`, for `notes doctor`.
-pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
+pub(crate) fn agent_urgent_findings(
+    p: &config::Profile,
+    max: usize,
+    max_age_days: i64,
+) -> Vec<String> {
     let today = chrono::Local::now().date_naive();
     let mut rows = Vec::new();
     for (name, summary) in daily::discover_project_dirs(p) {
@@ -245,7 +254,7 @@ pub(crate) fn agent_urgent_findings(p: &config::Profile) -> Vec<String> {
         };
         rows.extend(feed_for_dir(&p.name, &name, dir, today).1);
     }
-    urgent_findings(&rows, today)
+    urgent_findings(&rows, today, max, max_age_days)
 }
 
 /// One project's rendered block, or `None` when it has no task sheet.
@@ -698,7 +707,8 @@ struct FeedProject {
 }
 
 /// The board's one count: every open task (open or doing) on the human, agent and playtest
-/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
+/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
+/// `#at/` date is ahead counts from that date). Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from
 /// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
@@ -709,6 +719,13 @@ struct FeedProject {
 struct Totals {
     open: usize,
     doing: usize,
+    /// `doing` split by `run:` in the row's marker ([`running`]): `running + queued == doing`; `queued` is a
+    /// `doing` row without `run:`, on any lane.
+    running: usize,
+    queued: usize,
+    /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
+    agent_running: usize,
+    agent_queued: usize,
     human: usize,
     agent: usize,
     playtest: usize,
@@ -739,9 +756,10 @@ impl Totals {
         }
         for r in rows
             .iter()
-            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic") && !r.held())
         {
-            // A held agent row is still open work on a sheet; only Today leaves it out.
+            // A row held to a future `#at/` date is no open work until that date, on any lane: it
+            // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => {}
@@ -751,6 +769,7 @@ impl Totals {
             t.open += 1;
             t.doing += usize::from(r.state == "doing");
         }
+        t.count_running(rows);
         t
     }
 }

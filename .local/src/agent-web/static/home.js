@@ -359,8 +359,8 @@ function drawHome() {
   const v = h.vitals;
   const vitals = v ? secHead("vitals", "Vitals", null, v.all_ok ? null : "warn") +
     `<div class="cline${v.all_ok ? "" : " warn"}">${esc(v.head)}${h.grafana ? ` <a class="glink" href="${esc(h.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : ""}</div>` +
-    (v.all_ok ? "" : v.rows.map((r) =>
-      `<div class="cline vital${r.level === "warn" ? " warn" : r.level === "nodata" ? " muted" : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`).join("")) : "";
+    (v.all_ok ? "" : v.rows.map((r) => { const c = levelClass(r.tone);
+      return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`; }).join("")) : "";
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
   const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red") : "";
@@ -439,7 +439,6 @@ for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
 });
 $("home").addEventListener("toggle", (e) => {
   askTrace(e, renderHome);
-  if (e.target.dataset && e.target.dataset.k) askst.open[e.target.dataset.k] = e.target.open;
 }, true);
 
 // A page's link, `#home/ask/<id>` (agent-notify's ask: ref): the read show() starts opens that

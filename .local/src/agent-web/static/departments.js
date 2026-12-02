@@ -5,8 +5,6 @@
 // keys because the list keeps the plain ones; a row opens its product, a cell that department.
 
 const C_COLS = { project: ["project"], type: ["type"], stage: ["stage"], product: ["product"], engineering: ["engineering"], ops: ["ops"], design: ["design"], analytics: ["analytics"], marketing: ["marketing"], legal: ["legal"], support: ["support"], money: ["money"] };
-const C_TONE = { red: "bad", amber: "warn", off: "muted" };
-const cTone = (w) => (C_TONE[w] ? ` class="${C_TONE[w]}"` : "");
 const cShown = () => st.tab === "projects" && !pst.open && pTab() === "coverage";
 
 const covst = tblTab({
@@ -22,7 +20,7 @@ function cRow(r, i, t, depts) {
   const l = tblLinks(t, i);
   return `<tr class="jr" tabindex="0" data-open="${esc(r.key)}"><td>${tblLink(l.project, r.name)}</td>` +
     `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td>` +
-    depts.map(([d]) => { const w = r.cells[d] || "off"; return `<td${cTone(w)}>${tblLink(l[d], w)}</td>`; }).join("") + `</tr>`;
+    depts.map(([d]) => { const w = r.cells[d] || "off", c = levelClass(r.tones?.[d] || "neutral"); return `<td${c ? ` class="${c}"` : ""}>${tblLink(l[d], w)}</td>`; }).join("") + `</tr>`;
 }
 
 function cBody(d) {

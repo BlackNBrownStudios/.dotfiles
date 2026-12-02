@@ -32,7 +32,7 @@ store_get() {
 # Retries of a GET the store answered 429 or 5xx, each after its Retry-After (seconds), else
 # STORE_RETRY_BASE doubling, never longer than STORE_RETRY_MAX.
 STORE_RETRIES=2
-STORE_RETRY_BASE="${STORE_RETRY_BASE:-2}"
+STORE_RETRY_BASE="${STORE_RETRY_BASE:-2}" # mechanism: retry backoff
 STORE_RETRY_MAX=30
 
 # store_fetch <url> <bearer-token> <out-file> [query-body-file] -> the HTTP status on stdout, the

@@ -14,6 +14,8 @@
 // write, on resync, and on Refresh.
 
 const B_LANES = ["human", "agent", "playtest"];
+// The lanes the add dialog offers: nothing adds a playtest check, the lane is retired (2026-12-01).
+const B_ADD_LANES = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
 // One view serves both places, both on Projects, so what it reads follows the one showing.
 const bOnBoard = () => st.tab === "projects" && !pst.open && pTab() === "all";
@@ -27,7 +29,7 @@ const bst = tblTab({
   state: {
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, busy: false, msg: "", bad: false,
-    draft: { key: "", lane: "human", priority: "normal", to: "", game: "", text: "" },
+    draft: { key: "", lane: "human", priority: "normal", to: "", text: "" },
     // `sel` is the opened row (bSel); `form` the one row whose done, drop, move, edit or tags form
     // is open: { k, kind }. `controlsKey` is what the add dialog's fields were drawn for.
     form: null, controlsKey: "",
@@ -86,19 +88,15 @@ const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
 // lands (or when it fails) and fills its Project list once it does.
 const bProjKeys = () => (bst.feed ? bst.feed.projects.map(bProjKey) : []);
 
-// The add dialog's fields: the row, then where it goes. A playtest row names its game, any other
-// its release.
+// The add dialog's fields: the row, then where it goes.
 function bFields() {
   const d = bst.draft, keys = bProjKeys();
-  const playtest = d.lane === "playtest";
   return `<label>Row<input id="b-text" placeholder="One line" value="${esc(d.text)}" autocomplete="off" enterkeyhint="done" autofocus></label>` +
     `<div class="kb-dlg-row">` +
     `<label>Project<select id="b-proj"><option value="">Pick one</option>${bOpt(keys, d.key)}</select></label>` +
-    `<label>Lane<select id="b-lane">${bOpt(B_LANES, d.lane)}</select></label>` +
+    `<label>Lane<select id="b-lane">${bOpt(B_ADD_LANES, d.lane)}</select></label>` +
     `<label>Priority<select id="b-prio">${bOpt(B_PRIORITIES, d.priority)}</select></label></div>` +
-    (playtest
-      ? `<label>Game<input id="b-game" placeholder="optional" value="${esc(d.game)}" autocomplete="off"></label>`
-      : `<label>Release<input id="b-to" placeholder="vX.Y.Z, optional" value="${esc(d.to)}" autocomplete="off"></label>`);
+    `<label>Release<input id="b-to" placeholder="vX.Y.Z, optional" value="${esc(d.to)}" autocomplete="off"></label>`;
 }
 
 // Mount the dialog once, and draw its fields again when the projects or the default project
@@ -285,11 +283,7 @@ function bSaveDraft() {
   if (!$("b-text")) return;
   const d = bst.draft;
   d.text = $("b-text").value; d.key = $("b-proj").value; d.priority = $("b-prio").value;
-  if ($("b-to")) d.to = $("b-to").value;
-  if ($("b-game")) d.game = $("b-game").value;
-  const lane = $("b-lane").value;
-  // A playtest row names a game where any other names a release: swap that field, keep focus.
-  if (lane !== d.lane) { d.lane = lane; $(B_DLG + "-body").innerHTML = bFields(); $("b-lane").focus(); }
+  d.to = $("b-to").value; d.lane = $("b-lane").value;
 }
 
 // One write; the reply is notes' own line, and any failure (a stale row most often) is said as
@@ -319,8 +313,7 @@ async function bAdd() {
   if (!d.key) { dialogSay(B_DLG, "Pick a project."); $("b-proj").focus(); return; }
   const [profile, project] = d.key.split("/");
   bst.busy = true; dialogSay(B_DLG, "", true, "Adding...");
-  const body = { verb: "add", profile, project, lane: d.lane, text: d.text.trim(), priority: d.priority };
-  if (d.lane === "playtest") body.game = d.game.trim(); else body.to = d.to.trim();
+  const body = { verb: "add", profile, project, lane: d.lane, text: d.text.trim(), priority: d.priority, to: d.to.trim() };
   const ok = await bWrite(body, `Added to ${d.key} (${d.lane}).`, (msg, bad) => (bad ? dialogSay(B_DLG, msg) : bSay(msg)));
   bst.busy = false;
   if (!ok) return;

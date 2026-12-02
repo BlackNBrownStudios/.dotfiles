@@ -670,8 +670,6 @@ $("ci-tests").addEventListener("click", (e) => {
   if (hit) openSuite(key, ...hit);
 });
 
-for (const el of ["ci-runs", "ci-pipelines", "ci-tests"]) $(el).addEventListener("toggle", (e) => { if (e.target.dataset?.k) CI_OPEN[e.target.dataset.k] = e.target.open; }, true);
-
 // A new ledger line re-reads each while Infra is open, and a state.json write Pipelines too;
 // TABS.infra (infra.js) drives them.
 const bldFeed = pushed("infra", ["builds"], bld.refresh);

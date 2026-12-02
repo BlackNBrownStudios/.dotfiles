@@ -36,7 +36,7 @@ _settings_load() {
     out=$(jq -r '
         def s: if . == null then "" elif type == "array" then join(",") else tostring end;
         "@days\u001f\(.window_max_days | s)",
-        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(if .value.json then "json" elif .value.yaml then "yaml" else "" end)\u001f\(.value.prefix | s)"),
+        (.confs // {} | to_entries[] | "@conf\u001f\(.key)\u001f\(.value.path | s)\u001f\(.value.env | s)\u001f\(.value.dir | s)\u001f\(.value.file | s)\u001f\(if .value.json then "json" elif .value.yaml then "yaml" elif .value.opts then "opts" else "" end)\u001f\(.value.prefix | s)"),
         ((.pending // [])[] | "@pending\u001f\(.)"),
         (.settings[] | [.key, .type, (.min | s), (.max | s), (.values | s), (.conf | s),
             (if has("default") then "=\(.default | s)" else "" end), (.path | s),
@@ -175,7 +175,8 @@ settings_conf_path() {
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
 # id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
-# DISPATCH_TARGET_PRESENT line); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
+# DISPATCH_TARGET_PRESENT line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
 settings_conf_name() {
@@ -202,7 +203,7 @@ SETTINGS_JQ_PATH='def path_of($d; $p): ($p | split(".")) as $ss | reduce range(0
       elif ($cur | type) == "object" and ($i == ($ss | length) - 1 or ($cur | has($s))) then $q + [$s] else null end end);'
 
 # settings_default KEY -> the default as written, unchecked: the conf line settings_conf_name names
-# (quotes dropped), the value at that path of a json or yaml conf, or the registry row's own default; empty
+# (quotes dropped), the opt= token of an opts conf's line, the value at that path of a json or yaml conf, or the registry row's own default; empty
 # when there is none
 settings_default() {
     settings_has "$1" || return 0
@@ -214,6 +215,7 @@ settings_default() {
     case "${_SC_FORM[${_ST_CONF[$1]}]:-}" in
         json) jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" "$file" 2>/dev/null ;;
         yaml) _settings_yaml_json "$file" | jq -j --arg p "$name" "$SETTINGS_JQ_PATH$get" 2>/dev/null ;;
+        opts) awk -v s="${name%.*}" -v o="${name##*.}=" '$1 == s { for (i = 4; i <= NF; i++) if (index($i, o) == 1) { printf "%s", substr($i, length(o) + 1); exit } }' "$file" 2>/dev/null ;;
         *) sed -n "/^$name=/{s///p;q;}" "$file" 2>/dev/null | tr -d "\"'" ;;
     esac
     return 0
@@ -426,6 +428,35 @@ settings_json_overlay() {
     done <<< "$rows"
     jq --arg s "$sets" "$SETTINGS_JQ_PATH"'reduce ($s | split("\n")[] | select(. != "") | split("\t")) as [$p, $t, $v]
         (.; path_of(.; $p) as $q | if $q == null then . else setpath($q; if $t | IN("bool", "int", "float") then $v | fromjson else $v end) end)' "$2"
+}
+
+# settings_kpi_lines FILE -> FILE's bare `name=value` lines (the kpi-thresholds bars, comments and blanks
+# dropped), each value replaced by the live override or window of its kpi.<name> row: the one reading of
+# the bars, so fleet-bench, comms-lint and skill-drift agree with the Settings page. A locked bar (a
+# ratchet) has no override, so its line is the file's. A bar with no row (buzzes_per_day_max: notify.) is
+# the file's too. A burn-down bar, `name=<base> -<n>/week from <YYYY-MM-DD>`, reads <base> less <n> for each
+# whole week since that UTC date (settings_now), never below 0, so it steps down with no PR.
+# Exit 1, naming the row, on a malformed override; nothing for an unreadable FILE.
+settings_kpi_lines() {
+    local ov k v map=''
+    ov=$(settings_overrides kpi) || return 1
+    while IFS=$'\t' read -r k v; do
+        [[ -z "$k" ]] || map+="${k#kpi.}=$v"$'\n'
+    done <<< "$ov"
+    awk -v ov="$map" -v today="$(( $(settings_now) / 86400 ))" '
+        # days(y, m, d) -> days since 1970-01-01 (the civil-from-days inverse; mawk has no mktime)
+        function days(y, m, d) { y -= (m <= 2); return int(y / 400) * 146097 + (y % 400) * 365 + int((y % 400) / 4) - int((y % 400) / 100) + int((153 * (m > 2 ? m - 3 : m + 9) + 2) / 5) + d - 1 - 719468 }
+        # bar(v) -> v, or a burn-down bar stepped to today
+        function bar(v,   f, d, w) {
+            if (v !~ /^[0-9]+ -[0-9]+\/week from [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return v
+            split(v, f, " "); split(f[4], d, "-")
+            w = int((today - days(d[1] + 0, d[2] + 0, d[3] + 0)) / 7)
+            v = f[1] - (w > 0 ? w : 0) * substr(f[2], 2, index(f[2], "/") - 2)
+            return v > 0 ? v : 0
+        }
+        BEGIN { n = split(ov, a, "\n"); for (i = 1; i <= n; i++) if ((p = index(a[i], "="))) o[substr(a[i], 1, p - 1)] = substr(a[i], p + 1) }
+        /^[a-z0-9_]+=/ { p = index($0, "="); k = substr($0, 1, p - 1); print k "=" ((k in o) ? o[k] : bar(substr($0, p + 1))) }' "$1" 2>/dev/null
+    return 0
 }
 
 # settings_conf_enabled CONF -> CONF's ENABLED value, empty when it has no such line

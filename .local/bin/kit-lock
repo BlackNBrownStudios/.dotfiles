@@ -10,8 +10,11 @@
 #       --dockerfile; a site with no such line is told so and only its lock moves.
 #   kit-lock status
 #       One line per site in the sites file: its pinned commit, the kit commits since, and
-#       whether README.md (the markup contract) changed in between. Exit 1 when one did, or a
-#       site cannot be read.
+#       whether README.md (the markup contract) changed in between. A site's lock is read from
+#       its fetched default branch (origin/HEAD), the branch its CI builds, so a clone checked out behind it or on
+#       another branch reads the pin that ships; a repo with no origin/HEAD reads its working tree.
+#       Exit 1 when a contract changed, with a `reason:` line naming those sites, or when a site
+#       cannot be read, with an `unreadable:` line (the kit-pin-lag watch's TRIP and UNKNOWN).
 #
 # The lock format and fetch-kit.py are .local/src/web-kit/README.md, "Who uses it".
 # Env: KIT_REPO the kit's git repo (default the public dotfiles checkout), KIT_REF the tip (default origin/main),
@@ -20,6 +23,8 @@ set -euo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/agent-merge-proof.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref: a site's default branch
 KIT_REPO=${KIT_REPO:-$PUB}
 KIT_REF=${KIT_REF:-origin/main}
 KIT_SITES=${KIT_SITES:-${XDG_CONFIG_HOME:-$HOME/.config}/web-kit/sites}
@@ -85,30 +90,56 @@ lock_bump() {
   fi
 }
 
+# site_ref <repo dir> -> its default branch as a remote ref (merge_proof_ref, e.g. origin/main),
+# fetched first; empty for a repo with no remote default. Exit 1 when the fetch fails, since an old
+# ref may read a lagging pin as same. No prompt and a bound: the watch runs it unattended.
+site_ref() {
+  local ref
+  ref=$(merge_proof_ref "$1" 2>/dev/null) || return 0
+  GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null || return 1
+  echo "$ref"
+}
+
 sites_status() {
   [ -f "$KIT_SITES" ] || die "no sites file at $KIT_SITES (one '<repo dir> <lock path in it>' a line)"
-  local tip rc=0 line dir lock site pin path behind contract
+  local tip line dir lock site ref json from pin path behind contract
+  local -a lagged=() unread=()
   tip=$(tip_of "$KIT_REF")
   printf '%-24s %-10s %-7s %s\n' site pinned behind contract
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%"${line##*[![:space:]]}"}
     case $line in ''|'#'*) continue ;; esac
     # The lock path is the last field, so a repo dir may hold a space.
-    case $line in *[[:space:]]*) ;; *) printf '%-24s %s\n' "$line" "sites line has no lock path"; rc=1; continue ;; esac
+    case $line in *[[:space:]]*) ;; *) printf '%-24s %s\n' "$line" "sites line has no lock path"; unread+=("$line (no lock path)"); continue ;; esac
     dir=${line%[[:space:]]*} lock=${line##*[[:space:]]}
     dir=${dir%"${dir##*[![:space:]]}"} dir=${dir/#\~/$HOME}
-    lock=$dir/$lock site=$(basename "$dir")
-    if ! pin=$(jq -er .commit "$lock" 2>/dev/null) || ! path=$(jq -er .path "$lock" 2>/dev/null); then
-      printf '%-24s %s\n' "$site" "no readable lock at $lock"; rc=1; continue
+    site=$(basename "$dir")
+    if ! ref=$(site_ref "$dir"); then
+      printf '%-24s %s\n' "$site" "could not fetch origin in $dir"; unread+=("$site (fetch failed)"); continue
+    fi
+    # `./` keeps the lock path relative to the sites dir when that is below its repo root.
+    if [ -n "$ref" ]; then json=$(git -C "$dir" show "$ref:./$lock" 2>/dev/null) || json=""; from="$ref:$lock in $dir"
+    else json=$(cat "$dir/$lock" 2>/dev/null) || json=""; from="$dir/$lock"; fi
+    if ! pin=$(jq -er .commit <<<"$json" 2>/dev/null) || ! path=$(jq -er .path <<<"$json" 2>/dev/null); then
+      printf '%-24s %s\n' "$site" "no readable lock at $from"; unread+=("$site (no lock)"); continue
     fi
     if ! kit cat-file -e "$pin^{commit}" 2>/dev/null; then
-      printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO (fetch it?)"; rc=1; continue
+      printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO"; unread+=("$site (pin not in the kit repo)"); continue
     fi
     behind=$(kit rev-list --count "$pin..$tip" -- "$path")
-    if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; rc=1; fi
+    if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; lagged+=("$site"); fi
     printf '%-24s %-10s %-7s %s\n' "$site" "${pin:0:9}" "$behind" "$contract"
   done < "$KIT_SITES"
-  return "$rc"
+  # A lagging pin is the finding even when another site could not be read, so `reason:` wins.
+  local list
+  if [ ${#lagged[@]} -gt 0 ]; then
+    printf -v list '%s, ' "${lagged[@]}"
+    echo "reason: ${list%, } pinned before a kit README change; run kit-lock bump on each"
+  elif [ ${#unread[@]} -gt 0 ]; then
+    printf -v list '%s, ' "${unread[@]}"
+    echo "unreadable: the kit pin of ${list%, }"
+  fi
+  [ ${#lagged[@]} -eq 0 ] && [ ${#unread[@]} -eq 0 ]
 }
 
 case ${1-} in

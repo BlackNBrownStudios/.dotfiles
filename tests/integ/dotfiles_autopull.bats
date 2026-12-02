@@ -57,6 +57,23 @@ head_of() { git -C "$1" rev-parse HEAD; }
   assert_output --partial '~/.dotfiles: fast-forwarded main'
 }
 
+@test "--now with DOTFILES and DOTFILES_PRIVATE on worktrees pulls and deploys the stowed checkouts (ar-6970)" {
+  export DOTFILES_SKILL_DEPLOY="$REPO_ROOT/.local/bin/skill-deploy"
+  add_upstream priv .claude/skills/ops/priv-skill/SKILL.md v1
+  git -C "$PRIV" pull -q
+  git -C "$PUB" worktree add -q "$SANDBOX/pub-wt" -b feat
+  git -C "$PRIV" worktree add -q "$SANDBOX/priv-wt" -b feat
+  merge pub v2
+  pub_wt=$(head_of "$SANDBOX/pub-wt") priv_wt=$(head_of "$SANDBOX/priv-wt")
+  DOTFILES="$SANDBOX/pub-wt" DOTFILES_PRIVATE="$SANDBOX/priv-wt" run "$PULL" --now "$SANDBOX/pub-wt"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: fast-forwarded main '
+  refute_output --partial 'skill-deploy failed'
+  assert_equal "$(readlink -f "$HOME/.claude/skills/priv-skill")" "$(readlink -f "$PRIV/.claude/skills/ops/priv-skill")"
+  assert_equal "$(head_of "$SANDBOX/pub-wt")" "$pub_wt"
+  assert_equal "$(head_of "$SANDBOX/priv-wt")" "$priv_wt"
+}
+
 @test "--now --bg returns at once, and the detached pass fast-forwards and logs its result (ar-4471)" {
   merge pub v2
   run "$PULL" --now "$PUB" --bg

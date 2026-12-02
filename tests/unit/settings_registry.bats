@@ -19,7 +19,7 @@ setup() {
 
 @test "every row has a namespaced key, a known type, its fields, and bounds a value can sit between" {
   run jq -r '
-    .settings[] | . as $r
+    . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
         (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
@@ -35,7 +35,7 @@ setup() {
             (if (.rule // "") == "" then "no rule" else empty end)
           end),
         (if has("conf") and (.conf as $c | $reg.confs | has($c) | not) then "conf \(.conf) is not in confs" else empty end)
-      ][] | "\($r.key): \(.)"' --argjson reg "$(cat "$REG")" "$REG"
+      ][] | "\($r.key): \(.)"' "$REG"
   assert_success
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
@@ -111,7 +111,7 @@ classes_keys() {
 # cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
 @test "every runner row names a runner and a conf key of its type," {
   run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
-    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR|FLEET_SHEPHERD_GHOST_CANCEL|INBOX_PLAN_MAX|INBOX_PLAN_REVIEW_MAX|INBOX_SWEEP_QUIET)$")) then empty else "not a known runner key" end),
+    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.[A-Z][A-Z0-9_]*$")) then empty else "not runner.<id>.<NAME>" end),
         (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
         (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
       ][] | "\($r.key): \(.)"' "$REG"
@@ -119,12 +119,11 @@ classes_keys() {
   assert_output ''
 }
 
-@test "every non-call runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+@test "every runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
   for c in "$dir"/*.conf; do
     id=$(basename "$c" .conf)
-    grep -q '^KIND=call' "$c" && continue
     jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
     if grep -q '^ENABLED=' "$c"; then
       [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'

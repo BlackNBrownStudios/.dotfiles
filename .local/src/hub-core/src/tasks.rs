@@ -500,7 +500,8 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human, agent and playtest sheets, never a Focus or closed row. Home's Board
+/// or doing, on the human, agent and playtest sheets, never a Focus, closed or held row (an open
+/// row whose `#at/` date is ahead counts from that date). Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
@@ -510,6 +511,13 @@ pub struct FocusOpen {
 pub struct Totals {
     pub open: usize,
     pub doing: usize,
+    /// `doing` split by whether its marker carries `run:` (notes-cli `board/running.rs`):
+    /// `running + queued == doing`. Absent from a notes that predates the split, so 0.
+    pub running: usize,
+    pub queued: usize,
+    /// The same split over the agent board (`agent`); its rest is open rows waiting.
+    pub agent_running: usize,
+    pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
     pub playtest: usize,
@@ -774,6 +782,14 @@ impl Feed {
         })
     }
 
+    /// Every open row not held: a held row (its `#at/` date is ahead) is on the Held chip, not
+    /// among the places to look, until the feed stops carrying `held_until` on its date.
+    pub fn unheld_rows(&self) -> Vec<&Row> {
+        let mut rows = self.open_rows(None);
+        rows.retain(|r| !r.held());
+        rows
+    }
+
     pub fn open_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
         let mut rows: Vec<&Row> = self
             .rows
@@ -1002,12 +1018,11 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
 /// What a write does to one row, or the row it adds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verb {
-    /// `to` aims it at a later release (`vX.Y.Z`); `game` is the playtest heading.
+    /// `to` aims it at a later release (`vX.Y.Z`).
     Add {
         text: String,
         priority: String,
         to: Option<String>,
-        game: Option<String>,
     },
     /// Exactly one of `proof` and `unverified`; `notes` refuses a bare done.
     Done {
@@ -1266,12 +1281,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
         _ => {}
     }
     let tail = match &w.verb {
-        Verb::Add {
-            text,
-            priority,
-            to,
-            game,
-        } => {
+        Verb::Add { text, priority, to } => {
+            if playtest {
+                return Err("nothing adds a playtest check: the lane is retired".into());
+            }
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
@@ -1280,16 +1293,10 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             a.push("add".into());
             if let Some(v) = to.as_deref().filter(|v| !v.is_empty()) {
-                if playtest || !is_version(v) {
-                    return Err("a version is vX.Y.Z, and a playtest check has none".into());
+                if !is_version(v) {
+                    return Err("a version is vX.Y.Z".into());
                 }
                 a.extend(["--to".into(), v.into()]);
-            }
-            if let Some(g) = game.as_deref().filter(|g| !g.is_empty()) {
-                if !playtest || !one_line(g) {
-                    return Err("a game heading is for a playtest check".into());
-                }
-                a.extend(["--game".into(), g.trim().into()]);
             }
             with_priority(text, priority)
         }
@@ -1406,15 +1413,10 @@ impl Write {
     pub fn audit_entry(&self, actor: &str, via: &str) -> crate::audit::Entry {
         use serde_json::{json, Value};
         let (verb, raw, to) = match &self.verb {
-            Verb::Add {
-                text,
-                priority,
-                to,
-                game,
-            } => (
+            Verb::Add { text, priority, to } => (
                 "add",
                 "",
-                json!({"text": text, "priority": priority, "to": to, "game": game}),
+                json!({"text": text, "priority": priority, "to": to}),
             ),
             Verb::Done {
                 raw,

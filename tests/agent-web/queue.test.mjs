@@ -43,26 +43,31 @@ const node = (key, label, o = {}) => ({ key, label, count: "4", sub: "p90 2h", h
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", sub: "ok" }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: null } }),
-  node("queued", "queued", { count: "272", hot: true, stopped: true, stop: "Dispatch stopped 9h50m", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
+  node("admission", "promote", { count: "0", sub: "0%" }),
+  node("queued", "queued", { count: "272", hot: true, sub: "567%", facts: ["272 items, bound 12h (5.7x)"], to: { tab: "queue", state: "ready", section: "next" } }),
+  node("dispatch", "dispatch", { count: "21", hot: true, stopped: true, sub: "106%", stop: "slots, 41 live sessions over the target of 40", facts: ["main lane held 1h04m, starved after 1h00m", "Passes, last hour: 14 held by slots", "Clears when a session ends"], to: { tab: "queue", state: "", section: "" } }),
   node("running", "running", { count: "9", problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }], to: { tab: "queue", state: "running", section: "running" } }),
   node("needs", "needs you", { count: "2", hot: true }),
   node("done", "done 24h", { count: "9" }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
-const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), worst: 2, as_of: "10:20", stale: false, reading: false, error: null, absent: false, ...o });
+const HEADLINE = "Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots. Clears when a session ends.";
+const rail = ({ nodes: over, ...o } = {}) => ({ nodes: nodes(over), worst: 4, headline: HEADLINE, as_of: "10:20", stale: false, reading: false, error: null, absent: false, ...o });
 const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qStrip()`, ctx);
 
 test("the line draws a point per step and opens no detail until one is picked", () => {
   const html = drawStrip(rail(), "https://g.example");
-  assert.equal((html.match(/data-rail="/g) || []).length, 6);
-  assert.match(html, /class="rnode stopped" data-rail="queued"/);
+  assert.equal((html.match(/data-rail="/g) || []).length, 8, "promote and dispatch are points of their own");
+  assert.match(html, /class="rnode stopped" data-rail="dispatch"/);
+  assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
   assert.equal((html.match(/rdetail/g) || []).length, 0, "the line is one row");
   assert.match(html, /as of 10:20/);
   assert.match(html, /href="https:\/\/g\.example\/d\/kb-agents-overview"/);
-  const open = drawStrip(rail(), null, "queued");
-  assert.match(open, /class="rnode stopped sel" data-rail="queued"/);
-  assert.match(open, /<div class="rstop">Stopped: Dispatch stopped 9h50m<\/div>/);
-  assert.match(open, /272 items, bound 12h \(5\.7x\)/);
-  assert.match(open, /<a class="glink" href="#queue\/next">open<\/a>/, "a step with no problems links its section");
+  const open = drawStrip(rail(), null, "dispatch");
+  assert.match(open, /class="rnode stopped sel" data-rail="dispatch"/);
+  assert.match(open, /<div class="rstop">Stopped: slots, 41 live sessions over the target of 40<\/div>/);
+  assert.match(open, /<div>main lane held 1h04m, starved after 1h00m<\/div>/);
+  assert.match(open, /<div>Clears when a session ends<\/div>/, "what ends the stop is said");
+  assert.match(drawStrip(rail(), null, "queued"), /<a class="glink" href="#queue\/next">open<\/a>/, "a step with no problems links its section");
   assert.equal((open.match(/rdetail/g) || []).length, 1);
   // NEGATIVE CONTROL: the tab slot encoded the slash, `#projects%2Fall`, which no route names.
   assert.match(drawStrip(rail(), null, "backlog"), /<a class="glink" href="#projects\/all\?s=agents">open<\/a>/, "agent backlog opens Board's agents chip");
@@ -71,7 +76,7 @@ test("the line draws a point per step and opens no detail until one is picked", 
 test("amber is a step past its bound, red one nothing can leave, and a problem alone is neither", () => {
   const html = drawStrip(rail());
   assert.match(html, /class="rnode hot" data-rail="needs"/);
-  assert.match(html, /class="rnode stopped" data-rail="queued"/);
+  assert.match(html, /class="rnode stopped" data-rail="dispatch"/);
   assert.match(html, /class="rnode" data-rail="running"/);
 });
 
@@ -316,8 +321,10 @@ test("Pipeline is said once: the worst step hues the head and is a warn line und
   try {
     const h = run(`qfl.data = ${JSON.stringify({ line: rail() })}; qfl.err = null; qfl.node = ""; qFlow()`);
     assert.equal(h.match(/Pipeline/g).length, 1, h);
-    assert.match(h, /<summary><h2 class="sec warn" id="sec-flow">Pipeline<\/h2><\/summary><div class="cline warn">queued stopped<\/div>/);
-    const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { queued: { hot: false, stopped: false } } }) })}; qFlow()`);
+    assert.match(h, /<summary><h2 class="sec warn" id="sec-flow">Pipeline<\/h2><\/summary><div class="cline bad">Bottleneck: dispatch, stopped 1h04m \(106% of 1h\): slots\. Clears when a session ends\.<\/div>/, "the snapshot's headline, red while its step is stopped");
+    const hot = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, worst: 3, nodes: { dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
+    assert.match(hot, /<div class="cline warn">queued past its bound<\/div>/, "no headline: the node's own state words it");
+    const calm = run(`qfl.data = ${JSON.stringify({ line: rail({ headline: null, nodes: { queued: { hot: false }, dispatch: { hot: false, stopped: false } } }) })}; qFlow()`);
     assert.match(calm, /<summary><h2 class="sec" id="sec-flow">Pipeline<\/h2><\/summary><div class="flow">/, "the control: nothing past its bound, no line");
   } finally { run("qfl.data = null"); }
 });
@@ -540,12 +547,14 @@ test("shut, Candidates is a heading from its counts read, made after the table's
   reply = {};
 });
 
+// What the page's one document-level toggle listener (ui.js) does before the tab's own: the fold's own state goes into the map its root was painted with.
+const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); fire("toggle", { target: { open, dataset: { k } } }); };
 test("opening Candidates reads them once; a redraw's toggle reads nothing, and shutting drops the rows", async () => {
   load();
   asked = [];
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [cand(1, { title: "a row" })], more: 0 })
     : url.startsWith("/api/queue/projects") ? [] : data;
-  const fold = (open) => fire("toggle", { target: { open, dataset: { k: "sec:candidates" } } });
+  const fold = (open) => toggle("sec:candidates", open);
   fold(true);
   await settle();
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
@@ -584,11 +593,11 @@ test("a toggle stores the fold's own state, so a click a redraw got ahead of sti
   load(data, { open: { "sec:candidates": true } });
   asked = [];
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands({ rows: [], more: 0 }) : data;
-  fire("toggle", { target: { open: true, dataset: { k: "sec:candidates" } } });
+  toggle("sec:candidates", true);
   await settle();
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
   // And a shut that lands after a redraw re-inserted it open still shuts it.
-  fire("toggle", { target: { open: false, dataset: { k: "sec:candidates" } } });
+  toggle("sec:candidates", false);
   assert.equal(run("qCandOpen()"), false);
   reply = {};
 });
@@ -688,7 +697,7 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   reply = (url) => url.startsWith("/api/queue/history") ? new Promise((r) => { land = r; }) : data;
   assert.match(draw(), /<details class="cfold" data-k="hist:w1"><summary>History<\/summary><\/details>/);
   assert.ok(!asked.some((u) => u.startsWith("/api/queue/history")), "a shut fold reads nothing");
-  const fold = (open) => fire("toggle", { target: { open, dataset: { k: "hist:w1" } } });
+  const fold = (open) => toggle("hist:w1", open);
   fold(true);
   assert.match(parts["q-list"].innerHTML, /data-k="hist:w1" open><summary>History<\/summary><div class="muted">Reading history\.\.\.<\/div>/);
   fold(true);
@@ -811,8 +820,8 @@ test("a row carries its start place and priority, a needs-you row its need, and 
     item("q2", { priority: "low", state: "waiting", waits_for: "ask OBAJTo", source: "human" }),
   ];
   const lines = [
-    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", level: "warn", to: "#queue/next" },
-    { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", level: "red" },
+    { line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#queue/next" },
+    { line: "Dispatch hold 3h00m: urgent work waits on it. Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad" },
   ];
   load({ items: rows }, { flow: lines });
   const h = draw();
@@ -821,12 +830,12 @@ test("a row carries its start place and priority, a needs-you row its need, and 
   // NEGATIVE CONTROL: a waiting item has no start place, and its title says what it needs.
   assert.match(h, /data-slug="q2"><td class="btitle"><div class="c1" title="title q2"><span class="bt">title q2<\/span><\/div><div class="c1 muted" title="ask OBAJTo">ask OBAJTo<\/div>/);
   assert.match(h, /<div class="cline qverdict warn">Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#queue\/next">open<\/a><\/div><div class="cline qverdict bad">Dispatch hold 3h00m[^<]*<\/div>/, "a line with a page links it; one without says only itself");
-  load({ items: rows }, { flow: [{ line: "Flowing.", level: "ok" }] });
-  assert.match(draw(), /<div class="cline qverdict ">Flowing\.<\/div>/, "a flowing line wears no warn hue");
+  load({ items: rows }, { flow: [{ line: "Flowing.", tone: "ok" }] });
+  assert.match(draw(), /<div class="cline qverdict ok">Flowing\.<\/div>/, "a flowing line carries the ok tone, which no rule paints: no warn or bad hue");
   // A line whose Do is a runner's pass carries that runner's Run now.
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
-    load({ items: rows }, { flow: [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", level: "red", run: "fleet-dispatch" }] });
+    load({ items: rows }, { flow: [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad", run: "fleet-dispatch" }] });
     assert.match(draw(), /qverdict bad">Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
   } finally { run("AB.rows = null"); }
 });

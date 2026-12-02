@@ -8,7 +8,7 @@ load 'common'
 
 @test "a live rule's take-recommend is answered by the judge at post, and the asker is told to proceed" {
   fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   run --separate-stderr live_post sid-1 'fix the flaky test here?'
   assert_success
@@ -24,7 +24,7 @@ load 'common'
 }
 
 @test "live answers: a shadow rule, an empty DELAY_RULES, an approval and a human call all stay with the human" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge "$(score engineering_design)"
   local id; id="$(live_post sid-a 'shadow rule?')"
@@ -53,7 +53,7 @@ load 'common'
 }
 
 @test "live answers: a row answers its type at every level up to its own, never above it" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=engineering_design@repo=0
   local id l
   for l in self repo; do
@@ -74,7 +74,7 @@ load 'common'
 
 # ar-4074 P1: one type, one row per level band: the grace window waits only where the reach is wider.
 @test "live answers: a type's second row waits at the wider level, the first answers at post, and human-only is never armed" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES='engineering_design@repo=0 engineering_design@fleet=240'
   local id l
   for l in self repo; do
@@ -99,7 +99,7 @@ load 'common'
 }
 
 @test "delay: a second row for a type must reach a higher level than its first, or it is refused and the first stands" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   local rows n=0
   for rows in 'engineering_design@fleet=0 engineering_design@repo=240' 'engineering_design@repo=0 engineering_design@repo=240' 'engineering_design@repo=0 engineering_design@self=240'; do n=$((n + 1))
     fake_judge "$(SCORE_LEVEL=repo score engineering_design)"
@@ -116,7 +116,7 @@ load 'common'
 @test "the shipped DELAY_RULES: the grace-window types answer at repo and wait 240 minutes at fleet, and no row is refused" {
   local priv="${DOTFILES_PRIVATE:-$(eval echo ~"$(id -un)")/.dotfiles-private}"
   [ -f "$priv/.config/agentctl/agents/ask-judge.conf" ] || skip "private: no ask-judge.conf under $priv, its rows unchecked"
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   AGENT_ASK_DELAY_RULES="$(. "$priv/.config/agentctl/agents/ask-judge.conf"; printf '%s' "$DELAY_RULES")"
   export AGENT_ASK_DELAY_RULES
   local type id at
@@ -140,7 +140,7 @@ load 'common'
 
 # ar-1766: a stop a session chose for itself goes to the judge like a question; approvals do not.
 @test "live answers: a session's gate is judged and answered under its cell's ceiling, a fleet one stays human" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   local gate=(--project demo --kind gate --options 'approve=merge the PR|hold=leave it open' --recommend approve
     --context 'the PR is the change under test')
@@ -186,7 +186,7 @@ judged_ask() {
   run "$AGENT_ASK" show S10; assert_line 'answered_by: judge'; refute_line --partial 'judge_audit'
   assert_equal "$(grep -lx 'kind: approval' "$d"/*.md 2>/dev/null | wc -l)" 0
   # an answer the judge gives at post posts none either
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   fake_judge "$(SCORE_LEVEL=repo score ship_deploy)"
   local id; id="$(live_post sid-p 'posted live?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line 'answered_by: judge'; refute_line --partial 'judge_audit'
@@ -227,7 +227,7 @@ audit_of() {
 }
 
 @test "live answers: malformed output is an error verdict, and a stuck call times out to one; both stay pending" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge 'not json'
   run --separate-stderr live_post sid-1 'garbled?'
@@ -250,7 +250,7 @@ audit_of() {
 @test "assume-due judges a post-timeout ask once more and answers it live; a second timeout is not tried again" {
   # 2026-11-23 oXQO9i: post's guard ended the call, and nothing judged the ask again, so it
   # stayed the human's and held the runner-score watch red (ar-2553).
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_TIMEOUT=1
   mkfifo "$BATS_TEST_TMPDIR/never"
   stuck_judge() {
@@ -285,7 +285,7 @@ audit_of() {
 }
 
 @test "override: the human's next message naming another option labels the live answer; one miss does not demote" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge "$(score ship_deploy)"
   local id; id="$(live_post sid-1 'fix it here?' 2>/dev/null)"
@@ -302,7 +302,7 @@ audit_of() {
 }
 
 @test "override: a message naming no option closes the review with none, one naming the judge's option with kept" {
-  unset AGENT_ASK_NO_JUDGE
+  sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge "$(score ship_deploy)"
   local a b
@@ -395,6 +395,7 @@ live_answer_file() {
   old P5 'reviewed live?' fix 2026-11-01T14:00:00-0800 judge $'judge_override: none\n'
   old P6 'typed in the session?' 'in session: no, wait for it' 2026-11-01T15:00:00-0800
   old N1 'decided later?' wait 2026-11-03T10:00:00-0800
+  agent_conf_set ask-judge PRECEDENTS 30
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_success
   assert_equal "${lines[0]}" 'P4 (demo): overridden live? | recommended: fix (fix it now) | the human chose: wait (leave it)'
@@ -405,15 +406,30 @@ live_answer_file() {
   # an offset is read, not compared as text: 16:59 UTC is before P4's override at 17:00 UTC
   run "$AGENT_ASK" precedents 2026-11-02T16:59:00+0000
   refute_output --partial 'P4'
-  # the cap keeps the newest
-  AGENT_ASK_PRECEDENTS=1 run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
+  # the cap keeps the newest; it is the setting runner.ask-judge.PRECEDENTS, so an override moves it
+  # over the conf line, and an unreadable value stops the read instead of becoming a default
+  agent_conf_set ask-judge PRECEDENTS 1
+  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_output --partial 'P4'
   assert_equal "${#lines[@]}" 1
+  agent_conf_set ask-judge PRECEDENTS 30
+  mkdir -p "$HOME/.agent/settings"
+  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|2|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
+  assert_equal "${#lines[@]}" 2
+  sed -i "/^runner\.ask-judge\.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"
+  agent_conf_set ask-judge PRECEDENTS lots
+  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
+  assert_failure
+  assert_output --partial 'runner.ask-judge.PRECEDENTS'
+  agent_conf_set ask-judge PRECEDENTS 30
   # in the judge's input, by the ask's own created time
   fake_judge "$(score knowledge)"
+  sandbox_runner_off ask-judge   # post must not judge at once; judge_now switches it on for one call
+  judge_now() { sandbox_runner_on ask-judge; "$AGENT_ASK" judge "$@"; local rc=$?; sandbox_runner_off ask-judge; return $rc; }
   local id; id="$(post demo 'quarantine this flake?')"
   sed -i 's/^created: .*/created: 2026-11-02T10:00:00-0800/' "$d/$id.md"
-  "$AGENT_ASK" judge "$id"
+  judge_now "$id"
   run cat "$BATS_TEST_TMPDIR/judge.calls"
   assert_output --partial '## Past disagreements'
   assert_output --partial 'P1 (demo): quarantine the flake?'
@@ -422,9 +438,20 @@ live_answer_file() {
   rm "$BATS_TEST_TMPDIR/judge.calls"
   id="$(post demo 'first of its kind?')"
   sed -i 's/^created: .*/created: 2026-10-01T10:00:00-0800/' "$d/$id.md"
-  "$AGENT_ASK" judge "$id"
+  judge_now "$id"
   run cat "$BATS_TEST_TMPDIR/judge.calls"
   refute_output --partial '## Past disagreements'
+  # an unreadable cap is an error verdict and no call, never a judge run without the precedents
+  rm "$BATS_TEST_TMPDIR/judge.calls"
+  agent_conf_set ask-judge PRECEDENTS lots
+  id="$(post demo 'judged blind?')"
+  run --separate-stderr judge_now "$id"
+  assert_failure
+  [[ "$stderr" == *'runner.ask-judge.PRECEDENTS'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: error'
+  assert_line 'judge_reason: the precedents could not be read (runner.ask-judge.PRECEDENTS)'
 }
 
 @test "precedents: the jq count does not grow with the asks, so the judge's 30s guard is not spent on them" {
@@ -440,6 +467,7 @@ live_answer_file() {
   count() { rm -f "$BATS_TEST_TMPDIR/jq.calls"
     PATH="$BATS_TEST_TMPDIR/shim:$PATH" run "$AGENT_ASK" precedents 2026-11-02T10:00:00-0800
     assert_success; wc -l < "$BATS_TEST_TMPDIR/jq.calls"; }
+  agent_conf_set ask-judge PRECEDENTS 30
   many 1 5; local few; few="$(count)"
   many 6 60; local lots; lots="$(count)"
   assert_equal "$lots" "$few"

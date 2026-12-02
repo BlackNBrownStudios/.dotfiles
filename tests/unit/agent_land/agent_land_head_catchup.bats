@@ -354,7 +354,7 @@ load 'common'
   printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
-  printf '%s\n' '@@ -150,2 +150,3 @@ fn' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -165,2 +165,3 @@ fn' >"$NOTES_FIXTURE/hunks.base"
   printf '%s\n' '@@ -120 +120 @@ fn' '@@ -170,0 +171,4 @@ fn' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (.local/bin/fleet-dispatch); merging it up and re-checking'
@@ -369,7 +369,7 @@ load 'common'
   printf '%s\n' '@@ -7000 +7000 @@' >"$NOTES_FIXTURE/hunks.base.fleet-dispatch"
   printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head.fleet-dispatch"
   printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.base.agent-queue"
-  printf '%s\n' '@@ -90,0 +91,3 @@' >"$NOTES_FIXTURE/hunks.head.agent-queue"
+  printf '%s\n' '@@ -97,0 +98,3 @@' >"$NOTES_FIXTURE/hunks.head.agent-queue"
   run "$LAND" 42 --item ship
   assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head, but it changes files the head changes (.local/bin/agent-queue); merging it up and re-checking'
   moved_again 2 3
@@ -378,7 +378,7 @@ load 'common'
 @test "hunks exactly HUNK_NEAR lines apart are near: merged up and re-checked (ar-6682)" {
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
-  printf '%s\n' '@@ -140 +140 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -105 +105 @@' >"$NOTES_FIXTURE/hunks.base"
   printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head"
   printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
@@ -388,7 +388,7 @@ load 'common'
 @test "hunks HUNK_NEAR + 1 lines apart are far: that green head lands behind the move (ar-6682)" {
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
-  printf '%s\n' '@@ -141 +141 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -106 +106 @@' >"$NOTES_FIXTURE/hunks.base"
   printf '%s\n' '@@ -100 +100 @@' >"$NOTES_FIXTURE/hunks.head"
   printf '0\n1\n3\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship

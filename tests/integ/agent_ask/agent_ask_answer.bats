@@ -99,10 +99,23 @@ relay_fixture() { # <kind> <text> <shown>
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'merge it' "$id" park
   assert_failure 1; assert_output --partial 'contain: merge it'
   refute_output --partial "line per ask"
-  # The quote is there, but about another ask: the id is in neither what they saw nor said.
-  relay_fixture answer 'Park them' 'Ask zzzzzz: park something else?'
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
+  # The quote is there but the session showed another ask: a plain ask still takes it (an upfront "do it"
+  # covers asks shown later), and one at the human floor does not (ar-7270).
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  local fl; fl="$("$AGENT_ASK" post --project demo --options 'go=go|no=no' 'change the ask-judge policy?')"
+  relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
   assert_failure 1; assert_output --partial 'is in neither what the human was shown nor their words'
+  run "$AGENT_ASK" show "$fl"; assert_line 'status: pending'; refute_output --partial 'relayed'
+  relay_fixture typed 'do it' "Ask $fl: change the ask-judge policy? go or no"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
+  assert_success
+  unset AGENT_ASK_PROMPT
+  local pl; pl="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait?')"
+  relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$pl" park
+  assert_success
+  relay_fixture answer 'Park them' "Ask $id: park the 611 rows?"
   # No human entry after the ask (agent-panel prints nothing and exits 1): refused.
   rm "$NOTES_FIXTURE/agent-panel.human"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
@@ -136,7 +149,7 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'wait for CI' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'wait for CI' "$id" park
   assert_failure 1; assert_output --partial "does not pick 'park'"
-  assert_output --partial "line per ask and take their yes"
+  refute_output --partial "line per ask"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
   # A fragment of a longer message that names the option does not pick it when the whole message names another.
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"
@@ -408,7 +421,7 @@ relay_fixture() { # <kind> <text> <shown>
 # 2026-11-10 audit: an answer to a held ask filed a board row for work the queue already held, and the
 # item waited up to 15 minutes for the timer's dispatch pass. Now the answer is a wake (dispatch-event-wake).
 @test "answer: the human's answer to an ask queue items hold files no board row and wakes a dispatch kick; a dead-end ask files one row" {
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   wake="$FLEET_DISPATCH_DIR/.wake"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
@@ -437,7 +450,7 @@ relay_fixture() { # <kind> <text> <shown>
 }
 
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local a
   a="$("$AGENT_ASK" post --project demo --options 'go=run it now|later=run it later' 'held?')"
@@ -450,7 +463,7 @@ relay_fixture() { # <kind> <text> <shown>
 # ar-6242: VZtnyM's answer ran its reopen resume, which deferred to a board row held on the ask, and
 # the asker's own waiting item ar-5519 sat 11 hours unstarted until a session requeued it by hand.
 @test "answer: each waiting item the ask names goes back to the queue with the decision; a live or still-asking one stays" {
-  unset AGENT_ASK_NO_RESUME
+  sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local AQ="$AGENT_ASK_QUEUE_CMD" id task s

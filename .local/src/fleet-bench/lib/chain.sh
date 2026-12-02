@@ -7,7 +7,7 @@
 wants_stats() {
   [ -r "$BENCH_INGEST" ] || return 1
   jq -Rnc --arg since "$(date -d "@$(( $1 - CHAIN_DAYS * 86400 ))" +%F)" --argjson fix "$FIX_SINCE" "$JQ_LIB"'
-    [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or ((try ((.ts // "") | sub("\\.[0-9]+"; "") | iso_epoch) catch $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
+    [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or (((.ts | epoch) // $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
          | {from: (.from // "?"), stamped: ($want or ((.text // "") | test("#requested")))}] as $w
     | {total: ($w | length), unstamped: ($w | map(select(.stamped | not)) | length),
        by_project: ($w | group_by(.from) | map({key: .[0].from, value: {total: length, unstamped: map(select(.stamped | not)) | length}}) | from_entries)}' "$BENCH_INGEST"
@@ -62,11 +62,12 @@ lead_time_json() {
 # request_to_live_h reads its value only then (a lead time over a ledger that misses half the
 # merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge.
 lead_untrusted() {
-  local kv=$1 k v min
+  local kv=$1 k v min bars
+  bars=$(kpi_lines)
   for k in $BENCH_LEAD_TRUST; do
     v=$(sed -n "s/^$k=//p" <<<"$kv" | tail -1)
     [ "$v" != - ] || continue
-    min=$(sed -n "s/^${k}_min=//p" "$KPI_THRESHOLDS" 2>/dev/null | tail -1)
+    min=$(sed -n "s/^${k}_min=//p" <<<"$bars" | tail -1)
     if [ -z "$min" ]; then echo "$k ${v:-?} (no min)"
     elif ! awk -v v="$v" -v m="$min" 'BEGIN { exit !(v ~ /^[0-9.]+$/ && v + 0 >= m + 0) }'; then echo "$k ${v:-?} (min $min)"; fi
   done
@@ -198,7 +199,7 @@ row_reopens() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
   { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
     reduce (inputs | fromjson? | select((.id // "") != "" and (.from // "") != "" and (.ts | type) == "string")
-        | {k: "\(.from):\(.id)", t: (.ts | sub("\\.[0-9]+"; "") | try iso_epoch catch empty)}) as $e ({};
+        | {k: "\(.from):\(.id)", t: (.ts | epoch // empty)}) as $e ({};
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
 }
 
@@ -215,11 +216,11 @@ chain_links() {
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") --argjson reopens "$reopens" "$JQ_LIB$rt"'
+     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
-    ($b[0].open_of? // null) as $parents
+    ($b[0].open_of? // null) as $parents | $r[0] as $reopens
     # a parent id -> the newest day a child of it was done in the window (the feed'"'"'s done rows; a dup close took no work)
     | (reduce (($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
         | (.tags // [])[] | strings | select(startswith("of/")) | [ltrimstr("of/") | ascii_downcase, $c]) as [$k, $c]
@@ -235,12 +236,13 @@ chain_links() {
     | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
       "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
-      "board_orphan_started=\(n(if $a == null or $b == null then null else ($a | map(rowkey | strings) | INDEX(.)) as $live
-        | $agent | map(select(.state == "doing" and ($live["\(.project):\(.id)"] | not))) | length end))",
-      "merged_open_rows=\(n(if $d == null or $b == null or ($parents | type) != "object" then null
-        else $d | map(select(landed)
+      "board_orphan_started=\(n(if $a == null or $b == null then null else ($a + $g) as $own
+        | $agent | map(select(.state == "doing" and (row_owned($own) | not))) | length end))",
+      "merged_open_rows=\(n(if $a == null or $d == null or $b == null or ($parents | type) != "object" then null
+        else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
+          | $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
-            | select(any(rowkey | strings; $open[.] != null and $parents[split(":")[-1] | ascii_downcase] == null
+            | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or (($reopens[.] // 0) <= $f
                   and ($open[.].requested != true
                     or ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F")))))))) | length end))",
@@ -287,7 +289,7 @@ chain_prio() {
   if pd=$(prio_defaults) && [ -n "$pd" ]; then jq -r '"prio_default=\(.total)"' <<<"$pd"; else echo "prio_default=?"; fi
 }
 
-# chain_local <now> -> doctor_fail, estimated_token_share and copy_stock_over, read from local files, and dup_pairs, counted now
+# chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
   local t=$1 dups night
   # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
@@ -298,7 +300,10 @@ chain_local() {
   if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
   # the newest night only: a runner that stopped must read ?, never an older night's count as now
   night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -n "$night" ] && [ -r "${night}stock.txt" ]; then echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"; else echo "copy_stock_over=?"; fi
+  if [ -z "$night" ] || [ ! -r "${night}stock.txt" ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
+  echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"
+  # a night from before shape-grow printed the count has no line, so it reads ?, never 0
+  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "${night}stock.txt"
 }
 
 # chain_routes -> routes_unresolved
@@ -323,13 +328,16 @@ chain_pipeline() {
 }
 
 # inbox_lines -> the lines that wait untriaged, one JSON array of their texts: the outbox plus every
-# project's `## Inbox`. pipeline_json counts them and ages each from the intake record.
+# project's `## Inbox`. pipeline_json counts them and ages each from the intake record. The outbox
+# goes to jq as a file, never --arg: one argument is capped at 128 KB (MAX_ARG_STRLEN), and a
+# 276 KB outbox made jq fail to start, so the inbox step read null (ar-7260). printf is a bash
+# builtin, so it takes the outbox with no exec and no cap; an external command there brings the cap back.
 inbox_lines() {
   local out p
   out=$($BENCH_NOTES_CMD outbox list) || return 1
   for p in $(bench_read $BENCH_PROJECTS_CMD | jq -r '.[].name'); do
     $BENCH_NOTES_CMD ptask "$p" inbox --json 2>/dev/null || :
-  done | jq -sc --arg out "$out" '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
+  done | jq -sc --rawfile out <(printf '%s' "$out") '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
 }
 
 # ingest_flow <now> -> {doors, out} over the 24h of the notes ingest record before <now>; fails when
@@ -349,7 +357,7 @@ ingest_flow() {
   # the date prefix is a cheap first cut, two days back so no time zone loses an event; the epoch decides
   jq -Rnc --argjson t "$1" --arg day "$(date -d "@$(($1 - 172800))" +%F)" --argjson runners "$runners" "$JQ_LIB"'
     [inputs | fromjson? | objects | select((.ts | type) == "string" and .ts[0:10] >= $day)
-     | select((.ts | sub("\\.[0-9]+"; "") | try iso_epoch catch 0) as $e | $e > $t - 86400 and $e <= $t)] as $ev
+     | select(((.ts | epoch) // 0) as $e | $e > $t - 86400 and $e <= $t)] as $ev
     | {doors: ([$ev[] | select(.action | IN("added", "filed")) | {door: door($runners), line: (.action == "added" and .stage == "intake")}]
                | group_by(.door) | map({door: .[0].door, rows: map(select(.line | not)) | length, lines: map(select(.line)) | length})
                | sort_by([-(.rows + .lines), .door])),
@@ -403,7 +411,7 @@ pipeline_json() {
     | jq -sc 'map(select(.stage == "intake" or .action == "land-failed") | {ts, action, text, why})')
   acts=null; [ -r "$BENCH_PASSES" ] && acts=$(tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES" \
     | jq -Rnc '[inputs | fromjson? | objects | select((.ts | type) == "string")]')
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   bench_profile && prof=$BENCH_PROFILE
   ev=$(ingest_flow "$t") || ev=null
   jq -cn --argjson t "$t" --arg steps "$PIPELINE_STEPS" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
@@ -411,7 +419,7 @@ pipeline_json() {
      --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") \
      --slurpfile b <(printf '%s' "$board") --slurpfile r <(printf '%s' "$rec") --slurpfile v <(printf '%s' "${verdicts:-null}") \
      --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile q <(printf '%s' "${adm:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
-    def epoch: strings | sub("\\.[0-9]+"; "") | try iso_epoch catch empty;   # Z or a local offset
+    def ts_epoch: strings | epoch // empty;   # fmt.sh epoch, and nothing for a missing or unreadable time
     def mins: ($t - .) / 60 | floor;
     def pct($p): sort | if length == 0 then null else .[([length * $p / 100 | ceil, 1] | max) - 1] end;
     def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
@@ -423,10 +431,10 @@ pipeline_json() {
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
       else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
     $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v
-    | ($g[0] | if . == null then null else map(. + {e: (.ts | epoch)}) end) as $g
+    | ($g[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)}) end) as $g
     | $q[0] as $q
-    | ($p[0] | if . == null then null else map(. + {e: (.ts | epoch)} | select(.e > $t - 86400)) end) as $p
-    | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | epoch | mins)} end;
+    | ($p[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)} | select(.e > $t - 86400)) end) as $p
+    | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | ts_epoch | mins)} end;
     ($a // [] | map(rowkey | strings) | INDEX(.)) as $live
     | ($b // [] | map(select(on_board($prof) and ($live["\(.project):\(.id)"] | not)))) as $open
     | $stop.since as $since
@@ -437,7 +445,7 @@ pipeline_json() {
                     why: (if $g == null then null else [$g[] | select(.e > $t - 86400 and (.action | IN("dup", "dropped", "refused", "left", "sweep-stopped"))) | .action] | tally end)} end),
        backlog: (if $b == null or $a == null or $prof == "" then null
                  else ($v // [] | map(select(.lane == "agent")) | map({key: "\(.project):\(.key)", value: .}) | from_entries) as $vk
-                   | $open | {n: length, ages: map((.since // "") + "T00:00:00Z" | epoch | mins),
+                   | $open | {n: length, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
                        why: (if $v == null then null else map($vk["\(.project):\(.id)"] | if . then "\(.verdict): \(.rule)" else "no verdict yet" end) | tally end)} end),
        admission: (if $q == null then null else {n: $q.held, ages: [], why: ($q.why | to_entries | map({reason: .key, n: .value}) | top)} end),
        queued: (held("queued"; "ready") | if . == null then . else . + {why: ($a | map(select(.state == "queued")
@@ -446,11 +454,11 @@ pipeline_json() {
                   else {n: $hr.runnable, ages: [],
                         why: (if $p == null then null else ($p | map(select(.e > $t - 3600) | pass_why))
                               | if length == 0 then [{reason: "no pass in the last hour", n: 0}] else tally end end)} end),
-       running: (held("running"; "started") | if . == null or $d == null then . else . + {why: ($d | map(select((.finished | epoch) > $t - 86400) | .end_reason | strings) | tally)} end),
+       running: (held("running"; "started") | if . == null or $d == null then . else . + {why: ($d | map(select((.finished | ts_epoch) > $t - 86400) | .end_reason | strings) | tally)} end),
        review: (held("review"; "review") | if . == null or $g == null then . else . + {why: ([$g[] | select(.e > $t - 86400 and .action == "land-failed")
                   | "land failed, " + (.why // "" | split(" (")[0] | gsub("[0-9]+"; "N") | .[0:60])] | tally)} end),
        waiting: held("waiting"; "waiting"),
-       done: (if $d == null then null else {n: ($d | map(select((.finished | epoch) > $t - 86400)) | length), ages: []} end)} as $now
+       done: (if $d == null then null else {n: ($d | map(select((.finished | ts_epoch) > $t - 86400)) | length), ages: []} end)} as $now
     | ($r.steps // [] | INDEX(.step)) as $flow
     | [$steps | split(" ")[] | . as $s | $now[$s] as $w | ($flow[$s] // {}) as $f
        | (($lim["step_age_p90_\($s)_max"] | numbers) // null) as $bound | ($w.ages // [] | pct(90)) as $p90
@@ -516,7 +524,7 @@ pipeline_check() {
            | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
     owner) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
-    chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(grep -E '^[a-z0-9_]+=' "$KPI_THRESHOLDS" | kv_json)
+    chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
       out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" 2>/dev/null | jq -er --argjson lim "$lim" '
         select(.chain.h24 | objects) | (($lim.chain_handoff_p90_max | numbers) // 60) as $b
         | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)

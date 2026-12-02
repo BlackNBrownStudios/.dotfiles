@@ -17,7 +17,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 STORAGE_BUCKETS="${STORAGE_BUCKETS:-${XDG_CONFIG_HOME:-$HOME/.config}/storage/buckets}"
 STORAGE_CACHE="${STORAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/storage}"
 STORAGE_CRIT="${STORAGE_CRIT:-90}"               # use% at which a drive (and the bar) goes red
-STORAGE_NET_TIMEOUT="${STORAGE_NET_TIMEOUT:-2}"  # seconds before a network mount counts as hung
+STORAGE_NET_TIMEOUT="${STORAGE_NET_TIMEOUT:-2}"  # mechanism: seconds before a network mount counts as hung
 STORAGE_TOP="${STORAGE_TOP:-8}"                  # rows in the tooltip's "Biggest" section
 STORAGE_ICON="${STORAGE_ICON:-$''}"        # the glyph the built-in disk module used
 

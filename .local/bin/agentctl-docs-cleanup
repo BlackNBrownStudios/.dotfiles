@@ -10,7 +10,7 @@
 # with drift and no pass already open (skills, docs, dups, chains, knowledge) it files one pass that
 # runs the docs-cleanup skill on that area of the baseline, under the slug docs-cleanup-pass-<area>.
 # Only the board fills the queue (QUEUE.md "Admission"), so each pass is a board row (agent-queue
-# exit 5) that fleet-dispatch promotes and starts, so an unattended pass starts only on an account
+# exit 5; a runner's row waits in the outbox until inbox-triage files it) that fleet-dispatch promotes and starts, so an unattended pass starts only on an account
 # under its weekly pace. The session lands its area's fixes by PR.
 #
 # It replaced the weekly propose-only skill-refine runner: six reports (2026-09-28 to 11-02) while
@@ -65,7 +65,8 @@ fi
 # such row it exits 2 with no JSON, so a lost baseline reads FAILED, never "no drift".
 snap dups --dups --check --json
 # The copy stock of each repo in copy-stock-repos (default: the two dotfiles checkouts) against
-# copy-stock-baseline: `over` lines are the copy_stock_over KPI, not drift a pass fixes. A scan that cannot
+# copy-stock-baseline: `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one,
+# not drift a pass fixes. A scan that cannot
 # run (exit 2: a baseline not deployed yet, a missing checkout; 124: the timeout) is no reason to skip the pass:
 # it leaves no stock.txt, so the KPI reads ?, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
@@ -218,6 +219,12 @@ for a in $AREAS; do
         0) filed+=("queued $slug") ;;
         5) rboard='' rid=''
            IFS=: read -r rboard rid < <(sed -n '/^held [^ ]* -> \([^ ]*:[^ ]*\).*/{s//\1/p;q;}' <<<"$out")
+           # A runner's row waits in the outbox (ar-7103 P5, #4300): the add prints `inboxed <slug> -> inbox`
+           # and no row id, and inbox-triage files the board row. There is no row to follow, so the pass is
+           # filed with no ROWF line; the next night's add lands on the same outbox line or its open twin.
+           if [ -z "${rid:-}" ] && grep -qF "inboxed $slug -> " <<<"$out"; then
+               filed+=("sent $slug to the outbox, inbox-triage files its board row"); continue
+           fi
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;

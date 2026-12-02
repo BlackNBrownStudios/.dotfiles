@@ -299,6 +299,19 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
 
+# 2026-12-01: let-do-a-pass-dapper-forest-p2's session ended with #4377 open and green in open_pr:, and it failed
+# "no PR", stopping its chain. NEGATIVE CONTROL: with item_with_branch_pr reading only pr: and the branch, it fails.
+@test "reap: an item whose session is gone with only open_pr: parks in review on that PR, not failed" {
+  pr_item OPEN
+  sed -i 's/^pr: /open_pr: /' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item fix-crash'
+  [ -n "$(qitem review fix-crash)" ] || fail "a gone session's open_pr: did not park it in review"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .pr)" "o/game#12"
+  grep -qF "its open_pr: PR o/game#12 recorded" "$FLEET_DISPATCH_DIR"/log.md || fail "recorded PR not logged"
+}
+
 @test "reap: an open_pr: never replaces the pr: an item already records (ar-4551)" {
   pr_item OPEN
   sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
@@ -342,6 +355,39 @@ load 'common'
   assert_equal "$(qfield "$(qitem running noted)" note)" 'no session recorded: nothing watches this item; agent-queue claim it from a session, or close it; was: waiting on the vendor'
   run cmd_reap
   refute_output --partial 'flagged queue item noted'
+}
+
+# ar-7266: a phase another piece of work landed had no way to close, so its session cancelled the item and the cancel
+# guard asked the human "drop the duplicate?". NEGATIVE CONTROLS: an open line, an unmerged PR, the item's own PR and no plan.
+@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR, its own PR or no plan leaves it (ar-7266)" {
+  pr_item OPEN
+  rm "$(qitem running fix-crash)"
+  plan="$SANDBOX/landed-plan.md"
+  printf '# p\n\n## Phases\n\n- [x] P1 one (#12)\n- [ ] P2 two\n- [x] P3 three, by other work (o/game#12)\n- [x] P4 four, ticked with no PR\n- [x] P5 five (#12)\n' > "$plan"
+  for s in lp-p13:"1 3" lp-p2:2 lp-p4:4 lp-own:5; do
+    agent-queue add --project game --slug "${s%%:*}" "phase ${s#*:}" >/dev/null
+    agent-queue set "${s%%:*}" plan="$plan" phases="${s#*:}" >/dev/null
+  done
+  agent-queue set lp-own open_pr=o/game#12 >/dev/null
+  agent-queue add --project game --slug noplan "no plan" >/dev/null
+  # Ticked, but #12 is open: nothing closes, and each waiting item is logged once, not on every pass.
+  run cmd_reap
+  assert_success
+  for s in lp-p13 lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s moved while #12 is open"; done
+  run cmd_reap
+  assert_equal "$(grep -c 'queue item lp-p13: its phases are ticked as landed by other work, but PR o/game#12 OPEN, not merged' "$FLEET_DISPATCH_DIR/log.md")" 1
+  grep -q 'queue item lp-p2:\|queue item lp-p4:\|queue item noplan:' "$FLEET_DISPATCH_DIR/log.md" && fail "logged an item whose lines are not all ticked with a PR"
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed queue item lp-p13 (landed by o/game#12)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-p13.md)
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" outcome)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|unrated|o/game#12|$OID"
+  [ ! -e "$FLEET_DISPATCH_DIR/landed-wait/lp-p13" ] || fail "the closed item's wait stamp was kept"
+  for s in lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
+  assert_equal "$(agent-queue show lp-own --json | jq -r '.pr // ""')" ""
+  run cmd_reap
+  assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
 }
 
 @test "reap leaves an item with no session alone inside its start grace" {

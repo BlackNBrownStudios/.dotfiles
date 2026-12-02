@@ -284,7 +284,7 @@ local_share() {
   local cores load pend
   cores=$(pace_cores)
   read -r load _ < <(pace_load "$cores")
-  read -r _ pend < <(pending_load)
+  read -r _ pend < <(pending_load "$cores")
   room_share "${LOCAL_FREE:-$TARGET}" "$TARGET" "$load" "$cores" "$(mem_avail_pct)" "$pend"
 }
 
@@ -317,19 +317,19 @@ place_host() {
 # nothing paged. agent-panel is no witness: it does not check that a transcript exists.
 # Nothing when the worker does not answer. stdin: the active queue as `agent-queue list --json`, read once
 # for every worker. One find over main's projects dir, which `claude-acct link` shares into every account
-# (so a session moved between accounts is still found), plus each account's own for one not linked yet;
-# -H follows a start point that is that shared link.
+# (so a session moved between accounts is still found), plus every account's own in the accounts file for
+# one not linked yet, whatever its item records; -H follows a start point that is that shared link.
 stuck_on() {
-  local started acct sids s n=0 rc=0 found items=() names=() dirs=(.claude/projects)
-  while IFS=$'\037' read -r started acct sids; do
+  local started sids s name d n=0 rc=0 found items=() names=() dirs=(.claude/projects)
+  while IFS=$'\037' read -r started sids; do
     past_reap_grace "$started" || continue
     items+=("$sids")
-    case "$acct" in '' | main) ;; *) dirs+=("$acct/projects") ;; esac
     for s in $sids; do names+=(-o -name "$s.jsonl"); done
   done < <(jq -r --arg h "$1" '
     select(.host == $h and .state != "queued" and (.agent // "claude") == "claude" and (.sessions // "") != "")
-    | [(.started // ""), (.account // ""), .sessions] | join("\u001f")' 2>/dev/null)
+    | [(.started // ""), .sessions] | join("\u001f")' 2>/dev/null)
   [ ${#items[@]} -gt 0 ] || { echo 0; return 0; }
+  while IFS=$'\037' read -r name d; do [ -z "$d" ] || dirs+=("${d#"$HOME"/}/projects"); done < <(accounts)
   mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | sort -u)
   # A dir missing there is find's rc 1, not an answer missing; 255 is ssh's own.
   found=$(fleet_host_run "$1" find -H "${dirs[@]}" -maxdepth 2 \( "${names[@]:1}" \) -printf '%f\n' 2>/dev/null) || rc=$?

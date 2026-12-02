@@ -135,7 +135,7 @@ impl TaskView {
             _ if self.running.is_some() => "a write is still running",
             None => "no row selected",
             Some(r) if r.lane == "playtest" && !playtest_ok => {
-                "a playtest check has no state, version or edit: d done, x drop"
+                "a playtest check has no add, state, version or edit: d done, x drop"
             }
             Some(r) if r.state == "done" => "a closed row: o opens it on its sheet",
             Some(r) => {
@@ -169,7 +169,6 @@ impl TaskView {
                     text: p.text,
                     priority: hub_core::priority::row_default().into(),
                     to: None,
-                    game: r.game.clone().filter(|_| r.lane == "playtest"),
                 },
             ),
             Kind::Move => {
@@ -297,7 +296,7 @@ impl TaskView {
                 self.said = None;
             }
             KeyCode::Char('a') => {
-                if let Some(r) = self.target(f, true) {
+                if let Some(r) = self.target(f, false) {
                     self.prompt = prompt(Kind::Add, r);
                 }
             }
@@ -1094,25 +1093,25 @@ pub(crate) mod tests {
         assert_eq!(v.selected(&f).unwrap().lane, "playtest");
         assert_eq!(v.key(key('s'), Some(&f), 10), Ask::Done);
         assert!(matches!(&v.said, Some(Err(e)) if e.contains("playtest")));
+        // the playtest lane is retired: nothing adds a check there
+        assert_eq!(v.key(key('a'), Some(&f), 10), Ask::Done);
+        assert!(v.prompt.is_none(), "no add on a playtest row");
+        v.key(key('k'), Some(&f), 10);
+        let sel = v.selected(&f).unwrap().clone();
+        assert_ne!(sel.lane, "playtest");
         v.key(key('a'), Some(&f), 10);
         // Every letter types while the prompt is open, q and the tab digits too.
         typed(&mut v, &f, "q1 menu sticks #urgent");
-        assert!(text(&f, &v, 160).contains("Add to bnb/demo (playtest)"));
         let Ask::Write(label, w) = enter(&mut v, &f) else {
             panic!("add runs")
         };
-        assert_eq!(label, "add to bnb/demo (playtest)");
-        assert_eq!(
-            tasks::argv(&w).unwrap()[5..],
-            [
-                "--playtest",
-                "add",
-                "--game",
-                "demo",
-                "--",
-                "q1 menu sticks #urgent"
-            ]
+        assert_eq!(label, format!("add to {} ({})", group(&sel), sel.lane));
+        let a = tasks::argv(&w).unwrap();
+        assert!(
+            a.ends_with(&["--".into(), "q1 menu sticks #urgent".into()]),
+            "{a:?}"
         );
+        assert!(a.contains(&"add".to_string()) && !a.contains(&"--playtest".to_string()));
 
         v.running = Some("add".into());
         v.key(key('a'), Some(&f), 10);

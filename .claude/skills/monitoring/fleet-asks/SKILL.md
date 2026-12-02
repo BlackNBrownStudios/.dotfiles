@@ -42,8 +42,8 @@ Before an ask that hands the human an action (run, click, sign in, label, merge,
 
 ## Relay the human's answer
 
-- In an attended session, when the human answers asks in their own words, end the message with one `<id> <option>` line per ask (for example `jDj89B not-now`) and ask for a yes. Their plain yes posts each with `agent-ask answer --by human --quote '<their yes>' <id> <option>` (#3830 matches the yes to the lines they were shown).
-- If the reply changes or drops one ("yes but skip Xbox"), show the corrected list and ask again. Never explain the matcher or the wording it needs to the human.
+- In an attended session, when the human's message says go ("do it", "go off your recs"), post each pick you hold with `agent-ask answer --by human --quote '<their words>' <id> <option>` and report what was done; never ask for a separate yes (their words must follow the ask's creation, not its showing, and need not name it). Only an ask at the `human_floor` (the judge's own authority, or work the human asked for) is shown back as an `<id> <option>` line and waits for a yes given after it. Why: 2026-12-01 a go on recs took three more yeses (ar-7270).
+- If the reply changes or drops one ("but skip Xbox"), post the rest and show the corrected line. Never explain the matcher or the wording it needs to the human.
 
 ## Review the backlog
 
@@ -85,4 +85,4 @@ A fact settles a pending ask (the tool is installed, the PR merged, the run rebu
 - Do not answer an ask on the human's behalf, or file one to get approval you already have.
 - Do not ask the human for a credential to a service we run: mint it through its admin path into SOPS, by its row in home-config `docs/credentials.md`; a service with no row yet gets its steps written into its README and a row. Ask only for an outside account (GitHub, stores, brokers, SaaS) or the human's own login.
 - Do not edit files under `~/.agent/asks/` by hand; use the verbs.
-- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. `AGENT_ASK_NO_RESUME` and `AGENT_ASK_NO_JUDGE` are for test sandboxes only.
+- Do not run `answer`, `ask-resume` or `sweep` as an experiment: answering is starting a session. The switches `runner.ask-resume.ENABLED` and `runner.ask-judge.ENABLED` (`agentctl disable ask-resume`) stop the resume and the judge; the test sandbox sets both off.

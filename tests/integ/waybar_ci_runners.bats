@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # ci_runners.sh: the waybar CI chip. It renders `hub ci --json` .glance, the slot model
 # hub-core computes for every CI surface. What these pin: the bar is
-# `CI run <running> wait <waiting>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
+# `CI r:<running> q:<waiting>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
 # runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, then one row per machine (no CI POOL block) with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block) and the next waiting job that fits it (red past the load chip's HOT_RATIO), under it one line per
 # run there in words, the 1h and 5h pass rates in the head, the idle Forgejo pods, the RUNS WAITING table, the Unity pool and GitHub's own runners under the parts line, the pods waiting for room on a line, down and
@@ -65,17 +65,17 @@ bare() { bar | sed -E 's/<[^>]+>//g'; }
 tip()  { jq -r .tooltip <<< "$output"; }
 plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 
-@test "the bar is CI run <running> wait <waiting> behind dim labels, nothing else" {
+@test "the bar is CI r:<running> q:<waiting> behind dim labels, nothing else" {
   run "$MODULE"
   assert_success
-  assert_equal "$(bar)" "<span color='#7f7f7f'>CI run </span>2 <span color='#7f7f7f'>wait </span>2"
+  assert_equal "$(bar)" "<span color='#7f7f7f'>CI r:</span>2 <span color='#7f7f7f'>q:</span>2"
   assert_equal "$(jq -r .class <<< "$output")" ok
 }
 
-@test "an empty queue reads wait 0" {
+@test "an empty queue reads q:0" {
   glance '{"level": "ok", "queued": 0, "busy": 0}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI run 0 wait 0"
+  assert_equal "$(bare)" "CI r:0 q:0"
   assert_equal "$(jq -r .class <<< "$output")" ok
 }
 
@@ -119,7 +119,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 @test "the bar never shows the units taken; the hover head does" {
   glance '{"level": "ok", "busy": 6, "queued": 9, "units": {"total": 64, "taken": 6.4, "brief": "taken 6.4/64 units (10%)"}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI run 6 wait 9"
+  assert_equal "$(bare)" "CI r:6 q:9"
   assert_equal "$(plain | sed -n 2p)" "6 running, 9 queued (oldest 15m), taken 6.4/64 units (10%), 4 done 24h, 75% passed"
 }
 
@@ -156,7 +156,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   jq '.red = ["Build desktop (game) needs [unity-build]: no online runner holds unity-build"]' "$FX/ci.json" > "$FX/x" && mv "$FX/x" "$FX/ci.json"
   run "$MODULE"
   assert_equal "$(jq -r .class <<< "$output")" ok
-  assert_equal "$(bare)" "CI run 2 wait 2"
+  assert_equal "$(bare)" "CI r:2 q:2"
   [[ "$(bar)" != *"#ef5734"* ]]
   assert_equal "$(tip | sed -n 4p)" "<span color='#ef5734'>Build desktop (game) needs [unity-build]: no online runner holds unity-build</span>"
   run plain
@@ -168,7 +168,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   glance '{"level": "nodata", "alert": "nodata", "up": 0, "expected": 0, "parts": []}'
   run "$MODULE"
   assert_equal "$(jq -r .class <<< "$output")" ok
-  assert_equal "$(bare)" "CI run 2 wait 2"
+  assert_equal "$(bare)" "CI r:2 q:2"
   assert_equal "$(tip | sed -n 3p)" "ci: no data"
 }
 
@@ -293,16 +293,16 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_equal "$(plain | sed -n 2p)" "2 jobs running, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
 }
 
-@test "the bar reads run, runs waiting and the drain ETA as 1h50m; jobs waiting and no ETA without them" {
+@test "the bar reads running and runs waiting, never the drain ETA (the hover has it, ar-6738 overflowed the bar)" {
   glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 6600, "per_hour": 330, "why": null}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI run 41 wait 32 (~1h50m)"
+  assert_equal "$(bare)" "CI r:41 q:32"
   glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 1500, "per_hour": 330, "why": null}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI run 41 wait 32 (~25m)"
+  assert_equal "$(bare)" "CI r:41 q:32"
   glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "no unity job done in 1h"}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI run 41 wait 32"
+  assert_equal "$(bare)" "CI r:41 q:32"
 }
 
 @test "RUNS WAITING is one row per run, oldest first, its title cut, and a count of the rest" {

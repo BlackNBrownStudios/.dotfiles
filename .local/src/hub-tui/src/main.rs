@@ -29,6 +29,7 @@ mod machinetab;
 mod outboxtab;
 mod pipetab;
 mod pooltab;
+mod printonce;
 mod projtab;
 mod proptab;
 mod queuetab;
@@ -907,238 +908,25 @@ fn read_projects_once(a: &mut App, section: Option<String>) {
 /// The pages as plain text, for tests, capture-pane and a quick look over ssh.
 fn print_once(req: Option<tabreq::Req>) -> i32 {
     let section = req.as_ref().and_then(|r| r.1.clone());
+    let section = section.as_deref();
     let tab = req.map(|r| r.0);
-    let w = std::env::var("COLUMNS")
-        .ok()
-        .and_then(|c| c.parse().ok())
-        .or_else(|| {
-            ratatui::crossterm::terminal::size()
-                .ok()
-                .map(|(w, _)| w as usize)
-        })
-        .unwrap_or(80);
+    let o = printonce::Once {
+        tab,
+        section,
+        w: printonce::terminal_width(),
+    };
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(tab.unwrap_or(Tab::Home), tx);
     a.p.no_color = true;
     let mut out = std::io::stdout().lock();
-    if let Some(t @ (Tab::Sessions | Tab::Log)) = tab {
-        a.boards = Some(app::Boards::read(&a.files, None));
-        // `--tab 'sessions runners'` (or `fleet`) prints Runners, `--tab 'fleet NAME'` that
-        // runner's page, `--tab 'sessions shepherd'` Shepherd; else the sessions.
-        if t == Tab::Sessions {
-            a.sessions_once(section.as_deref());
-        }
-        if t == Tab::Sessions && a.sessions_inner == "sessions" {
-            let b = a.boards.as_ref().expect("just read");
-            let f = forecast::Forecast::read();
-            a.controls
-                .read(Some(&b.watch.state), Some(forecast::schedule(&f)));
-            a.forecast = Some(f);
-            a.read_sessions_now();
-        }
-        a.tab = t;
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-        return 0;
+    if let Some(code) = printonce::print_front_tab(&mut a, o, &mut out) {
+        return code;
     }
-    // Daily prints the note, or with `--tab outbox` the outbox under it.
-    if tab == Some(Tab::Daily) {
-        let sys = hub_core::session_actions::System;
-        if section.as_deref() == Some("outbox") {
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-            a.outbox = Some(hub_core::outbox::read(&sys, &today));
-            a.daily_outbox = true;
-        } else {
-            a.focus = Some(hub_core::focus::read(&sys, "daily"));
-        }
-        a.tab = Tab::Daily;
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-        return 0;
+    printonce::read_home_once(&mut a, tab);
+    if let Some(code) = printonce::print_own_tab(&mut a, o, &mut out) {
+        return code;
     }
-    // Reports prints the stream, or with a word (`archive`, a date) that inner tab.
-    if tab == Some(Tab::Reports) {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        a.reports = Some(hub_core::reports::read(
-            &hub_core::session_actions::System,
-            &today,
-        ));
-        a.reports_inner = section
-            .as_deref()
-            .map_or("today", |q| reportstab::inner_of(q, &today));
-        a.tab = Tab::Reports;
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-        return 0;
-    }
-    if matches!(tab, None | Some(Tab::Home)) {
-        a.proposals = Some(hub_core::proposals::read(
-            &hub_core::session_actions::System,
-        ));
-        // The Queue card's bottleneck is the snapshot's.
-        a.pipeline = Some(hub_core::pipeline::read());
-        // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
-        // which the live app reads in a worker.
-        a.boards = Some(app::Boards::read(&a.files, None));
-    }
-    // Home counts the queue too, so it is read for the default pages as well.
-    if matches!(tab, None | Some(Tab::Home | Tab::Queue)) {
-        a.queue = Some(hub_core::queue::Queue::read(
-            &hub_core::session_actions::System,
-        ));
-    }
-    if tab == Some(Tab::Queue) {
-        a.tab = Tab::Queue;
-        a.pipeline = Some(hub_core::pipeline::read());
-        // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
-        a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
-        // `--tab 'queue candidates'` opens the fold, as the tab request does.
-        a.open_query(section);
-        // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
-        a.infra = Some(hub_core::infra::Infra {
-            grafana: hub_core::infra::grafana(),
-            ..Default::default()
-        });
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-        return 0;
-    }
-    if tab == Some(Tab::Projects) {
-        read_projects_once(&mut a, section);
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-        return 0;
-    }
-    // `--tab 'costs by=runner&w=24h'` prints that view of the Costs tab.
-    if tab == Some(Tab::Costs) {
-        let sys = hub_core::session_actions::System;
-        let paths = hub_core::costs::Paths::from_env();
-        a.costs = Some(hub_core::costs::read(
-            &sys,
-            &paths,
-            chrono::Utc::now().timestamp(),
-        ));
-        a.tab = Tab::Costs;
-        a.open_query(section);
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-        return 0;
-    }
-    // `--tab 'infra runs'` (and the moved `releases builds`) prints the whole CI runs table.
-    if tab == Some(Tab::Infra) && section.as_deref() == Some("runs") {
-        let now = hub_core::jobs::now();
-        let (items, queue_error) = hub_core::actions::queue_items();
-        let b = read_runs(&a, &items, now);
-        let mut errors = b.errors.clone();
-        errors.extend(queue_error);
-        for l in
-            a.ci.status("Runs", &b, a.p, now)
-                .iter()
-                .chain(&a.ci.table(&b, a.p, w, false, now))
-        {
-            let _ = writeln!(out, "{}", plain(l));
-        }
-        return i32::from(!errors.is_empty());
-    }
-    // `--tab jobs` prints the whole jobs table, as the Jobs tab did.
-    if tab == Some(Tab::Infra) && section.as_deref() == Some("jobs") {
-        let js = hub_core::jobs::collect(&a.paths, &Default::default());
-        for l in
-            a.jv.status(&js, a.p)
-                .iter()
-                .chain(&a.jv.table(&js, a.p, w, false))
-        {
-            let _ = writeln!(out, "{}", plain(l));
-        }
-        return 0;
-    }
-    if tab == Some(Tab::Releases) {
-        return print_releases(&mut a, section, w, &mut out);
-    }
-    if tab == Some(Tab::Stack) {
-        return print_stack(&mut a, section, w, &mut out);
-    }
-    if tab == Some(Tab::Settings) {
-        return settingstab::print(a.p, w, &mut out);
-    }
-    if tab == Some(Tab::Schedules) {
-        let paths = hub_core::fleet::Paths::from_env();
-        let s = hub_core::schedules::read(&paths, &hub_core::session_actions::System);
-        for l in
-            a.sv.status(&s, a.p)
-                .iter()
-                .chain(&a.sv.table(&s, a.p, w, false))
-        {
-            let _ = writeln!(out, "{}", plain(l));
-        }
-        return i32::from(!s.errors.is_empty());
-    }
-    let infra = hub_core::infra::gather();
-    let mut failed = !infra.ok;
-    a.infra = Some(infra);
-    a.jobs = Some(hub_core::jobs::collect(&a.paths, &Default::default()));
-    if matches!(tab, None | Some(Tab::Infra)) {
-        let (items, _) = hub_core::actions::queue_items();
-        a.builds = Some(read_runs(&a, &items, hub_core::jobs::now()));
-        // Pipelines joins its sources to those runs; the live app sends them from read_builds.
-        let s = hub_core::pipelines::sources(&hub_core::session_actions::System);
-        a.handle(Msg::Pipes(Box::new(s)));
-    }
-    // The reds and the Alerts join are read off-thread in the live app; a printed page has no
-    // next frame, so read them here or Alerts prints "reading".
-    if matches!(tab, None | Some(Tab::Alerts)) {
-        a.read_alerts_now();
-        // Printed alone, any source Alerts could not read fails the run, as Prometheus does.
-        failed |= tab.is_some() && a.alerts.as_ref().is_some_and(|x| !x.errors.is_empty());
-        // `--tab 'alerts fixes'` prints that inner tab; with none named, every one prints.
-        a.tab = Tab::Alerts;
-        a.av.all = section.is_none();
-        a.open_query(section.clone());
-    }
-    if matches!(tab, None | Some(Tab::Infra)) {
-        // `--tab 'infra machines'` prints that inner tab; with none named, every one prints.
-        a.tab = Tab::Infra;
-        a.infra_all = section.is_none();
-        a.open_query(section.clone());
-        // `--tab 'infra machines/<host>'`: the live app reads a page off-thread, so it is read here.
-        if a.infra_page.is_some() {
-            a.read_infra_page_now();
-            failed |= !a.infra_page.as_ref().is_some_and(|p| p.read_whole());
-        }
-    }
-    // The live app reads Deliverables off-thread (about 10s); a printed page has no next frame,
-    // so it waits for them here.
-    if matches!(tab, None | Some(Tab::Projects)) {
-        a.deliverables = Some(hub_core::deliverables::read(
-            &hub_core::session_actions::System,
-        ));
-    }
-    // Home's NEEDS YOU joins the human-sheet rows.
-    if matches!(tab, None | Some(Tab::Home)) {
-        a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
-        // The live app reads each card's tab off-thread; a printed page waits for them here.
-        a.read_home_cards_now();
-    }
-    let tabs = match tab {
-        Some(t) => vec![t],
-        None => vec![Tab::Home, Tab::Alerts, Tab::Infra],
-    };
-    for (n, t) in tabs.into_iter().enumerate() {
-        if n > 0 {
-            let _ = writeln!(out);
-        }
-        a.tab = t;
-        for l in a.page_lines(w) {
-            let _ = writeln!(out, "{}", plain(&l));
-        }
-    }
-    i32::from(failed)
+    printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
 fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
@@ -1320,5 +1108,74 @@ fn watch_reason(e: &notify::Error) -> String {
     match &e.kind {
         notify::ErrorKind::MaxFilesWatch => "inotify full".into(),
         _ => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::{Error, ErrorKind};
+    use std::io;
+
+    fn io_err(kind: io::ErrorKind) -> Error {
+        Error::io(io::Error::from(kind))
+    }
+
+    #[test]
+    fn not_found_is_true_for_a_missing_path_in_either_form() {
+        assert!(not_found(&Error::path_not_found()));
+        assert!(not_found(&io_err(io::ErrorKind::NotFound)));
+    }
+
+    #[test]
+    fn not_found_is_false_for_every_other_error_kind() {
+        let others = [
+            io_err(io::ErrorKind::PermissionDenied),
+            Error::generic("boom"),
+            Error::watch_not_found(),
+            Error::invalid_config(&notify::Config::default()),
+            Error::new(ErrorKind::MaxFilesWatch),
+        ];
+        for e in &others {
+            assert!(!not_found(e), "{:?} must not read as not found", e.kind);
+        }
+    }
+
+    #[test]
+    fn watch_reason_names_a_full_inotify_table() {
+        assert_eq!(
+            watch_reason(&Error::new(ErrorKind::MaxFilesWatch)),
+            "inotify full"
+        );
+    }
+
+    #[test]
+    fn watch_reason_is_the_error_text_for_every_other_kind() {
+        let others = [
+            Error::generic("boom"),
+            Error::path_not_found(),
+            Error::watch_not_found(),
+            io_err(io::ErrorKind::PermissionDenied),
+        ];
+        for e in &others {
+            assert_eq!(watch_reason(e), e.to_string());
+            assert_ne!(watch_reason(e), "inotify full");
+        }
+    }
+
+    #[test]
+    fn parse_since() {
+        for (input, expected) in [
+            ("0", Some(0)),
+            ("1704067200", Some(1_704_067_200)),
+            ("-1", Some(-1)),
+            ("2024-01-01T00:00:00Z", Some(1_704_067_200)),
+            ("2024-01-01T01:00:00+01:00", Some(1_704_067_200)),
+            ("junk", None),
+            ("", None),
+            ("2024-01-01", None),
+        ] {
+            assert_eq!(super::parse_since(input), expected, "{input:?}");
+        }
     }
 }

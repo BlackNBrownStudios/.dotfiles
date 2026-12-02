@@ -789,12 +789,11 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
 }
 
-fn add(text: &str, priority: &str, to: Option<&str>, game: Option<&str>) -> Verb {
+fn add(text: &str, priority: &str, to: Option<&str>) -> Verb {
     Verb::Add {
         text: text.into(),
         priority: priority.into(),
         to: to.map(String::from),
-        game: game.map(String::from),
     }
 }
 
@@ -849,11 +848,7 @@ fn feed_err(f: &Fake) -> String {
 #[test]
 fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     assert_eq!(
-        argv(&w(
-            "human",
-            add("fix the menu", "urgent", Some("v1.2.0"), None)
-        ))
-        .unwrap(),
+        argv(&w("human", add("fix the menu", "urgent", Some("v1.2.0")))).unwrap(),
         [
             "notes",
             "ptask",
@@ -868,30 +863,19 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
         ]
     );
     assert_eq!(
-        argv(&w("agent", add("-lead dash", "normal", None, None))).unwrap()[5..],
+        argv(&w("agent", add("-lead dash", "normal", None))).unwrap()[5..],
         ["--agent", "add", "--", "-lead dash"],
         "normal is no tag"
     );
     assert_eq!(
-        argv(&w("agent", add("ship it", "high", None, None))).unwrap()[5..],
+        argv(&w("agent", add("ship it", "high", None))).unwrap()[5..],
         ["--agent", "add", "--", "ship it #high"],
         "high is a tag now that an untagged row is normal"
     );
-    assert_eq!(
-        argv(&w(
-            "playtest",
-            add("ball clips", "low", None, Some("Arena"))
-        ))
-        .unwrap()[5..],
-        [
-            "--playtest",
-            "add",
-            "--game",
-            "Arena",
-            "--",
-            "ball clips #low"
-        ]
-    );
+    // the playtest lane is retired: nothing adds a check there
+    assert!(argv(&w("playtest", add("ball clips", "low", None)))
+        .unwrap_err()
+        .contains("retired"));
     let done = Verb::Done {
         raw: RAW.into(),
         proof: Some("pr:12".into()),
@@ -1165,11 +1149,10 @@ fn writes_refuse_what_notes_would_misread() {
                 raw: "not a row".into(),
             },
         ),
-        w("human", add("x", "medium", None, None)),
-        w("human", add("  ", "high", None, None)),
-        w("human", add("x", "high", Some("next"), None)),
-        w("playtest", add("x", "high", Some("v1.0.0"), None)),
-        w("human", add("x", "high", None, Some("Arena"))),
+        w("human", add("x", "medium", None)),
+        w("human", add("  ", "high", None)),
+        w("human", add("x", "high", Some("next"))),
+        w("playtest", add("x", "high", Some("v1.0.0"))),
         w("human", Verb::moved(RAW, None, Some(" ".into()))),
         w("human", Verb::moved(RAW, Some("a b".into()), None)),
         w("human", Verb::moved(RAW, None, Some("next".into()))),

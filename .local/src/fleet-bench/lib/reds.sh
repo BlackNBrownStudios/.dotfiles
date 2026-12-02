@@ -5,10 +5,31 @@
 # watch_sev <name> -> the level of its trip now, else the severity in its manifest (sentinel-watch.sh
 # watch_trip_level): a probe's `page:` level (alertmanager-fleet) outranks the manifest's fallback. It
 # sets a row's priority only; the patience below stays the manifest's severity (watch_severity).
-# watch_after <severity> -> seconds it must stay at TRIP before it is a red.
+# watch_rank <level> <var> sets the caller's <var> to the level's rank, with no fork: a watch level is its own scale on the priority words
+# (priorities.json), so it takes the level's rank, capped at high (a red is never urgent on its own),
+# and low's for a level that is no word.
+# watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait at high.
+# watch_pri <level> -> the `#<word>` a red row at that watch level files at.
 watch_sev() { watch_trip_level "$TRIAGE_WATCHES/$1.yaml" "$TRIAGE_WATCH_STATE"; }
 
-watch_after() { case "$1" in high|urgent) echo "$TRIAGE_WATCH_HIGH_AFTER" ;; *) echo "$TRIAGE_WATCH_AFTER" ;; esac; }
+watch_rank() {
+  local -n _watch_rank=$2
+  local i hit='' high='' low=''
+  for i in "${!PRIO_WORDS[@]}"; do
+    case ${PRIO_WORDS[i]} in high) high=$i ;; low) low=$i ;; esac
+    [ "${PRIO_WORDS[i]}" != "$1" ] || hit=$i
+  done
+  _watch_rank=${hit:-$low}
+  [ "$_watch_rank" -ge "$high" ] || _watch_rank=$high
+}
+
+watch_after() {
+  local rank
+  watch_rank "$1" rank
+  if [ "${PRIO_WORDS[rank]}" = high ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
+}
+
+watch_pri() { local rank; watch_rank "$1" rank; echo "#${PRIO_WORDS[rank]}"; }
 
 # watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`). Its state is kept for when
 # it resumes, but it is no live red: `watch-companion-loop list` shows it PAUSED, and triage neither
@@ -66,7 +87,7 @@ triage_alert_rows() {
   local alerts name id pri
   alerts=$(triage_alerts)
   [ -n "$alerts" ] || return 1
-  pri=$(case "$2" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)
+  pri=$(watch_pri "$2")
   while IFS=$'\t' read -r name id; do
     printf 'check(alert): %s %s firing\tcheck(alert): %s %s firing, %s tripped since %s, expected: no fleet=fix alert, evidence: watch-companion-loop list --long %s\t%s\n' \
       "$name" "$id" "$name" "$id" "$TRIAGE_ALERT_WATCH" "$(date -d "@$1" +%Y-%m-%d)" "$TRIAGE_ALERT_WATCH" "$pri"
@@ -116,7 +137,7 @@ triage_rows() {
     title=$(watch_title "$n" "$since")
     printf '%s\t%s, expected: %s%s\t%s\n' "$(watch_key "$title")" "$title" "${what:-no manifest}" \
       "${why:+, why: $why, evidence: watch-companion-loop list --long $n}" \
-      "$(case "$sev" in high|urgent) echo '#high' ;; normal) echo '#normal' ;; *) echo '#low' ;; esac)"
+      "$(watch_pri "$sev")"
   done
 }
 
@@ -441,43 +462,75 @@ red_titles() {
     { say "reds: notes row parse answered short, or jq failed (its error is above)"; return 1; }
 }
 
-# alert_titles <items> -> the titles of the red items whose row TRIAGE_ROUTES sends to alert, as a
-# JSON array: their owner item files the human's part as one ask and fixes what is not theirs, so no merge alone clears it.
-alert_titles() {
+# routed_titles <items> -> {<title>: <outcome>} for each red item whose row TRIAGE_ROUTES sends to
+# alert ("alert route": its owner item files the human's part as one ask and fixes what is not
+# theirs) or to owned:<row> ("owned": that row is the red's owner, as triage reads both, triage.sh
+# cause_tries), so no merge alone clears it.
+# A closed owner row is routes_unresolved's to flag, as triage still reads the route as owned.
+routed_titles() {
   jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
     while IFS= read -r title; do
-      if triage_line "$title" && [ "$route" = alert ]; then printf '%s\n' "$title"; fi
-    done | jq -Rsc 'split("\n") | map(select(. != ""))'
+      triage_line "$title" || continue
+      case "$route" in
+        alert) jq -cn --arg k "$title" '{($k): "alert route"}' ;;
+        owned:?*) jq -cn --arg k "$title" '{($k): "owned"}' ;;
+      esac
+    done | jq -cs 'add // {}'
+}
+
+# quarantined_watches <now> -> {<watch>: <taken epoch>} for each watch a live quarantine holds at <now>
+# (watch_quarantined: open, and covering every red line): its red waits on the owner the quarantine
+# names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
+quarantined_watches() {
+  local f n at
+  for f in "$TRIAGE_WATCH_STATE"/*.quarantine; do
+    [ -e "$f" ] || continue
+    n=${f##*/} n=${n%.quarantine}
+    watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
+    read -r _ _ at _ < "$f"
+    [[ "$at" =~ ^[0-9]+$ ]] && jq -cn --arg n "$n" --argjson at "$at" '{($n): $at}'
+  done | jq -cs 'add // {}'
+}
+
+# watch_trips -> {<watch>: <epoch>}: when each watch last tripped, from its .since file (0 when unreadable)
+watch_trips() {
+  local f n watches='{}'
+  for f in "$TRIAGE_WATCH_STATE"/*.since; do
+    [ -e "$f" ] || continue
+    n=${f##*/} n=${n%.since}
+    watches=$(jq -c --arg n "$n" --arg s "$(cat "$f")" '. + {($n): ($s | tonumber? // 0)}' <<<"$watches")
+  done
+  printf '%s\n' "$watches"
 }
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
 # fix is "fixed" only while nothing it was queued for is red now; red again with the watch's trip
-# after the merge is "came back", red the whole time is "still red", and red now with its row routed
-# to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it).
+# after the merge is "came back", red the whole time is "still red", red now with its row routed
+# to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it), and
+# red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
+# merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
 # Each red row also names its item's board row id (row, the ticket) and session, and a fix in hand (queued or fixing) its due epoch,
 # which the overviews read as past its ETA (hub_core::alerts). Counted, never judged.
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
-  local t="$1" items holds live watches='{}' f n parsed alerted partial=0
+  local t="$1" items holds live watches parsed alerted quarantined partial=0
   items=$(reds_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   parsed=$(red_titles "$items") || return 1
-  alerted=$(alert_titles "$items") || return 1
+  alerted=$(routed_titles "$items") || return 1
+  quarantined=$(quarantined_watches "$t") || return 1
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
   live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
-  for f in "$TRIAGE_WATCH_STATE"/*.since; do
-    [ -e "$f" ] || continue
-    n=${f##*/} n=${n%.since}
-    watches=$(jq -c --arg n "$n" --arg s "$(cat "$f")" '. + {($n): ($s | tonumber? // 0)}' <<<"$watches")
-  done
+  watches=$(watch_trips)
   jq -c --slurpfile live <(printf '%s\n' "$live") --slurpfile w <(printf '%s\n' "$watches") \
     --slurpfile holds <(printf '%s\n' "$holds") --argjson clock "$t" \
     --slurpfile parsed <(printf '%s\n' "$parsed") --slurpfile alerted <(printf '%s\n' "$alerted") \
+    --slurpfile quarantined <(printf '%s\n' "$quarantined") \
     --argjson h "$((HOLD_HOURS * 3600))" --argjson n "$REDS_ETA_SAMPLES" "$JQ_LIB"'
     # each grows with the queue or the watches, past the 128 KB one argument can carry: they come in as files
-    $live[0] as $live | $w[0] as $w | $holds[0] as $holds | $parsed[0] as $parsed | $alerted[0] as $alerted
+    $live[0] as $live | $w[0] as $w | $holds[0] as $holds | $parsed[0] as $parsed | $alerted[0] as $alerted | $quarantined[0] as $quarantined
     | def title: .title // .task // "";
     # the board row the item works as, its id alone (ar-5133): its row:, else the row it was promoted from (agent-queue item_row)
     def rowid: (.row // "") as $r | (.from // "") as $f
@@ -504,7 +557,8 @@ reds_json() {
          elif .state != "done" then "fixing"
          elif .merged != null then
            (if $red | not then "fixed"
-            elif $t | gsub("\n"; " ") | IN($alerted[]) then "alert route"
+            elif $alerted[$t | gsub("\n"; " ")] != null then $alerted[$t | gsub("\n"; " ")]
+            elif $r.area == "watch" and $fin != null and ($quarantined[$r.name] // 0) > $fin then "owned"
             elif $r.area == "watch" and $fin != null and ($w[$r.name] // 0) > $fin then "came back"
             else "still red" end)
          elif .status == "cancelled" then "cancelled"

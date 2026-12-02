@@ -61,7 +61,7 @@ const watchesTable = { q: "", state: "", sort: "", dir: "", total: 3, shown: 3,
 const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "loud", n: 0 }, { name: "failed", n: 0 }],
   columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
 const data = (o = {}) => ({
-  at: NOW, level: "red", health: [{ name: "ci", level: "ok" }, { name: "k3s", level: "red" }],
+  at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
   firing, rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
   watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
   watches_table: watchesTable, history_table: historyTable, ...o,
@@ -80,7 +80,7 @@ test("the sections come in the layout's order, each open: the strip, then one in
   assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
   assert.match(h, /data-ts="trip"[^>]*><span class="tl">TRIP<\/span><span class="tv">1<\/span>/);
   assert.match(h, /<span class="cchip bad">FIRING<\/span><\/span><\/div>/, "the tab's head row is the level chip alone");
-  assert.match(show(data({ level: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
+  assert.match(show(data({ tone: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
   // Health and Firing show; the rest wait behind the strip.
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="health" id="sec-health"/);
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="firing" id="sec-firing"/);
@@ -166,7 +166,7 @@ test("health names every domain, the red first, and lists no component row", () 
   const h = show(data());
   assert.ok(h.indexOf("k3s RED") < h.indexOf("ci OK"), h);
   assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red domain tones the head");
-  assert.match(show(data({ health: [{ name: "ci", level: "ok" }] })), /<h2 class="sec">Health <span class="n">1<\/span><\/h2>/);
+  assert.match(show(data({ health: [{ name: "ci", tone: "ok" }] })), /<h2 class="sec">Health <span class="n">1<\/span><\/h2>/);
   const read = new RegExp(`<div class="cline"><b>read</b> ${run(`clock(${NOW} * 1e3)`)}</div></div>`);
   assert.match(h, read, "when it was read is a fact in Health's box");
   assert.ok(!h.includes("k3s/nodes"), "the domain chip says it; a component row repeated it");
@@ -191,7 +191,7 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
 });
 
 test("a source that failed is an error line, and nothing firing says so", () => {
-  const h = show(data({ level: "nodata", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
+  const h = show(data({ tone: "neutral", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
   assert.match(h, /<div class="panel down"><div>watches: no such dir<\/div><\/div>/);
   assert.match(h, /Nothing is firing\./);
   assert.match(h, /cchip ">NO DATA<\/span>/);
@@ -209,7 +209,7 @@ test("fixes: open rows lead with their ticket, then outcome, red, run, PR, CI an
   assert.equal(openPart.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
   assert.match(openPart, /CI runs of Kblack0610\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
   assert.match(openPart, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
-  assert.match(openPart, /<span class="by">3h<\/span>/);
+  assert.match(openPart, /<span class="by">3h00m<\/span>/);
   assert.match(foldPart, /<summary class="muted fold">\+2 settled<\/summary>/);
   assert.ok(!openPart.includes("Fixed") && foldPart.includes("Fixed"));
 });

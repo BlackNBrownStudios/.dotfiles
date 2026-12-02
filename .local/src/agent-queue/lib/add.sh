@@ -208,7 +208,7 @@ file_story() {
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
   out="$(notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${checked[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
-  id="$(sed -nE '/.*<!--.*\bid:([a-z0-9]+-[0-9]+).*/{s//\1/p;q;}' <<<"$out")"
+  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2
@@ -664,7 +664,9 @@ add_admit() {
     auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
   esac
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
-  ! caller_start || ! admission_exempt aq-cap-hand-start || capped=''
+  # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
+  # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
+  ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
   [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
   [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
   [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
@@ -938,9 +940,33 @@ own_plan_item() {
     [ "$(realpath -m "$(fm_get "$f" plan)")" = "$(realpath -m "$1")" ]
 }
 
+# waiting_item_slugs <board json file> -> a JSON array of the slugs on `item: <slug>` lines in the outbox
+# and in each project's `## Inbox`: an automated add's story row goes to the outbox (file_story, exit 4),
+# inbox-triage moves it to a project's inbox and files it from there, linking the item (link_item). Any
+# read that fails fails the whole list, so no item reads as row-less for want of it.
+waiting_item_slugs() {
+  local lists pf p
+  lists="$(notes outbox list --json)" || return 1
+  while IFS=$'\t' read -r pf p; do
+    lists+=$'\n'"$(notes --profile "$pf" ptask "$p" inbox --json </dev/null)" || return 1
+  done < <(jq -r '.projects[]? | "\(.profile)\t\(.project)"' "$1")
+  jq -sc '[.[][] | .details[]? | select(startswith("item: ")) | ltrimstr("item: ")] | unique' <<<"$lists"
+}
+
+# backfill_matches <dir>: BRIEF_JQ's records in <dir>/matches, from the queue, the board and the items
+# whose row waits in the outbox or an inbox. Files, not arguments: the whole store is past the kernel's
+# argument limit. One list: --since widens done to every day and leaves the open states whole.
+backfill_matches() {
+  "$0" list --json --state all --since 3650d | jq -sc . >"$1/items" &&
+    notes board --json >"$1/board" &&
+    waiting_item_slugs "$1/board" >"$1/outbox" &&
+    jq -j -n --slurpfile i "$1/items" --slurpfile b "$1/board" --slurpfile o "$1/outbox" \
+      '$i[0] as $items | $b[0] as $board | $o[0] as $outboxed | '"$BRIEF_JQ" >"$1/matches"
+}
+
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
-  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0
+  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0 inbox=0
   case "${1:-}" in
     --dry-run) dry=1 ;;
     --check) dry=1 check=1 ;;
@@ -951,16 +977,12 @@ cmd_backfill_briefs() {
   # which would truncate a log the caller appends to.
   if [ -n "$check" ]; then exec 4>/dev/null; else exec 4>&1; fi
   command -v notes >/dev/null || die "backfill-briefs: no notes on PATH"
-  # Files, not arguments: the whole store is past the kernel's argument limit. One list: --since
-  # widens done to every day and leaves the open states whole.
   tmp="$(mktemp -d)" || die "backfill-briefs: no temp dir"
-  if ! { "$0" list --json --state all --since 3650d | jq -sc . >"$tmp/items" &&
-    notes board --json >"$tmp/board" &&
-    jq -j -n --slurpfile i "$tmp/items" --slurpfile b "$tmp/board" '$i[0] as $items | $b[0] as $board | '"$BRIEF_JQ" >"$tmp/matches"; }; then
+  if ! backfill_matches "$tmp"; then
     rm -rf "$tmp"
     # The doctor's line still, so a busy lock reads as a FAIL that says so, not as no check at all.
-    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue or the board (a busy queue lock?), so not checked"; return 1; }
-    die "backfill-briefs: could not read the queue, the board, or match them"
+    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue, the board or the outbox (a busy queue lock?), so not checked"; return 1; }
+    die "backfill-briefs: could not read the queue, the board or the outbox, or match them"
   fi
   # One record is nine NUL-ended fields (BRIEF_JQ's out), read on fd 3 so no child eats the stream.
   while IFS= read -r -d '' -u 3 kind && IFS= read -r -d '' -u 3 key && IFS= read -r -d '' -u 3 prof &&
@@ -969,6 +991,7 @@ cmd_backfill_briefs() {
     case "$kind" in
     bare) bare=$((bare + 1)) ;;
     none) none=$((none + 1)) ;;
+    outbox) inbox=$((inbox + 1)) ;;
     row | prefix)
       if [ -n "$dry" ]; then
         if [ "$kind" = row ]; then echo "$key <- $slug $stamp: $(grep -c '' <<<"$brief") lines"; n=$((n + 1))
@@ -999,7 +1022,7 @@ cmd_backfill_briefs() {
   rm -rf "$tmp"
   if [ -n "$check" ]; then
     # The nightly doctor's line (agentctl-project-index): fleet-bench's doctor_fail counts a FAIL.
-    [ $((n + unpre + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has"; return 0; }
+    [ $((n + unpre + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has$([ "$inbox" = 0 ] || echo "; $inbox open items wait on a row in the outbox, an inbox or not yet linked")"; return 0; }
     echo "FAIL  briefs: $n rows lack the brief their item has, $unpre carry brief: lines, $filed open items have no row (agent-queue backfill-briefs writes them)"
     return 1
   fi
@@ -1008,6 +1031,6 @@ cmd_backfill_briefs() {
   else
     printf 'filled %s rows with a brief, stripped brief: from %s, filed %s rows for items with none; %s not written (why is above);' "$n" "$unpre" "$filed" "$failed"
   fi
-  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board"
+  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $inbox whose row waits in the outbox, an inbox or not yet linked"
   [ "$failed" -eq 0 ]
 }

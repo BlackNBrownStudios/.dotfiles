@@ -256,22 +256,23 @@ fn project_type_tables_are_optional() {
     let new: RawConfig = toml::from_str(
         r#"
             [project_type.game]
-            files = ["playtest.md"]
+            files = ["levels.md"]
             requires = ["repo"]
             [project_type.infra]
         "#,
     )
     .unwrap();
-    assert_eq!(new.project_type["game"].files, vec!["playtest.md"]);
+    assert_eq!(new.project_type["game"].files, vec!["levels.md"]);
     assert_eq!(new.project_type["game"].requires, vec!["repo"]);
     assert!(new.project_type["infra"].files.is_empty());
 }
 
-/// The shipped defaults parse, and a game carries playtest.md and its pitch.
+/// The shipped defaults parse, and a game carries its pitch and no playtest.md (the lane was
+/// retired 2026-12-01).
 #[test]
 fn the_default_project_types_parse() {
     let types = default_project_types();
-    assert_eq!(types["game"].files, vec!["playtest.md", "docs/idea.md"]);
+    assert_eq!(types["game"].files, vec!["docs/idea.md"]);
     assert_eq!(types["app"].requires, vec!["repo"]);
     assert!(types["infra"].files.is_empty());
 }

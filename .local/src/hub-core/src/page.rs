@@ -344,7 +344,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
             kind: "verify".into(),
             says: crate::display::Shown::note(&format!(
                 "{} landed with no live proof",
-                crate::display::fmt::counted(verify.len(), "epic")
+                agent_core::fmt::counted(verify.len(), "epic")
             )),
             items: verify,
         });
@@ -354,7 +354,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
             kind: "plan".into(),
             says: crate::display::Shown::note(&format!(
                 "{} with no epic",
-                crate::display::fmt::counted(plans.len(), "plan")
+                agent_core::fmt::counted(plans.len(), "plan")
             )),
             items: plans,
         });
@@ -372,7 +372,7 @@ fn stage_group(p: &Page) -> Option<NeedGroup> {
             "{} {} {} failing, {} for a human",
             g.fail,
             g.stage,
-            crate::display::fmt::noun(g.fail as usize, "check", "checks"),
+            agent_core::fmt::noun(g.fail as usize, "check", "checks"),
             g.human
         )),
         items: p
@@ -447,13 +447,13 @@ pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String], now: i64) -
                 let n = features.len();
                 parts.push(format!(
                     "{}, {done} done",
-                    crate::display::fmt::counted(n, "feature")
+                    agent_core::fmt::counted(n, "feature")
                 ));
             }
             if standing > 0 {
                 parts.push(format!(
                     "{standing} standard {}",
-                    crate::display::fmt::noun(standing, "epic", "epics")
+                    agent_core::fmt::noun(standing, "epic", "epics")
                 ));
             }
             if !parts.is_empty() {
@@ -802,7 +802,7 @@ pub fn status_line(p: &Page, c: &Card, playtest_open: usize) -> String {
     if upkeep > 0 {
         out.push(format!(
             "Upkeep only: {}.",
-            crate::display::fmt::counted(upkeep, "system")
+            agent_core::fmt::counted(upkeep, "system")
         ));
     }
     out.push(match &c.version {

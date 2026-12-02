@@ -428,18 +428,19 @@ function renderQueue() {
 // line under the strip: what finished since it began, and the typical wait and time to a PR.
 function qFlow() {
   const r = qfl.data?.line, n = r?.nodes[r.worst];
-  const why = n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "";
+  // The snapshot's headline is the worst step and why, in one sentence; the node's own state is the
+  // fallback while the snapshot names none (no snapshot, or the step is only a problem).
+  const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
   const line = qst.stats?.line;
   return pfold("q-flow", secHead("flow", "Pipeline", null, why ? "warn" : null),
-    (why ? `<div class="cline warn">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
+    (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : ""), true);
 }
 // The flow verdict's worst three lines (hub-core `queue_verdict`, as the Queue card and the waybar
-// chip carry them), each in its level's hue and one line, with the page that shows its cause.
-const flowClass = (level) => (level === "red" ? "bad" : level === "warn" ? "warn" : "");
+// chip carry them), each in its tone's hue and one line, with the page that shows its cause.
 // A line whose Do is a runner's pass carries that runner (`run`): its Run now sits on the line.
 // Under them, the dispatch verbs that act on every item at once.
 const qBanners = () => qst.flow.map((l) =>
-  `<div class="cline qverdict ${flowClass(l.level)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+  `<div class="cline qverdict ${toneClass(l.tone)}">${esc(l.line)}${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
   `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`).join("") +
   `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
 
@@ -591,9 +592,6 @@ $("queue").addEventListener("change", (e) => {
 $("queue").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.k;
   if (k) {
-    // The element's own state, every time: a redraw that lands before this async event re-inserts
-    // the fold as the map last said, so comparing with the map would lose the click.
-    qst.open[k] = e.target.open;
     // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none.
     if (k.startsWith(HIST_K)) {
       const slug = k.slice(HIST_K.length);

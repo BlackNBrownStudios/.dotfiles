@@ -36,20 +36,42 @@ load 'common'
 
 @test "main_state names each workflow whose latest decided run failed, with its last green" {
   run main_state <<<"[$(r Tests success g1 1),$(r Tests failure r1 2),$(r Checks success c1 3)]"
-  assert_output "$(printf 'Tests\tr1\tg1')"
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
   # a red streak names its FIRST red, so the fact holds still while the streak runs on
   run main_state <<<"[$(r Tests success g1 1),$(r Tests failure r1 2),$(r Tests failure r2 3)]"
-  assert_output "$(printf 'Tests\tr1\tg1')"
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
   run main_state <<<"[$(r Cat failure r1 1),$(r Cat failure r2 2)]"
-  assert_output "$(printf 'Cat\tr1\t-')"
+  assert_output "$(printf 'Cat\tr1\t-\t-')"
   # a red followed by a green is healthy
   run main_state <<<"[$(r Tests failure r1 1),$(r Tests success g2 2)]"
   assert_output ''
   # cancelled and running runs decide nothing; never green in the window reads -
   run main_state <<<"[$(r Multi failure r1 1),$(r Multi cancelled x 2),{\"workflowName\":\"Multi\",\"status\":\"in_progress\",\"conclusion\":\"\",\"headSha\":\"y\",\"createdAt\":\"2026-10-25T10:09:00Z\"}]"
-  assert_output "$(printf 'Multi\tr1\t-')"
+  assert_output "$(printf 'Multi\tr1\t-\t-')"
   run main_state <<<'[]'
   assert_output ''
+}
+
+@test "main_state names the start of a later run still open after a one-run red, and nothing after a second red (ar-7198)" {
+  # o <name> <status> <sha> <minute> [path]: a run the ledger still holds open
+  o() { printf '{"workflowName":"%s","workflowPath":"%s","status":"%s","conclusion":null,"headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-$1.yml}" "$2" "$3" "$4"; }
+  local at4
+  at4="$(date -ud 2026-10-25T10:04:00Z +%s)"
+  # 2026-12-01: a curl flake on one run, the next two running; the newest open run is named, so an
+  # older one stuck queued does not end the wait early
+  run main_state <<<"[$(r Image success g1 1),$(r Image failure r1 2),$(o Image in_progress n1 4),$(o Image queued n0 3)]"
+  assert_output "$(printf 'Image\tr1\tg1\t%s' "$at4")"
+  # a cancelled run between them decides nothing
+  run main_state <<<"[$(r Image failure r1 2),$(r Image cancelled x 3),$(o Image in_progress n1 4)]"
+  assert_output "$(printf 'Image\tr1\t-\t%s' "$at4")"
+  # NEGATIVE CONTROLS: a second red is a real red, due at once
+  run main_state <<<"[$(r Image success g1 1),$(r Image failure r1 2),$(r Image failure r2 3),$(o Image in_progress n1 4)]"
+  assert_output "$(printf 'Image\tr1\tg1\t-')"
+  # an open run older than the red, or another workflow's, says nothing about it
+  run main_state <<<"[$(o Image in_progress n0 1),$(r Image failure r1 2)]"
+  assert_output "$(printf 'Image\tr1\t-\t-')"
+  run main_state <<<"[$(r Image failure r1 2),$(o Tests in_progress t1 4)]"
+  assert_output "$(printf 'Image\tr1\t-\t-')"
 }
 
 @test "main_state passes over a workflow with no run in MAIN_STALE_HOURS before the branch's newest run (ar-1892)" {
@@ -59,19 +81,19 @@ load 'common'
   assert_output ''
   # a fresh red beside the stale one still reads red
   run main_state <<<"[$old,$(r Tests failure t1 1)]"
-  assert_output "$(printf 'Tests\tt1\t-')"
+  assert_output "$(printf 'Tests\tt1\t-\t-')"
   # a quiet branch keeps its red: the window counts back from the newest run, not from now
   run main_state <<<"[$old]"
-  assert_output "$(printf 'HD\th1\t-')"
+  assert_output "$(printf 'HD\th1\t-\t-')"
   # a run with no createdAt keeps no workflow live, and with none dated every run passes
   run main_state <<<"[$old,$(r Tests success g1 1),{\"workflowName\":\"Multi\",\"workflowPath\":\"multi.yml\",\"status\":\"completed\",\"conclusion\":\"failure\",\"headSha\":\"m1\",\"createdAt\":null}]"
   assert_output ''
   run main_state <<<'[{"workflowName":"Multi","workflowPath":"multi.yml","status":"completed","conclusion":"failure","headSha":"m1","createdAt":null}]'
-  assert_output "$(printf 'Multi\tm1\t-')"
+  assert_output "$(printf 'Multi\tm1\t-\t-')"
   # NEGATIVE CONTROL: inside the window the same red reads red
   MAIN_STALE_HOURS=200; source "$REPO_ROOT/.local/lib/main-state.sh"
   run main_state <<<"[$old,$(r Tests success g1 1)]"
-  assert_output "$(printf 'HD\th1\t-')"
+  assert_output "$(printf 'HD\th1\t-\t-')"
   # a window that is not a number fails loudly, which main_health reads as UNKNOWN, never OK
   MAIN_STALE_HOURS=x; source "$REPO_ROOT/.local/lib/main-state.sh"
   run main_state <<<"[$old]"
@@ -84,20 +106,20 @@ load 'common'
   assert_output ''
   # a streak spanning two titles is one red, named by its first run, so the fact holds still
   run main_state <<<"[$(r 'Multi (all)' success g1 1),$(r 'Multi (nightly)' failure r1 2),$(r 'Multi (all)' failure r2 3)]"
-  assert_output "$(printf 'Multi (nightly)\tr1\tg1')"
+  assert_output "$(printf 'Multi (nightly)\tr1\tg1\t-')"
   # one title in two files is two workflows
   run main_state <<<"[$(r Tests failure r1 1 a.yml),$(r Tests success g1 2 b.yml)]"
-  assert_output "$(printf 'Tests\tr1\t-')"
+  assert_output "$(printf 'Tests\tr1\t-\t-')"
 }
 
 @test "main_state: a run of part of the suite neither clears nor raises a red (ar-1048)" {
   # NEGATIVE CONTROL: with the file as the only key, this hand run hides the nightly's red
   run main_state <<<"[$(r 'Multi (all)' failure r1 1),$(r 'Multi (named)' success g1 2)]"
-  assert_output "$(printf 'Multi (all)\tr1\t-')"
+  assert_output "$(printf 'Multi (all)\tr1\t-\t-')"
   run main_state <<<"[$(r 'Multi (all)' success g1 1),$(r 'Multi (named)' failure r1 2),$(r 'Tests (affected)' failure r2 3)]"
   assert_output ''
   FLEET_PARTIAL_RUNS='^$' run main_state <<<"[$(r 'Multi (all)' success g1 1),$(r 'Multi (named)' failure r1 2)]"
-  assert_output "$(printf 'Multi (named)\tr1\tg1')"
+  assert_output "$(printf 'Multi (named)\tr1\tg1\t-')"
 }
 
 @test "an open PR is STALLED when red or green-unmerged, WORKING while CI runs" {
@@ -249,6 +271,50 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r 'select(.bucket == "NIGHTLY") | .owners | length' <<<"$output")" = 0 ]
+}
+
+@test "end to end: a one-run red whose next run is still open waits for it, a second red is due at once (ar-7198)" {
+  # 2026-12-01: fleet-agent image went red @e4efc6dd on a curl flake; the next run was green on GitHub
+  # at 08:54Z, the ledger still held it in_progress at 09:06Z, and the shepherd got a due line for it.
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  green="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'feat: x (#875)'
+  red="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null
+  git -C "$SANDBOX/wt" fetch -q origin
+  git -C "$SANDBOX/wt" checkout -q -b feat/x "$red"
+  panel "$SANDBOX/wt"
+  gh_script 'exit 1'; printf 'feat/x\t875\tMERGED\tPASS\t%s\n' "$red" > "$LEDGER_DIR/prs.tsv"
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"; chmod +x "$SANDBOX/bin/fleet-assess"
+  # the open run is dated as r dates its runs, so MAIN_LIVE keeps every one of them
+  local at=2026-10-25T10:05:00Z open
+  open="{\"workflowName\":\"Image\",\"workflowPath\":\"Image.yml\",\"status\":\"in_progress\",\"conclusion\":null,\"headSha\":\"n1\",\"createdAt\":\"$at\"}"
+
+  # the next run is still open: the row stands, with its fact, and waits until that run's start plus the settle
+  ledger main "[$(r Image success "$green" 1),$(r Image failure "$red" 2),$open]"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_success
+  [ "$(jq -r '.main[0].fact' "$SANDBOX/state.json")" = "NIGHTLY origin red: Image @${red:0:8} (#875)" ]
+  [ "$(jq -r '.main[0].wait_until' "$SANDBOX/state.json")" = "$(( $(date -d "$at" +%s) + 40 * 60 ))" ]
+
+  # NEGATIVE CONTROL: a second red before the open run is a real red, due at once
+  ledger main "[$(r Image success "$green" 1),$(r Image failure "$red" 2),$(r Image failure "$red" 3),$open]"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_success
+  [ "$(jq -r '.main[0].wait_until' "$SANDBOX/state.json")" = null ]
+  # and so is a repo where one red workflow settles and another does not
+  ledger main "[$(r Image success "$green" 1),$(r Image failure "$red" 2),$open,$(r Tests failure "$red" 4 Tests.yml)]"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_success
+  [ "$(jq -r '.main[0].wait_until' "$SANDBOX/state.json")" = null ]
+
+  # the open run lands green: no row
+  ledger main "[$(r Image success "$green" 1),$(r Image failure "$red" 2),$(r Image success "$red" 9)]"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_success
+  [ "$(jq -r '.main | length' "$SANDBOX/state.json")" = 0 ]
 }
 
 @test "end to end: one test red on three branches in the window is one SHARED row, escalated once per episode" {

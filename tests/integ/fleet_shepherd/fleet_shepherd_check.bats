@@ -107,7 +107,7 @@ load 'common'
 }
 
 @test "due holds a nudge line while the human typed into the session in the lease window or it was sent a nudge in the gap (ar-1576)" {
-  export FLEET_SHEPHERD_LEASE_MIN=30 FLEET_SHEPHERD_NUDGE_GAP_MIN=60
+  export FLEET_SHEPHERD_LEASE_MIN=30
   doc "[$(row a STALLED false false), $(row b STALLED false false), $(row c STALLED false false), $(row d STALLED false false)]"
   said a human "$(ago 10)" "still here"
   said a assistant "$(ago 5)" "ok"
@@ -124,7 +124,7 @@ load 'common'
 }
 
 @test "due nudges a NEEDS row once its session sat idle FLEET_SHEPHERD_NEEDS_NUDGE_MIN on its own ask, and no dialog, busy or nudged one (bd-35)" {
-  export FLEET_SHEPHERD_NEEDS_NUDGE_MIN=120 FLEET_SHEPHERD_LEASE_MIN=30 FLEET_SHEPHERD_NUDGE_GAP_MIN=60
+  export FLEET_SHEPHERD_NEEDS_NUDGE_MIN=120 FLEET_SHEPHERD_LEASE_MIN=30
   needs() { row "$1" NEEDS "$2" true | jq -c --argjson x "$3" '. + {own_asks: 1, activity: "idle", idle_min: 300} + $x'; }
   doc "[$(needs a false '{}'), $(needs b false '{"idle_min": 60}'), $(needs c false '{"activity": "busy"}'),
         $(needs d false '{"own_asks": 0}'), $(needs e true '{}'), $(needs f false '{"labels": ["manual"]}'),
@@ -573,7 +573,7 @@ finding() {
   assert_output --partial shepherd
   # it is urgent: a pass starts for it inside the debounce of the last one
   local all; all="$(jq -c .sessions "$FLEET_STATE_FILE")"
-  export FLEET_SHEPHERD_DEBOUNCE_MIN=30
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
   doc "[$(row a NEEDS false false)]"
   "$SH" run >/dev/null
   live "$(pass_id)" idle
@@ -777,7 +777,7 @@ gw_accts() {
 }
 
 @test "stuck and the page: a line the debounce can hold gets DEBOUNCE_MIN longer, an urgent line does not" {
-  export FLEET_SHEPHERD_DEBOUNCE_MIN=60
+  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 60
   printf 'k1\tshepherd\t1\tescalate NEEDS: a\n' > "$FLEET_SHEPHERD_DIR/.due"
   printf '%s\tp1\tWORKED\tx\n' "$(date -u -d '90 minutes ago' '+%F %H:%M')" > "$FLEET_SHEPHERD_DIR/passes.tsv"
   run "$SH" stuck
