@@ -61,6 +61,10 @@ LIVENESS_BAD_STREAK=2
 # lease holder whose gate kept failing ran no singleton lane and paged nothing (ar-7124).
 LIVENESS_SKIP_STREAK=3
 
+# A lease_skip stamp excuses the timer fire it follows by at most this much: the gate's network read of
+# the lease, not a later hand start that the lease also skipped (_lease_skipped).
+LIVENESS_LEASE_SKIP_S=300
+
 die() { printf 'agentctl: %s\n' "$*" >&2; exit 1; }
 
 # The lanes a conf's LANE= may name, in the order `agentctl list` shows them: the lanes.tsv rows
@@ -454,6 +458,7 @@ _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
 _skip_kvs() {
     local lease lrc n sf="$STATE_DIR/$1/skip_streak"
+    rm -f "$STATE_DIR/$1/lease_skip"
     if [ -e "$PAUSE_FILE" ]; then rm -f "$sf"; printf '%s\n' state=idle detail=paused; return 0; fi
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
     lease=${lease%%$'\n'*}
@@ -474,15 +479,18 @@ _skip_kvs() {
     printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
 }
 
-# _lease_skipped <name> <fired>: exit 0 when the timer's newest fire (epoch) was skipped here because another
-# machine held the lane's lease (lease_skip, written by the stop hook, removed by a start). That fire was the
+# _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine
+# held the lane's lease (lease_skip, written by the stop hook within LIVENESS_LEASE_SKIP_S of the fire; any
+# other skip and any start remove it). That fire was the
 # holder's run, judged by the holder's own liveness. The fleet lease moves to the peer with the most headroom
 # (fleet-lease PREFER_*), so the new holder's own record of a lane can be days older than the lane's last run,
 # or missing: it paged "never reported an outcome" for each lane the old holder ran (ar-2940). Systemd's
 # Result=exec-condition cannot say this: a restart of the user manager resets it to success.
 _lease_skipped() {
-    local t
-    [ -n "$2" ] && t=$(stat -c %Y "$STATE_DIR/$1/lease_skip" 2>/dev/null) && [ $(($2 - t)) -le 60 ]
+    local t fired timer="agentctl-$1.timer"
+    t=$(stat -c %Y "$STATE_DIR/$1/lease_skip" 2>/dev/null) && [ "$(systemd_show "$timer" ActiveState)" = active ] \
+        && ! timer_seed "$timer" >/dev/null && fired=$(unit_epoch "$timer" LastTriggerUSec) \
+        && [ $((fired - t)) -le 60 ] && [ $((t - fired)) -le "$LIVENESS_LEASE_SKIP_S" ]
 }
 
 # _skip_standing <name>: exit 0, printing the liveness fault, once its skip_streak reaches
@@ -1076,7 +1084,7 @@ cmd_liveness() {
         [ -n "$sched" ] || [ "$auto" = yes ] || [ -e "$f" ] || continue
         roster=$((roster + 1))
         lease=$(kv_get LEASE <<<"$conf")
-        [ "${held[${lease:-fleet}]}" = 1 ] || [ "$(kv_get SCOPE <<<"$conf")" != singleton ] || continue
+        { [ "${held[${lease:-fleet}]}" = 1 ] && ! _lease_skipped "$n"; } || [ "$(kv_get SCOPE <<<"$conf")" != singleton ] || continue
         # activating also covers the wait between restarts (SubState auto-restart): not running.
         running=0
         case "$(unit_state "$n")" in
@@ -1090,7 +1098,6 @@ cmd_liveness() {
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
-        [ "$(kv_get SCOPE <<<"$conf")" = singleton ] && _lease_skipped "$n" "$fired" && continue
         [ "${held[${lease:-fleet}]}" = 1 ] && [ "$paused" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \

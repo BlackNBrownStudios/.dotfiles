@@ -345,4 +345,14 @@ outcome() {
   lease_skip beta 595
   run "$AGENTCTL_BIN" liveness
   assert_output --partial 'beta: timer fired'
+  # A stamp from well after the fire is a later skip (a hand start), and excuses no missed fire.
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 4000)"
+  lease_skip alpha 600
+  run "$AGENTCTL_BIN" liveness
+  assert_line 'alpha: never reported an outcome'
+  # A timer that is not armed stays a fault, whatever the stamp.
+  show agentctl-gamma.timer LastTriggerUSec "$(stamp 200000)"
+  show agentctl-gamma.timer ActiveState inactive
+  run "$AGENTCTL_BIN" liveness
+  assert_output --partial 'gamma: timer not armed'
 }

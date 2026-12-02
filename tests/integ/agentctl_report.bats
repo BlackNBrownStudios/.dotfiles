@@ -171,6 +171,7 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'error'
   # The lease held here and no pause: the gate failed, and the detail counts the skips.
+  : > "$AGENTCTL_STATE_DIR/alpha/lease_skip"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'skipped on the lease holder (1 in a row)'
   [ ! -e "$AGENTCTL_STATE_DIR/alpha/lease_skip" ]
