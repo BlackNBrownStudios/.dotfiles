@@ -186,11 +186,11 @@ open_section() {
     open_url "$url"
 }
 
-# route <url>: a link to the front door's host, or a host under it, opens in the panel; any
+# route_link <url>: a link to the front door's host, or a host under it, opens in the panel; any
 # other goes to the browser line of views.conf. A backslash counts as "/", as browsers read it, so
 # a host cannot be faked after one. With no sites.conf the note says so and the link still
 # opens in the browser.
-route() {
+route_link() {
     local url=$1 u home host browser
     u=${url%%[?#]*}
     host=$(url_host "${u//\\//}")
@@ -235,7 +235,7 @@ main() {
         toggle) panel_toggle ;;
         view) [ -n "${2:-}" ] || die "usage: kblab-app view <name>|cycle"; view "$2" ;;
         home) open_home ;;
-        route) [ -n "${2:-}" ] || die "usage: kblab-app route <url>"; route "$2" ;;
+        route) [ -n "${2:-}" ] || die "usage: kblab-app route <url>"; route_link "$2" ;;
         *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home | route <url>" >&2; exit 2 ;;
     esac
 }
