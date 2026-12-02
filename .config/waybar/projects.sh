@@ -19,7 +19,6 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=pango.sh
 . "$here/pango.sh"
 
-HUB="${HUB:-$HOME/.local/bin/hub}"
 # nf-fa-tasks, written as an escape so an editor cannot strip it.
 ICON=$'\uf0ae'
 title="<b>Projects</b>"

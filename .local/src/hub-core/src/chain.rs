@@ -395,18 +395,13 @@ impl Chain {
             if let Some(h) = held.filter(|h| Some(h) != r.stop.as_ref()) {
                 rows.lead.insert(0, h);
             }
-            let omitted = rows.omitted;
-            let table_at = rows.lead.len();
-            let (lines, mut table): (Vec<String>, Vec<Vec<String>>) = rows.list.into_iter().unzip();
-            let all = [rows.lead, lines, rows.facts].concat();
-            let (kept, more) = capped(all);
-            table.truncate(kept.len().saturating_sub(table_at));
-            let head = if table.is_empty() {
-                vec![]
-            } else {
-                rows.head.iter().map(|h| h.to_string()).collect()
-            };
-            let (rows, more) = (kept, more + omitted);
+            let Laid {
+                rows,
+                more,
+                head,
+                table,
+                table_at,
+            } = rows.laid();
             nodes.push(ChainNode {
                 key: st.id.clone(),
                 chip: st.chip.clone(),
@@ -438,6 +433,37 @@ impl Chain {
         };
         c.line = c.joined(false);
         c
+    }
+}
+
+/// A node's dropdown as drawn: the capped lines with what the cap and the feed left out, and the
+/// table cells of the list's lines kept, from `table_at`, under `head` (empty with no table).
+struct Laid {
+    rows: Vec<String>,
+    more: usize,
+    head: Vec<String>,
+    table: Vec<Vec<String>>,
+    table_at: usize,
+}
+
+impl Rows {
+    fn laid(self) -> Laid {
+        let table_at = self.lead.len();
+        let (lines, mut table): (Vec<String>, Vec<Vec<String>>) = self.list.into_iter().unzip();
+        let (rows, more) = capped([self.lead, lines, self.facts].concat());
+        table.truncate(rows.len().saturating_sub(table_at));
+        let head = if table.is_empty() {
+            vec![]
+        } else {
+            self.head.iter().map(|h| h.to_string()).collect()
+        };
+        Laid {
+            rows,
+            more: more + self.omitted,
+            head,
+            table,
+            table_at,
+        }
     }
 }
 

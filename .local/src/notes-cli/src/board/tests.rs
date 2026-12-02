@@ -490,6 +490,26 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
+// The per-org split counts by the totals' own rules, so its rows add up to `agent` and `human`.
+#[test]
+fn the_totals_split_agent_and_human_rows_per_profile() {
+    let dir = sheet(
+        "feed-profiles",
+        "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] one\n- [x] closed\n",
+    );
+    write_agent_sheet(&dir, "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    let t = Totals::of(&rows, std::slice::from_ref(&proj));
+    let want = ProfileTotal {
+        profile: "bnb".into(),
+        agent: 1,
+        human: 1,
+    };
+    assert_eq!((t.agent, t.human, t.profiles), (1, 1, vec![want]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // The feed is what both board UIs read: every lane, each row parsed into the shared fields,
 // and `raw` exactly the line so `ptask --exact` can find it again.
 #[test]
@@ -524,8 +544,12 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
         lane: "focus",
         ..rows[0].clone()
     });
+    let t = Totals::of(&with_focus, std::slice::from_ref(&proj));
     assert_eq!(
-        Totals::of(&with_focus, std::slice::from_ref(&proj)),
+        Totals {
+            profiles: vec![],
+            ..t
+        },
         Totals {
             open: 4,
             doing: 1,
@@ -533,11 +557,6 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             human: 2,
             agent: 1,
             playtest: 1,
-            profiles: vec![ProfileTotal {
-                profile: "bnb".into(),
-                agent: 1,
-                human: 2,
-            }],
             ..Default::default()
         },
         "the board's count: every open row of the three sheets, never a Focus or closed row"

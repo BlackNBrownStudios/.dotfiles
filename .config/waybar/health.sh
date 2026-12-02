@@ -17,7 +17,6 @@
 # show. Prometheus unreadable, or no rows, reads ? in amber.
 
 set -u
-HUB="${HUB:-$HOME/.local/bin/hub}"
 # Under the module's interval, and a file read: a hung hub is no reason, not a stuck hover.
 HUB_TIMEOUT=10
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
