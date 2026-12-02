@@ -164,6 +164,34 @@ empty_object() {
   refute_line 'status: failed'
 }
 
+# ok_beside_cancel <machine that syncs first> <the other>: a closes x ok, b cancels it from a stale copy;
+# the ok wins whole and no lost file is left (ar-3439).
+ok_beside_cancel() {
+  peer a; peer b
+  close_item a ok
+  close_item b cancelled
+  on "$1" --now
+  run on "$2" --now
+  assert_success
+  assert_output --partial COMPLETE
+  run show "$ORIGIN" queue/done/2026-11-20/x.md
+  assert_line 'status: ok'
+  assert_line 'note: closed on a'
+  refute_line 'status: cancelled'
+  run ls -A "$SANDBOX/$2/.sync/lost"
+  refute_output --partial x.md
+  run "$REPO_ROOT/.local/bin/store-sync-age" "$SANDBOX/$2/.sync/sync.log"
+  assert_success
+}
+
+@test "a close ok on one machine and cancelled from a stale copy on another keeps the ok when the ok syncs first (ar-3439)" {
+  ok_beside_cancel a b
+}
+
+@test "a close ok on one machine and cancelled from a stale copy on another keeps the ok when the cancel syncs first (ar-3439)" {
+  ok_beside_cancel b a
+}
+
 @test "an item a worker closed while another machine moved it to running keeps the close, whichever syncs first (ar-3439)" {
   peer a; queue_item a; peer b
   move_item a done/2026-11-21 'status: ok'
