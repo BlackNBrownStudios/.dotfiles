@@ -1124,7 +1124,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     };
     let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r))).collect();
     let at = |l: Level| looked.iter().filter(|(_, x)| *x == Some(l)).count();
-    let Some(t) = f.totals else {
+    let Some(t) = &f.totals else {
         return Card::failed(
             "board",
             "Board",

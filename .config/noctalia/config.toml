@@ -26,7 +26,7 @@ shadow = false
 capsule = true
 capsule_fill = "surface_container_high"
 capsule_border = "on_surface_variant"
-capsule_padding = 10.0
+capsule_padding = 8.0
 # The default end margin left ~110 px blank at each end (measured on HDMI-A-2, 2026-12-01)
 # while the start pods clipped off.
 margin_ends = 8
@@ -36,48 +36,48 @@ id = "live"
 members = ["passthrough", "gungan", "webcam", "timebox"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "work"
-members = ["health", "needs", "chain-inbox", "chain-backlog", "chain-queued", "chain-running", "chain-review", "chain-done"]
+members = ["health", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "chain-review", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "sound"
 members = ["volume", "audio-input", "bluetooth", "network"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "sys"
 members = ["fleet", "load", "cpu-temp", "gpu-temp", "memory", "storage"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "host"
 members = ["printer", "caffeine", "machine-mode", "notify"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "tray"
 members = ["tray", "control-center"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 # The time, then the date to its right, on one line (waybar splits them into clock#date and
 # clock#time, with a calendar hover Noctalia has no setting for).
@@ -130,9 +130,9 @@ type = "dotfiles/chips:chip"
 module = "custom/chain-inbox"
 divider = "after"
 
-[widget.chain-backlog]
+[widget.projects]
 type = "dotfiles/chips:chip"
-module = "custom/chain-backlog"
+module = "custom/projects"
 divider = "after"
 
 [widget.chain-queued]

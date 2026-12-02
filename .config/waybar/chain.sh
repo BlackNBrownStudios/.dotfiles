@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waybar module: one stage of the work chain, custom/chain-<state> (plan jsut-vectorized-crown P3).
-# Six of these follow the heart and Needs on the bar, in flow.json order:
-#   In 1.4k | Board 13 | Q 49 | <robot> 27 x2 | CI 18 | Done 10
+# They sit after the heart, Needs and Projects, in flow.json order, each its flow.json chip icon:
+#   <mail> 1.4k | <list> 49 | <robot> 27 x2 | <server> 18 | <check> 10 (the board is on Projects)
 # It lays out one node of `hub bar --json` .chain (hub-core chain.rs), which the fleet lease
 # holder's agent-mqtt-publish sends retained as agents/<host>/summary/bar, and counts nothing
 # (dashboards.md rule 8): the count, its sub-count, its tone, why and the dropdown rows are hub-core's.
@@ -10,7 +10,7 @@
 # stuck runs shows as xN. A count hub-core could not read is `-`, never 0. No document, or one
 # older than LATE_SECS, reads `?` in amber with why (rule 6).
 # Hover: the stage and its count, why when not ok, the node's rows (worst first, at most 8, then
-# +N more), what hub-core could not read, and when the document was built.
+# +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
 #
 # Usage: chain.sh <state>    a flow.json state id with a chip (inbox backlog queued running review done)
 #
@@ -106,7 +106,19 @@ def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
 | (if $n then
     (["node", $n.chip, $n.label, ($n.count // ""), ($n.sub // ""), $n.tone, ($n.why // "" | clean | fit($w - 1)),
       ($n.more // 0 | tostring)] | join("\u001f")),
-    ($n.rows[] | "row\u001f" + (clean | fit($w - 2) | esc))
+    # The list rows hub-core sent as cells line up in columns under its head (one tab block); the
+    # lead and the Rail lines stay prose. The last column takes what the width leaves.
+    ($n.table // [] | map(map(clean))) as $t
+    | ($n.head // [] | map(clean)) as $h
+    | ($n.table_at // 0) as $at
+    | ([$h] + $t) as $all
+    | ([range(0; ($h | length))] | map(. as $i | [$all[] | .[$i] // "" | length] | max)) as $cw
+    | def line: . as $r | [range(0; ($r | length)) as $i | $r[$i] | if $i < ($r | length) - 1 then . + (" " * ($cw[$i] - length)) else . end] | join("  ") | fit($w - 2) | esc;
+    (range(0; ($n.rows | length)) as $i
+      | if ($t | length) > 0 and $i == $at then
+          "tab\u001f" + ($h | line | "<b>" + . + "</b>"), ($t[] | "tab\u001f" + line)
+        elif ($t | length) > 0 and $i > $at and $i < $at + ($t | length) then empty
+        else $n.rows[$i] | "row\u001f" + (clean | fit($w - 2) | esc) end)
   else empty end),
   ((.chain.error // empty), .errors[]? | "err\u001f" + (clean | fit($w - 14)))'
 node='' rows=() errs=()
@@ -114,6 +126,7 @@ while IFS=$'\x1f' read -r kind a b c d e f g; do
   case "$kind" in
     node) node=1 chip="$a" label="$b" count="$c" sub="$d" tone="$e" why="$f" more="$g" ;;
     row) rows+=("$a") ;;
+    tab) rows+=($'\x02'"$a") ;;
     err) errs+=("$a") ;;
   esac
 done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$doc")
@@ -133,16 +146,31 @@ text="$(paint "$(label_colour)" "$(pango_esc "$chip")") $shown"
 tip="<b>$(pango_esc "${label^}")</b>  $(pango_esc "$count")${sub:+, $(pango_esc "$sub")}"
 ((lv > 0)) && [ -n "$why" ] && tip+=$'\n'"$(paint "${LEVEL_COLOUR[$lv]}" "$(pango_esc "${why^}.")")"
 # The rows, as many as the channel's line cap leaves: the hover is the head's lines, a blank, the
-# rows, +N more, the errors, a blank and the as-of line.
+# rows, +N more and the errors. A stale document never gets here (not_read above), so no as-of line.
 nl="${tip//[!$'\n']/}"
-room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]} - 2))
+room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]}))
 ((room < 0)) && room=0
 nrows=${#rows[@]}
 ((nrows > 0)) && tip+=$'\n'
-for r in "${rows[@]:0:room}"; do tip+=$'\n'"$r"; done
+# A table row (marked \x02) opens a <tt> block that the next prose row or the end closes.
+intt=0
+for r in "${rows[@]:0:room}"; do
+  if [[ "$r" == $'\x02'* ]]; then
+    ((intt)) || tip+=$'\n'"<tt>"
+    ((intt)) && tip+=$'\n'
+    tip+="${r#$'\x02'}" intt=1
+  else
+    ((intt)) && tip+="</tt>" intt=0
+    tip+=$'\n'"$r"
+  fi
+done
+((intt)) && tip+="</tt>"
 more=$((${more:-0} + (nrows > room ? nrows - room : 0)))
-((more > 0)) && tip+=$'\n'"+$more more: click for the hub"
-for e in "${errs[@]}"; do tip+=$'\n'"$(paint "$C_YEL" "Not all read: $(pango_esc "$e")")"; done
-tip+=$'\n\n'"$(paint "$C_DIM" "As of $(printf '%(%H:%M)T' "$at"), hub bar on the lease holder")"
+((more > 0)) && tip+=$'\n'"+$more more"
+# hub's read errors already say `not read: ...` (reading.rs); one that does not gets the prefix.
+for e in "${errs[@]}"; do
+  [[ "$e" == "not read: "* ]] || e="not read: $e"
+  tip+=$'\n'"$(paint "$C_YEL" "$(pango_esc "${e^}")")"
+done
 
 emit "$text" "$tip" "${LEVEL_CLASS[$lv]}"

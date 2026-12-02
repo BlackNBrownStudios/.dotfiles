@@ -44,6 +44,11 @@ pub struct ChainNode {
     pub rows: Vec<String>,
     /// Rows past the cap: the `+N more`.
     pub more: usize,
+    /// The list rows among `rows` as table cells under `head`, for a dropdown that lines them up
+    /// in columns: `table[i]` is `rows[table_at + i]`. Empty when the node's list has no columns.
+    pub head: Vec<String>,
+    pub table: Vec<Vec<String>>,
+    pub table_at: usize,
     /// The Flow section or tab a click opens.
     pub to: Option<Target>,
 }
@@ -145,33 +150,45 @@ fn project_counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usiz
 #[derive(Default)]
 struct Rows {
     lead: Vec<String>,
-    list: Vec<String>,
+    /// Each list row as its one-line form and its cells under `head`.
+    list: Vec<(String, Vec<String>)>,
+    head: &'static [&'static str],
+    /// The Rail's own lines about the node, after the list.
+    facts: Vec<String>,
     omitted: usize,
+}
+
+/// A list row: its one-line form and its cells.
+fn cells(line: String, cells: &[&str]) -> (String, Vec<String>) {
+    (line, cells.iter().map(|c| c.to_string()).collect())
 }
 
 fn backlog_rows(f: &Feeds) -> Rows {
     let next = |c: &BarCandidate| {
-        format!(
-            "Next to promote: {} {} ({})",
-            c.project,
-            c.title.full(),
-            c.priority
-        )
+        let title = c.title.full();
+        let line = format!("Next to promote: {} {title} ({})", c.project, c.priority);
+        cells(line, &[&c.priority, &c.project, title])
     };
     Rows {
         list: f.candidates.iter().take(NEXT_SHOWN).map(next).collect(),
+        head: &["NEXT", "PROJECT", "TASK"],
         ..Rows::default()
     }
 }
 
 fn queued_rows(f: &Feeds) -> Rows {
     let held = f.queue.queued_counts().held.filter(|h| *h > 0);
-    let item =
-        |i: &crate::bar::BarItem| format!("{} {}: {}", i.priority, i.project, i.title.full());
+    let item = |i: &crate::bar::BarItem| {
+        let title = i.title.full();
+        let line = format!("{} {}: {title}", i.priority, i.project);
+        cells(line, &[&i.priority, &i.project, title])
+    };
     Rows {
         lead: held.map(|h| format!("{h} held")).into_iter().collect(),
         list: f.ready.items.iter().map(item).collect(),
+        head: &["PRI", "PROJECT", "TASK"],
         omitted: f.ready.total.saturating_sub(f.ready.items.len()),
+        ..Rows::default()
     }
 }
 
@@ -180,18 +197,33 @@ fn running_rows(f: &Feeds) -> Rows {
     let row = |s: &BarSession| {
         let idle = s
             .idle_min
-            .map(|m| format!(", idle {}", agent_core::fmt::age_min(m as f64)))
+            .map(|m| agent_core::fmt::age_min(m as f64))
             .unwrap_or_default();
-        format!("{} {}{idle}, {}", s.project, s.task, s.runs_on)
+        let said = if idle.is_empty() {
+            String::new()
+        } else {
+            format!(", idle {idle}")
+        };
+        let line = format!("{} {}{said}, {}", s.project, s.task, s.runs_on);
+        let state = if s.bucket == "STALLED" {
+            "stuck"
+        } else {
+            "working"
+        };
+        cells(line, &[&s.project, state, &idle, &s.runs_on, &s.task])
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
+    // Stuck first, as the old Agents dropdown led with them.
+    let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
+    live_rows.sort_by_key(|s| s.bucket != "STALLED");
     Rows {
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
             .collect(),
-        list: f.sessions.iter().filter(live).map(row).collect(),
-        omitted: 0,
+        list: live_rows.into_iter().map(row).collect(),
+        head: &["PROJECT", "STATE", "IDLE", "ON", "TASK"],
+        ..Rows::default()
     }
 }
 
@@ -214,10 +246,12 @@ fn review_rows(f: &Feeds) -> Rows {
             "no checks"
         };
         let pr = s.pr.as_deref().unwrap_or_default();
-        format!("PR #{pr} {ci}: {} {}", s.project, s.task)
+        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task);
+        cells(line, &[&format!("#{pr}"), ci, &s.project, &s.task])
     };
     Rows {
         list: prs.iter().map(row).collect(),
+        head: &["PR", "CI", "PROJECT", "TASK"],
         ..Rows::default()
     }
 }
@@ -239,9 +273,10 @@ fn done_rows(f: &Feeds) -> Rows {
             .collect(),
         list: project_counts(shipped)
             .iter()
-            .map(|(p, n)| format!("Shipped {p}: {n}"))
+            .map(|(p, n)| cells(format!("Shipped {p}: {n}"), &[p, &n.to_string()]))
             .collect(),
-        omitted: 0,
+        head: &["PROJECT", "SHIPPED"],
+        ..Rows::default()
     }
 }
 
@@ -256,7 +291,7 @@ fn rows_of(key: &str, rail: &Node, f: &Feeds) -> Rows {
         "done" => done_rows(f),
         _ => Rows::default(),
     };
-    r.list.extend(rail.facts.iter().cloned());
+    r.facts = rail.facts.clone();
     r
 }
 
@@ -361,9 +396,17 @@ impl Chain {
                 rows.lead.insert(0, h);
             }
             let omitted = rows.omitted;
-            let all = [rows.lead, rows.list].concat();
-            let (rows, more) = capped(all);
-            let more = more + omitted;
+            let table_at = rows.lead.len();
+            let (lines, mut table): (Vec<String>, Vec<Vec<String>>) = rows.list.into_iter().unzip();
+            let all = [rows.lead, lines, rows.facts].concat();
+            let (kept, more) = capped(all);
+            table.truncate(kept.len().saturating_sub(table_at));
+            let head = if table.is_empty() {
+                vec![]
+            } else {
+                rows.head.iter().map(|h| h.to_string()).collect()
+            };
+            let (rows, more) = (kept, more + omitted);
             nodes.push(ChainNode {
                 key: st.id.clone(),
                 chip: st.chip.clone(),
@@ -374,6 +417,9 @@ impl Chain {
                 why,
                 rows,
                 more,
+                head,
+                table,
+                table_at,
                 to: r.to,
             });
         }

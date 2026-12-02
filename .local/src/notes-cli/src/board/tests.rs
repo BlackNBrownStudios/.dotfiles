@@ -533,6 +533,11 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             human: 2,
             agent: 1,
             playtest: 1,
+            profiles: vec![ProfileTotal {
+                profile: "bnb".into(),
+                agent: 1,
+                human: 2,
+            }],
             ..Default::default()
         },
         "the board's count: every open row of the three sheets, never a Focus or closed row"
