@@ -1236,6 +1236,27 @@ exits: sheet 1'
   assert_equal "$(cut -f2-4 "$FLEET_DISPATCH_DIR/drain.tsv" | sort | paste -sd,)" 'game	agent	ga-1,game	human	gh-1,game	human	gh-2'
 }
 
+@test "drain: while inbox-triage is off nothing reads the outbox, so no row is drained; on, the same row is (ar-7321)" {
+  exits_fixture
+  row game agent ga-1 "- [ ] feat(game): a held agent row <!-- id:ga-1 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent ga-1 '[]' '[]'
+  verdict game agent ga-1 skip
+  jq -c 'if .key == "ga-1" then .rule = "unclear" | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  stub agentctl '[ "$*" = "enabled inbox-triage" ] && exit 1; exit 0'
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_drain
+  assert_success
+  assert_output 'fleet-dispatch: drain: inbox-triage is off, so nothing reads the outbox and no row is drained'
+  grep -q 'id:ga-1 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-1 moved while triage is off"
+  [ ! -s "$NOTES_FIXTURE/outbox.log" ] || fail "outbox written: $(cat "$NOTES_FIXTURE/outbox.log")"
+  # NEGATIVE CONTROL: an agentctl that cannot say (exit 2) reads on, and the same row drains.
+  stub agentctl 'exit 2'
+  run cmd_drain
+  assert_success
+  grep -q 'id:ga-1 dropped: moved: inbox' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-1 not drained with triage on"
+}
+
 @test "drain: an outbox line that fails reopens the row and fails the drain (ar-7226)" {
   exits_fixture
   touch "$NOTES_FIXTURE/outbox.fail"

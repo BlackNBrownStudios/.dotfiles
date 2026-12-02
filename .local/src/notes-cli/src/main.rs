@@ -44,6 +44,7 @@ mod md;
 mod meeting;
 mod migrate_rows;
 mod outbox;
+mod outbox_cmd;
 mod phone;
 mod playtest;
 mod project_space;
@@ -70,6 +71,7 @@ mod zettel;
 use agent_sheet::Lane;
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
+use outbox_cmd::OutboxCmd;
 use project_tasks::Pick;
 
 mod row_cmds;
@@ -797,7 +799,8 @@ enum PtaskCmd {
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
         /// counted only when the process vouches for it: it labels the row's origin and spares a
         /// hand session's tool triage's checks. It files nothing directly: an automated add other
-        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4)
+        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4),
+        /// or, while inbox-triage is off, files itself under triage's gate and cap
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// The shortlist ids a hand session read and found to be other work (comma-separated or
@@ -1031,66 +1034,6 @@ enum PtaskCmd {
         /// window opened into the open version's note, where the sprint count reads them
         #[arg(long)]
         rehome: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum OutboxCmd {
-    /// Turn each list waiting in the outbox into one line per ask. A triage sweep's first step
-    Split,
-    /// The lines waiting, oldest first (TSV `line<TAB>text`)
-    List {
-        /// One JSON array of `{line, raw, text, details, project, look, question}` instead
-        #[arg(long)]
-        json: bool,
-    },
-    /// The items as agent-web's Daily outbox edits them (`--json`: `{path, hash, text, waiting, tags}`)
-    Show {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Replace the items with stdin when the file's hash is still BASE; exit 3 and write
-    /// nothing when it changed since
-    Put {
-        #[arg(long, value_name = "BASE")]
-        base: String,
-    },
-    /// Append a line and wake the inbox sweep
-    Add {
-        #[arg(required = true, num_args = 1..)]
-        text: Vec<String>,
-    },
-    /// Move the line that is RAW byte for byte into PROJECT's `## Inbox` (the sweep's write path)
-    Move {
-        #[arg(long, value_name = "PROJECT")]
-        project: String,
-        /// How the project was picked, kept on the `moved` event (`notes log` shows it)
-        #[arg(long, value_name = "WHY")]
-        why: Option<String>,
-        #[arg(required = true, num_args = 1..)]
-        raw: Vec<String>,
-    },
-    /// Take the `#ask` or `#investigate` line that is RAW byte for byte out of the outbox and write
-    /// it, with the answer on stdin, to today's `captures/<date>.md` (the sweep's write path for a look)
-    Answer {
-        #[arg(required = true, num_args = 1..)]
-        raw: Vec<String>,
-    },
-    /// Take the line that is RAW byte for byte out of the outbox, filing nothing, because the
-    /// person said it needs no row (the sweep's write path for a "drop" answer), or the triager
-    /// skipped a session's follow-up
-    Drop {
-        /// Why it was dropped, kept on its `dropped` event
-        #[arg(long, value_name = "WHY")]
-        why: Option<String>,
-        #[arg(required = true, num_args = 1..)]
-        raw: Vec<String>,
-    },
-    /// The intake tags a line may carry and what each does (TSV `tag<TAB>does`, `--json`:
-    /// `[{tag, does}]`), the table the outbox header and agent-web's legend print
-    Tags {
-        #[arg(long)]
-        json: bool,
     },
 }
 
