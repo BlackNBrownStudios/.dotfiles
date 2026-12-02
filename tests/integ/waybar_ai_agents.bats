@@ -176,15 +176,15 @@ Ready to close 1 (1 done); also 1 chat"
 @test "a worker's note is the line under its machine, and a machine with no note has none" {
   feed hub/a:1=WORKING:30:3
   barfeed 'host={"name":"cachyos-x8664-main","live":1,"models":[{"name":"opus","n":1}]}' \
-    'host={"name":"razer-laptop","live":0,"models":[],"max_live":15,"free":15,"note":"booted 3h ago, HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%)"}' \
+    'host={"name":"razer-laptop","live":0,"models":[],"max_live":15,"free":15,"note":"HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%), booted 3h ago"}' \
     'WORKING|dotfiles|a task|busy|3|hub/a:1|cachyos-x8664-main|opus'
   run "$MODULE"
   run plain
   assert_line --regexp '^  cachyos-x8664-main +1  '
   assert_line --regexp '^  razer-laptop +0  15 of 15 slots free'
   # The note is the line right under its machine; the machine with none has no second line.
-  assert_equal "$(printf '%s\n' "$output" | grep -A1 '^  razer-laptop' | tail -n 1)" "    booted 3h ago, HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%)"
-  assert_equal "$(printf '%s\n' "$output" | grep -c '^    booted')" 1
+  assert_equal "$(printf '%s\n' "$output" | grep -A1 '^  razer-laptop' | tail -n 1)" "    HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%), booted 3h ago"
+  assert_equal "$(printf '%s\n' "$output" | grep -c '^    HostDownUnexplained')" 1
 }
 
 # Negative control for the slots: hub-core leaves a worker's max_live and free null when the dispatch

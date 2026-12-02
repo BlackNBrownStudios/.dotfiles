@@ -359,8 +359,9 @@ stuck_on() {
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
 # ssh per worker, and no reader of the snapshot wants it. A row that does not build stops it, status 1.
 host_rows() {
-  local h name fails=${HOST_FAILS:-}
-  [ -n "$fails" ] || fails='{}'
+  local h name fails
+  fails=$(host_fails)
+  jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
@@ -400,10 +401,9 @@ host_fails() {
 # view runs ssh. After the pass, from the probe it and headroom hold: a worker neither probed has a null free.
 # Written whole or not at all: rows that do not build leave the last one, whose age the bar names.
 hosts_write() {
-  local rows HOST_FAILS
+  local rows
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
-  HOST_FAILS=$(host_fails)
   if rows=$(host_rows) && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }

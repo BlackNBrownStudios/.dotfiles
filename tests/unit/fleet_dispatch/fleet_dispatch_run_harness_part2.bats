@@ -417,7 +417,7 @@ load 'fleet_dispatch_run_harness'
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }
 
-# ar-7337: the bar's line under each worker (why, last boot, firing alerts, 7-day failure rate) reads this snapshot, never ssh.
+# ar-7337: the bar's line under each worker (firing alerts, 7-day failure rate, last boot, why) reads this snapshot, never ssh.
 # done_on <slug> <host> <outcome> [finished] -- a finished item that ran on <host>, in the queue's done/ for today.
 done_on() {
   local d="$AGENT_QUEUE_DIR/done/$(date -u +%F)"

@@ -191,12 +191,8 @@ impl Slot {
     /// The line under the machine, parts joined by commas; None with nothing to say.
     fn note(&self, now: i64) -> Option<String> {
         let mut parts: Vec<String> = vec![];
-        if !self.why.is_empty() {
-            parts.push(self.why.clone());
-        }
-        if let Some(b) = self.boot {
-            parts.push(format!("booted {} ago", agent_core::fmt::age(now - b)));
-        }
+        // Alerts and the rate come first: the width cap cuts the end of the line, and a long `why`
+        // would take the parts the line is for.
         if !self.alerts.is_empty() {
             parts.push(format!("{} firing", self.alerts.join(", ")));
         }
@@ -205,6 +201,12 @@ impl Slot {
                 "{failed} of {total} sessions failed in 7d ({:.1}%)",
                 failed as f64 * 100.0 / total as f64
             ));
+        }
+        if let Some(b) = self.boot {
+            parts.push(format!("booted {} ago", agent_core::fmt::age(now - b)));
+        }
+        if !self.why.is_empty() {
+            parts.push(self.why.clone());
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -808,7 +810,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             w.rows[0].note(1000 + 3 * 3600).unwrap(),
-            "r did not answer, booted 3h ago, HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%)"
+            "HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%), booted 3h ago, r did not answer"
         );
         // Negative controls: a row with nothing to say has no note, and a zero total is no rate.
         assert_eq!(w.rows[1].note(5000), None);
