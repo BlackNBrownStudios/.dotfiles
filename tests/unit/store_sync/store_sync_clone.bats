@@ -80,6 +80,24 @@ SH
   [ "$(tip "$ORIGIN")" = "$(git -C "$SANDBOX/a" rev-parse HEAD)" ]
 }
 
+@test "a fresh-clone join keeps the machine's no-lease marker, so the new peer never takes the lease" {
+  # As the fleet-agent entrypoint leaves a container's store: no clone, only the marker.
+  mkdir -p "$SANDBOX/a/.sync" && touch "$SANDBOX/a/.sync/no-lease"
+  run on a join
+  assert_success
+  assert_output --partial "fresh peer clone"
+  [ -f "$SANDBOX/a/.sync/peer" ]
+  [ -f "$SANDBOX/a/.sync/no-lease" ]
+}
+
+@test "a fresh-clone join of a store with no marker writes none" {
+  mkdir -p "$SANDBOX/a/queue"
+  run on a join
+  assert_success
+  [ -f "$SANDBOX/a/.sync/peer" ]
+  [ ! -e "$SANDBOX/a/.sync/no-lease" ]
+}
+
 @test "a machine with no store joins by a fresh clone" {
   run on new join
   assert_success

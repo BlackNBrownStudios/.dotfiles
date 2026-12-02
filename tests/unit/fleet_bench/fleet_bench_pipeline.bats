@@ -246,7 +246,10 @@ bats_require_minimum_version 1.5.0
     for a in dropped dup refused capped; do ev 1800 "{stage: \"intake\", action: \"$a\"}"; done
     ev 1900 '{stage: "intake", action: "filed", lane: "human"}'
     ev 1950 '{stage: "intake", action: "filed", lane: "agent"}'
-    ev 2000 '{stage: "dispatch", action: "started"}'; ev 2100 '{stage: "dispatch", action: "started"}'
+    ev 1960 '{stage: "intake", action: "planned", id: "p1"}'
+    ev 2000 '{stage: "dispatch", action: "started", item: "i1"}'; ev 2100 '{stage: "dispatch", action: "started", item: "i2"}'
+    ev 2150 '{stage: "dispatch", action: "started", item: "i1"}'; ev 2160 '{stage: "dispatch", action: "started"}'
+    ev 2170 '{stage: "promote", action: "held"}'; ev 2180 '{stage: "land", action: "settled", item: "i1"}'
     ev 2200 '{stage: "dispatch", action: "reaped"}'; ev 2300 '{stage: "land", action: "land-failed", why: "conflict"}'
     ev 2400 '{stage: "land", action: "merged"}'; ev 2500 '{stage: "promote", action: "promoted"}'
     # outside the window, and no stage: none of them counts
@@ -261,8 +264,13 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '[[.loops[].id], [.exits[].id]]' "$AGENT_FLOW_FILE")"
   assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"resume":1,"reopen":1,"follow-up":1,"return":1}'
   assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"capped":1,"to-sheet":1,"cancelled":2}'
-  # an arrow counts its own forward moves: not what a loop or an exit names, not a loop's cause record
-  assert_equal "$(jq -c '[.stages[] | [.stage, .moves_24h]]' <<<"$json")" '[["intake",2],["promote",1],["dispatch",2],["land",1]]'
+  # an arrow counts its own forward moves only (its ledger forward): a capture that only reached the inbox (an added
+  # with no item, a held promote, a settle) is none, and dispatch counts an item once however often it started
+  assert_equal "$(jq -c '[.stages[] | [.stage, .moves_24h]]' <<<"$json")" '[["intake",2],["promote",1],["dispatch",3],["land",1]]'
+  # NEGATIVE CONTROL: with no distinct field the four starts count, so the item count above is the field's doing
+  jq 'del(.arrows[2].ledger.distinct)' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
+  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+  assert_equal "$(jq -c '.stages[2].moves_24h' <<<"$output")" 4
   run "$SUBJECT" pipeline
   assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, resume 1, reopen 1, follow-up 1, return 1'
   assert_line 'exits 24h: dropped 1, dup 1, refused 1, capped 1, to-sheet 1, cancelled 2'

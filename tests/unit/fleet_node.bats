@@ -188,6 +188,25 @@ EOF
   assert_success
 }
 
+@test "a fleet-agent image older than its pin's cadence is not ready, and names the pin bump" {
+  # An image peer's dotfiles has no .git (the image's snapshot), so its age is how far behind it is.
+  lease_ready_all
+  mkdir -p "$DOTFILES"
+  echo "abc1234 $(date -u -d '12 days ago' +%Y%m%dT%H%M%SZ)" >"$HOME/.fleet-agent-rev"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "$DOTFILES is the fleet-agent image's snapshot of abc1234, built 12d ago"
+  assert_output --partial "bump home-config's fleet_agent_image pin"
+  # date reads an empty string as today, so a stamp with no build time must not read fresh.
+  echo "abc1234" >"$HOME/.fleet-agent-rev"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "cannot read the fleet-agent image's build time"
+  echo "abc1234 $(date -u -d '2 days ago' +%Y%m%dT%H%M%SZ)" >"$HOME/.fleet-agent-rev"
+  run "$FLEET_NODE" ready
+  assert_success
+}
+
 # A bare origin with main and a pushed agent branch one commit past it.
 dot_origin() {
   git init -q --bare "$SANDBOX/dot.git"

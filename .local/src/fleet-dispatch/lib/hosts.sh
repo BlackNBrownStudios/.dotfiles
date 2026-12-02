@@ -141,7 +141,7 @@ probe_hosts() {
     HOST_MAX[$name]=$max
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
-    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
+    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
       HOST_PROBE[$name]=$(sed '/^kit$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_KIT[$name]=$(sed '1,/^kit$/d; /^missing$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_MISSING[$name]=$(sed '1,/^missing$/d; /^harnesses$/,$d' <<<"$out")
@@ -185,7 +185,7 @@ host_why() {
   [ "${HOST_FREE[$1]}" -ge "$need" ] || { echo "$1 has ${HOST_FREE[$1]} of its fleet_max_live run units free, and a heavy item needs $need"; return; }
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
   split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
-  read -r load cores ready mem conflict notes tctl <<<"$p"
+  read -r load cores ready mem conflict notes tctl _ <<<"$p"
   [ "$ready" = 1 ] || { echo "$1 has no wt, or a store that is not a peer clone (store-sync join)"; return; }
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (~/.agent/.sync/conflict), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
@@ -265,40 +265,18 @@ host_takers() {
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
 
-# room_share <free units> <max units> <load> <cores> <mem avail %> [pending load] -> the free share of a
+# room_share <free units> <max units> <load> <cores> <mem avail %> -> the free share of a
 # host, a whole percent (rounded, so a float sum such as 24.99 reads 25): the least of its free units over its max, the pace's CPU headroom
 # (MAX_LOAD x cores less load) over that capacity, and its MemAvailable above the DISPATCH_HOST_MEM_MIN_PCT
 # floor over what the floor leaves. A host is as full as its fullest resource (least-loaded scheduling).
-# Memory -1 is a reading this host cannot give, so it does not count. One formula for this machine
-# (local_share) and every worker (host_share), so pick_item compares like with like.
+# Memory -1 is a reading this host cannot give, so it does not count. place_host ranks the workers by it.
 room_share() {
-  awk -v f="$1" -v x="$2" -v l="$3" -v c="$4" -v m="$5" -v p="${6:-0}" -v mx="$MAX_LOAD" -v mm="$DISPATCH_HOST_MEM_MIN_PCT" 'BEGIN {
+  awk -v f="$1" -v x="$2" -v l="$3" -v c="$4" -v m="$5" -v mx="$MAX_LOAD" -v mm="$DISPATCH_HOST_MEM_MIN_PCT" 'BEGIN {
     u = x > 0 ? f * 100 / x : 0
-    cap = c * mx; cpu = cap > 0 ? (cap - l - p) * 100 / cap : 0
+    cap = c * mx; cpu = cap > 0 ? (cap - l) * 100 / cap : 0
     s = u < cpu ? u : cpu
     if (m >= 0) { mem = (m - mm) * 100 / (100 - mm); if (mem < s) s = mem }
     printf "%.0f\n", s < 0 ? 0 : s }'
-}
-
-# mem_avail_pct -> this machine's MemAvailable as a whole percent of MemTotal, -1 when unread.
-mem_avail_pct() {
-  local out
-  out=$(awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}' "$DISPATCH_PROC_MEMINFO" 2>/dev/null)
-  echo "${out:--1}"
-}
-
-# local_share -> this machine's free share (room_share): its LOCAL_FREE units of the pace TARGET, the pace load
-# and the starts still loading (pace_load, pending_load), and its MemAvailable. LOCAL_FREE is the pass's real
-# free count, set by pass_room and spent by each local start: UNITS_FREE is overridden to a made-up count on
-# a floor's start_items, so it cannot say how much room this machine has. A worker's own load has no
-# pending term (its probe is the only reading), so a worker just given starts reads emptier than it is
-# until its units, which each start spends, catch up.
-local_share() {
-  local cores load pend
-  cores=$(pace_cores)
-  read -r load _ < <(pace_load "$cores")
-  read -r _ pend < <(pending_load "$cores")
-  room_share "${LOCAL_FREE:-$TARGET}" "$TARGET" "$load" "$cores" "$(mem_avail_pct)" "$pend"
 }
 
 # host_share <name> -> that worker's free share (room_share), from the probe probe_hosts made.
@@ -308,9 +286,9 @@ host_share() {
   room_share "${HOST_FREE[$1]:-0}" "${HOST_MAX[$1]:-0}" "${load:-0}" "${cores:-1}" "${mem:--1}"
 }
 
-# place_host <item json> [first] [beat] -> the worker host_takers names that takes a session of the
+# place_host <item json> [first] -> the worker host_takers names that takes a session of the
 # item's run units (weight_units) now and has the most free room (host_share); the first in roster order
-# on a tie. With <beat>, a share, only a worker whose share is above it.
+# on a tie.
 place_host() {
   local name need share best='' top=-1
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
@@ -320,7 +298,7 @@ place_host() {
     share=$(host_share "$name")
     [ "$share" -gt "$top" ] && { best=$name top=$share; }
   done < <(host_takers "$1" "${2:-}")
-  [ -n "$best" ] && { [ -z "${3:-}" ] || [ "$top" -gt "$3" ]; } || return 1
+  [ -n "$best" ] || return 1
   echo "$best"
 }
 
@@ -359,15 +337,41 @@ stuck_on() {
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
 # ssh per worker, and no reader of the snapshot wants it. A row that does not build stops it, status 1.
 host_rows() {
-  local h name
+  local h name fails
+  fails=$(host_fails)
+  jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
+      --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
       '{name, dest, place, max_live, free: ($f | tonumber? // null), stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
-        harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != "")))}' <<<"$h" || return 1
+        harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
+        boot: (($p | split(" ")[7]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
   done < <(fleet_peer_rows)
+}
+
+# host_alerts <name> -> the alerts firing with <name> as their label, one a line: the alertmanager-fleet watch's
+# evidence (ALERTS_WATCH under TRIAGE_WATCH_STATE) lists one `<alert> <label>` line for each, while the watch
+# reads TRIP. Nothing while it reads OK, whose file may still hold the last trip's lines, or when it is unread:
+# a bar line that names no alert is one that could not be read, and the bar says nothing more.
+host_alerts() {
+  local d="${TRIAGE_WATCH_STATE:-$HOME/.local/state/watch-companion}"
+  [ "$(cat "$d/$ALERTS_WATCH.state" 2>/dev/null)" = TRIP ] || return 0
+  awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
+}
+
+# host_fails -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that ended on each worker in the
+# last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how many of those outcomes
+# were `failed`. This machine's own sessions carry no host:, so only a worker has a rate. {} when agent-queue
+# does not answer, never a failure: the snapshot is then written without it.
+host_fails() {
+  local since
+  since=$(date -u -d "$HOST_FAIL_DAYS days ago" +%FT%TZ)
+  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" '
+    map(select((.host // "") != "" and (.outcome // "") != "cancelled" and (.finished // "") >= $since))
+    | group_by(.host) | map({key: .[0].host, value: {failed: (map(select(.outcome == "failed")) | length), total: length}}) | from_entries' 2>/dev/null || echo '{}'
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, one JSON array in HOSTS_SNAP, beside the candidates

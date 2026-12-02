@@ -219,8 +219,9 @@ reap_close_ok() {
 # the agent board) of the board the item came from (a dotfiles item's row is on agent-runtime), else
 # its project's, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
 # reads from the drop reason skip_exits writes). Each caller's stamp files a row once; from the
-# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage, and from a hand start it
-# is filed. Exit 3 is a twin already open. A refused row is said on stderr here, so no caller has to.
+# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
+# notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
+# from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, so no caller has to.
 # Each non-empty detail line goes under the row (--detail).
 file_row() {
   local prof sheet row out re id='' rc=0 lane=() what=sheet det=() l

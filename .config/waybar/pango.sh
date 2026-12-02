@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034  # the colours are for the scripts that source this
-# pango.sh - markup helpers for the waybar load, CI, queue, agents, health, projects, webcam and printer chips (load.sh, ci_runners.sh, queue.sh, ai_agents.sh, health.sh, projects.sh, webcam.sh, printer.sh). The
+# pango.sh - markup helpers for the waybar load, work chain, health, webcam and printer chips (load.sh, chain.sh, health.sh, webcam.sh, printer.sh). The
 # Prometheus reader they share with the hub board is .local/lib/prom.sh.
 
 # Bar theme (Jackie Brown) colours, the set fleet_pulse.sh uses: the pale Catppuccin
@@ -16,7 +16,7 @@ C_DIM="#7f7f7f"
 # points a test at its own.
 PANGO_PALETTE="${PANGO_PALETTE:-$(dirname "${BASH_SOURCE[0]}")/palette.css}"
 
-# label_colour: the colour of a bar label (the queue chip's Q: and D:, the projects chip's S:), the theme accent
+# label_colour: the colour of a bar label (each chain chip's word, In, Board, Q), the theme accent
 # (palette.css's palette_accent), so a theme switch recolours it. It is C_DIM with no palette, and
 # when the accent is a level colour (Jackie Brown's is the warn amber), so a label never reads as
 # a state. Only a chip that labels calls it, once a run.
@@ -30,8 +30,7 @@ label_colour() {
 # A bar module must not stall the bar on a dead endpoint; the board waits 10s.
 PROM_TIMEOUT=5
 
-# Load per core past which a machine is hot: load.sh turns red by it, ci_runners.sh paints
-# that machine's row red.
+# Load per core past which a machine is hot: load.sh turns red by it.
 HOT_RATIO=1.5
 
 # Pango markup escape for text that came from outside (run titles, job names). The

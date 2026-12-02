@@ -237,7 +237,7 @@ fn a_failed_watch_or_socket_is_on_screen_and_the_tick_reads_the_boards() {
     assert!(!screen(&mut a, 160, 6).contains("no file watch"));
     a.watch_failed = Some("inotify full".into());
     a.tab_failed = Some("path must be shorter than SUN_LEN".into());
-    let s = screen(&mut a, 240, 6);
+    let s = screen(&mut a, 264, 6);
     let bar = s.lines().next().unwrap();
     assert!(bar.contains("no file watch (inotify full)"), "{s}");
     assert!(

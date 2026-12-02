@@ -220,29 +220,40 @@ load 'fleet_dispatch_run_harness'
   refute_output --partial 'unplaceable: game'
 }
 
-# ar-5198: on 2026-11-24 razer-laptop sat idle while the workstation ran about 100 sessions, because a pass
-# placed a start here first and sent it to a worker only when this machine's own gate refused it.
-@test "with room here and on the worker, a tie stays here, and the worker takes the start once it has more free room" {
+# ar-5198, ar-7338: on 2026-12-02 razer-laptop read 0 of 15 while the workstation ran 57, because a pass kept
+# a start here whenever this machine had room and a worker's free share did not beat it. Workers fill first.
+@test "workers first: with room here and on the worker, the worker takes the start, whoever has more free room" {
   game_ready
-  WORKER_MAX_LIVE=4 worker '0.5 16 1 90'
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
-  # Here: 25 of 25 units free, memory 90% free. The worker: 4 of 4 units, memory 90%. Both are 87 (memory above the floor), so it stays here.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
-  assert_not_called 'wt new --host'
-  assert_equal "$(qfield "$(qitem running fix-menu)" host)" ''
-}
-
-@test "with this machine's memory down to 40% free, the worker with more free room takes the start" {
-  game_ready
-  WORKER_MAX_LIVE=4 worker '0.5 16 1 90'
-  printf 'MemTotal: 1000 kB\nMemAvailable: 400 kB\n' > "$DISPATCH_PROC_MEMINFO"
+  # The worker's share is 37 (memory 50% free, 30 of the 80 above the floor), under this machine's 100: it still takes the start.
+  WORKER_MAX_LIVE=4 worker '0.5 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item fix-menu on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game"
+  # NEGATIVE CONTROL: the worker full (its one fleet_max_live unit held), the same item starts here.
+  rm "$(qitem running fix-menu)"
+  agent-queue add --project game --slug fix-menu2 --priority high "Fix the menu sides again" >/dev/null
+  WORKER_MAX_LIVE=1 worker '0.5 16 1 50'
+  remote_item busy
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item'
+  refute_output --partial 'on razer-laptop'
+}
+
+# The work only this machine can do never reaches a worker, however idle: host_agent names no harness for it,
+# so host_takers lists none, and the item starts here.
+@test "workers first: a red, a needs:cluster item and a stacked one stay here; a plain item has a harness for a worker" {
+  run host_agent '{"slug":"fix-menu","project":"game"}'
+  assert_output claude
+  run host_agent '{"slug":"fix-red","project":"game","tags":"red"}'
+  assert_output ''
+  run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
+  assert_output ''
+  run host_agent '{"slug":"fix-st","project":"game","stacked_on":"p1=o/r#7"}'
+  assert_output ''
 }
 
 @test "with room here and no roster, a pass starts here and asks no worker" {
@@ -253,16 +264,6 @@ load 'fleet_dispatch_run_harness'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   assert_not_called 'wt new --host'
   assert_not_called 'ssh'
-}
-
-@test "local_share reads the pass's real free units (LOCAL_FREE), never the UNITS_FREE a floor's start overrides" {
-  TARGET=25 LOCAL_FREE=25 UNITS_FREE=2 run local_share
-  full=$output
-  TARGET=25 LOCAL_FREE=25 UNITS_FREE=25 run local_share
-  assert_output "$full"
-  # NEGATIVE CONTROL: spent units lower it.
-  TARGET=25 LOCAL_FREE=5 UNITS_FREE=25 run local_share
-  [ "$output" -lt "$full" ] || fail "5 of 25 free units read $output, not under $full"
 }
 
 @test "room_share is the least of free units, CPU headroom and memory above the floor; an unread memory does not count" {
@@ -276,9 +277,6 @@ load 'fleet_dispatch_run_harness'
   # Memory at the floor leaves none, however many units are free.
   run room_share 8 8 0 16 20
   assert_output 0
-  # Pending load from recent starts counts against the CPU headroom: 2.8 + 5.6 is 8.4.
-  run room_share 8 8 2.8 16 90 5.6
-  assert_output 25
   run room_share 8 8 0 16 -1
   assert_output 100
 }
@@ -415,6 +413,43 @@ load 'fleet_dispatch_run_harness'
   # stuck_on is one ssh per worker and the bar reads no stuck, so the snapshot leaves it null.
   jq -e '.[0].stuck == null' "$snap" >/dev/null || fail "the snapshot counted stuck items: $(cat "$snap")"
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
+}
+
+# ar-7337: the bar's line under each worker (firing alerts, 7-day failure rate, last boot, why) reads this snapshot, never ssh.
+# done_on <slug> <host> <outcome> [finished] -- a finished item that ran on <host>, in the queue's done/ for today.
+done_on() {
+  local d="$AGENT_QUEUE_DIR/done/$(date -u +%F)"
+  mkdir -p "$d"
+  printf 'slug: %s\nproject: game\ntitle: t\nhost: %s\nstatus: ok\noutcome: %s\nfinished: %s\n' \
+    "$1" "$2" "$3" "${4:-$(date -u +%FT%TZ)}" > "$d/20261202-000000-$1.md"
+}
+
+@test "the hosts snapshot carries each worker's boot, firing alerts and 7-day failure rate; an OK watch or an older probe says none" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50 0 1 - 1764640000'
+  # Two failed and one landed on the worker, a cancelled one and a workstation one (no host) are left out of the rate.
+  done_on f1 razer-laptop failed; done_on f2 razer-laptop failed; done_on l1 razer-laptop landed
+  done_on c1 razer-laptop cancelled; done_on w1 '' failed
+  # An item that finished before the window is no part of it.
+  done_on old razer-laptop failed "$(date -u -d '9 days ago' +%FT%TZ)"
+  local w="$HOME/.local/state/watch-companion"
+  mkdir -p "$w"
+  printf 'TRIP\n' > "$w/alertmanager-fleet.state"
+  printf 'HostDownUnexplained razer-laptop\nNodeQuarantined asus-laptop\n' > "$w/alertmanager-fleet.out"
+  export TRIAGE_WATCH_STATE="$w"
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  assert_equal "$(jq -c '.[0] | [.boot, .alerts, .fails]' "$snap")" '[1764640000,["HostDownUnexplained"],{"failed":2,"total":3}]'
+  # Negative control: an alertmanager-fleet watch that reads OK has no firing alert, whatever its last evidence holds.
+  printf 'OK\n' > "$w/alertmanager-fleet.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c '.[0].alerts' "$snap")" '[]'
+  # A probe from a worker's older fleet-dispatch (no boot field) reads null, not a wrong number.
+  worker '2.0 16 1 50 0 1 -'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c '.[0].boot' "$snap")" null
 }
 
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,

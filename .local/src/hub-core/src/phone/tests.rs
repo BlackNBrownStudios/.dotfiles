@@ -207,11 +207,12 @@ fn done_item(slug: &str, project: &str, finished: i64) -> Item {
     }
 }
 
-/// The chain beside a queue, as the caller of `build` gives it: the fixture registry, no snapshot.
+/// The chain beside a queue, as the caller of `build` gives it: the fixture registry and a snapshot that reads.
 fn chain_of(q: Option<&Queue>) -> Option<crate::chain::Chain> {
     q.map(|q| {
         let st = crate::flow::tests::stages();
-        let rail = crate::flow::Rail::build(Some(q), None, &st, NOW);
+        let read = Ok(Some(crate::flow::tests::pipe(0.5)));
+        let rail = crate::flow::Rail::build(Some(q), Some(&read), &st, NOW);
         crate::chain::Chain::strip(&rail, &st, q, NOW)
     })
 }
@@ -623,7 +624,7 @@ fn the_queue_line_is_the_chain_and_says_how_long_the_oldest_waited() {
     assert_eq!(
         texts(&p, "queue"),
         [
-            "Chain: In - Board - Q 2 Running 1 CI 0 Done 0",
+            "Chain: In 4 Board 312 Q 2 Running 1 CI 0 Done 0",
             "oldest waited 37h, $6.54 per PR (28d $7.00)",
         ]
     );
@@ -791,7 +792,7 @@ fn an_all_green_fleet_is_one_line_a_section() {
             "unity-core-playground 57 PRs",
             "dotfiles 28 PRs",
             "Agents: 2 working",
-            "Chain: In - Board - Q 0 Running 1 CI 0 Done 0",
+            "Chain: In 4 Board 312 Q 0 Running 1 CI 0 Done 0",
             "CI: 6 running, 1/1 up",
         ]
     );
