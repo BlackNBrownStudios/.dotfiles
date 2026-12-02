@@ -14,17 +14,26 @@ pub const SETTINGS_REGISTRY: &str = concat!(
     "/../../../tests/fixtures/settings/settings.json"
 );
 
-/// A dir holding only a link to this checkout's `settings` CLI, so the binary reads the daily cap
-/// (`intake.daily_cap`) through the worktree's reader and nothing else of `.local/bin` shadows a stub.
+/// The stage registry the intake hold's name is read from: the public fixture, never the overlay's.
+pub const STAGES_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../tests/fixtures/stages/stages.json"
+);
+
+/// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
+/// the daily cap (`intake.daily_cap`) and the intake hold through the worktree's readers and nothing
+/// else of `.local/bin` shadows a stub. `agent-hold` reads the test HOME's `.agent/holds`.
 fn settings_bin() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-bin");
-    let link = dir.join("settings");
-    if fs::symlink_metadata(&link).is_err() {
-        fs::create_dir_all(&dir).unwrap();
-        let cli = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin/settings");
-        // Tests run in parallel: another may have made the link first.
-        if let Err(e) = std::os::unix::fs::symlink(cli, &link) {
-            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+    for name in ["settings", "agent-hold"] {
+        let link = dir.join(name);
+        if fs::symlink_metadata(&link).is_err() {
+            fs::create_dir_all(&dir).unwrap();
+            let cli = format!("{}/../../bin/{name}", env!("CARGO_MANIFEST_DIR"));
+            // Tests run in parallel: another may have made the link first.
+            if let Err(e) = std::os::unix::fs::symlink(cli, &link) {
+                assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+            }
         }
     }
     dir
@@ -57,7 +66,8 @@ pub fn fake_caller(env: &[(&str, &str)]) -> String {
 /// `c` run as the writer `env` describes: those variables, the caller derived from them, the fixture
 /// admission table in place of the overlay's, and the settings CLI on the fixture registry. Its
 /// overrides are the test HOME's `.agent/settings/overrides` (empty until a test writes a row), so a
-/// cap is the registry's default unless the test sets one.
+/// cap is the registry's default unless the test sets one; its holds are the test HOME's
+/// `.agent/holds`, on the fixture stage registry, so intake is open unless the test holds it.
 pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     for k in [
         "AGENT_QUEUE_ITEM",
@@ -74,11 +84,17 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
         .find(|(k, _)| *k == "PATH")
         .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
         .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
-    for k in ["SETTINGS_OVERRIDES", "SETTINGS_HISTORY", "SETTINGS_NOW"] {
+    for k in [
+        "SETTINGS_OVERRIDES",
+        "SETTINGS_HISTORY",
+        "SETTINGS_NOW",
+        "AGENT_HOLD_DIR",
+    ] {
         c.env_remove(k);
     }
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
         .env("AGENT_ADMISSION_FILE", ADMISSION_FILE)
         .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
+        .env("AGENT_STAGES_FILE", STAGES_FILE)
         .env("PATH", format!("{}:{path}", settings_bin().display()));
 }
