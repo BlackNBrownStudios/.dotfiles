@@ -133,7 +133,10 @@ export DISPATCH_CPUS_ALLOWED=0-3
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   # the start 3 min old is in the busy reading's 100 s (counts nothing); the one this minute counts whole
-  assert_equal "$(jq -r '[.starting, .load_pending] | @tsv' <<<"$output")" $'1\t4.0'
+  # A run that crosses into the next minute makes that start a second or two old (age 1 of 100 s reads 3.96), so the
+  # load is checked as whole to within a few seconds' decay, never to the digit (CI read 3.9 on 2026-12-02).
+  assert_equal "$(jq -r '.starting' <<<"$output")" 1
+  jq -e '.load_pending <= 4.0 and .load_pending >= 3.5' <<<"$output" >/dev/null || fail "load_pending read $(jq -r .load_pending <<<"$output")"
   # negative control: the load average is the lower reading, so no start is shown yet and both count whole
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json

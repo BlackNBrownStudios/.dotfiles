@@ -116,9 +116,15 @@ in_repo_dir() {
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
-# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap or
-# settle on the chain log; it has no queue item or session of its own, so it names itself.
+# dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
+# rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
+# steps go under their own stage of the registry (stages.json): promote_event, settle_event.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
+# promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
+promote_event() { chain_event promote "$@" --by fleet-dispatch; }
+# settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
+# (merged -> done), which the registry folds into the land stage.
+settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
@@ -280,22 +286,26 @@ cmd_item_tier() {
   item_tier "$it"
 }
 
-# rows <profile> <project> <lane> -> "<key>\t<raw line>" for each OPEN row on the open version. The
-# key is the row's id, which outlives an edit to its text; a row with no id yet goes by its text
-# until promote starts it, which stamps one.
+# rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
+# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
-  local flag=()
+  local flag=() all=()
   [ "$3" = agent ] && flag=(--agent)
-  np "$1" ptask "$2" "${flag[@]}" list 2>/dev/null | cut -f3- |
+  [ "${4:-}" != all ] || all=(--all)
+  np "$1" ptask "$2" "${flag[@]}" list "${all[@]}" 2>/dev/null | cut -f3,4 |
     sed -E 's/^[^\t]*\t(.*<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*)$/\3\t\1/'
 }
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. The board is read whole first: piped into something that stops early, a large board dies
-# of SIGPIPE and pipefail reads the 141 as "not there".
+# of SIGPIPE and pipefail reads the 141 as "not there". It reads every release, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
+# every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() {
   local board
-  board=$(rows "$1" "$2" "$3")
+  board=$(rows "$1" "$2" "$3" all)
   K="$4" awk -F'\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2); exit }' <<<"$board"
 }
 

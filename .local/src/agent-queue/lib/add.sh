@@ -216,7 +216,7 @@ file_story() {
        return 0 ;;
     5) printf '%s\n' "$out" >&2
        [ -n "$keep" ] || { printf 'similar\n'; return 0; }
-       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); join the one that is this work, or file it with notes ptask $project --agent add --checked <their ids>" >&2
+       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); start the one that is this work with $(promote_cmd "$project" "<id>"), or file it with notes ptask $project --agent add --checked <their ids>" >&2
        return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||
@@ -485,7 +485,7 @@ board_row_priority() {
   if prio_valid "$p"; then echo "$p"; else echo "$3"; fi
 }
 
-# add_row_prio <file> <priority> -- a row filed before this add (--row, its title's row, a re-queue's
+# add_row_prio <file> <priority> -- a row filed before this add (--running --row, its title's row, a re-queue's
 # row) takes the --priority the human's own add named, since the order reads the row (row_prios); a
 # story row was filed at it already. A session's add leaves a linked row as it is: every session names
 # a priority (ar-2943), and its "low" would demote the human's #urgent row. It retags with bump.
@@ -606,6 +606,7 @@ add_check_args() {
   local row_id='^[a-z0-9]+-[0-9]+$'
   [ -z "$epic" ] || [[ "$epic" =~ $row_id ]] || die "--epic is a row id, <code>-<N>, not $epic"
   row_guard "$row" "$epic$want" "$from"
+  row_door "$row" "$running" "$project"
   check_tags "$tags"
 }
 
@@ -793,6 +794,14 @@ add_story() {
   fi
 }
 
+# self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
+# promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger counts every row that
+# reached the queue, not only dispatch's (ar-7277). Written once the item has its row:, as item-added is, and best effort
+# like every chain_event: a failed write is a stderr line, never a failed add. A title that names a row is no --row.
+self_door() {
+  chain_event promote promoted "$1" "$2" --id "$3" --item "$4" --to running --why "door=self"
+}
+
 # add_write: back under the lock, the item written, its row marked and, for a running add, the session started.
 add_write() {
   lock
@@ -809,6 +818,8 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
+  # Under the lock, like item_event: every ingest record is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
   [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
@@ -821,8 +832,8 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
-# cmd_add: an add over the admission cap that already has its row (--row, or a board pull from
-# promote) leaves that row where it is. Only one with no row gets an overflow row: a board pull's
+# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
+# that row where it is. Only one with no row gets an overflow row: a board pull's
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""

@@ -359,8 +359,8 @@ function drawHome() {
   const v = h.vitals;
   const vitals = v ? secHead("vitals", "Vitals", null, v.all_ok ? null : "warn") +
     `<div class="cline${v.all_ok ? "" : " warn"}">${esc(v.head)}${h.grafana ? ` <a class="glink" href="${esc(h.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : ""}</div>` +
-    (v.all_ok ? "" : v.rows.map((r) =>
-      `<div class="cline vital${r.level === "warn" ? " warn" : r.level === "nodata" ? " muted" : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`).join("")) : "";
+    (v.all_ok ? "" : v.rows.map((r) => { const c = levelClass(r.tone);
+      return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`; }).join("")) : "";
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
   const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red") : "";

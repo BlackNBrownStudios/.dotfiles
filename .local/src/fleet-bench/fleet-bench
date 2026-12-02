@@ -118,7 +118,7 @@
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
 #   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
-#                                | shepherd [--days N] [--json] | dream [--days N] [--json]
+#                                | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. fleet-triage canary queue adds one canary item per task a week (retro runs it) and retire cancels
 #                                an earlier week's queued ones; release sends a queued one its lane cannot
@@ -128,6 +128,7 @@
 #                                pass, fail, not-run or instrument (fleet-dispatch canary-close closes the item by it); verify proves each oracle fails at base, passes at merge;
 #                                shepherd compares the shepherd's pass lanes (its CANARY_MODEL) by model, over the span every lane ran;
 #                                list --by sets each lane beside the claude lane on their shared tasks;
+#                                harvest (nightly-measure) turns merged PRs that added their own tests into tasks verify passes, a few a week, each run once a lane;
 #                                matrix is BENCH_MATRIX's kind by stack grid and run modes for one
 #                                harness: each cell proven, failing, excluded, no work, or empty
 #   fleet-bench room             exit 1 while board_days is past board_days_max; information only,
@@ -147,7 +148,9 @@
 #                                of it: fixing, needs merge, fixed (merged, not red now), still red,
 #                                came back (red again after the merge), alert route (red, but
 #                                TRIAGE_ROUTES sends it to alert: its watch pages on a KPI no merge
-#                                clears, so reds_unfixed leaves it out), cancelled (closed cancelled
+#                                clears, so reds_unfixed leaves it out), owned (red, but its route is
+#                                owned:<row> or a live quarantine taken after the merge covers it: that
+#                                owner holds it, and reds_unfixed leaves it out too), cancelled (closed cancelled
 #                                with no merge, as when handed to an owner), cleared (ok with no PR)
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
@@ -243,6 +246,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/forecast.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/canary.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/canary-harvest.sh"
 # <<< fleet-split
 
 set -uo pipefail
@@ -391,6 +396,7 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_CANARY_MODEL:=}"
 : "${BENCH_CANARY_RUN_LOG:=}"   # canary score: a command printing the harness's own log of the run (fleet-dispatch run-log), kept as <run>.harness.log
 : "${BENCH_CANARY_CONFIG_REPOS:=$PUB:$PRIV}"   # canary score: the config a run ran under, by HEAD (colon-separated)
+: "${BENCH_CANARY_HARVEST:=$HOME/.config/fleet-bench/canary-harvest.json}"   # canary harvest: which projects' merged PRs become tasks, how many a week, and each stack's test files and oracle argv (content as data)
 : "${BENCH_CANARY_LANES:=$HOME/.config/fleet-bench/canary-lanes}"   # the lanes canary_queue_top_up fills beside claude, `harness model [effort]` a line (content as data)
 : "${BENCH_MATRIX:=$HOME/.config/fleet-bench/matrix.json}"   # canary matrix: kinds, stacks, modes and excluded cells (content as data)
 : "${BENCH_HARNESSES:=$HOME/.config/agentctl/harnesses.json}"   # each harness's `source`: a lane's capacity, a session's and an item's source
@@ -487,6 +493,8 @@ SCORES="$DIR/scores.jsonl"
 CI="$DIR/pr-ci.jsonl"
 FINDINGS="$DIR/findings.jsonl"
 CANARY="$DIR/canary.jsonl"   # canary: one score row per run; append-only, fleet-bench score the one writer
+: "${BENCH_CANARY_HARVEST_DIR:=$DIR/canary-harvest}"   # canary harvest: the tasks it kept, one <id>.json each, read beside BENCH_CANARY_DIR (generated, so state, not config)
+HARVEST_LOG="$DIR/canary-harvest.jsonl"   # canary harvest: one row per PR it decided on, kept or why not; append-only, canary harvest the one writer
 EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # fleet-bench respond: what answered each finding
 FORECASTS="$DIR/forecasts.jsonl"
@@ -891,7 +899,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
 # reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
 # reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (reds_json),
-# leaving out a red TRIAGE_ROUTES sends to alert, which no merge can clear; ? when a cleanup hold cannot be read.
+# leaving out a red TRIAGE_ROUTES sends to alert or owned:<row>, or a live quarantine covers, which no merge
+# can clear; ? when a cleanup hold cannot be read.
 # admission_held: adds the queue cap held in the last 7 days (agent-queue admit).
 # cost_per_merged_item rides the same read but is not a link: the work ledger's spend per landed
 # item, cost_usd (the nightly outcomes pass sums it over the item's sessions) plus gateway_cost_usd,

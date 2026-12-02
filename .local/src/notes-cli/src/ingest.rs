@@ -92,8 +92,10 @@ pub fn set(v: Option<&str>) -> Option<String> {
 /// started, never a row that waited on the backlog.
 pub const ORIGIN_STORY: &str = "agent-queue";
 
-/// The stages that are not intake: the inbox page and the board channel read only intake.
-pub const CHAIN_STAGES: [&str; 3] = ["queue", "dispatch", "land"];
+/// The stages the inbox page and the board channel read: intake's own lines ([`Event::new`]) and the row
+/// writes ([`Event::row`], stage `backlog`). Every other ledger stage the registry (`stages.json`) names is
+/// a chain step that `notes ingest record --stage` writes, so a stage added there stays off the page.
+const INTAKE_STAGES: [&str; 2] = ["intake", "backlog"];
 
 impl Event {
     pub fn new(action: &str, from: &str, to: &str, text: &str) -> Self {
@@ -144,11 +146,11 @@ impl Event {
     }
 
     /// Whether the inbox page and the board channel read it: intake and row writes, not the
-    /// queue, dispatch and land steps that `notes ingest record --stage` writes.
+    /// chain steps (promote, queue, dispatch, land) that `notes ingest record --stage` writes.
     pub fn is_intake(&self) -> bool {
         self.stage
             .as_deref()
-            .is_none_or(|s| !CHAIN_STAGES.contains(&s))
+            .is_none_or(|s| INTAKE_STAGES.contains(&s))
     }
 }
 
@@ -692,10 +694,15 @@ mod tests {
         assert!(e.is_intake());
         e.stage = None;
         assert!(e.is_intake(), "a line from before stage");
-        for s in CHAIN_STAGES {
+        let reg = crate::stages::Registry::fixture();
+        let chain: Vec<&str> = reg.ledger_stages().filter(|s| *s != "intake").collect();
+        assert_eq!(chain, ["promote", "dispatch", "land", "queue"]);
+        for s in chain {
             e.stage = Some(s.into());
             assert!(!e.is_intake(), "{s}");
         }
+        e.stage = Some("backlog".into());
+        assert!(e.is_intake(), "a row write");
         let json = serde_json::to_string(&Event::new("left", "a", "", "t")).unwrap();
         assert!(
             !json.contains("\"pr\""),

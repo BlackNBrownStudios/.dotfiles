@@ -109,7 +109,7 @@ BUCKET_VERDICTS = {"red": {"keep"}, "fault": {"keep"}, "sot": {"keep"}, "request
 # A plan file under ~/.agent/plans or ~/.claude/plans; a repo's docs/plans/ path is not a plan.
 PLAN_RE = re.compile(r"\.(?:agent|claude)/plans/(?:[\w.-]+/)?([\w.-]+?)\.md")
 # The reds table's outcomes for a red not yet fixed: fleet-bench cmd_reds.
-LIVE_RED = ("queued", "fixing", "still red", "came back", "needs merge", "no fix", "alert route")
+LIVE_RED = ("queued", "fixing", "still red", "came back", "needs merge", "no fix", "alert route", "owned")
 
 
 def die(msg, code=2):

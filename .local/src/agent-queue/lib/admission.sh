@@ -340,7 +340,7 @@ client_set_guard() {
 story_refused() {
   case "$1" in
     gated) echo "agent-queue: $2 is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2; exit "$AQ_EX_GATED" ;;
-    similar) echo "agent-queue: $2 is not queued: notes lists similar open rows on $3 (above). Join the one that is this work with agent-queue add --row <id>, or rerun this add with --checked <the ids listed> when none is" >&2
+    similar) echo "agent-queue: $2 is not queued: notes lists similar open rows on $3 (above). Start the one that is this work with $(promote_cmd "$3" "<id>") (a session working it now: add --running --row <id>), or rerun this add with --checked <the ids listed> when none is" >&2
       exit "$AQ_EX_SIMILAR" ;;
   esac
 }
@@ -377,6 +377,27 @@ job_keep_gates() {
   [ "$1" = job ] || return 0
   pull_ok "$2" "$3" "$4" || die "--mode job goes straight into the queue only from the human (a terminal, a session they opened, the hub): a board row cannot carry --run"
   [ -z "$AFTER_ROWS" ] || die "--mode job waits on queue items (--after <slug>), not on a board row (${AFTER_ROWS})"
+}
+
+# row_door <row> <running> <project> -- --row is a session recording the row it works (--running), a link and
+# not a promotion. Any other add naming a row would start it, which is promote's alone (fleet-dispatch promote,
+# the Board's Start) with its plan chain, brief, priority and finished-ok checks, so it queues nothing and exits
+# AQ_EX_HELD, the row left where it is, naming that command on the board the row's code names (ar-7240, one door
+# from board to queue).
+row_door() {
+  [ -n "$1" ] && [ -z "$2" ] || return 0
+  echo "agent-queue: nothing queued: --row without --running would start board row $1, and promote is that door: $(promote_cmd "$3" "$1")" >&2
+  exit "$AQ_EX_HELD"
+}
+
+# promote_cmd <project> <row> -> the promote that starts <row> (an id, or `<id>` when the caller lists several):
+# on the agent board the row's code names, else <project>'s, with that board's notes profile, since promote reads
+# the board through both and the wrong one answers "not on the board".
+promote_cmd() {
+  local p board prof
+  p="$(project_of_code "${2%-*}")"
+  IFS=$'\t' read -r board prof _ < <(aq_project_board "${p:-$1}")
+  printf 'fleet-dispatch promote --project %s%s --agent --row %s' "${board:-$1}" "${prof:+ --profile $prof}" "$2"
 }
 
 # row_guard <row> <epic and want> <from> -- --row links a row already filed, so it shapes no new story and is no board pull.

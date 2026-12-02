@@ -101,6 +101,31 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_output --partial 'nowhere is not in fleet_workers'
 }
 
+@test "the roster's peers are every host but this machine; fleet_peers names them" {
+  export FLEET_HOST=razer-laptop
+  run fleet_peer_rows
+  assert_success
+  assert_output "$(fleet_host hp-victus)"
+  run fleet_peers
+  assert_output hp-victus
+}
+
+@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue identity past agent-queue" {
+  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho "aq $CLAUDE_CODE_SESSION_ID $AGENT_QUEUE_ITEM"\n' > "$HOME/.local/bin/agent-queue"
+  chmod +x "$HOME/.local/bin/agent-queue"
+  run fleet_host_run razer-laptop sh -c 'cat; printf "[%s][%s] %s" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" "${PATH%%:*}"; exit 4' <<<'kept?'
+  assert_failure 4
+  assert_output "[][] $HOME/.local/bin"
+  run fleet_host_run razer-laptop agent-queue
+  assert_success
+  assert_output 'aq caller-session caller-item'
+  FLEET_SSH_STDIN=1 run fleet_host_run razer-laptop cat <<<'kept'
+  assert_output kept
+  assert_not_called ssh
+}
+
 @test "a worker whose login shell is zsh, sh or bash reads every argument back literally, a leading = included" {
   # razer-laptop's login shell is zsh, where a bare =word is the path of a command: printf %q left
   # `has-session -t =<name>` bare, it exited 1 there, and reap read every session on it as gone.

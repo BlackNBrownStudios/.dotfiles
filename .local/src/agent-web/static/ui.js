@@ -167,8 +167,12 @@ function coalesce(fn) {
 
 // Epoch milliseconds as HH:MM local time.
 const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-// A hub level as its CSS class: "bad", "warn", "neutral" (a legacy release, grey) as muted, "" for the rest.
+// A hub level (a row's tone, hub_core::vocab::Level) as a cell's class: "bad", "warn", "neutral"
+// (a legacy release, grey) as muted, "" for the rest.
 const levelClass = (level) => (level === "bad" ? "bad" : level === "warn" ? "warn" : level === "neutral" ? "muted" : "");
+// A row's tone as the class of a chip, tile, bar run or banner, which wears green for ok and stays
+// plain for neutral (no data); a table cell takes levelClass.
+const toneClass = (tone) => (tone === "ok" || tone === "warn" || tone === "bad" ? tone : "");
 
 // A time (epoch seconds, or an ISO string) as HH:MM today, with its weekday within six days,
 // and with its MM-DD past that, where a weekday would name the wrong week.

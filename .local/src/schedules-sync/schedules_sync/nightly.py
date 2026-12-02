@@ -23,7 +23,6 @@ from .config import (
     KNOWN_RED,
     LEDGER,
     LOG_NAMES,
-    MAX_PAGES,
     NIGHT_BROKEN,
     NIGHT_FILE,
     NIGHT_LOGS,
@@ -44,7 +43,7 @@ from .config import (
     STATE,
     WIDE_START,
 )
-from .forge import blob_bytes, gh, gh_bytes, gh_page
+from .forge import blob_bytes, gh_bytes, gh_page
 from .ledger import budget_reset, job_key, ledger_down, newest_attempts, read_ledger, stale_why
 from .workflows import read_map, run_record, scheduled_workflows
 
@@ -334,39 +333,27 @@ def store_call(repo, script, *args):
 
 
 def artifact_files(repo, art):
-    """[(member path, bytes)] of one artifact: its zip from GitHub, or its tar from the home store."""
-    if art.get("store"):
-        with tempfile.TemporaryDirectory() as d:
-            store_call(repo, art["store"], "get", art["name"], "--run", str(art["run"]), "--dir", d)
-            out = []
-            for root, _, names in os.walk(d):
-                for n in names:
-                    full = os.path.join(root, n)
-                    with open(full, "rb") as f:
-                        out.append((os.path.relpath(full, d), f.read()))
-            return out
-    with zipfile.ZipFile(io.BytesIO(gh_bytes(f"repos/{repo}/actions/artifacts/{art['id']}/zip"))) as z:
-        return [(n, z.read(n)) for n in z.namelist()]
+    """[(member path, bytes)] of one artifact, from its tar in the home store."""
+    with tempfile.TemporaryDirectory() as d:
+        store_call(repo, art["store"], "get", art["name"], "--run", str(art["run"]), "--dir", d)
+        out = []
+        for root, _, names in os.walk(d):
+            for n in names:
+                full = os.path.join(root, n)
+                with open(full, "rb") as f:
+                    out.append((os.path.relpath(full, d), f.read()))
+        return out
 
 
 def run_artifacts(repo, run_id):
-    """The artifacts of one run, expired ones left out, the newest of each name: a re-run's
-    attempt uploads its own under the same name, and the run's newest attempt is the one read.
-    A repo with an `artifactStore` lists the home store alone, never GitHub."""
+    """The live artifacts of one run in the home store, through the repo's `artifactStore` lister.
+    A repo that declares none has none to read: GitHub holds no test artifacts since
+    unity-core-playground #3063 (gh-artifacts-nas P4)."""
     script = store_of(repo)
-    if script:
-        lines = (l.split() for l in store_call(repo, script, "ls", "", "--run", str(run_id)).splitlines())
-        return [{"name": f[0], "store": script, "run": run_id} for f in lines if len(f) == 4]
-    newest, page = {}, 1
-    while True:
-        got = gh(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}")
-        arts = got.get("artifacts") or []
-        for a in arts:
-            if not a.get("expired") and (a.get("created_at") or "") >= (newest.get(a.get("name"), {}).get("created_at") or ""):
-                newest[a.get("name")] = a
-        if len(arts) < 100 or page >= MAX_PAGES:
-            return list(newest.values())
-        page += 1
+    if not script:
+        return []
+    lines = (l.split() for l in store_call(repo, script, "ls", "", "--run", str(run_id)).splitlines())
+    return [{"name": f[0], "store": script, "run": run_id} for f in lines if len(f) == 4]
 
 
 def night_counts(repo, run, arts):
@@ -412,10 +399,7 @@ def last_nightly(repo, base, runs_last, old):
             continue
         arts = run_artifacts(repo, r["id"])
         if any(a.get("name") == NIGHT_SUMMARY for a in arts):
-            try:
-                return night_counts(repo, r, arts), no_summary
-            except zipfile.BadZipFile as e:  # an artifact that never reads again: asked once
-                print(f"schedules-sync: {repo} nightly {r['id']}: {e}", file=sys.stderr)
+            return night_counts(repo, r, arts), no_summary
         no_summary.append(key)
     return had, no_summary
 

@@ -434,6 +434,7 @@ agent-ask	audit_answer	.local/src/agent-ask/lib/answer.sh
 agent-ask	cmd_answer_names	.local/src/agent-ask/lib/answer.sh
 agent-ask	not_an_answer	.local/src/agent-ask/lib/answer.sh
 agent-ask	bare_yes	.local/src/agent-ask/lib/answer.sh
+agent-ask	agrees	.local/src/agent-ask/lib/answer.sh
 agent-ask	cmd_settle_session	.local/src/agent-ask/lib/answer.sh
 agent-ask	review_judge_answer	.local/src/agent-ask/lib/answer.sh
 agent-ask	cmd_cancel	.local/src/agent-ask/lib/answer.sh
@@ -958,10 +959,12 @@ fleet-dispatch	branch_pr	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	item_with_branch_pr	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	takeover_branch	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	settle_sessionless	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	settle_landed	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	replay_mark	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_replays	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	store_fresh	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_reap	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	reap_settle_after	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_once	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	waiting_sessions	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_validate	.local/src/fleet-dispatch/lib/adopt.sh

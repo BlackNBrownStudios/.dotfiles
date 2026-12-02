@@ -520,7 +520,7 @@ fn sessions(i: &Inputs) -> Area {
         line,
         details: stuck
             .iter()
-            .map(|(n, m)| format!("{n} idle {}", age(m * 60)))
+            .map(|(n, m)| format!("Idle {}: {n}", age(m * 60)))
             .collect(),
         link: "#sessions",
     }

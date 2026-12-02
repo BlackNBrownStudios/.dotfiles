@@ -20,6 +20,8 @@ setup_suite() {
   export ACCOUNT_HOME="$HOME"
   export HOME="$BATS_SUITE_TMPDIR/home"
   export AGENT_ADMISSION_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/fixtures/admission/admission.json"
+  # The stage registry notes checks each ledger write against (stages.json): the fixture, never the overlay's.
+  export AGENT_STAGES_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/fixtures/stages/stages.json"
   export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
   export XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
   unset CLAUDE_CONFIG_DIR GH_CONFIG_DIR CODEX_HOME GNUPGHOME \

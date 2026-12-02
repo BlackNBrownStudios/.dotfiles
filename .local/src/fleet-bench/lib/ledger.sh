@@ -87,7 +87,7 @@ cmd_asks() {
 
 # headless_launches DIR... -> file:line of every executable line that starts a headless
 # claude, opencode, codex or agy outside agentctl-run, or calls a model's HTTP API (an OpenAI-style chat/completions or
-# Anthropic /v1/messages URL, or a chat body with a "model" key and a "messages" list on one line,
+# Anthropic /v1/messages URL, a /systemone decision URL, or a chat body with a "model" key and a "messages" list on one line,
 # for a caller that reads its URL from config) with no registered agent at all. Comments, echo
 # lines, docs, yaml and tests are not call sites, and agent-run's harnesses are the launcher itself.
 # git grep honours .gitignore, so 1.8G of build output under .local/src is never read;
@@ -98,7 +98,7 @@ headless_launches() {
   for d in "$@"; do
     [ -d "$d" ] || continue
     (cd "$d" && git grep --no-index --exclude-standard -nIiP \
-      '\b(claude|claude_bin)\b[^|#]* (-p|--print)( |$|")|\bopencode run\b|\bagy\b[^|#]* -p( |$|")|\b(codex|codex_bin)\b[^|#]* exec( |$|")|[A-Za-z0-9_}]/(v1/)?chat/completions|[A-Za-z0-9_}]/v1/messages\b|"model"[[:space:]]*:[^|#]*"messages"[[:space:]]*:[[:space:]]*\[' \
+      '\b(claude|claude_bin)\b[^|#]* (-p|--print)( |$|")|\bopencode run\b|\bagy\b[^|#]* -p( |$|")|\b(codex|codex_bin)\b[^|#]* exec( |$|")|[A-Za-z0-9_}]/(v1/)?chat/completions|[A-Za-z0-9_}]/v1/messages\b|[A-Za-z0-9_}]/(v1/)?systemone\b|"model"[[:space:]]*:[^|#]*"messages"[[:space:]]*:[[:space:]]*\[' \
       -- . ':!*.md' ':!*.yaml' ':!*.yml' ':!tests/**' ':!**/tests/**') \
       | sed "s|^|${d%/}/|"
   done | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|echo )' | grep -v '/agent-run/harnesses/'
