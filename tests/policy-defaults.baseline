@@ -343,7 +343,6 @@
 .local/src/fleet-dispatch/lib/pace.sh PLAN_PASS
 .local/src/fleet-dispatch/lib/pace.sh PLAN_PASS
 .local/src/fleet-dispatch/lib/pace.sh PLAN_STARTED
-.local/src/fleet-dispatch/lib/pace.sh POOL_PASSED
 .local/src/fleet-dispatch/lib/pace.sh RED_PASS
 .local/src/fleet-dispatch/lib/pace.sh RED_STARTED
 .local/src/fleet-dispatch/lib/pace.sh RED_WATCH

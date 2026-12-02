@@ -57,22 +57,30 @@ setup_rows() {
   assert_output 1
 }
 
-@test "dispatch held alone: the held fill tops the queue up to the low water and starts nothing; with promote held too it queues nothing" {
+# 2026-12-01: the top-up ran only under the dispatch hold, so a closed gate or a full pace target left the queue under its low water (the human: block none).
+@test "top_up_fill tops the queue up to the low water with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
   setup_rows
   export DISPATCH_LOW_WATER=1
-  hold_stages dispatch
-  DRY=0 JUDGE_RC='' run held_fill
+  DRY=0 JUDGE_RC='' run top_up_fill
   assert_success
-  assert_output --partial 'held fill: dispatch is held, so the queue is topped up to the low water 1 and nothing starts'
+  assert_output --partial 'top-up: the queue is under the low water 1, so 1 row(s) may be promoted whatever holds starts'
   assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
   assert_not_called 'wt new'
-  # At the low water it promotes no more.
-  DRY=0 JUDGE_RC='' run held_fill
+  # At the low water it promotes no more, dispatch held or not.
+  hold_stages dispatch
+  DRY=0 JUDGE_RC='' run top_up_fill
+  refute_output --partial 'top-up:'
   assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  # Under the dispatch hold a lower queue is topped up again.
+  rm "$AGENT_QUEUE_DIR"/queued/*.md
+  DRY=0 JUDGE_RC='' run top_up_fill
+  assert_output --partial 'top-up: the queue is under the low water 1'
+  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_not_called 'wt new'
   # NEGATIVE CONTROL: promote held too, a lower queue still gets nothing.
   rm "$AGENT_QUEUE_DIR"/queued/*.md
   hold_stages dispatch promote
-  DRY=0 JUDGE_RC='' run held_fill
+  DRY=0 JUDGE_RC='' run top_up_fill
   assert_output --partial 'fill: promote is held'
   assert_equal "$(queued_slugs)" ''
 }

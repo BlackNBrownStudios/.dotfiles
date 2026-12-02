@@ -92,12 +92,10 @@ pass_record() {
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
-# queue items, or whose fill left rows on the board for a firing finding (ROWS_HELD), and starts nothing is
-# BLOCKED by the hold, never a NOOP that dashboards read as green.
+# queue items and starts nothing is BLOCKED by the hold, never a NOOP that dashboards read as green.
 settle_board() {
   if [ "${STARTED:-0}" -gt 0 ] && [ "$1" = NOOP ]; then say "$2"   # the pass already published WORKED
   elif [ -n "${QUEUE_HELD:-}" ] && [ "$1" = NOOP ]; then settle BLOCKED "$QUEUE_HELD; $2"
-  elif [ -n "${ROWS_HELD:-}" ] && [ "$1" = NOOP ]; then settle BLOCKED "$ROWS_HELD; $2"
   elif [ -n "${SHARE_HELD:-}" ] && [ "$1" = NOOP ]; then settle NOOP "$SHARE_HELD; $2"; else settle "$@"; fi
 }
 
@@ -432,8 +430,8 @@ cmd_run() {
   fi
   # The queue comes first; the board tops it up while fewer than low_water items are
   # runnable, so the next pass has work before this one runs dry. An item a firing finding holds is
-  # not runnable, so the pass goes on to the board, where a row the same holds would hold stays put
-  # (finding_held_rows) and the rest are promoted. On 2026-11-05 held
+  # not runnable, so the pass goes on to the board and promotes rows, the ones the same finding would hold
+  # included: a finding holds starts, never the queue. On 2026-11-05 held
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
@@ -469,8 +467,6 @@ cmd_run() {
   # The floors and the low water top up under the cap, never past it; committed rows take what it leaves.
   local qroom; qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
 
-  # Unread findings would hold whatever fill promotes, so they stop the pass before the judge.
-  load_findings || { settle_board NOOP "fleet-bench findings unreadable, starting nothing"; [ "$DRY" = 1 ] || return 0; }
   fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0

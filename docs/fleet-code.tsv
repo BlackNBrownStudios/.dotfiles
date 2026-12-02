@@ -1028,8 +1028,6 @@ fleet-dispatch	pace_target	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_state	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_set	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_count	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	share_full	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	share_full_names	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_floor	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_why	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_door_of	.local/src/fleet-dispatch/lib/pace.sh
@@ -1070,7 +1068,6 @@ fleet-dispatch	other_source_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	short_floor_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	load_findings	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	landing_deep	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	pool_pass	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	finding_hold	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_by	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	firing_findings	.local/src/fleet-dispatch/lib/pace.sh
@@ -1160,9 +1157,8 @@ fleet-dispatch	fill_now	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	judge_once	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	day_picks	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	row_task	.local/src/fleet-dispatch/lib/fill.sh
-fleet-dispatch	finding_held_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	fill_day	.local/src/fleet-dispatch/lib/fill.sh
-fleet-dispatch	held_fill	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	top_up_fill	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	fill_promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	item_tag_depth	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	project_gaps	.local/src/fleet-dispatch/lib/fill.sh
