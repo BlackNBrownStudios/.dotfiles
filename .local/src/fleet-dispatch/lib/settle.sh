@@ -49,9 +49,12 @@ panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
 claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; }
 
-# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago.
+# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
+# no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight
+# such an item read as just started and reap left it (fleet_dispatch_reap_partial.bats red at 00:02 UTC).
 past_reap_grace() {
   local t
+  [ -n "$1" ] || return 0
   t=$(date -d "$1" +%s 2>/dev/null) || return 1
   [ $(( $(date +%s) - t )) -ge "$DISPATCH_REAP_GRACE" ]
 }
