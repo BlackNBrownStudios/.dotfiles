@@ -77,6 +77,64 @@ impl Relink {
     }
 }
 
+/// The trees the `#of/` parents of rows about to be written in the project at `dir` are judged
+/// in ([`Index::relink`]): its own, then for each parent it lacks the tree of the project that
+/// holds that row, looked for in `p`'s projects and then every profile's (a row id is unique
+/// across them). Why: a row's parent may sit in another project, and judged only in its own tree
+/// such a link was left as written, so rows were still filed under another project's closed
+/// parent after #4340 (ar-6522: hc-1484 under agent-runtime's ar-6357).
+pub(crate) struct Parents(Vec<Index>);
+
+impl Parents {
+    pub(crate) fn of(p: &crate::config::Profile, dir: &Path, names: &[String]) -> Parents {
+        let own = Index::naming(dir, projects::open_version(dir), names);
+        let mut lost: Vec<String> = names
+            .iter()
+            .filter(|q| own.node(q).is_none())
+            .cloned()
+            .collect();
+        let mut trees = vec![own];
+        let mut seen = HashSet::from([dir.to_path_buf()]);
+        let mine: Vec<_> = crate::daily::discover_project_dirs(p)
+            .into_iter()
+            .filter_map(|(_, s)| s.parent().map(Path::to_path_buf))
+            .collect();
+        for every in [false, true] {
+            let dirs = match every {
+                false => mine.clone(),
+                true if lost.is_empty() => break,
+                true => crate::daily::all_project_dirs()
+                    .into_iter()
+                    .map(|(_, d)| d)
+                    .collect(),
+            };
+            for d in dirs {
+                if lost.is_empty() {
+                    break;
+                }
+                if !seen.insert(d.clone()) {
+                    continue;
+                }
+                let ix = Index::naming(&d, projects::open_version(&d), &lost);
+                let before = lost.len();
+                lost.retain(|q| ix.node(q).is_none());
+                if lost.len() < before {
+                    trees.push(ix);
+                }
+            }
+        }
+        Parents(trees)
+    }
+
+    /// [`Index::relink`] in the first tree holding `parent`, or None when no tree does.
+    pub(crate) fn relink(&self, parent: &str) -> Option<Relink> {
+        self.0
+            .iter()
+            .find(|ix| ix.node(parent).is_some())?
+            .relink(parent)
+    }
+}
+
 /// The texts of the project tree at `dir`, as (text, the note's version or None for a live
 /// sheet, label): the human sheet and the agent board, the live sheets of the projects it
 /// versions, then their `versions/` notes newest first.

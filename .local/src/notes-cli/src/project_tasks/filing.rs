@@ -709,9 +709,11 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 /// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
 /// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
 /// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
-/// call never share one. A row naming a closed parent goes under the open row above it, or off
-/// it ([`crate::epics::Index::relink`]), saying so on stderr.
+/// call never share one. A row naming a closed parent, in this project or another, goes under
+/// the open row above it, or off it ([`crate::epics::Parents`]), saying so on stderr.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn new_rows(
+    p: &Profile,
     name: &str,
     proj_dir: &Path,
     texts: &[String],
@@ -739,8 +741,7 @@ pub(super) fn new_rows(
         .iter()
         .filter_map(|t| crate::epics::parent_of(t))
         .collect();
-    let ix = (!parents.is_empty())
-        .then(|| crate::epics::Index::naming(proj_dir, projects::open_version(proj_dir), &parents));
+    let ix = (!parents.is_empty()).then(|| crate::epics::Parents::of(p, proj_dir, &parents));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
@@ -762,8 +763,8 @@ pub(super) fn new_rows(
     Ok(block)
 }
 
-/// `row` off a closed `#of/` parent by [`crate::epics::Index::relink`], saying so on stderr.
-fn relinked_row(ix: &Option<crate::epics::Index>, row: String) -> String {
+/// `row` off a closed `#of/` parent by [`crate::epics::Parents::relink`], saying so on stderr.
+fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
     let moved = ix
         .as_ref()
         .zip(crate::epics::parent_of(&row))
@@ -1126,7 +1127,7 @@ fn build_rows(
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
-    let block = rows_block(dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));
@@ -1148,6 +1149,7 @@ fn build_rows(
 /// The stamped rows of `texts` for `dest` (open version `cur`), each with `details` under it,
 /// tagged for a human's `want`; refused, before any write, when the grammar flags one.
 fn rows_block(
+    p: &Profile,
     dest: &Dest,
     texts: &[String],
     to: Option<V>,
@@ -1161,6 +1163,7 @@ fn rows_block(
     )?;
     let today = chrono::Local::now().date_naive();
     let block = new_rows(
+        p,
         &dest.name,
         &dest.proj,
         texts,
@@ -1370,6 +1373,7 @@ pub(super) fn link_standing(
             None => {
                 let cur = version_in(proj_dir, &content);
                 let block = new_rows(
+                    p,
                     name,
                     proj_dir,
                     &[crate::standing::title(system)],

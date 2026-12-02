@@ -524,6 +524,7 @@ pub(crate) fn add_via(
         return Ok(3);
     }
     let mut block = new_rows(
+        p,
         name,
         &proj_dir,
         &[text.to_string()],

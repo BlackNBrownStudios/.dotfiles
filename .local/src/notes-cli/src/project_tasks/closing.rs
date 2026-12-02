@@ -671,7 +671,7 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
-    let Some(moved) = relink(&dir, &parent) else {
+    let Some(moved) = relink(p, &dir, &parent) else {
         return Ok(());
     };
     let why = format!("{} (reopened {id})", moved.why());
@@ -748,7 +748,7 @@ pub fn tag(
     let add: Vec<String> = add
         .into_iter()
         .filter(
-            |t| match t.strip_prefix("#of/").and_then(|q| relink(&dir, q)) {
+            |t| match t.strip_prefix("#of/").and_then(|q| relink(p, &dir, q)) {
                 Some(m) => {
                     moves.push(m);
                     false
@@ -784,13 +784,13 @@ pub fn tag(
     Ok(rc)
 }
 
-/// `line` linked under each move's open row, unless that row is `line` itself: a row tagged
-/// under its own closed child would name itself.
+/// `line` moved under each move's open row and off the closed parent, should it carry that link
+/// already, unless the open row is `line` itself: a row tagged under its own closed child would
+/// name itself. Why: tagging a row with the closed parent it already named kept both links
+/// (ar-6522).
 fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     moves.iter().fold(line.to_string(), |l, m| match &m.onto {
-        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => {
-            md::add_tag(&l, &format!("#of/{q}"))
-        }
+        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => m.apply(&l),
         _ => l,
     })
 }
