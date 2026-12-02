@@ -1249,3 +1249,23 @@ exits: sheet 1'
   [ ! -f "$FLEET_DISPATCH_DIR/drain.tsv" ] || fail "manifest written for a refused row"
   grep -q 'ptask game reopen gh-1' "$NOTES_FIXTURE/calls.log" || fail "no reopen"
 }
+
+@test "drain: a body with a backslash is matched in the manifest, and twin texts in one pass count once (ar-7226)" {
+  exits_fixture
+  row game human gh-1 '- [ ] feat(game): fix C:\temp\new path <!-- id:gh-1 -->'
+  row game human gh-2 '- [ ] feat(game): fix C:\temp\new path <!-- id:gh-2 -->'
+  : > "$NOTES_FIXTURE/board.rows"; board_row game human gh-1 '[]' '[]'; board_row game human gh-2 '[]' '[]'
+  local k
+  for k in gh-1 gh-2; do
+    verdict game human "$k" skip
+  done
+  jq -c '.rule = "unclear" | .exit = "hold"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_drain --dry-run
+  assert_output --partial 'drain: 1'
+  cmd_drain
+  assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/drain.tsv")" 1
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/outbox.log")" 1
+  grep -q 'id:gh-2 -->$' "$NOTES_FIXTURE/rows.game.human" || fail "the twin gh-2 was moved"
+  run cmd_drain --dry-run
+  assert_output 'drain: 0'
+}

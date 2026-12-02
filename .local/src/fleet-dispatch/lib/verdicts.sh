@@ -588,14 +588,15 @@ ask_stale_skips() {
 # then its text goes to the outbox as `#p:<project> <text> (was <id>)` with no `#agent`, so inbox-triage
 # files it again on whichever lane fits and the judge reads it new. The drop goes first: a row both open and
 # in the outbox would read as a twin, and a failed outbox line reopens the row. Every row moved is a line of
-# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest `notes ptask <p> reopen <id>` undoes it from.
+# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest. `notes ptask <p> reopen <id>` only reopens the dropped row: the outbox line and the manifest line stay, so a reopened row is never drained again and its outbox line files a twin unless `notes outbox drop` cancels it first.
 # Its detail lines ride on the outbox line after ` | ` and in the manifest. A text already in the manifest is
 # not drained twice, and a `#requested` row is the person's own want: both stay where they are, so a row
 # triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
 # judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
 cmd_drain() {
-  local dry='' board elig rows prof p lane id raw line dsig dj body det moved=0 failed=0
+  local tab=$'\t' key m dry='' board elig rows prof p lane id raw line dsig dj body det moved=0 failed=0
   local -a flag
+  local -A seen=()
   case "${1:-}" in
     '') ;;
     --dry-run) dry=1 ;;
@@ -617,9 +618,15 @@ cmd_drain() {
     [ "$line" = - ] || [ "$(row_sig "$raw")" = "$line" ] || continue
     [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
-    body=$(sheet_body "$body")
-    ! awk -F'\t' -v p="$p" -v b="$body" '$2 == p && $6 == b { f = 1 } END { exit !f }' "$DIR/drain.tsv" 2>/dev/null || continue
-    if [ -n "$dry" ]; then printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
+    body=$(sheet_body "$body"); body=${body//$tab/ }
+    key=$p$tab$body
+    [ -z "${seen["$key"]:-}" ] || continue
+    if [ -f "$DIR/drain.tsv" ]; then
+      m=0; P="$p" B="$body" awk -F'\t' '$2 == ENVIRON["P"] && ("" $6) == ("" ENVIRON["B"]) { f = 1 } END { exit !f }' "$DIR/drain.tsv" 2>/dev/null || m=$?
+      [ "$m" != 0 ] || continue
+      [ "$m" = 1 ] || { say "drain: cannot read $DIR/drain.tsv; $p $id left as it is"; failed=$(( failed + 1 )); continue; }
+    fi
+    if [ -n "$dry" ]; then seen["$key"]=1; printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
     flag=(); [ "$lane" = human ] || flag=(--agent)
     if ! np "$prof" ptask "$p" "${flag[@]}" drop "$id" --why "moved: inbox" >/dev/null 2>&1; then
       say "drain: could not drop $p $lane row $id; left as it is"; failed=$(( failed + 1 )); continue
@@ -630,8 +637,12 @@ cmd_drain() {
       failed=$(( failed + 1 )); continue
     fi
     mkdir -p "$DIR"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$p" "$lane" "$id" "$raw" "$body" "$det" >> "$DIR/drain.tsv"
-    moved=$(( moved + 1 ))
+    seen["$key"]=1
+    if printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$p" "$lane" "$id" "$raw" "$body" "$det" >> "$DIR/drain.tsv"; then
+      moved=$(( moved + 1 ))
+    else
+      say "drain: $p $id is in the outbox and not in drain.tsv, so triage may send it back: $raw"; failed=$(( failed + 1 ))
+    fi
   done <<<"$rows"
   if [ -n "$dry" ]; then printf 'drain: %s\n' "$moved"; return 0; fi
   say "drain: $moved row(s) back to intake, $failed refused"
