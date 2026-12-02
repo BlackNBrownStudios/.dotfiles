@@ -256,7 +256,7 @@ impl Chain {
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
             let snapshot = matches!(st.id.as_str(), "inbox" | "backlog");
             let (tone, why) = if r.count.is_none() {
-                (Level::Bad, Some("not read".to_string()))
+                (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
             } else if let Some(s) = r.stop.clone().or(held.clone()) {
                 (Level::Bad, Some(s))
             } else if r.hot {
