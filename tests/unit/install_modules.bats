@@ -114,7 +114,8 @@ overlay_install() {
   [ "$HOME" != "$(getent passwd "$(id -u)" | cut -d: -f6)" ]
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/stow"
-  gh_script "echo \"gh \$*\" >>\"$BATS_TEST_TMPDIR/calls\"; exit 0"
+  # gh's own clone succeeds here, as it does on a login over https, so the base fails on the call.
+  gh_script "echo \"gh \$*\" >>\"$BATS_TEST_TMPDIR/calls\"; [ \"\$1 \$2\" = \"repo clone\" ] && git init -q \"\$4\"; exit 0"
   printf '#!/bin/sh\necho "ssh $*" >>"%s/calls"\nexit 255\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/ssh"
   local real_git
   real_git=$(command -v git)
