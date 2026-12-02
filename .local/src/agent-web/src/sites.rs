@@ -230,7 +230,9 @@ impl Sites {
 
     /// `load` from `AGENT_WEB_SITES_URL` and the last good copy in the config dir.
     pub fn from_env(scheme: &str) -> Self {
-        let url = std::env::var("AGENT_WEB_SITES_URL").ok().filter(|u| !u.trim().is_empty());
+        let url = std::env::var("AGENT_WEB_SITES_URL")
+            .ok()
+            .filter(|u| !u.trim().is_empty());
         Self::load(url, scheme, crate::auth::config_dir().join("sites.json"))
     }
 
@@ -296,7 +298,16 @@ impl Sites {
 
 async fn fetch(url: &str) -> Result<String> {
     let out = tokio::process::Command::new("curl")
-        .args(["-sS", "--fail", "--max-time", "10", "--max-filesize", "1048576", "--", url])
+        .args([
+            "-sS",
+            "--fail",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "1048576",
+            "--",
+            url,
+        ])
         .output()
         .await
         .context("could not run curl")?;
@@ -342,7 +353,13 @@ mod tests {
         assert_eq!(l.site_for("ops.example").unwrap().id, "ops");
         assert_eq!(l.site_for("OPS.example:8443").unwrap().id, "ops");
         assert_eq!(l.site_for("ops.example.").unwrap().id, "ops");
-        for no in ["hass.example", "ops.example.evil", "evil-ops.example", "", "127.0.0.1:8799"] {
+        for no in [
+            "hass.example",
+            "ops.example.evil",
+            "evil-ops.example",
+            "",
+            "127.0.0.1:8799",
+        ] {
             assert!(l.site_for(no).is_none(), "{no:?}");
         }
     }
@@ -360,7 +377,10 @@ mod tests {
     fn the_apps_menu_lists_every_site_and_a_sites_own_systems() {
         let l = list();
         let names = |id: &str| -> Vec<(String, bool)> {
-            l.apps(id).into_iter().map(|a| (a.name, a.current)).collect()
+            l.apps(id)
+                .into_iter()
+                .map(|a| (a.name, a.current))
+                .collect()
         };
         // The front site has no extras: its Directory lists every system.
         assert_eq!(names("kblab").len(), 4);

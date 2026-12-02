@@ -60,7 +60,12 @@ async fn by_host(State(s): State<Shared>, mut req: Request, next: Next) -> Respo
                 site: Some(site.id.clone()),
             },
             None if sites::host_only(&host) == sites::host_only(base_host(base)) => legacy(),
-            None if MACHINE_PATHS.iter().any(|p| req.uri().path().starts_with(p)) => legacy(),
+            None if MACHINE_PATHS
+                .iter()
+                .any(|p| req.uri().path().starts_with(p)) =>
+            {
+                legacy()
+            }
             None => return (StatusCode::NOT_FOUND, "not found").into_response(),
         },
     };
@@ -81,7 +86,11 @@ fn base_host(base: &str) -> &str {
 /// `*.<domain>` host is same-site, so a sibling host's page is not stopped by it; this holds
 /// without it, and covers the sign-in form, which has no cookie yet. The `Origin` must be exactly
 /// the host the request is for (`Here`, from `by_host`), else `base`, the one base of a bare router.
-pub(crate) async fn same_origin(State(base): State<Arc<str>>, req: Request, next: Next) -> Response {
+pub(crate) async fn same_origin(
+    State(base): State<Arc<str>>,
+    req: Request,
+    next: Next,
+) -> Response {
     let m = req.method();
     if m == Method::GET || m == Method::HEAD {
         return next.run(req).await;

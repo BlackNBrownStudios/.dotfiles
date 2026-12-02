@@ -479,7 +479,10 @@ mod tests {
             cookie(Some("a=1; __Host-agent_web=tok; b=2"), SESSION_COOKIE),
             Some("tok")
         );
-        assert_eq!(cookie(Some("__Host-agent_web_state=x"), SESSION_COOKIE), None);
+        assert_eq!(
+            cookie(Some("__Host-agent_web_state=x"), SESSION_COOKIE),
+            None
+        );
         assert_eq!(cookie(None, SESSION_COOKIE), None);
     }
 

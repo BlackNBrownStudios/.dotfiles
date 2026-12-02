@@ -849,7 +849,11 @@ mod phone_routes {
         std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
-        let cookie = format!("{}={}", auth::SESSION_COOKIE, sessions.create("kblack0610").unwrap());
+        let cookie = format!(
+            "{}={}",
+            auth::SESSION_COOKIE,
+            sessions.create("kblack0610").unwrap()
+        );
         let state = Arc::new(new_state(
             auth::OAuth::for_test(BASE),
             sessions,
@@ -1186,7 +1190,9 @@ mod hosts {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_string();
-        let body = axum::body::to_bytes(res.into_body(), 1 << 22).await.unwrap();
+        let body = axum::body::to_bytes(res.into_body(), 1 << 22)
+            .await
+            .unwrap();
         (code, loc, String::from_utf8_lossy(&body).into_owned())
     }
 
@@ -1194,10 +1200,19 @@ mod hosts {
     async fn a_host_not_in_the_list_is_a_404_and_builds_nothing() {
         let (app, cookie) = app();
         for host in [Some("hass.example"), Some("ops.example.evil"), None] {
-            for path in ["/", "/login", "/login?next=%2Fx", "/api/agents", "/oauth/callback"] {
+            for path in [
+                "/",
+                "/login",
+                "/login?next=%2Fx",
+                "/api/agents",
+                "/oauth/callback",
+            ] {
                 let (code, loc, body) = send(&app, "GET", host, path, &[("cookie", &cookie)]).await;
                 assert_eq!(code, StatusCode::NOT_FOUND, "{host:?} {path}");
-                assert!(loc.is_empty() && !body.contains("hass.example"), "{host:?} {path}");
+                assert!(
+                    loc.is_empty() && !body.contains("hass.example"),
+                    "{host:?} {path}"
+                );
             }
         }
         // A machine's routes carry their own key and never a cookie: the probe still answers.
@@ -1214,24 +1229,40 @@ mod hosts {
         let page = |host| {
             let app = app.clone();
             let cookie = cookie.clone();
-            async move { send(&app, "GET", Some(host), "/", &[("cookie", &cookie)]).await.2 }
+            async move {
+                send(&app, "GET", Some(host), "/", &[("cookie", &cookie)])
+                    .await
+                    .2
+            }
         };
         let ops = page(OPS).await;
         assert!(ops.contains(r#"id="tab-infra">"#), "ops shows Infra");
-        assert!(ops.contains(r#"id="tab-flow" hidden>"#), "ops hides the agents' Flow");
-        assert!(ops.contains(r#"id="tab-home" hidden>"#), "ops hides Work's Needs you");
+        assert!(
+            ops.contains(r#"id="tab-flow" hidden>"#),
+            "ops hides the agents' Flow"
+        );
+        assert!(
+            ops.contains(r#"id="tab-home" hidden>"#),
+            "ops hides Work's Needs you"
+        );
         assert!(ops.contains(r#"<a class="kb-brand" href="https://kblab.example">kblab</a>"#));
         assert!(ops.contains(r#"<nav class="kb-apps" aria-label="Apps">"#));
         assert!(ops.contains(r#"<a href="https://ops.example" aria-current="page">Ops</a>"#));
         assert!(ops.contains(r#"<a href="https://status.example">Status</a>"#));
-        assert!(ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;"));
+        assert!(
+            ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
+        );
         assert!(!ops.contains("{{"), "a placeholder was left in the page");
         let agents = page("agents.example").await;
-        assert!(agents.contains(r#"id="tab-flow">"#) && agents.contains(r#"id="tab-infra" hidden>"#));
+        assert!(
+            agents.contains(r#"id="tab-flow">"#) && agents.contains(r#"id="tab-infra" hidden>"#)
+        );
         // The front's brand stays on its own page.
         let front = page("kblab.example").await;
         assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
-        assert!(front.contains(r#"id="tab-kblab">"#) && front.contains(r#"id="tab-infra" hidden>"#));
+        assert!(
+            front.contains(r#"id="tab-kblab">"#) && front.contains(r#"id="tab-infra" hidden>"#)
+        );
     }
 
     #[tokio::test]
@@ -1239,7 +1270,10 @@ mod hosts {
         let (app, _) = app();
         for (host, want) in [
             (OPS, "https%3A%2F%2Fops.example%2Foauth%2Fcallback"),
-            ("agents.example:8443", "https%3A%2F%2Fagents.example%2Foauth%2Fcallback"),
+            (
+                "agents.example:8443",
+                "https%3A%2F%2Fagents.example%2Foauth%2Fcallback",
+            ),
         ] {
             let (code, loc, _) = send(&app, "GET", Some(host), "/login", &[]).await;
             assert_eq!(code, StatusCode::SEE_OTHER);
@@ -1254,14 +1288,28 @@ mod hosts {
             let app = app.clone();
             let cookie = cookie.clone();
             async move {
-                send(&app, "POST", Some(host), "/logout", &[("cookie", &cookie), ("origin", origin)])
-                    .await
-                    .0
+                send(
+                    &app,
+                    "POST",
+                    Some(host),
+                    "/logout",
+                    &[("cookie", &cookie), ("origin", origin)],
+                )
+                .await
+                .0
             }
         };
-        assert_eq!(post(OPS, "https://ops.example").await, StatusCode::SEE_OTHER);
+        assert_eq!(
+            post(OPS, "https://ops.example").await,
+            StatusCode::SEE_OTHER
+        );
         // Same-site siblings, and a host the list does not name, are other origins.
-        for o in ["https://agents.example", "https://hass.example", "https://ops.example.evil", "http://ops.example"] {
+        for o in [
+            "https://agents.example",
+            "https://hass.example",
+            "https://ops.example.evil",
+            "http://ops.example",
+        ] {
             assert_eq!(post(OPS, o).await, StatusCode::FORBIDDEN, "{o}");
         }
         // The cookie on a write with no Origin is refused on every host, as before.
@@ -1272,7 +1320,14 @@ mod hosts {
     #[tokio::test]
     async fn with_no_list_every_host_serves_every_tab_as_before() {
         let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
-        let (code, _, body) = send(&app, "GET", Some("anything.example"), "/", &[("cookie", &cookie)]).await;
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("anything.example"),
+            "/",
+            &[("cookie", &cookie)],
+        )
+        .await;
         assert_eq!(code, StatusCode::OK);
         assert!(body.contains(r#"id="tab-infra">"#) && body.contains(r#"id="tab-flow">"#));
         assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains("kb-apps"));

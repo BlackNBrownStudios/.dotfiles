@@ -2,9 +2,9 @@
 //! each one returns to.
 
 use axum::extract::{Form, Query, State};
-use axum::Extension;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
+use axum::Extension;
 use serde::Deserialize;
 
 use crate::assets::{self, LOGIN};

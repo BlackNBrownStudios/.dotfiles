@@ -239,8 +239,16 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
     };
     let mut apps = String::from("  <nav class=\"kb-apps\" aria-label=\"Apps\">\n");
     for a in list.apps(id) {
-        let cur = if a.current { " aria-current=\"page\"" } else { "" };
-        apps += &format!("    <a href=\"{}\"{cur}>{}</a>\n", esc(&a.url), esc(&a.name));
+        let cur = if a.current {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        apps += &format!(
+            "    <a href=\"{}\"{cur}>{}</a>\n",
+            esc(&a.url),
+            esc(&a.name)
+        );
     }
     if stale.is_some() {
         apps += "    <span>Site list not read: showing the last copy</span>\n";
@@ -252,7 +260,10 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
         .map(|(k, v)| (k, serde_json::Value::String(v)))
         .collect();
     let meta = serde_json::json!({ "site": site.id, "origins": origins, "stale": stale.is_some() });
-    let meta = format!("<meta name=\"kb-site\" content=\"{}\">\n", esc(&meta.to_string()));
+    let meta = format!(
+        "<meta name=\"kb-site\" content=\"{}\">\n",
+        esc(&meta.to_string())
+    );
     page(&nav_html(Some(id)), &brand, &apps, &meta).replace(VERSION_MARK, &built().version)
 }
 
@@ -626,23 +637,9 @@ mod tests {
         }
     }
 
-    /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
-    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
-    /// the link shapes are written once, in hub_core, and these are what it writes.
-    fn generated() -> Vec<(&'static str, &'static str, String)> {
-        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
-            hub_core::layout::TABS.iter().map(f).collect::<Vec<_>>().join(", ")
-        };
-        let tab_names = tabs(|t| format!("\"{}\"", t.id));
-        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
-        // forecast was only ever a TUI tab; the web never had it.
-        let retired = hub_core::layout::RETIRED
-            .iter()
-            .filter(|(old, _)| *old != "forecast")
-            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let moved = hub_core::layout::MOVED
+    /// The body of the `MOVED` declaration: one `"tab/old": [to, section, view?]` line each.
+    fn moved_lines() -> String {
+        hub_core::layout::MOVED
             .iter()
             .map(|(tab, old, to, sec)| {
                 // A chip opens its table under that state (`ms=cloud`), a query under that search
@@ -671,7 +668,30 @@ mod tests {
                     .unwrap_or_default();
                 format!("  \"{tab}/{old}\": [\"{to}\", \"{sec}\"{view}],\n")
             })
-            .collect::<String>();
+            .collect::<String>()
+    }
+
+    /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
+    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
+    /// the link shapes are written once, in hub_core, and these are what it writes.
+    fn generated() -> Vec<(&'static str, &'static str, String)> {
+        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
+            hub_core::layout::TABS
+                .iter()
+                .map(f)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let tab_names = tabs(|t| format!("\"{}\"", t.id));
+        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
+        // forecast was only ever a TUI tab; the web never had it.
+        let retired = hub_core::layout::RETIRED
+            .iter()
+            .filter(|(old, _)| *old != "forecast")
+            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let moved = moved_lines();
         let kinds = hub_core::links::web_templates()
             .iter()
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
