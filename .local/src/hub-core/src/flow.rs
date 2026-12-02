@@ -88,6 +88,11 @@ fn stopped(s: &Step) -> bool {
     s.verdict.as_deref() == Some("stopped")
 }
 
+/// Why a stopped step does not move: its hold's words, else `stopped`.
+fn stop_text(s: &Step) -> String {
+    s.held.clone().unwrap_or_else(|| "stopped".to_string())
+}
+
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
 const STALE_SECS: i64 = 30 * 60;
 
@@ -196,8 +201,7 @@ pub struct Link {
     pub owner: String,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
-    /// `on`, `held` (a hold stops it, red) or `paused` (a gate stopped its last pass, amber).
-    pub state: &'static str,
+    pub state: LinkState,
     /// Why it does not run: the hold, or the gate.
     pub stop: Option<String>,
     /// The hold in force, for the switch (`can_release`) and the held detail.
@@ -208,6 +212,27 @@ pub struct Link {
     pub problems_n: usize,
     pub problems: Vec<Trouble>,
     pub said: Vec<Said>,
+}
+
+/// Whether a link runs: `held` while a hold stops it (red), `paused` while a gate stopped its last
+/// pass (amber). Serialized lowercase, the word every surface shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkState {
+    #[default]
+    On,
+    Held,
+    Paused,
+}
+
+impl LinkState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkState::On => "on",
+            LinkState::Held => "held",
+            LinkState::Paused => "paused",
+        }
+    }
 }
 
 /// One line of the flow verdict as a surface draws it: a sentence with its Do, its tone, the page
@@ -237,6 +262,9 @@ pub struct Rail {
     pub nodes: Vec<Node>,
     /// The stages in registry order; each is drawn before the node its `to` names.
     pub links: Vec<Link>,
+    /// Every node's and link's key in drawing order (`walk`), so a surface that draws from the
+    /// JSON (agent-web) does not work the order out again.
+    pub order: Vec<String>,
     /// The verdict lines that name no node: the verdict could not be read. Nothing wrong says nothing.
     pub unplaced: Vec<Said>,
     /// Why the moves' counts read `-`: the snapshot has none, or could not count them.
@@ -590,13 +618,13 @@ fn past_line(label: &str, count: Option<&str>, s: &Step) -> String {
 fn link_rank(l: &Link, score: f64) -> Option<Ranked> {
     let stop = l.stop.as_deref().unwrap_or_default();
     let (rank, order, text, tone) = match l.state {
-        "held" => (
+        LinkState::Held => (
             2,
             f64::MAX,
             format!("Bottleneck: {}, {stop}.", l.label),
             Level::Bad,
         ),
-        "paused" => (
+        LinkState::Paused => (
             1,
             f64::MAX,
             format!("Bottleneck: {} paused: {stop}.", l.label),
@@ -724,9 +752,7 @@ impl Ctx<'_> {
             .map(|m| (m.label(), self.counts(loop_counts, &m.id)))
             .collect();
         let (problems_n, problems) = problems(s);
-        let stop = s
-            .filter(|s| stopped(s))
-            .map(|s| s.held.clone().unwrap_or_else(|| "stopped".to_string()));
+        let stop = s.filter(|s| stopped(s)).map(stop_text);
         Node {
             key: st.id.clone(),
             label: st.label.clone(),
@@ -846,13 +872,12 @@ impl Ctx<'_> {
         } else if r.stage == GATED && gate.is_some() {
             gate.cloned()
         } else {
-            s.filter(|s| stopped(s))
-                .map(|s| s.held.clone().unwrap_or_else(|| "stopped".to_string()))
+            s.filter(|s| stopped(s)).map(stop_text)
         };
         let state = match (&hold, &paused) {
-            (Some(_), _) => "held",
-            (None, Some(_)) => "paused",
-            _ => "on",
+            (Some(_), _) => LinkState::Held,
+            (None, Some(_)) => LinkState::Paused,
+            _ => LinkState::On,
         };
         let from = match self.stages.states.iter().any(|s| s.id == r.from) {
             true => self.at(&r.from).unwrap_or_else(|| r.from.clone()),
@@ -893,8 +918,9 @@ impl Ctx<'_> {
                 run: l.run,
             };
             if let Some(k) = links.iter_mut().find(|k| k.key == l.node) {
-                let gate_line =
-                    gate.is_some_and(|g| k.state == "paused" && l.text == format!("Paused: {g}"));
+                let gate_line = gate.is_some_and(|g| {
+                    k.state == LinkState::Paused && l.text == format!("Paused: {g}")
+                });
                 if !gate_line {
                     k.said.push(said);
                 }
@@ -975,7 +1001,7 @@ impl Rail {
         let no_chip = (!stages.states.is_empty()
             && stages.states.iter().all(|s| s.chip.is_empty()))
         .then(|| "no state in flow.json has a chip".to_string());
-        Rail {
+        let mut rail = Rail {
             nodes,
             links,
             unplaced,
@@ -988,7 +1014,10 @@ impl Rail {
             error: read.and_then(|r| r.as_ref().err()).cloned(),
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages.error.clone().or(no_chip),
-        }
+            ..Rail::default()
+        };
+        rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();
+        rail
     }
 }
 

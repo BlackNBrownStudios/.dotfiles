@@ -164,6 +164,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
             "land", "done"
         ]
     );
+    assert_eq!(r.order, walk, "the JSON carries the drawing order");
     assert_eq!(r.nodes.len(), 6, "waiting is running's part, not a state");
     let counts: Vec<_> = r.nodes.iter().map(|n| n.count.as_deref()).collect();
     assert_eq!(
@@ -227,7 +228,10 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
             ("review", "done")
         ]
     );
-    assert!(r.links.iter().all(|l| l.state == "on" && l.stop.is_none()));
+    assert!(r
+        .links
+        .iter()
+        .all(|l| l.state == LinkState::On && l.stop.is_none()));
     assert_eq!((r.head.clone(), r.open.as_str()), (None, "inbox"));
     assert!(!r.stale);
     // Done is the items shipped since midnight (3 runs of one item and a check make 1), not the
@@ -357,7 +361,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     let d = link_at(&r, "dispatch");
     assert_eq!(
         (d.state, d.stop.as_deref(), d.held.is_none()),
-        ("paused", Some("no account has room"), true)
+        (LinkState::Paused, Some("no account has room"), true)
     );
     assert!(
         d.said.iter().all(|s| !s.line.starts_with("Paused")),
@@ -380,7 +384,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     assert_eq!(
         (d.state, d.stop.as_deref()),
         (
-            "paused",
+            LinkState::Paused,
             Some("slots, 41 live sessions over the target of 40")
         )
     );
@@ -395,7 +399,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     assert_eq!(d.count, Some(1068));
     // NEGATIVE CONTROL: no gate and no stop, dispatch is on.
     let on = build(Some(&queue()), Some(pipe(0.5)), &stages());
-    assert_eq!(link_at(&on, "dispatch").state, "on");
+    assert_eq!(link_at(&on, "dispatch").state, LinkState::On);
 }
 
 #[test]
@@ -413,11 +417,14 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     let held = Stages::of(Ok(agent_core::stages::fixture()), &holds);
     let r = build(Some(&queue()), None, &held);
     let promote = link_at(&r, "promote");
-    assert_eq!(promote.state, "held");
+    assert_eq!(promote.state, LinkState::Held);
     assert!(promote.held.is_some());
     let stop = promote.stop.as_deref().unwrap();
     assert!(stop.contains("agent-hold release promote"), "{stop}");
-    assert_eq!(r.links.iter().filter(|l| l.state != "on").count(), 1);
+    assert_eq!(
+        r.links.iter().filter(|l| l.state != LinkState::On).count(),
+        1
+    );
     let h = r.head.as_ref().unwrap();
     assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
     assert_eq!(h.text, format!("Bottleneck: promote, {stop}."));
@@ -442,7 +449,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert!(r
         .links
         .iter()
-        .all(|l| l.state == "held" && l.stop.is_some()));
+        .all(|l| l.state == LinkState::Held && l.stop.is_some()));
     let none = Stages::of(Err("gone".into()), &Holds::default());
     let r = build(None, None, &none);
     assert!(r.nodes.is_empty() && r.links.is_empty());
@@ -566,7 +573,7 @@ fn the_promote_link_counts_the_rows_the_queue_cap_held_and_land_its_failures() {
     let n = link_at(&r, "promote");
     assert_eq!(n.count, Some(12));
     assert_eq!(n.facts, ["7 held by the cap in 24h (limit 50)"]);
-    assert!(!n.hot && n.state == "on");
+    assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
         ["Failed, 24h: 56 (checks: gate 31, queue doc 25)"]

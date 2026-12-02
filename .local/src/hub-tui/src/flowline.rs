@@ -7,7 +7,7 @@
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
-use hub_core::flow::{Link, Node, Pick, Rail, Trouble};
+use hub_core::flow::{Link, LinkState, Node, Pick, Rail, Trouble};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -113,8 +113,8 @@ fn style(n: &Node, p: Palette) -> Style {
 
 fn link_style(l: &Link, p: Palette) -> Style {
     match l.state {
-        "held" => p.bad(),
-        "paused" => p.warn(),
+        LinkState::Held => p.bad(),
+        LinkState::Paused => p.warn(),
         _ if l.hot => p.warn(),
         _ => p.dim(),
     }
@@ -143,10 +143,10 @@ fn label(text: &str, selected: bool) -> String {
 /// `dispatch 1068 paused`: a link's label, its 24h moves, and its state when it does not run.
 fn link_seg(l: &Link, selected: bool) -> String {
     let n = l.count.map_or("-".to_string(), |n| n.to_string());
-    let state = if l.state == "on" {
+    let state = if l.state == LinkState::On {
         String::new()
     } else {
-        format!(" {}", l.state)
+        format!(" {}", l.state.as_str())
     };
     format!("{} {n}{state}", label(&l.label, selected))
 }
@@ -228,7 +228,7 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
     if let Some(s) = &l.stop {
         let st = link_style(l, p);
         out.push(Line::styled(
-            format!("{} {}: {s}", l.state.to_uppercase(), l.label),
+            format!("{} {}: {s}", l.state.as_str().to_uppercase(), l.label),
             st,
         ));
     }
@@ -330,7 +330,7 @@ fn links(r: &Rail, picked: Option<&str>, p: Palette, w: usize, out: &mut Vec<Lin
             spans.push(Span::raw(" ".repeat(LINKS_HEAD)));
             used = LINKS_HEAD;
         }
-        let st = if l.state == "on" && !l.hot {
+        let st = if l.state == LinkState::On && !l.hot {
             Style::default()
         } else {
             link_style(l, p)
@@ -473,7 +473,7 @@ mod tests {
             path: format!("{from} -> {to}"),
             owner: "fleet-dispatch".into(),
             count,
-            state: "on",
+            state: LinkState::On,
             stop: None,
             held: None,
             hot: false,
@@ -513,7 +513,7 @@ mod tests {
             },
         ];
         let mut d = link("dispatch", "queued", "running", Some(1068));
-        (d.state, d.stop) = ("paused", Some("no account has room".into()));
+        (d.state, d.stop) = (LinkState::Paused, Some("no account has room".into()));
         d.facts = vec!["Passes, last hour: 14 held by slots".into()];
         Rail {
             nodes: vec![
@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn a_held_link_says_held_and_a_rail_that_runs_names_no_state() {
         let mut r = rail();
-        r.links[1].state = "held";
+        r.links[1].state = LinkState::Held;
         r.links[1].stop = Some("held by human since Dec 01 10:00: verify".into());
         r.open = "promote".into();
         let t = text(&r, &LineView::default(), 80);
@@ -656,7 +656,7 @@ mod tests {
         );
         // NEGATIVE CONTROL: with every link on, no line says held or paused.
         let mut on = rail();
-        on.links[2].state = "on";
+        on.links[2].state = LinkState::On;
         on.links[2].stop = None;
         on.links[2].facts.clear();
         on.head = None;

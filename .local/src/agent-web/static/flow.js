@@ -57,34 +57,29 @@ function railDetail(e, isLink) {
     (isLink ? "" : e.moves.map(railMove).join("")) + railProblems(e, view) + `</div>`;
 }
 
-// The rail in drawing order (hub-core `Rail::walk`): each state after the links that feed it,
-// then any link whose state is not on the rail.
+// The rail in drawing order, which hub-core sends as `order` (`Rail::walk`): each entry with
+// whether it is a link.
 function railWalk(r) {
-  const out = [];
-  for (const n of r.nodes) {
-    for (const l of r.links) if (l.to === n.key) out.push([l, true]);
-    out.push([n, false]);
-  }
-  for (const l of r.links) if (!r.nodes.some((n) => n.key === l.to)) out.push([l, true]);
-  return out;
+  const at = new Map([...r.nodes.map((n) => [n.key, [n, false]]), ...r.links.map((l) => [l.key, [l, true]])]);
+  return r.order.map((k) => at.get(k)).filter(Boolean);
 }
 
 // The flow verdict's lines (hub-core `queue_verdict`), each under the rail in its tone's hue and
 // named by the entry it is about, with the page that shows its cause. A line whose Do is a runner's
 // pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
 // verdict could not be read) come first.
-function railSaid(r) {
+function railSaid(r, walk) {
   const row = (who, l) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(l.line)}` +
     `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
     `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
   return (r.unplaced || []).map((l) => row("", l)).join("") +
-    railWalk(r).flatMap(([e]) => (e.said || []).map((l) => row(e.label, l))).join("");
+    walk.flatMap(([e]) => (e.said || []).map((l) => row(e.label, l))).join("");
 }
 
 // `picked` is the entry the human opened, "" when they shut it, null to take the rail's `open`.
 function railHtml(r, picked, grafana) {
-  const key = picked ?? r.open;
-  const pts = railWalk(r).map(([e, isLink]) => {
+  const key = picked ?? r.open, walk = railWalk(r);
+  const pts = walk.map(([e, isLink]) => {
     const open = e.key === key;
     return (isLink ? railLink(e, open) : railNode(e, open)) + (open ? railDetail(e, isLink) : "");
   }).join("");
@@ -93,7 +88,7 @@ function railHtml(r, picked, grafana) {
   const trouble = [r.error ? `inbox: ${r.error}` : r.absent ? "inbox: no snapshot" : "",
     r.stages_error ? `stages: ${r.stages_error}` : ""].filter(Boolean);
   const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  return `<div class="flow"><div class="rail">${pts}</div>${railSaid(r)}` +
+  return `<div class="flow"><div class="rail">${pts}</div>${railSaid(r, walk)}` +
     (r.moves_note ? `<div class="muted fnote">${esc(r.moves_note)}</div>` : "") +
     trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") +
     (age || graph ? `<div class="muted fnote">${age}${graph}</div>` : "") + `</div>`;

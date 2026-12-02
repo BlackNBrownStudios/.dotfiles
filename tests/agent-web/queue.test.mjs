@@ -58,16 +58,20 @@ const links = (over = {}) => [
   link("land", "review", "done", { count: 303 }),
 ].map((l) => ({ ...l, ...(over[l.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch held: human: verify.";
-const rail = ({ nodes: n, links: l, ...o } = {}) => ({ nodes: nodes(n), links: links(l), unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
+// The drawing order hub-core sends (`Rail::walk`, pinned by its flow tests).
+const ORDER = ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"];
+const rail = ({ nodes: n, links: l, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
   as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
 // `picked` "" is an entry the human shut, null the rail's own `open`.
 const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qStrip()`, ctx);
 const pick = (key) => fire("click", { target: { id: "", closest: (q) => (q === "[data-rail]" ? { dataset: { rail: key } } : null) } });
 
-test("the rail draws each state after the link that feeds it, and the head's entry starts open", () => {
+test("the rail draws its entries in the order hub-core sends, and the head's entry starts open", () => {
   const html = drawStrip(rail(), "https://g.example");
   const keys = [...html.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(keys, ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"]);
+  assert.deepEqual(keys, ORDER);
+  const flipped = drawStrip(rail({ order: [...ORDER].reverse() }));
+  assert.deepEqual([...flipped.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), [...ORDER].reverse(), "the order is hub-core's, not worked out here");
   assert.match(html, /class="rnode arrow stopped" data-rail="dispatch"/, "a held link is red");
   assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><span class="rsub">held<\/span>/);
   assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button>/, "a link that runs says no state");
