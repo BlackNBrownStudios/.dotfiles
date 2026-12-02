@@ -173,9 +173,8 @@ pub struct Writer {
     pub(super) name: Option<String>,
     /// An `--origin` this process could not vouch for, named when its row goes to the outbox.
     pub(super) refused: Option<String>,
-    /// The item an automated row comes from, the `#from/` its outbox line carries: the derived
-    /// caller's (`ingest::by`), or the line's own when `notes outbox file` files it. The gate reads
-    /// it for a plan phase's pass or a verify pass's gap (`gate::pass_admits`).
+    /// The queue item the row comes from, an outbox line's `#from/` when `notes outbox file` files
+    /// it: the gate admits a plan phase's pass or a verify pass's gap by it (`gate::pass_admits`).
     pub(super) from: Option<String>,
     /// A person at a terminal: no session, queue item, runner or `--origin` names the writer; a
     /// test writer (`Writer::human`) is not one. It gates who
@@ -288,8 +287,7 @@ impl Writer {
             person: !automated && origin.is_none(),
             session: session.is_some(),
             triage: Triage::On,
-            from: automated
-                .then(|| crate::ingest::by(item.as_deref(), session.as_deref(), runner.as_deref())),
+            from: item.clone(),
             name,
             refused,
         }
@@ -512,7 +510,6 @@ pub(super) fn intake_refusal(
     if lane != Lane::Agent {
         return Ok(None);
     }
-    // A plan phase's pass and a verify pass's gap pass the gate here as when triage files them.
     let gate = if writer.gated() {
         crate::gate::refusal(canon, row, want)?
             .filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row))

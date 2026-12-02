@@ -123,7 +123,8 @@ const SPLIT: [&str; 2] = ["fault", "epic-turn"];
 /// when it files its own row while inbox-triage is off (ar-7321), so both doors admit one set of
 /// rows (ar-6520: the self-filing door had neither, and refused every verify gap).
 pub(crate) fn pass_admits(p: &Profile, from: Option<&str>, row: &str) -> bool {
-    from.is_some_and(|f| split_admits(p, f, row) || verify_gap(p, f, row))
+    let from = from.map(str::to_lowercase);
+    from.is_some_and(|f| split_admits(p, &f, row) || verify_gap(p, &f, row))
 }
 
 /// Whether `row`, from item `from`, is a pass of a plan phase the gate admits: its reason is one
