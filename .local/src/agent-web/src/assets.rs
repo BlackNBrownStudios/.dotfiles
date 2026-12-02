@@ -470,6 +470,19 @@ mod tests {
     }
 
     #[test]
+    fn the_page_picks_the_states_the_server_lists() {
+        let js = include_str!("../static/queue.js");
+        let picks: Vec<String> = crate::queue::PICKS
+            .iter()
+            .map(|s| format!("\"{s}\""))
+            .collect();
+        assert!(
+            js.contains(&format!("const Q_PICKS = [{}];", picks.join(", "))),
+            "queue.js Q_PICKS is the states the server's table lists"
+        );
+    }
+
+    #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: the layout keeps the rail, that table
         // and the candidates, and the table's page size is `flow/state`'s.
@@ -486,14 +499,6 @@ mod tests {
         assert!(
             js.contains(&format!("const Q_SECS = [{}];", secs.join(", "))),
             "queue.js Q_SECS is the layout's flow sections"
-        );
-        let picks: Vec<String> = crate::queue::PICKS
-            .iter()
-            .map(|s| format!("\"{s}\""))
-            .collect();
-        assert!(
-            js.contains(&format!("const Q_PICKS = [{}];", picks.join(", "))),
-            "queue.js Q_PICKS is the states the server's table lists"
         );
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
