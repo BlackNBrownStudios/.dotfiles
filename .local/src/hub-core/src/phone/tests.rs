@@ -387,6 +387,16 @@ fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
         .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
 }
 
+/// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and
+/// on deck is the runnable count, not every queued item.
+fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
+    assert_eq!((figs["done_headline"], figs["done_prs_merged"]), (2, 3));
+    assert_eq!(figs["done_shipped"], 2);
+    assert_eq!(figs["done_checks"], 1);
+    assert_eq!(figs["queue_on_deck"], 1);
+    assert!(figs["needs_headline"] > 0);
+}
+
 #[test]
 fn every_card_figure_reads_the_same_on_every_surface() {
     let s = state();
@@ -478,13 +488,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         },
     );
     assert_eq!(disagree(&cards, &doc, &figs, &p), Vec::<String>::new());
-    assert_eq!((figs["done_headline"], figs["done_prs_merged"]), (2, 3));
-    // The fixture reaches the figures the phone shares: shipped counts the stray project's
-    // item, and on deck is the runnable count, not every queued item.
-    assert_eq!(figs["done_shipped"], 2);
-    assert_eq!(figs["done_checks"], 1);
-    assert_eq!(figs["queue_on_deck"], 1);
-    assert!(figs["needs_headline"] > 0);
+    fixture_reaches(&figs);
 
     // Negative controls: a surface that counts a figure itself fails the check.
     let mut d = doc.clone();
