@@ -1,0 +1,69 @@
+# shellcheck shell=bash
+# agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
+# passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
+# PAUSE_FILE, the LIVENESS_* tunables and the systemd readers these call.
+
+# _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
+_lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
+
+# _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
+# A skip this machine cannot explain (it holds the lane's lease, no pause is on, the runner is on) adds
+# to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
+_skip_kvs() {
+    local lease lrc n sf="$STATE_DIR/$1/skip_streak"
+    rm -f "$STATE_DIR/$1/lease_skip"
+    if [ -e "$PAUSE_FILE" ]; then rm -f "$sf"; printf '%s\n' state=idle detail=paused; return 0; fi
+    lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
+    lease=${lease%%$'\n'*}
+    case $lrc in
+        # lease_skip: this fire was the holder's run, so liveness here does not hold it to one (_lease_skipped).
+        1) printf '%s\n' state=idle "detail=${lease#fleet-lease: }"
+           { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
+        2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
+    esac
+    if [ "$lrc" != 0 ] || [ "$(settings_runner_enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
+        rm -f "$sf"
+        [ "$lrc" = 1 ] || [ "$lrc" = 2 ] || printf '%s\n' state=idle 'detail=a start condition skipped it'
+        return 0
+    fi
+    n=$(cat "$sf" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    n=$((n + 1))
+    { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
+    printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
+}
+
+# _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine
+# held the lane's lease (lease_skip, written by the stop hook within LIVENESS_LEASE_SKIP_S of the fire; any
+# other skip and any start remove it). That fire was the
+# holder's run, judged by the holder's own liveness. The fleet lease moves to the peer with the most headroom
+# (fleet-lease PREFER_*), so the new holder's own record of a lane can be days older than the lane's last run,
+# or missing: it paged "never reported an outcome" for each lane the old holder ran (ar-2940). Systemd's
+# Result=exec-condition cannot say this: a restart of the user manager resets it to success.
+_lease_skipped() {
+    local t fired timer="agentctl-$1.timer"
+    t=$(stat -c %Y "$STATE_DIR/$1/lease_skip" 2>/dev/null) && [ "$(systemd_show "$timer" ActiveState)" = active ] \
+        && ! timer_seed "$timer" >/dev/null && fired=$(unit_epoch "$timer" LastTriggerUSec) \
+        && [ $((fired - t)) -le 60 ] && [ $((t - fired)) -le "$LIVENESS_LEASE_SKIP_S" ]
+}
+
+# _skip_standing <name>: exit 0, printing the liveness fault, once its skip_streak reaches
+# LIVENESS_SKIP_STREAK and its last start was still a skip (a count left from before a run reads
+# nothing). The caller asks only on the lane's lease holder with no pause on.
+_skip_standing() {
+    local s
+    s=$(cat "$STATE_DIR/$1/skip_streak" 2>/dev/null) && [[ "$s" =~ ^[0-9]+$ ]] && [ "$s" -ge "$LIVENESS_SKIP_STREAK" ] \
+        && [ "$(unit_result "$1")" = exec-condition ] || return 1
+    printf '%s: %s starts in a row skipped on the lease holder with no pause on (its start checks: %s)\n' \
+        "$1" "$s" "$STATE_DIR/$1.stderr.log"
+}
+
+# _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
+# row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
+# than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is
+# no fault itself, so cmd_liveness falls through to its fire check for it on purpose.
+_outcome_standing() {
+    local s
+    s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
+    [[ "$s" =~ ^[0-9]+$ ]] || return 0
+    [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
+}
