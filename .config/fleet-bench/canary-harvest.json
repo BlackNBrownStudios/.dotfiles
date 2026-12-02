@@ -1,6 +1,7 @@
 {
   "per_week": 5,
   "per_run": 3,
+  "retries": 2,
   "days": 7,
   "max_chars": 1500,
   "pts": [{"lines": 40, "pts": 1}, {"lines": 150, "pts": 2}, {"lines": 400, "pts": 3}],

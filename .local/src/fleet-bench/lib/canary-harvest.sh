@@ -4,7 +4,7 @@
 
 # canary harvest [--days N] [--dry-run]: grows the canary set from real work, so every lane is graded on the same
 # tasks in volume (the hand-made set is 26 tasks). For each project in BENCH_CANARY_HARVEST (content as data:
-# per_week, per_run, days, max_chars, pts, projects {project: stack}, stacks {stack: {tests, lay, name, cmd}}),
+# per_week, per_run, retries, days, max_chars, pts, projects {project: stack}, stacks {stack: {tests, lay, name, cmd}}),
 # it reads the commits on the checkout's main line in the last N days (`days`) whose subject ends in a PR number,
 # newest first, and makes each a task: base its first parent, merge the commit, accept the test names it added
 # (the stack's `name` regex over the added lines of its `tests` files, less any it removed), oracle.paths every
@@ -14,7 +14,8 @@
 # test, no other change, or past the last bucket is skipped. A task is kept only when `canary verify` passes on it
 # (fails at base, passes at merge), at most `per_week` a week and `per_run` verify runs a pass, into
 # BENCH_CANARY_HARVEST_DIR, which canary_tasks reads beside BENCH_CANARY_DIR. Each PR it decided on is one row
-# in HARVEST_LOG {epoch, week, id, project, pr, kept, why} and is never looked at again; a PR whose text could
+# in HARVEST_LOG {epoch, week, id, project, pr, kept, why[, retry]} and is never looked at again, except a verify
+# that failed for any reason but a test passing at base (retry), tried `retries` times; a PR whose text could
 # not be read is left for the next pass. A harvested task carries `harvested: <week>`, and the queue runs it
 # once a lane (canary_lane_tasks), not every week. --dry-run prints each decision and verifies, writes and logs nothing.
 canary_harvest() {
@@ -27,18 +28,22 @@ canary_harvest() {
       *) say "usage: fleet-bench canary harvest [--days N] [--dry-run]"; return 2 ;;
     esac
   done
-  cfg=$(jq -ce 'select(.projects and .stacks and (.per_week | numbers) and (.per_run | numbers))' "$BENCH_CANARY_HARVEST" 2>/dev/null) ||
-    { report_outcome FAILED "$BENCH_CANARY_HARVEST unreadable"; return 1; }
+  # A stack regex jq cannot compile fails here, not as "no test file changed" logged for every PR.
+  cfg=$(jq -ce 'select(.projects and .stacks and (.per_week | numbers) and (.per_run | numbers)
+    and all(.stacks[]; . as $s | "" | [test($s.tests), test($s.lay), test($s.name)] | length == 3))' "$BENCH_CANARY_HARVEST" 2>/dev/null) ||
+    { say "harvest: $BENCH_CANARY_HARVEST is unreadable or not a harvest config"; report_outcome FAILED "$BENCH_CANARY_HARVEST unreadable"; return 1; }
   [ -n "$days" ] || days=$(jq -r '.days // 7' <<<"$cfg")
   week=$(canary_week)
   kept=0; [ ! -s "$HARVEST_LOG" ] || kept=$(jq -s --arg w "$week" 'map(select(.kept and .week == $w)) | length' "$HARVEST_LOG" 2>/dev/null) || kept=0
   left=$(jq -r --argjson k "$kept" '[.per_week - $k, .per_run] | min' <<<"$cfg")
-  [ -n "$dry" ] || [ "$left" -gt 0 ] || { report_outcome NOOP "week $week already has $kept harvested"; return 0; }
+  [ -n "$dry" ] || [ "$left" -gt 0 ] || { report_outcome NOOP "nothing to verify: week $week has $kept of per_week $(jq .per_week <<<"$cfg") kept, per_run $(jq .per_run <<<"$cfg")"; return 0; }
   [ -n "$dry" ] || [ "$BENCH_CANARY_HARVEST_DIR" != "$BENCH_CANARY_DIR" ] || { report_outcome FAILED "the harvest dir is the hand-made set's"; return 1; }
   declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
-  if [ -s "$HARVEST_LOG" ]; then while read -r i; do seen[$i]=1; done < <(jq -r .id "$HARVEST_LOG" 2>/dev/null); fi
+  # A PR is decided once, except a verify that may have failed for the host's sake (retry), tried `retries` times.
+  if [ -s "$HARVEST_LOG" ]; then while read -r i; do seen[$i]=1; done < <(jq -rs --argjson n "$(jq '.retries // 2' <<<"$cfg")" \
+    'group_by(.id)[] | select(any(.retry != true) or length >= $n) | .[0].id' "$HARVEST_LOG" 2>/dev/null); fi
   while IFS=$'\t' read -r proj stack; do
-    repo=$(canary_repo "$proj") || { say "harvest: no checkout of $proj"; continue; }
+    repo=$(canary_repo_mapped "$proj") || { say "harvest: no checkout of $proj in $BENCH_PROJECT_MAP"; continue; }
     while read -r sha num; do
       [ -n "$dry" ] || [ "$h_ran" -lt "$left" ] || break 2
       id="$proj-pr$num"
@@ -67,7 +72,7 @@ harvest_candidates() {
 # harvest_one <cfg> <project> <stack> <checkout> <sha> <num> <id> <week> <dry> -> builds the task and decides on it:
 # a skip is logged (said when dry), a task is verified and kept or logged BAD; counts in canary_harvest's h_kept, h_ran, h_skip
 harvest_one() {
-  local cfg=$1 proj=$2 stack=$3 repo=$4 sha=$5 num=$6 id=$7 week=$8 dry=$9 task why text k=false
+  local cfg=$1 proj=$2 stack=$3 repo=$4 sha=$5 num=$6 id=$7 week=$8 dry=$9 task why text k=false r=false
   task=$(harvest_task "$cfg" "$stack" "$repo" "$sha") || {
     h_skip=$((h_skip + 1))
     if [ -n "$dry" ]; then echo "skip $id: $task"; else harvest_log "$id" "$proj" "#$num" false "$task" "$week"; fi
@@ -83,7 +88,9 @@ harvest_one() {
   if [ -n "$dry" ]; then echo "would verify $id: $(jq -r '"\(.pts) pts, \(.accept | length) new tests, lays \(.oracle.paths | length) files, runs \(.oracle.cmd | map(@sh) | join(" "))"' <<<"$task")"; return 0; fi
   h_ran=$((h_ran + 1))
   why=$(harvest_keep "$id" "$task") && { k=true; h_kept=$((h_kept + 1)); }
-  harvest_log "$id" "$proj" "$(jq -r .pr <<<"$task")" "$k" "$why" "$week"
+  # Only a test that passes at base is a final BAD; any other (a timeout, no worktree, the vendor link) is tried again.
+  [ "$k" = true ] || [[ "$why" == *": base exit 0,"* ]] || r=true
+  harvest_log "$id" "$proj" "$(jq -r .pr <<<"$task")" "$k" "$why" "$week" "$r"
 }
 
 # harvest_task <cfg> <stack> <checkout> <sha> -> the task's git half {base, merge, pts, accept, oracle} as JSON,
@@ -125,16 +132,18 @@ harvest_task() {
 harvest_keep() {
   local out rc=0
   out=$(canary_verify_task "$2" 2>&1) || rc=$?
-  [ "$rc" != 0 ] || { mkdir -p "$BENCH_CANARY_HARVEST_DIR" && printf '%s\n' "$2" > "$BENCH_CANARY_HARVEST_DIR/$1.json"; } || rc=1
+  # Written beside its name and moved in, so a killed pass never leaves a part-file every reader would refuse.
+  [ "$rc" != 0 ] || { mkdir -p "$BENCH_CANARY_HARVEST_DIR" && printf '%s\n' "$2" > "$BENCH_CANARY_HARVEST_DIR/$1.json.tmp" &&
+    mv "$BENCH_CANARY_HARVEST_DIR/$1.json.tmp" "$BENCH_CANARY_HARVEST_DIR/$1.json"; } || rc=1
   # canary_tasks is the one check of a task's shape: a file every reader would refuse is not kept.
   [ "$rc" != 0 ] || canary_tasks "$1" >/dev/null 2>&1 || { rm -f "$BENCH_CANARY_HARVEST_DIR/$1.json"; out="BAD $1: not a task canary_tasks reads"; rc=1; }
   printf '%s' "${out##*$'\n'}"
   return "$rc"
 }
 
-# harvest_log <id> <project> <pr> <kept> <why> <week> -> one decision row in HARVEST_LOG
+# harvest_log <id> <project> <pr> <kept> <why> <week> [retry] -> one decision row in HARVEST_LOG; retry true: harvest_seen tries it again
 harvest_log() {
   mkdir -p "$DIR"
-  jq -nc --argjson e "$(now)" --arg w "$6" --arg i "$1" --arg p "$2" --arg pr "$3" --argjson k "$4" --arg y "$5" \
-    '{epoch: $e, week: $w, id: $i, project: $p, pr: $pr, kept: $k, why: $y}' >> "$HARVEST_LOG"
+  jq -nc --argjson e "$(now)" --arg w "$6" --arg i "$1" --arg p "$2" --arg pr "$3" --argjson k "$4" --arg y "$5" --argjson r "${7:-false}" \
+    '{epoch: $e, week: $w, id: $i, project: $p, pr: $pr, kept: $k, why: $y} + if $r then {retry: true} else {} end' >> "$HARVEST_LOG"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, the canary harvest (lib/canary-harvest.sh): merged PRs that added tests become tasks verify passes, and the queue runs each once a lane.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 6 (estimated at 0.9 s a test plus the verify worktrees)
+# shard-seconds: 8 (estimated at 0.9 s a test plus the verify worktrees)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -55,6 +55,22 @@ STUB
   assert_equal "$(wc -l < "$FLEET_BENCH_DIR/canary-harvest.jsonl")" 3
 }
 
+@test "canary harvest: a verify that may have failed for the host's sake is tried again, retries times; a regex jq cannot compile fails the pass" {
+  harvest_fixture
+  L="$FLEET_BENCH_DIR/canary-harvest.jsonl"; mkdir -p "$FLEET_BENCH_DIR"
+  jq -nc '{id: "game-pr8", kept: false, retry: true, why: "BAD game-pr8: no worktree at base"}, {id: "game-pr9", kept: false, why: "no test file changed"},
+    {id: "game-pr10", kept: false, retry: true, why: "x"}, {id: "game-pr10", kept: false, retry: true, why: "x"}' > "$L"
+  run "$SUBJECT" canary harvest
+  assert_success
+  assert_output --partial 'kept 1 of 1 verified, 0 skipped'   # #8 again; #9 decided; #10 out of retries (2)
+  run ls "$FLEET_BENCH_DIR/canary-harvest"
+  assert_output 'game-pr8.json'
+  jq '.stacks.sh.name = "^# test: (?<n>.+$"' "$BENCH_CANARY_HARVEST" > "$SANDBOX/h" && mv "$SANDBOX/h" "$BENCH_CANARY_HARVEST"
+  run "$SUBJECT" canary harvest
+  assert_failure
+  assert_output --partial 'unreadable'
+}
+
 @test "canary harvest: --dry-run says each decision and writes nothing; per_run caps the verify runs a pass" {
   harvest_fixture
   run "$SUBJECT" canary harvest --dry-run
@@ -87,4 +103,10 @@ STUB
   assert_success
   run ls "$CQ"
   assert_line "canary-game-pr8-$week-sonnet-me.json"
+  # Named with --task, a harvested task queues even on a lane that ran it.
+  jq -nc --argjson e "$T0" --arg w "$week" '{epoch: $e, run: "canary-game-pr8-\($w)-haiku-lo", id: "game-pr8", harness: "claude", model: "haiku", effort: "low", pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --model haiku --effort low --task game-pr8
+  assert_success
+  run ls "$CQ"
+  assert_line "canary-game-pr8-$week-haiku-lo.json"
 }

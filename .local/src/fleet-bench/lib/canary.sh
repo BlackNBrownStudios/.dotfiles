@@ -5,11 +5,13 @@
 canary_task() { canary_tasks "$1"; }
 
 # canary_repo <project> -> the project's checkout from the project map, else the caller's repo
-canary_repo() {
+canary_repo() { canary_repo_mapped "$1" || git rev-parse --show-toplevel 2>/dev/null; }
+
+# canary_repo_mapped <project> -> its checkout from BENCH_PROJECT_MAP alone (canary harvest: never the history of the repo it runs in)
+canary_repo_mapped() {
   local dir
   dir=$(jq -r --arg p "$1" 'first(.paths // {} | to_entries[] | select(.value == $p) | .key) // empty' "$BENCH_PROJECT_MAP" 2>/dev/null)
-  [ -n "$dir" ] && [ -d "$dir" ] || dir=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  printf '%s' "$dir"
+  [ -n "$dir" ] && [ -d "$dir" ] && printf '%s' "$dir"
 }
 
 # canary_script <name> -> the path of an answer-key script in BENCH_CANARY_ORACLES (a bare file name, no path)
