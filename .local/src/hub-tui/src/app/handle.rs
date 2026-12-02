@@ -109,6 +109,31 @@ impl App {
         }
     }
 
+    /// The polled reads: the result lands, and the next read starts while its tab is open.
+    fn handle_polled(&mut self, m: Msg) {
+        match m {
+            Msg::Stack(s) => {
+                self.stv.clamp(self.polls.stack.got(*s));
+                if self.polls.stack.read.done() && self.tab == Tab::Stack {
+                    self.read_stack();
+                }
+            }
+            Msg::Settings(s) => {
+                self.polls.settings.got(*s);
+                if self.polls.settings.read.done() && self.tab == Tab::Settings {
+                    self.read_settings();
+                }
+            }
+            Msg::Money(m) => {
+                self.polls.money.got(*m);
+                if self.polls.money.read.done() && self.tab == Tab::Overview {
+                    self.read_money();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The board, forecast, ranked, costs, stack, settings and schedules reads; the rest go on to
     /// `handle_alerts`.
     fn handle_boards(&mut self, m: Msg) {
@@ -140,24 +165,7 @@ impl App {
                     self.read_costs();
                 }
             }
-            Msg::Stack(s) => {
-                self.stv.clamp(self.stack.got(*s));
-                if self.stack.read.done() && self.tab == Tab::Stack {
-                    self.read_stack();
-                }
-            }
-            Msg::Settings(s) => {
-                self.settings.got(*s);
-                if self.settings.read.done() && self.tab == Tab::Settings {
-                    self.read_settings();
-                }
-            }
-            Msg::Money(m) => {
-                self.money.got(*m);
-                if self.money.read.done() && self.tab == Tab::Overview {
-                    self.read_money();
-                }
-            }
+            m @ (Msg::Stack(_) | Msg::Settings(_) | Msg::Money(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -605,7 +613,7 @@ impl App {
         if self.tab == Tab::Schedules && self.schedules_key(k) {
             return true;
         }
-        if self.tab == Tab::Stack && self.stv.key(k, self.stack.data.as_ref(), self.page) {
+        if self.tab == Tab::Stack && self.stv.key(k, self.polls.stack.data.as_ref(), self.page) {
             return true;
         }
         self.tab == Tab::Releases && self.releases_key(k)

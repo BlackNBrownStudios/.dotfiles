@@ -242,7 +242,7 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
     // The Overview's Money is a read of its own (`store-sales`, Prometheus), not the infra checks.
     if matches!(tab, None | Some(Tab::Overview)) {
         let day = hub_core::briefing::date_before(hub_core::jobs::now(), 1);
-        a.money.data = Some(hub_core::money::read(&day));
+        a.polls.money.data = Some(hub_core::money::read(&day));
     }
     let tabs = match tab {
         Some(t) => vec![t],

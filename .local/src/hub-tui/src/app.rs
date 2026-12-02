@@ -543,6 +543,15 @@ impl Read {
     }
 }
 
+/// The polled reads: the Stack tab's (`STACK_REFRESH`), the Settings tab's (`SETTINGS_REFRESH`)
+/// and the Overview's Money (`MONEY_REFRESH`).
+#[derive(Default)]
+pub struct Polls {
+    pub stack: Polled<hub_core::stack::Stack>,
+    pub settings: Polled<crate::settingstab::Read>,
+    pub money: Polled<hub_core::money::Read>,
+}
+
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
 /// for the tick's refresh (`Polled::due`).
 pub struct Polled<T> {
@@ -632,12 +641,8 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The Stack tab's read, polled by `STACK_REFRESH`.
-    pub stack: Polled<hub_core::stack::Stack>,
-    /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
-    pub settings: Polled<crate::settingstab::Read>,
-    /// The Overview's Money read, polled by `MONEY_REFRESH`.
-    pub money: Polled<hub_core::money::Read>,
+    /// The reads no file feeds: Stack, Settings and the Overview's Money.
+    pub polls: Polls,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
@@ -872,9 +877,7 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            stack: Polled::default(),
-            settings: Polled::default(),
-            money: Polled::default(),
+            polls: Polls::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,

@@ -1302,97 +1302,6 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// Money, the Overview's own card (it is in no `ORDER`: Home asks what needs the human, and the
-/// widget names Home's cards): what yesterday's stores and trader accounts made, from the one
-/// `money::read` the briefing's Money section words. The headline sums the USD that was read, and
-/// the stores' and the trader's own parts say which half is off when a source was not read; each
-/// source's line is the briefing's (`money::line`). AI spend stays the Costs card's number (rule 8)
-/// and the budget is finance in the Directory.
-pub fn money(m: &crate::money::Read) -> Card {
-    use crate::money::{Source, PNL};
-    let counted = "yesterday's store sales and the trader's paper P&L, USD, from the read the \
-         briefing's Money section words; AI spend is the Costs card";
-    let sources: Vec<&Source> = m.sales.iter().flatten().chain(&m.trader).collect();
-    let usd_of = |s: &&Source| -> Option<f64> {
-        let made = s.made.as_ref().filter(|_| s.error.is_none())?;
-        Some(
-            made.iter()
-                .filter(|a| a.currency == "USD")
-                .map(|a| a.amount)
-                .sum(),
-        )
-    };
-    // One half's part: the USD of its read sources, amber when one was not read, no data when none.
-    let part = |label: &str, pnl: bool| -> Option<Part> {
-        let group: Vec<&&Source> = sources.iter().filter(|s| (s.basis == PNL) == pnl).collect();
-        let stores_down = !pnl && m.sales.is_err();
-        if group.is_empty() && !stores_down {
-            return None;
-        }
-        let got: Vec<f64> = group.iter().filter_map(|s| usd_of(s)).collect();
-        let off = stores_down || got.len() < group.len();
-        let (value, level) = match (got.is_empty(), off) {
-            (true, _) => (NO_DATA.to_string(), Level::Nodata),
-            (false, o) => (
-                signed(got.iter().sum()),
-                if o { Level::Warn } else { Level::Ok },
-            ),
-        };
-        Some(Part {
-            label: label.into(),
-            value,
-            level,
-            link: None,
-        })
-    };
-    let why = m.unread();
-    let read: Vec<f64> = sources.iter().filter_map(usd_of).collect();
-    if read.is_empty() && sources.iter().all(|s| s.error.is_some()) {
-        let why = if why.is_empty() {
-            "no source answered".to_string()
-        } else {
-            why.join("; ")
-        };
-        return Card::failed("money", "Money", counted, why);
-    }
-    let mut c = Card::new("money", "Money", counted);
-    c.big = signed(read.iter().sum());
-    c.unit = "made yesterday".into();
-    c.level = if why.is_empty() {
-        Level::Ok
-    } else {
-        Level::Warn
-    };
-    if !why.is_empty() {
-        c.error = Some(why.join("; "));
-    }
-    c.parts = [part("Stores", false), part("Trader", true)]
-        .into_iter()
-        .flatten()
-        .collect();
-    let rows = sources
-        .iter()
-        .map(|s| {
-            let lvl = if s.error.is_some() {
-                Level::Warn
-            } else {
-                Level::Ok
-            };
-            row(crate::money::line(s), "", lvl, None)
-        })
-        .collect();
-    c.rows("Yesterday", rows)
-}
-
-/// A dollar amount with its sign: a trader's loss reads `-$3.00`, a gain `+$1.20`, a flat day `$0.00`.
-fn signed(d: f64) -> String {
-    match d {
-        d if d.abs() < 0.005 => agent_core::fmt::usd(0.0),
-        d if d > 0.0 => format!("+{}", agent_core::fmt::usd(d)),
-        d => format!("-{}", agent_core::fmt::usd(-d)),
-    }
-}
-
 /// Home's card order on every surface. Needs you and Main red lead the widgets, and Needs you the
 /// web Home (agent-web `cards::page`, where Main red is Needs you's red rows); the TUI Home has
 /// both as its Needs you list, so it draws `grid`, the rest of this list. After Needs you and
@@ -1515,6 +1424,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.projects, "projects", "Projects", projects),
     ]
 }
+
+mod money_card;
+pub use money_card::money;
 
 #[cfg(test)]
 mod tests;

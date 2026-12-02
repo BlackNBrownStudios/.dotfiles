@@ -454,7 +454,7 @@ impl App {
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
             (Tab::Overview, _, i) => (
-                crate::overviewtab::page(i.as_ref(), self.money.data.as_ref(), self.p, w),
+                crate::overviewtab::page(i.as_ref(), self.polls.money.data.as_ref(), self.p, w),
                 vec![],
             ),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
@@ -654,7 +654,12 @@ impl App {
             // Every operator-tunable value and where it came from (settingstab.rs, the same read
             // agent-web draws).
             (Tab::Settings, ..) => (
-                crate::settingstab::lines(self.settings.data.as_ref(), self.on.settings, self.p, w),
+                crate::settingstab::lines(
+                    self.polls.settings.data.as_ref(),
+                    self.on.settings,
+                    self.p,
+                    w,
+                ),
                 vec![],
             ),
             // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
@@ -1032,8 +1037,8 @@ impl App {
     /// when open (stacktab.rs; agent-web's Stack draws the same read).
     pub(super) fn draw_stack(&mut self, f: &mut Frame, area: Rect) {
         let w = area.width as usize;
-        let mut lines = vec![self.stv.strip(self.stack.data.as_ref(), self.p, w)];
-        let Some(s) = &self.stack.data else {
+        let mut lines = vec![self.stv.strip(self.polls.stack.data.as_ref(), self.p, w)];
+        let Some(s) = &self.polls.stack.data else {
             lines.push(Line::styled("Reading the stack...", self.p.dim()));
             f.render_widget(Paragraph::new(lines), area);
             return;

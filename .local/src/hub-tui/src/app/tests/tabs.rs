@@ -1069,7 +1069,7 @@ fn number_keys_switch_pages_and_q_quits() {
     assert_eq!(a.tab, Tab::Reports);
     a.handle(key('7'));
     assert_eq!(a.tab, Tab::Log);
-    a.settings.read.busy = true;
+    a.polls.settings.read.busy = true;
     a.handle(key('0'));
     assert_eq!(a.tab, Tab::Settings, "0 opens the tenth tab");
     // The ops tabs are past the tenth: Tab reaches them and no digit does.
