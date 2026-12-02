@@ -29,7 +29,7 @@
 #                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
-#                                    one line per held stage of stages.json (promote, dispatch, land, intake)
+#                                    one line per held stage of flow.json (promote, dispatch, land, intake)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
@@ -376,7 +376,7 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
-. "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in stages.json
+. "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
 # shellcheck source=../lib/caller.sh
 . "$HERE/../lib/caller.sh"   # caller_start: the human's own Start passes the promote hold (promote_held)
 

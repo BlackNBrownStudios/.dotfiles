@@ -1,9 +1,10 @@
-//! The stage registry, `stages.json`: the one list of the work flow's states (where work sits) and stages
-//! (the fleet-owned arrows between them, each switched by one agent-hold resource), plan
-//! lib-caller-sh-69-caller-hand-breezy-prism (ar-7244). This is its typed read for the views: hub-core's
-//! Settings > Switches and flow strip draw one row and one arrow per stage from it. The file is
-//! `$AGENT_STAGES_FILE`, else `~/.config/agentctl/stages.json` (the private overlay), the path
-//! notes-cli's ledger and `.local/lib/stage-hold.sh` read too. A field a view does not draw is not read.
+//! The flow registry, `flow.json`: the one list of the work flow's states (where work sits) and arrows
+//! (the fleet-owned moves between them, each switched by one agent-hold resource), plans
+//! lib-caller-sh-69-caller-hand-breezy-prism (ar-7244) and expressive-conjuring-twilight (ar-7261). This is
+//! its typed read for the views: hub-core's Settings > Switches and flow strip draw one row and one arrow
+//! per arrow from it. The file is `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
+//! overlay), the path notes-cli's ledger and `.local/lib/stage-hold.sh` read too. A field a view does not
+//! draw (a state's store and bound, the loops and exits) is not read.
 
 use std::path::{Path, PathBuf};
 
@@ -18,13 +19,13 @@ pub struct StateDef {
 
 /// One fleet-owned arrow: from a state (or a point, `want`) to a state, switched by its `hold`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-pub struct StageDef {
+pub struct ArrowDef {
     pub id: String,
     pub from: String,
     pub to: String,
-    /// The agent-hold resource that stops the stage while it is held.
+    /// The agent-hold resource that stops the arrow while it is held.
     pub hold: String,
-    /// The per-project tag that is the stage's switch for one board, when it has one.
+    /// The per-project tag that is the arrow's switch for one board, when it has one.
     #[serde(default)]
     pub tag: Option<String>,
 }
@@ -32,7 +33,7 @@ pub struct StageDef {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Registry {
     pub states: Vec<StateDef>,
-    pub stages: Vec<StageDef>,
+    pub arrows: Vec<ArrowDef>,
 }
 
 impl Registry {
@@ -45,17 +46,17 @@ impl Registry {
     }
 }
 
-/// The registry file: `$AGENT_STAGES_FILE`, else the overlay's.
+/// The registry file: `$AGENT_FLOW_FILE`, else the overlay's.
 pub fn file() -> PathBuf {
-    match std::env::var_os("AGENT_STAGES_FILE").filter(|v| !v.is_empty()) {
+    match std::env::var_os("AGENT_FLOW_FILE").filter(|v| !v.is_empty()) {
         Some(f) => PathBuf::from(f),
         None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/agentctl/stages.json"),
+            .join(".config/agentctl/flow.json"),
     }
 }
 
-/// The registry `text` holds. No states, a state or stage without an id, or a stage without a hold is
-/// refused: a view drawn from such a list would leave a stage out or show a switch nobody can read.
+/// The registry `text` holds. No states, a state or arrow without an id, or an arrow without a hold is
+/// refused: a view drawn from such a list would leave an arrow out or show a switch nobody can read.
 pub fn parse(text: &str) -> Result<Registry, String> {
     let r: Registry = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if r.states.is_empty() {
@@ -65,20 +66,20 @@ pub fn parse(text: &str) -> Result<Registry, String> {
         return Err(format!("a state has no id (label {:?})", s.label));
     }
     if let Some(s) = r
-        .stages
+        .arrows
         .iter()
         .find(|s| s.id.is_empty() || s.hold.is_empty())
     {
-        return Err(format!("stage {:?} has no id or no hold", s.id));
+        return Err(format!("arrow {:?} has no id or no hold", s.id));
     }
-    // A stage is drawn before the state it feeds, so one feeding no state would vanish from the views.
+    // An arrow is drawn before the state it feeds, so one feeding no state would vanish from the views.
     if let Some(s) = r
-        .stages
+        .arrows
         .iter()
         .find(|s| r.states.iter().all(|st| st.id != s.to))
     {
         return Err(format!(
-            "stage {:?} feeds {:?}, which is no state",
+            "arrow {:?} feeds {:?}, which is no state",
             s.id, s.to
         ));
     }
@@ -98,11 +99,11 @@ pub fn read() -> Result<Registry, String> {
     read_at(&file())
 }
 
-/// The public fixture `tests/fixtures/stages/stages.json`, for a dependent crate's tests.
+/// The public fixture `tests/fixtures/flow/flow.json`, for a dependent crate's tests.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn fixture() -> Registry {
     parse(include_str!(
-        "../../../../tests/fixtures/stages/stages.json"
+        "../../../../tests/fixtures/flow/flow.json"
     ))
     .expect("the fixture parses")
 }
@@ -112,25 +113,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_fixture_names_states_in_order_and_a_hold_per_stage() {
+    fn the_fixture_names_states_in_order_and_a_hold_per_arrow() {
         let r = fixture();
         let states: Vec<_> = r.states.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(states.first(), Some(&"inbox"));
         assert_eq!(states.last(), Some(&"done"));
-        assert!(r.stages.iter().all(|s| !s.hold.is_empty()));
+        assert!(r.arrows.iter().all(|s| !s.hold.is_empty()));
         assert_eq!(r.label("waiting"), "needs you");
         assert_eq!(r.label("want"), "want");
     }
 
     #[test]
     fn a_registry_a_view_cannot_draw_is_refused() {
-        assert!(parse(r#"{"states": [], "stages": []}"#).is_err());
-        let no_hold = r#"{"states": [{"id": "done", "label": "done"}], "stages": [{"id": "land", "from": "review", "to": "done", "hold": ""}]}"#;
+        assert!(parse(r#"{"states": [], "arrows": []}"#).is_err());
+        let no_hold = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "land", "from": "review", "to": "done", "hold": ""}]}"#;
         assert!(parse(no_hold).unwrap_err().contains("land"));
-        let to_typo = r#"{"states": [{"id": "done", "label": "done"}], "stages": [{"id": "land", "from": "review", "to": "dnoe", "hold": "land"}]}"#;
+        let to_typo = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "land", "from": "review", "to": "dnoe", "hold": "land"}]}"#;
         assert!(parse(to_typo).unwrap_err().contains("dnoe"));
         assert!(parse("not json").is_err());
-        let e = read_at(Path::new("/nonexistent/stages.json")).unwrap_err();
-        assert!(e.contains("/nonexistent/stages.json"), "{e}");
+        let e = read_at(Path::new("/nonexistent/flow.json")).unwrap_err();
+        assert!(e.contains("/nonexistent/flow.json"), "{e}");
     }
 }

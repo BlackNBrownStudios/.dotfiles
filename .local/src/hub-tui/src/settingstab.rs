@@ -896,7 +896,7 @@ mod tests {
         assert!(s.contains("the clock wants full"), "{s}");
         assert!(s.contains("HOLDS  1") && s.contains("deploy window"), "{s}");
         // One row per registry stage; the held one says so.
-        let n = agent_core::stages::fixture().stages.len();
+        let n = agent_core::stages::fixture().arrows.len();
         assert!(s.contains(&format!("STAGES  {n}")), "{s}");
         assert!(
             s.contains("agent backlog -> up next") && s.contains("held"),

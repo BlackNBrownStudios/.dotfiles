@@ -683,9 +683,9 @@ pub(crate) mod tests {
             states,
             "in registry order"
         );
-        let arrows: Vec<_> = reg.stages.iter().map(|s| s.id.clone()).collect();
+        let arrows: Vec<_> = reg.arrows.iter().map(|s| s.id.clone()).collect();
         assert_eq!(keys(&st, |c| c.stage), arrows);
-        for sw in &reg.stages {
+        for sw in &reg.arrows {
             let at = st.chips.iter().position(|c| c.key == sw.id).unwrap();
             assert_eq!(st.chips[at + 1].key, sw.to, "{}", sw.id);
         }

@@ -48,7 +48,7 @@ impl Stages {
             }
         };
         let rows = reg
-            .stages
+            .arrows
             .iter()
             .map(|s| Switch {
                 stage: s.id.clone(),
@@ -91,10 +91,10 @@ impl Stages {
 }
 
 /// The registry the views read: `agent_core::stages::read()`, and in a unit test with no
-/// `AGENT_STAGES_FILE` the public fixture, as notes-cli's ledger reads it.
+/// `AGENT_FLOW_FILE` the public fixture, as notes-cli's ledger reads it.
 pub fn registry() -> Result<Registry, String> {
     #[cfg(test)]
-    if std::env::var_os("AGENT_STAGES_FILE").is_none() {
+    if std::env::var_os("AGENT_FLOW_FILE").is_none() {
         return Ok(agent_core::stages::fixture());
     }
     agent_core::stages::read()
@@ -127,7 +127,7 @@ mod tests {
         let reg = agent_core::stages::fixture();
         let s = Stages::of(Ok(reg.clone()), &holds);
         let ids: Vec<_> = s.rows.iter().map(|r| r.stage.as_str()).collect();
-        let want: Vec<_> = reg.stages.iter().map(|r| r.id.as_str()).collect();
+        let want: Vec<_> = reg.arrows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, want);
         let promote = s.rows.iter().find(|r| r.stage == "promote").unwrap();
         assert_eq!(promote.to, "queued");

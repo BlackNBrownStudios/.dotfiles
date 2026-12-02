@@ -15,7 +15,7 @@ use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-/// The chain's steps, in order: the stage registry's states (`stages.json`, [`crate::stages`]). `done` is
+/// The chain's steps, in order: the stage registry's states (`flow.json`, [`crate::stages`]). `done` is
 /// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
 /// [`print`] refuses before any replay.
 fn steps() -> &'static [&'static str] {

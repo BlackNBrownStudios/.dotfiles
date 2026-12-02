@@ -19,7 +19,7 @@ fn paths(root: &Path) -> Paths {
         pause: root.join("PAUSED"),
         watches: root.join("watches"),
         state: root.join("state"),
-        stages: root.join("stages.json"),
+        stages: root.join("flow.json"),
     }
 }
 
@@ -92,7 +92,7 @@ fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
     let p = paths(&root);
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/stages/stages.json"
+        "/../../../tests/fixtures/flow/flow.json"
     );
     std::fs::copy(fixture, &p.stages).unwrap();
     hold_file(
@@ -103,7 +103,7 @@ fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
     let live = read_at(&fake(MODE_JSON), &p, NOW);
     let reg = agent_core::stages::fixture();
     let rows: Vec<_> = live.stages.rows.iter().map(|r| r.stage.as_str()).collect();
-    let want: Vec<_> = reg.stages.iter().map(|s| s.id.as_str()).collect();
+    let want: Vec<_> = reg.arrows.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(
         rows, want,
         "one Switches row per registry stage, in its order"
@@ -126,7 +126,7 @@ fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
         .error
         .as_deref()
         .unwrap()
-        .contains("stages.json"));
+        .contains("flow.json"));
     let _ = std::fs::remove_dir_all(&root);
 }
 

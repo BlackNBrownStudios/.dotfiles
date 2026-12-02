@@ -1,10 +1,10 @@
 # shellcheck shell=bash
 # This file is SOURCED, never executed, so it carries a shell directive rather than a shebang.
 #
-# stage-hold.sh - a pipeline stage's switch. Each stage of the stage registry (`stages.json`) names one
+# stage-hold.sh - a pipeline stage's switch. Each stage of the stage registry (`flow.json`) names one
 # agent-hold resource, its `hold`, and that hold is the stage's only switch: it records who, why, since and
 # until, and Home and Alerts already show it (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
-# The registry is $AGENT_STAGES_FILE, else ~/.config/agentctl/stages.json, as notes-cli reads it. The check runs
+# The registry is $AGENT_FLOW_FILE, else ~/.config/agentctl/flow.json, as notes-cli reads it. The check runs
 # $STAGE_HOLD_BIN, else the agent-hold on PATH (agent-land points it at its own HOLD_BIN).
 #
 #   stage_held <stage> [agent-hold check flags...]   rc 0 while the stage is held, its hold line on stdout
@@ -15,11 +15,11 @@
 #   stage_hold <stage>   the stage's hold resource on stdout; rc 1 and why on stderr when the registry cannot say.
 #   stage_ids            each stage id, one a line, in registry order.
 
-stage_file() { printf '%s\n' "${AGENT_STAGES_FILE:-$HOME/.config/agentctl/stages.json}"; }
+stage_file() { printf '%s\n' "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}"; }
 
 stage_hold() {
-  local f=${AGENT_STAGES_FILE:-$HOME/.config/agentctl/stages.json}
-  jq -er --arg s "$1" 'first(.stages[] | select(.id == $s) | .hold | strings | select(length > 0))' "$f" 2>/dev/null ||
+  local f=${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}
+  jq -er --arg s "$1" 'first(.arrows[] | select(.id == $s) | .hold | strings | select(length > 0))' "$f" 2>/dev/null ||
     { echo "stage_held: the stage registry $f names no hold for stage $1" >&2; return 1; }
 }
 
@@ -36,4 +36,4 @@ stage_held() {
 
 stage_free() { ! stage_held "$@" >/dev/null; }
 
-stage_ids() { jq -r '.stages[].id' "$(stage_file)" 2>/dev/null; }
+stage_ids() { jq -r '.arrows[].id' "$(stage_file)" 2>/dev/null; }

@@ -632,7 +632,7 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# The land stage's one switch is its hold (stages.json, stage_held land): no merge while it stands, but one it grants
+# The land stage's one switch is its hold (flow.json, stage_held land): no merge while it stands, but one it grants
 # (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 @test "the land hold stops every merge before the checks, and a grant to the item lets that one land (ar-7247)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"

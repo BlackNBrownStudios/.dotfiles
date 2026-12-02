@@ -514,22 +514,22 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --json
   assert_success
   json=$output
-  assert_equal "$(jq -c '[.steps[].step]' <<<"$json")" "$(jq -c '[.states[].id]' "$AGENT_STAGES_FILE")"
-  assert_equal "$(jq -c '[.stages[].stage]' <<<"$json")" "$(jq -c '[.stages[].id]' "$AGENT_STAGES_FILE")"
+  assert_equal "$(jq -c '[.steps[].step]' <<<"$json")" "$(jq -c '[.states[].id]' "$AGENT_FLOW_FILE")"
+  assert_equal "$(jq -c '[.stages[].stage]' <<<"$json")" "$(jq -c '[.arrows[].id]' "$AGENT_FLOW_FILE")"
   # NEGATIVE CONTROL: a state and a stage planted in the registry show up, so the list is the registry's, not ours
-  jq '.states += [{"id": "planted", "label": "planted"}] | .stages += [{"id": "sideways", "from": "done", "to": "planted"}]' "$AGENT_STAGES_FILE" > "$SANDBOX/stages.json"
-  export AGENT_STAGES_FILE="$SANDBOX/stages.json"
+  jq '.states += [{"id": "planted", "label": "planted"}] | .arrows += [{"id": "sideways", "from": "done", "to": "planted"}]' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
+  export AGENT_FLOW_FILE="$SANDBOX/flow.json"
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[(.steps | last | [.step, .wip, .verdict]), (.stages | last | [.stage, .from, .to])]' <<<"$output"
   assert_output '[["planted",null,"-"],["sideways","done","planted"]]'
   # a registry that cannot be read fails the rollup and says so; it is never a list of our own
-  echo '{"states": []}' > "$SANDBOX/stages.json"
+  echo '{"states": []}' > "$SANDBOX/flow.json"
   run "$SUBJECT" pipeline --json
   assert_failure 1
-  assert_output --partial "the stage registry $SANDBOX/stages.json cannot be read"
+  assert_output --partial "the stage registry $SANDBOX/flow.json cannot be read"
   # so is a stage with no id, and the chain KPIs then read ? for every key instead of going missing
-  echo '{"states": [{"id": "queued"}], "stages": [{"from": "queued", "to": "done"}]}' > "$SANDBOX/stages.json"
+  echo '{"states": [{"id": "queued"}], "arrows": [{"from": "queued", "to": "done"}]}' > "$SANDBOX/flow.json"
   run "$SUBJECT" pipeline --json
   assert_failure 1
   source "$SUBJECT"

@@ -408,8 +408,8 @@ test("Switches draws a row per registry stage, held or running; Hold and Release
   assert.doesNotMatch(h, /data-lk="stage-/);
   assert.match(h, /holds: permission denied: every stage reads as stopped/);
   // A registry that cannot be read draws no row and says so.
-  h = showLive(live({ stages: { error: "the stage registry /x/stages.json is unreadable: gone", states: [], rows: [] } }));
-  assert.match(h, /not read: the stage registry: the stage registry \/x\/stages.json is unreadable: gone/);
+  h = showLive(live({ stages: { error: "the stage registry /x/flow.json is unreadable: gone", states: [], rows: [] } }));
+  assert.match(h, /not read: the stage registry: the stage registry \/x\/flow.json is unreadable: gone/);
   assert.match(h, /class="sec bad" id="sec-settings-switches"/);
 });
 
