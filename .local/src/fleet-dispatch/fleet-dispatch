@@ -704,7 +704,7 @@ FLOOR_SHUT=10
 # runs, space-separated, and HOST_HARN_WHY[<name>] why each other one is not, "; "-joined. Read once a
 # pass, before the gates, so every gate and pick in it reads the same numbers: a gate runs in a
 # subshell and cannot write back.
-HOST_RUNS='' HOST_STORE_WHY=''   # store_split_why, read with the probe: set, no worker takes a start
+HOST_RUNS=''
 declare -gA HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
