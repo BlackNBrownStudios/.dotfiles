@@ -56,6 +56,11 @@ have_docs() {
   for f in "$REAL" "$QUEUE_MD" "$ARCH_MD"; do [ -f "$f" ] || fail "no $f: the overlay must carry the registry and the docs that name its arrows"; done
 }
 
+# missing_bounds <flow.json> -> each state's bound that the overlay's kpi-thresholds has no key for, one a line
+missing_bounds() {
+  comm -23 <(jq -r '.states[].bound // empty' "$1" | sort) <(sed -nE 's/^([a-z0-9_]+)=.*/\1/p' "$KPI" | sort)
+}
+
 # check_docs <flow.json> <QUEUE.md> <ARCHITECTURE.md> -> each name one side has and the other lacks, one a line;
 # none when the three doc lists each name exactly the registry's arrows
 check_docs() {
@@ -185,13 +190,14 @@ check_schema() {
   assert_output ''
   run diff <(jq -S . "$FIXTURE") <(jq -S . "$REAL")
   assert_success
-  run comm -23 <(jq -r '.states[].bound // empty' "$REAL" | sort) <(sed -nE 's/^([a-z0-9_]+)=.*/\1/p' "$KPI" | sort)
+  run missing_bounds "$REAL"
   assert_output ''
 }
 
 @test "negative control: a planted bound that kpi-thresholds lacks is reported" {
   has_private || skip "private: $PRIVATE is not a checkout, flow.json unchecked"
-  run comm -23 <(jq -r '.states[0].bound = "step_age_p90_planted_max" | .states[].bound // empty' "$REAL" | sort) <(sed -nE 's/^([a-z0-9_]+)=.*/\1/p' "$KPI" | sort)
+  jq '.states[0].bound = "step_age_p90_planted_max"' "$REAL" >"$BATS_TEST_TMPDIR/b.json"
+  run missing_bounds "$BATS_TEST_TMPDIR/b.json"
   assert_output 'step_age_p90_planted_max'
 }
 
