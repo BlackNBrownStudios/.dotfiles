@@ -5,8 +5,9 @@
 #
 # The roster is the home-config Ansible inventory group `fleet_workers` (FLEET_HOSTS_GROUP), the
 # same file that provisions them (roles/fleet-worker): no second hosts file. fleet-dispatch places
-# sessions on it, wt opens them there, fleet-sessions reads them back. The workstation itself is
-# not in the group: its own limits stay in fleet-dispatch.conf.
+# sessions on it, wt opens them there, fleet-sessions reads them back. It holds every lease peer,
+# the workstation too, so whichever machine holds the fleet lease places on all the others: each
+# machine skips only itself (fleet_peer_rows), and its own room is its pace, not its roster row.
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
@@ -196,7 +197,7 @@ PY
 
 # fleet_cap_hosts -> one fleet_hosts-shaped line per inventory host, in any group, that sets
 # agent_cpus: the cpuset home-config's agent-host-budget role pins every tmux pane and agent lane
-# to. The workstation is one though it is no fleet worker. Read fresh, never from FLEET_HOSTS_JSON.
+# to, roster host or not. Read fresh, never from FLEET_HOSTS_JSON.
 fleet_cap_hosts() {
   local inv
   inv=$(fleet_inventory_text) && grep -qs '^[[:space:]]*agent_cpus:' <<<"$inv" || return 0
@@ -212,8 +213,11 @@ fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/nul
 # stdin goes through only with FLEET_SSH_STDIN=1: a remote command in a `while read` loop must
 # not eat the loop's input. The command's own exit code comes back; 255 is ssh's, an unreachable
 # host or a refused key.
+# The roster lists this machine too: a call naming it ($FLEET_HOST) runs here (_fh_here), never over
+# ssh, which a machine may refuse to itself (razer-laptop has no key for its own login).
 fleet_host_run() {
   local h dest port
+  [ "$1" != "$FLEET_HOST" ] || { shift; _fh_here "$@"; return; }
   fleet_hosts >/dev/null
   h=$(fleet_host "$1") || { echo "fleet-hosts: $1 is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
   shift
@@ -239,11 +243,12 @@ fleet_host_panel() {
   return "$rc"
 }
 
-# fleet_peers -> the name of each fleet worker but this machine ($FLEET_HOST), in roster order: the
-# machines a read or verb meant for every machine asks over ssh, beside what this one does itself.
-# A caller reading it through <(...) runs `fleet_hosts >/dev/null` first, so the roster it caches
-# is read once.
-fleet_peers() { fleet_hosts | jq -r --arg me "$FLEET_HOST" 'select(.name != $me) | .name'; }
+# fleet_peer_rows -> fleet_hosts' lines for every host but this machine ($FLEET_HOST), in roster
+# order: the hosts a pass places on, probes and reads over ssh, beside what this one does itself.
+# fleet_peers -> their names. A caller reading either through <(...) runs `fleet_hosts >/dev/null`
+# first, so the roster it caches is read once.
+fleet_peer_rows() { fleet_hosts | jq -c --arg me "$FLEET_HOST" 'select(.name != $me)'; }
+fleet_peers() { fleet_peer_rows | jq -r .name; }
 
 # fleet_panel_file -> where the minute record publishes every worker's rows: worker-panel.json beside
 # state.json (FLEET_STATE_FILE, else $XDG_STATE_HOME/fleet), the path agent-web's
@@ -312,16 +317,20 @@ fleet_panel_row() {
   return 0
 }
 
-# _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a worker.
-# FLEET_SSH_TTY=1 is an interactive call (tmx goto <host>@<server>, a tmux attach on the worker):
-# a tty, and the terminal's stdin.
+# _fh_tty -> 0 for an interactive call (FLEET_SSH_TTY=1: tmx goto <host>@<server>, a tmux attach on the
+# worker). _fh_stdin -> 0 when a call passes its stdin through: FLEET_SSH_STDIN=1, or an interactive one.
+_fh_tty() { [ "${FLEET_SSH_TTY:-0}" = 1 ]; }
+_fh_stdin() { [ "${FLEET_SSH_STDIN:-0}" = 1 ] || _fh_tty; }
+
+# _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a worker. An
+# interactive one (_fh_tty) gets a tty and the terminal's stdin.
 _fh_ssh() {
   local dest="$1" opts=() n=-n tty=-T
   shift
   while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
   shift
-  [ "${FLEET_SSH_STDIN:-0}" != 1 ] || n=''
-  [ "${FLEET_SSH_TTY:-0}" != 1 ] || { n=''; tty=-t; }
+  ! _fh_stdin || n=''
+  ! _fh_tty || tty=-t
   # -T: a worker call never wants a tty; a `RequestTTY yes` in ssh_config otherwise puts a
   # "Pseudo-terminal will not be allocated" line into every call's output.
   # ServerAlive ends a link that went half-open mid-command (a laptop asleep) in about two timeouts.
@@ -330,6 +339,19 @@ _fh_ssh() {
   # shellcheck disable=SC2016 # $HOME, $PATH and $LANG are the remote shell's
   ssh $n $tty -o BatchMode=yes -o ConnectTimeout="$FLEET_SSH_TIMEOUT" -o ServerAliveInterval="$FLEET_SSH_TIMEOUT" -o ServerAliveCountMax=2 "${opts[@]}" "$dest" \
     'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$1")$(_fh_sq "$@")"
+}
+
+# _fh_here <command> [args...] -- fleet_host_run's call on this machine, run as _fh_ssh runs it on a
+# worker: ~/.local/bin first on PATH, a UTF-8 LANG when none is set, no stdin unless _fh_stdin, outside
+# the caller's tmux client, and the caller's queue identity only for an agent-queue command (_fh_identity).
+_fh_here() {
+  local drop=(-u TMUX -u TMUX_PANE)   # a login over ssh is in no tmux client
+  [ "${1##*/}" = agent-queue ] || drop+=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
+  if _fh_stdin; then
+    env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@"
+  else
+    env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@" </dev/null
+  fi
 }
 
 # _fh_identity <command> -> the caller's queue identity as quoted env assignments, for an agent-queue

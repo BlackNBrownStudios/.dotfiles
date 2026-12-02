@@ -11,7 +11,7 @@
 #   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's exit, and move the #after/ gates on a row sent to the sheet (skip_exits; each run pass does); --dry-run lists them
 #   fleet-dispatch stale [--dry-run] ask about, or keep in improvements.md and drop when #low, each agent row a skip has held DISPATCH_STALE_DAYS days (ask_stale_skips; each run pass does); --dry-run lists them
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
-#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
+#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
 #   fleet-dispatch reap              settle items whose session is gone; waiting/ <-> running/ by the session; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
@@ -690,8 +690,9 @@ FLOOR_SHUT=10
 
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
-# The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY). With none, every pass
-# runs as it does with no workers.
+# The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY), and a pass places on every
+# host in it but this machine (fleet_peer_rows), which it already counts as its own room. With none,
+# every pass runs as it does with no workers.
 
 # probe_hosts <live_runs> -- one ssh to each placed worker (fleet_place) for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the
