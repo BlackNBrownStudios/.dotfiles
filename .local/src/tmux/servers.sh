@@ -36,9 +36,9 @@
 #
 # Verbs: <name> · ensure <name> [<session>] · ls · pick · rows · hop <name> · toggle · client
 #        · popup <cmd> [arg...]
-#        · root <name> · goto <name> <session> · open <name> <file> [line]
+#        · root <name> · page <name> · goto <name> <session> · open <name> <file> [line]
 #        - goto <host>@<server>/<session>[:<window>]  (a fleet worker's session, over ssh)
-#        · land <name> <last|root|session[:window]> · back · mark
+#        · land <name> <last|root|page|session[:window]> · back · mark
 #        - recent [--list | <session>]  (reopen a session closed in the last 7 days, where it was)
 #        - hop-take <token>  (reads what a world key pressed in a hopped worker session asked for)
 #        - board (Prefix+i), sessionize (Prefix+f)
@@ -561,7 +561,7 @@ cmd_client() {
 }
 
 # A world key pressed in a session reached by goto <host>@<server>: that tmux belongs to the worker,
-# so its keys would act on the worker's worlds (Prefix+N lands in the worker's own hub). cmd_land
+# so its keys would act on the worker's worlds (Prefix+N lands in the worker's own hub notes). cmd_land
 # starts the attach with TMX_HOP_TOKEN in the client's environment. A world verb on the worker finds
 # that token on the client that pressed the key, records the verb and its arguments under it, and
 # detaches that client with HOP_RC (75, EX_TEMPFAIL), which the ssh hands back. cmd_land reads the
@@ -604,7 +604,7 @@ _hop_redirect() {
 # the request, so this machine runs nothing else: no popup command but tmx's own two, no stray verb.
 _hop_request_ok() {
   case "${1:-}" in
-    root|hop|toggle|back|board|open) return 0 ;;
+    root|page|hop|toggle|back|board|open) return 0 ;;
     popup) [ $# -eq 3 ] && [ "$2" = tmx ] && { [ "$3" = pick ] || [ "$3" = sessionize ]; } ;;
     *) [ $# -eq 1 ] && _is_world "$1" ;;       # `tmx <world>`
   esac
@@ -627,8 +627,8 @@ cmd_land() {
   if [[ "$target" == *@* ]]; then
     local at=() back="${TMX_BACK:-}" rc=0 host="${target%%@*}" tok="$$.$RANDOM$RANDOM" req=()
     unset TMX_BACK                 # read once: a later land in this process is not a hop back
-    # last and root: that server's most recent session, which is what tmux attach picks.
-    case "$mode" in last|root) ;; *) at=(-t "=$mode") ;; esac
+    # last, root and page: that server's most recent session, which is what tmux attach picks.
+    case "$mode" in last|root|page) ;; *) at=(-t "=$mode") ;; esac
     _fleet_lib || die "cannot read fleet-hosts.sh"
     # The token marks this client as a hop client: a world key pressed over there records its
     # request under it and detaches with HOP_RC (_hop_redirect), and the request is read back here.
@@ -658,7 +658,7 @@ cmd_land() {
   # An explicit session is passed through so ensure wakes it if it is on demand
   # (`?name`): that is how `goto` and Prefix+f reach one that is not running.
   case "$mode" in
-    last|root) ;;
+    last|root|page) ;;
     *)         want="${mode%%:*}" ;;
   esac
   cmd_ensure "$target" "$want" >/dev/null
@@ -677,7 +677,7 @@ cmd_land() {
   # An explicit target from pick. Anything that is not one of the two keywords
   # is a session name, optionally with a window after a colon.
   case "$mode" in
-    last|root) ;;
+    last|root|page) ;;
     *)
       local want_sess="${mode%%:*}" want_win=""
       case "$mode" in *:*) want_win="${mode#*:}" ;; esac
@@ -695,7 +695,7 @@ cmd_land() {
       ;;
   esac
 
-  if [ "$mode" = "root" ]; then
+  if [ "$mode" = root ] || [ "$mode" = page ]; then
     local landing
     landing="$(_landing "$target")"
     if [ -n "$landing" ] && tmux -L "$target" has-session -t "=$landing" 2>/dev/null; then
@@ -704,7 +704,7 @@ cmd_land() {
       local lwin
       lwin="$(_landing_window "$target" "$landing")"
       [ -n "$lwin" ] && tmux -L "$target" select-window -t "$landing:$lwin" 2>/dev/null
-      _refresh_landing "$target" "$landing"
+      [ "$mode" = page ] || _refresh_landing "$target" "$landing"   # page keeps the open note
       _arrive "$target" "$landing"
     fi
   fi
@@ -776,9 +776,15 @@ cmd_toggle() {
   if [ "$cur_srv" = hub ]; then cmd_hop lab; else cmd_hop hub; fi
 }
 
-# root <server> -- the world's landing page (Prefix+N: hub's daily), put back if you wandered off it.
+# root <server> -- the world's landing page (Prefix+C-n: hub's daily), put back if you wandered off it.
 cmd_root() {
   _enter "${1:?root needs a server name}" root
+}
+
+# page <server> -- the landing page's window as you left it (Prefix+N: the hub notes on the note
+# that was open), so you can go on from there instead of from today's daily.
+cmd_page() {
+  _enter "${1:?page needs a server name}" page
 }
 
 # goto <server> <session> -- hop to a world and land on a NAMED session.
@@ -1212,6 +1218,7 @@ main() {
     client)       cmd_client ;;
     popup)        shift; cmd_popup "$@" ;;
     root)         shift; cmd_root "${1:-}" ;;
+    page)         shift; cmd_page "${1:-}" ;;
     goto)         shift; cmd_goto "${1:-}" "${2:-}" ;;
     open)         shift; cmd_open "${1:-}" "${2:-}" "${3:-}" ;;
     land)         shift; cmd_land "${1:-}" "${2:-last}" ;;

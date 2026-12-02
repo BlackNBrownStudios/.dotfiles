@@ -8,10 +8,27 @@
 #                        bind made without a description), command
 #   keys --md            the rows as one markdown table, for a printed sheet
 #   keys preview <layer> <where> <key> <command>   one row's detail
+#   keys --usage [days]  every key of each layer that records presses, least used first: count,
+#                        last use, key, what it does (all time, or the last <days>)
+#   keys hit <layer> <where> <key>   record one press in the usage log (what a wrapped bind runs)
+#   keys wrap-tmux       make every tmux bind on this server record its presses; .tmux.conf runs
+#                        it last, so a bind added anywhere is counted with no edit to it
 #
 # No list of its own: a key's meaning is its own bind (Hyprland bind descriptions via
 # hypr-binds, tmux -N notes, nvim desc), read live. The sheet shows the keys that carry one; a
 # bind with none is a tool's built-in default (tmux's mouse and copy-mode keys), still in --print.
+
+# The usage log: one line per press, epoch, host, layer, where (tmux table, nvim mode), key.
+USAGE_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/keys/usage.tsv"
+
+# hit runs on every key press, so it returns before anything below is sourced. Always rc 0:
+# run-shell shows a failure as a popup over the key's own action.
+if [ "${1:-}" = hit ]; then
+    mkdir -p "${USAGE_LOG%/*}" 2>/dev/null
+    printf '%(%s)T\t%s\t%s\t%s\t%s\n' -1 "${HOSTNAME:-}" "${2//[$'\t\n']/ }" "${3//[$'\t\n']/ }" \
+        "${4//[$'\t\n']/ }" >> "$USAGE_LOG" 2>/dev/null
+    exit 0
+fi
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../src/tmux/panel-lib.sh" || exit 1
@@ -67,6 +84,7 @@ tmux_rows() {
             key="${line%% *}"
             text="${line#"$key"}"
             text="${text#"${text%%[! ]*}"}"
+            text="${text#$TMUX_WRAP_PAT}"
             if grep -qxF -- "$key" <<<"$noted"; then
                 tab tmux "$t" "$label$key" "$text" ""
             else
@@ -110,6 +128,123 @@ nvim_rows() {
 }
 
 rows() { hypr_rows; tmux_rows; nvim_rows; }
+
+# What wrap-tmux leaves out, and --usage with it: copy mode is tmux's own high-rate keys, and a
+# mouse bind fires on every click and scroll.
+TMUX_UNCOUNTED_TABLE='^copy-mode(-vi)?$'
+TMUX_UNCOUNTED_KEY='Mouse|Wheel|Click'
+# The front wrap-tmux puts on a command, as a pattern: the sheet shows the command without it.
+TMUX_WRAP_PAT='run-shell -b *hit tmux * \\; '
+
+# tmux_binds <socket>: every bind of every counted table, one TSV row each: table, the key as
+# list-keys prints it (escaped, as a bind line takes it), its name (as -N and the log have it),
+# -r or empty, its note, its command. wrap-tmux writes from these rows and checks against them.
+tmux_binds() {
+    local sock="$1" t
+    {
+        for t in $(tmux -S "$sock" list-keys 2>/dev/null |
+                       awk '{ for (i = 1; i < NF; i++) if ($i == "-T") { print $(i + 1); break } }' |
+                       awk '!s[$0]++' | grep -vE "$TMUX_UNCOUNTED_TABLE"); do
+            tmux -S "$sock" list-keys -N -P '' -T "$t" 2>/dev/null | sed "s/^/$t /"
+        done
+        printf -- '--\n'
+        tmux -S "$sock" list-keys 2>/dev/null
+    } | awk -v OFS='\t' -v skipt="$TMUX_UNCOUNTED_TABLE" -v skipk="$TMUX_UNCOUNTED_KEY" '
+        $0 == "--" { binds = 1; next }
+        !binds { t = $1; line = substr($0, length(t) + 2); sub(/^ +/, "", line)
+                 k = line; sub(/ .*/, "", k); n = substr(line, length(k) + 1); sub(/^ +/, "", n)
+                 note[t SUBSEP k] = n; next }
+        match($0, /^bind-key +(-r +)?-T +[^ ]+ +[^ ]+ +/) {
+            head = substr($0, 1, RLENGTH); cmd = substr($0, RLENGTH + 1)
+            nf = split(head, f, / +/); key = f[nf - 1]; table = f[nf - 2]
+            if (table ~ skipt) next
+            name = (key ~ /^\\.$/) ? substr(key, 2) : key
+            if (name ~ skipk) next
+            print table, key, name, (f[2] == "-r") ? "-r" : "", note[table SUBSEP name], cmd
+        }'
+}
+
+# tmux_bind_lines wrap|plain: tmux_binds rows on stdin as bind lines, each prefixed with its table
+# and key. wrap puts the hit in front and leaves out a bind that has one; plain is the bind as is.
+tmux_bind_lines() {
+    awk -F'\t' -v OFS='\t' -v mode="$1" -v keys="$SELF" '
+        function dq(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/\$/, "\\$", s); return "\"" s "\"" }
+        function sq(s) { gsub(/'\''/, "'\''\\'\'''\''", s); return "'\''" s "'\''" }
+        mode == "wrap" && $6 ~ /^run-shell -b .*hit tmux / { next }
+        { front = ""
+          if (mode == "wrap") { hit = keys " hit tmux " sq($1) " " sq($3); gsub(/#/, "##", hit)
+                                front = "run-shell -b " dq(hit) " \\; " }
+          print $1, $2, "bind-key " ($5 != "" ? "-N " dq($5) " " : "") ($4 != "" ? $4 " " : "") \
+                        "-T " $1 " " $2 " " front $6 }'
+}
+
+# wrap-tmux: make every counted bind on this server record its presses (keys hit), keeping its
+# note and flags. .tmux.conf runs it last; a bind already wrapped is left alone, so re-sourcing the
+# config is safe. A bind tmux reads back other than as wrapped is put back as it was, and counted
+# out loud, so a quoting case this misses costs that key its count, never its action.
+wrap_tmux() {
+    local sock dir n
+    sock="$(tmux_socket)" || return 0
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/keys-wrap.XXXXXX")" || return 0
+    tmux_binds "$sock" > "$dir/before"
+    tmux_bind_lines wrap < "$dir/before" > "$dir/wrapped"
+    if [ -s "$dir/wrapped" ]; then
+        # One source for speed. A parse error runs none of the file, so then one bind at a time.
+        if ! cut -f3- "$dir/wrapped" | tmux -S "$sock" source-file - 2>/dev/null; then
+            while IFS= read -r line; do
+                printf '%s\n' "$line" | tmux -S "$sock" source-file - 2>/dev/null
+            done < <(cut -f3- "$dir/wrapped")
+        fi
+        tmux_binds "$sock" > "$dir/after"
+        # A bind is wrapped when its note is the same and its command is a hit, then the old command.
+        awk -F'\t' '
+            FILENAME == ARGV[1] { want[$1 SUBSEP $2] = 1; next }
+            FILENAME == ARGV[2] { note[$1 SUBSEP $2] = $5; cmd[$1 SUBSEP $2] = $6; next }
+            ($1 SUBSEP $2) in want { k = $1 SUBSEP $2; tail = " \\; " cmd[k]; delete want[k]
+                if ($5 != note[k] || $6 !~ /^run-shell -b .*hit tmux / || \
+                    substr($6, length($6) - length(tail) + 1) != tail) print $1 "\t" $2 }
+            END { for (k in want) { split(k, p, SUBSEP); print p[1] "\t" p[2] } }
+            ' "$dir/wrapped" "$dir/before" "$dir/after" > "$dir/bad"
+        if [ -s "$dir/bad" ]; then
+            tmux_bind_lines plain < "$dir/before" |
+                awk -F'\t' 'FNR == NR { b[$1 SUBSEP $2] = 1; next } ($1 SUBSEP $2) in b' "$dir/bad" - |
+                cut -f3- | tmux -S "$sock" source-file - 2>/dev/null
+            n="$(wc -l < "$dir/bad")"
+            tmux -S "$sock" display-message \
+                "keys: $n bind(s) not counted, kept as they were: $(cut -f2 "$dir/bad" | paste -sd' ')"
+        fi
+    fi
+    rm -rf "$dir"
+}
+
+# usage [days]: every key of each layer the log has presses for, least used first: presses, days
+# since the last one, the key, what it does. A bind never pressed is the point, so it shows as 0.
+usage() {
+    local days="${1:-}" now since=0 l
+    [[ -z "$days" || "$days" =~ ^[0-9]+$ ]] || { echo "keys: --usage takes a number of days" >&2; exit 2; }
+    [ -s "$USAGE_LOG" ] || { echo "keys: no presses recorded yet ($USAGE_LOG)"; return 0; }
+    printf -v now '%(%s)T' -1
+    [ -z "$days" ] || since=$((now - days * 86400))
+    for l in $(cut -f3 "$USAGE_LOG" | sort -u); do
+        layer_ok "$l" && [ "$l" != all ] && declare -F "${l}_rows" >/dev/null && "${l}_rows"
+    done | awk -F'\t' -v OFS='\t' -v since="$since" -v now="$now" \
+               -v skipt="$TMUX_UNCOUNTED_TABLE" -v skipk="$TMUX_UNCOUNTED_KEY" '
+        FNR == NR { if ($1 >= since) { k = $3 SUBSEP $4 SUBSEP $5; n[k]++; if ($1 > last[k]) last[k] = $1 }
+                    next }
+        { name = $3
+          if ($1 == "tmux") {
+              if ($2 ~ skipt) next
+              if ($2 == "prefix") sub(/^Prefix /, "", name); else if ($2 != "root") name = substr(name, length($2) + 3)
+              if (name ~ skipk) next }
+          k = $1 SUBSEP $2 SUBSEP name
+          if (seen[k]++) next
+          print n[k] + 0, (k in last) ? int((now - last[k]) / 86400) "d" : "never", \
+                $1 "  " ($1 == "nvim" ? $2 " " : "") $3, ($4 != "" ? $4 : $5) }
+        ' "$USAGE_LOG" - | sort -t$'\t' -k1,1n -k3,3 |
+        awk -F'\t' -v span="${days:+the last $days days}" '
+            NR == 1 { printf "%7s  %-6s  %-30s  %s\n", "presses", "last", "key", "what it does (" (span ? span : "all time") ")" }
+            { printf "%7d  %-6s  %-30s  %s\n", $1, $2, $3, $4 }'
+}
 
 markdown() {
     printf '| Layer | Key | What it does |\n|---|---|---|\n'
@@ -196,8 +331,10 @@ case "${1:-}" in
     _switch) switch "$2" ;;
     --print) rows ;;
     --md) rows | markdown ;;
+    --usage) shift; usage "$@" ;;
+    wrap-tmux) wrap_tmux ;;
     preview) shift; preview "$@" ;;
-    -h|--help) sed -n '2,14p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+    -h|--help) sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//' ;;
     -*) echo "keys: unknown argument '$1' (try --help)" >&2; exit 2 ;;
     *) sheet "$1" ;;
 esac
