@@ -394,7 +394,7 @@ ingest_flow() {
 #
 # Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 # near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
-# {reason, n}, counted from the step's own record) and clears (what ends a stop, in the words of the
+# {reason, n}, counted from the step's own record; always a list, [] when nothing is tallied or the record is unreadable, because hub-core reads it as a Vec and a null fails the whole snapshot) and clears (what ends a stop, in the words of the
 # gate that holds; dispatch only). The measure is the age p90 against step_age_p90_<step>_max in
 # kpi-thresholds (an empty step measures 0), for admission the items the queue cap held in 24h (agent-queue admission --json day)
 # against admission_held_24h_max, and for dispatch the minutes the runner's hold has stood
