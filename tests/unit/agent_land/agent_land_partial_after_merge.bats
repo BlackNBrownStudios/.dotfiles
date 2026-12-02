@@ -69,6 +69,17 @@ load 'common'
   assert_line 'landed #42'
 }
 
+@test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {
+  run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/.agent "$SANDBOX/notes.calls"
+  assert_success
+  assert_output --partial 'is the agent store'
+  [ ! -e "$SANDBOX/notes.calls" ]
+  run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/other "$SANDBOX/notes.calls"
+  assert_output --partial 'prs: filed on the agent-runtime outbox'
+  run grep -c 'ptask agent-runtime --agent add' "$SANDBOX/notes.calls"
+  assert_output 1
+}
+
 # aq_add_stub: the sandbox agent-queue logs each add's argv to aq.add, one call a line, and answers as the real one
 # does for a slug it already holds ("already in the queue", exit 1) or $SANDBOX/aq.add.rc says, and logs the
 # caller kind agent-panel gave it to aq.pull; other verbs run for real.
