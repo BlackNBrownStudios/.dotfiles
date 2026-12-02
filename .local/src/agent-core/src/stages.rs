@@ -102,10 +102,7 @@ pub fn read() -> Result<Registry, String> {
 /// The public fixture `tests/fixtures/flow/flow.json`, for a dependent crate's tests.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn fixture() -> Registry {
-    parse(include_str!(
-        "../../../../tests/fixtures/flow/flow.json"
-    ))
-    .expect("the fixture parses")
+    parse(include_str!("../../../../tests/fixtures/flow/flow.json")).expect("the fixture parses")
 }
 
 #[cfg(test)]

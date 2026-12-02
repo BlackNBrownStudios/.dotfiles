@@ -121,12 +121,7 @@ fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
     std::fs::remove_file(&p.stages).unwrap();
     let live = read_at(&fake(MODE_JSON), &p, NOW);
     assert!(live.stages.rows.is_empty());
-    assert!(live
-        .stages
-        .error
-        .as_deref()
-        .unwrap()
-        .contains("flow.json"));
+    assert!(live.stages.error.as_deref().unwrap().contains("flow.json"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
