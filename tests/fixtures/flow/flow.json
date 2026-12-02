@@ -92,6 +92,14 @@
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["waiting -> running", "waiting -> queued"]}}
     },
     {
+      "id": "reopen",
+      "from": ["done"],
+      "to": ["running", "waiting"],
+      "owner": "agent-queue reopen (a failed close, the human)",
+      "causes": ["a failed close reopened"],
+      "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["done ("]}}
+    },
+    {
       "id": "follow-up",
       "from": ["done"],
       "to": ["inbox"],

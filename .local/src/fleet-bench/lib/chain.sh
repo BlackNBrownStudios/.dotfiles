@@ -377,8 +377,10 @@ ingest_flow() {
        out: (reduce ($ev[] | out_kind) as $k ({merged: 0, done: 0, dup: 0, moved: 0, dropped: 0}; .[$k] += 1))}' "$BENCH_INGEST"
 }
 
-# pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the stage registry, in its order; says so
-# and fails when it cannot be read, names no state, or has a state or stage with no id.
+# pipeline_registry -> {states: [<id>], stages: [{id, from, to}]} from the flow registry, in its order; says so
+# and fails when it cannot be read, names no state, or has a state or arrow with no id. The registry's `arrows`
+# go out under `stages` on purpose: pipeline.json and its readers keep that key until the Flow tab phases
+# (plan expressive-conjuring-twilight P4, P5) rename it with them.
 pipeline_registry() {
   jq -ce '{states: [.states[].id], stages: [.arrows[] | {id, from, to}]}
     | select(.states != [] and all(.states[], .stages[].id; type == "string"))' "$(stage_file)" 2>/dev/null ||

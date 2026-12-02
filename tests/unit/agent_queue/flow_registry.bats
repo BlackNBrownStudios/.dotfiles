@@ -130,11 +130,11 @@ check_schema() {
   assert_output ''
 }
 
-@test "the fixture names the four arrows, six loops and six exits of the work flow, in order" {
+@test "the fixture names the four arrows, seven loops and six exits of the work flow, in order" {
   run jq -r '[.arrows[].id] | join(" ")' "$FIXTURE"
   assert_output 'intake promote dispatch land'
   run jq -r '[.loops[].id] | join(" ")' "$FIXTURE"
-  assert_output 'requeue back-to-queue ask resume follow-up return'
+  assert_output 'requeue back-to-queue ask resume reopen follow-up return'
   run jq -r '[.exits[].id] | join(" ")' "$FIXTURE"
   assert_output 'dropped dup refused capped to-sheet cancelled'
 }
