@@ -462,7 +462,9 @@ async function appsCheck(browser, page0) {
       const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
       try {
         if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
-        await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
+        // The landing page with no fragment: Chromium starts Tab at a fragment's target once the route
+        // draws it, so `/#home` begins inside Home's cards and never comes back to the header in 40 presses.
+        await page.goto(`${ORIGIN}/`, { waitUntil: "load" });
         await page.waitForLoadState("networkidle");
         await page.evaluate(async () => { await document.fonts.ready; });
         const total = await page.locator(APPS.links).count();
