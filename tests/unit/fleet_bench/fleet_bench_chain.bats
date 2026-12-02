@@ -530,6 +530,23 @@ LIB
   # a started row no active item names
   jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
+  # its item closed inside the orphan pass's DISPATCH_REAP_GRACE still owns it: agent-land closes the row in a
+  # second write after the move to done (ar-6517: hc-116, done 17:07:00, row closed 17:07:09); past the grace,
+  # or with no grace in the conf (the strict count), it counts
+  g5_done() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+    item g5 done high board:game:g-5 "{\"status\":\"${2:-ok}\",\"finished\":\"$(date -u -d "@$((T0 - $1))" +%FT%TZ)\"}" >> "$DONE"; }
+  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
+  g5_done 30
+  run "$SUBJECT" chain --check
+  assert_success
+  # a cancelled one too: reap's settle_row hands its row back on its next pass
+  restore; g5_done 30 cancelled
+  run "$SUBJECT" chain --check
+  assert_success
+  restore; g5_done 900
+  check 'board_orphan_started 1 (max 0)'
+  rm -f "$BENCH_DISPATCH_CONF"; g5_done 30
+  check 'board_orphan_started 1 (max 0)'
   # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
   # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
   plan_row='{project: "game", lane: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],

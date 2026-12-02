@@ -507,11 +507,9 @@ gh_login_ask() {
 
 gh_clean_on() {
   if [ -z "${GH_CLEAN[$1]:-}" ]; then
-    local cmd=(timeout 10 gh auth status --hostname github.com --active) rc
-    if [ "$1" = "$FLEET_HOST" ]; then "${cmd[@]}" >/dev/null 2>&1
-    else fleet_host_run "$1" "${cmd[@]}" >/dev/null 2>&1 < /dev/null
-    fi
-    rc=$?; GH_CLEAN[$1]=$rc
+    local rc=0   # fleet_host_run runs it here when $1 is this machine
+    fleet_host_run "$1" timeout 10 gh auth status --hostname github.com --active >/dev/null 2>&1 < /dev/null || rc=$?
+    GH_CLEAN[$1]=$rc
   fi
   [ "${GH_CLEAN[$1]}" = 0 ]
 }

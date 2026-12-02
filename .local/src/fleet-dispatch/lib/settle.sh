@@ -6,17 +6,19 @@
 # US (0x1f, so an empty field survives `read`): slug, server, tmux session, who started it (`by`), project, area,
 # state, weight, agent, started, Claude session ids, host. The item's `session:` is the one record of
 # where it runs, `<server>:<tmux session>` (tmux turns a ':' in a session name into '_', so one ':'
-# splits), and `host:` the fleet worker that server is on, empty for this machine.
+# splits), and `host:` the fleet worker that server is on, empty for this machine. An item whose host is
+# this machine ($FLEET_HOST: placed here, or hand-started here, while another peer held the lease) reads
+# empty too, so its run counts as this machine's own once the lease comes back.
 # An item started in a hub window records no `session:`, only the Claude sessions that worked it
 # (`sessions:`), and one started from a plain shell may record neither; both come out with an empty
 # server and session, and only reap reads them (settle_sessionless for the second).
 item_sessions() {
-  agent-queue list --json --state active 2>/dev/null | jq -r '
+  agent-queue list --json --state active 2>/dev/null | jq -r --arg me "${FLEET_HOST:-}" '
     select(.state != "queued" and (.mode // "") != "job")
     | ((.session // "") | index(":")) as $i
     | [.slug, (if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end),
        (.by // ""), .project, (.area // ""), .state, (.weight // "light"),
-       (.agent // "claude"), (.started // ""), (.sessions // ""), (.host // "")] | join("\u001f")' 2>/dev/null
+       (.agent // "claude"), (.started // ""), (.sessions // ""), (.host // "" | if . == $me then "" else . end)] | join("\u001f")' 2>/dev/null
   return 0
 }
 
