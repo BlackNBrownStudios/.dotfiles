@@ -250,9 +250,16 @@ restore_world() {
     # A reaped worktree is put back first (wt revive, as agent-ask reopen does): claude --resume finds the
     # conversation by the directory it ran in. Only once its wake batch is due, so an owed pane's tree is not
     # cut early. A folder wt cannot put back (or one it puts back without this subdirectory) is listed, not reopened.
-    if [ -n "$gone" ]; then
+    # A linked worktree still there goes through wt revive too: it refuses one wt new re-cut for another
+    # branch, so the conversation is not resumed in another session's tree (ar-7353).
+    if [ -n "$gone" ] || is_linked_checkout "$cwd"; then
       if ! out=$(wt revive "$cwd" --branch "$("$HERE/sessions" _branch "$id")" </dev/null 2>&1); then
-        echo "$srv:$sess:$win: $cwd is gone and wt could not put it back (${out##*$'\n'}), skipped (claude --resume $id)"; continue
+        if [ -n "$gone" ]; then
+          echo "$srv:$sess:$win: $cwd is gone and wt could not put it back (${out##*$'\n'}), skipped (claude --resume $id)"
+        else
+          echo "$srv:$sess:$win: $cwd is on another branch than its conversation now (${out##*$'\n'}), skipped (claude --resume $id)"
+        fi
+        continue
       fi
       echo "$srv:$sess:$win: ${out##*$'\n'}"
       [ -d "$cwd" ] || { echo "$srv:$sess:$win: wt put the tree back but $cwd is not in it, skipped (claude --resume $id)"; continue; }
