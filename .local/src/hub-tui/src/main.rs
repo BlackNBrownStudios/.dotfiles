@@ -122,7 +122,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           Nightly, Delivery, Costs, and the detail) from the same read. Exits 1 when a source
           could not be read (the output says which)
   projects every project's card as {cards, unlinked, errors}, each card with its summary line
-          and in_flight: what the waybar projects chip reads
+          and in_flight
   projects --page NAME
           one project's page, what its card shows when opened: the flow line, what needs you,
           the epics by system with each system's criteria, the next stage and shipped versions

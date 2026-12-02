@@ -23,6 +23,26 @@ pub const DEGRADED_TAINT: &str = ".+/degraded";
 /// the same way. Prometheus anchors a regex, so `.+/ci` never matches it.
 pub const CI_OFF_TAINT: &str = ".+/ci-off";
 
+/// The board's queries of the CI nodes' pods and resources, by name (`infra::instant_queries`).
+pub fn queries() -> Vec<(&'static str, String)> {
+    vec![
+        // The CI job pods (ARC runners, the forgejo-runner jobs) with their phase, node and owner,
+        // their requests, and each CI node's allocatable: the machine rows' booked CPU and memory
+        // and the pods waiting for room.
+        ("job_pods", pods_query()),
+        ("job_requests", requests_query()),
+        ("ci_alloc", alloc_query()),
+        // What the pods of other namespaces request on each CI node: taken units too.
+        ("ci_other", other_query()),
+        // Each node NotReady, quarantined (the degraded taint), off for CI (the ci-off taint) or
+        // cordoned, for the machine rows' state.
+        ("node_state", node_state_query()),
+        // The warm Unity trees the CI nodes offer, by tree resource: what the Unity scale sets can
+        // really run, whatever their maxRunners (`ci::unity`).
+        ("unity_trees", trees_query()),
+    ]
+}
+
 /// Each job pod starting, running or waiting for room: its phase, its node (none while
 /// unscheduled) and its owner. Its requests are `requests_query`, apart, so a pod that requests
 /// nothing still counts.
@@ -32,10 +52,10 @@ pub fn pods_query() -> String {
     )
 }
 
-/// Each job pod's CPU and memory requests, summed over its containers.
+/// Each job pod's CPU, memory and warm Unity tree requests, summed over its containers.
 pub fn requests_query() -> String {
     format!(
-        r#"sum by (pod, resource) (kube_pod_container_resource_requests{{namespace="{NAMESPACE}",resource=~"cpu|memory"}})"#
+        r#"sum by (pod, resource) (kube_pod_container_resource_requests{{namespace="{NAMESPACE}",resource=~"cpu|memory|.+_unity_(build_)?tree"}})"#
     )
 }
 
@@ -57,6 +77,17 @@ pub const FORGEJO_POD: &str = "forgejo-runner";
 pub fn alloc_query() -> String {
     format!(
         r#"max by (node, resource) (kube_node_status_allocatable{{resource=~"cpu|memory"}}) and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}"#
+    )
+}
+
+/// The warm Unity trees by tree resource (`<domain>_unity_tree`, `<domain>_unity_build_tree`) on
+/// the CI nodes a pod can land on: none NotReady, quarantined, off for CI or cordoned
+/// (`node_state_query`'s states). A resource the cluster reports only on such nodes is 0, so no
+/// series means no node reports it at all (`ci::unity_trees` reads that as unread).
+pub fn trees_query() -> String {
+    let trees = r#"kube_node_status_allocatable{resource=~".+_unity_(build_)?tree"}"#;
+    format!(
+        r#"sum by (resource) ({trees} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}} unless on (node) kube_node_spec_taint{{key=~"{DEGRADED_TAINT}|{CI_OFF_TAINT}"}} unless on (node) (kube_node_status_condition{{condition="Ready",status="true"}} == 0) unless on (node) (kube_node_spec_unschedulable == 1)) or sum by (resource) ({trees} * 0)"#
     )
 }
 
@@ -103,6 +134,9 @@ pub struct JobPod {
     /// Cores and bytes it requests.
     pub cpu: f64,
     pub mem: f64,
+    /// The end of the warm Unity tree resource it requests (`ci::tree_end`), none for a pod
+    /// that requests no tree.
+    pub tree: Option<&'static str>,
 }
 
 /// The CPU and memory every pod placed on a CI node requests (its job pods, a reservation pod,
@@ -361,7 +395,7 @@ pub fn cpu_text(c: f64) -> String {
     n.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// Pods waiting for room, one row per kind and size.
+/// Pods no node has taken, one row per kind, size and tree.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Pending {
     pub kind: String,
@@ -369,16 +403,24 @@ pub struct Pending {
     /// What each one requests.
     pub cpu: f64,
     pub mem: f64,
+    /// `10/10 trees taken` (or `no trees offered`) while no tree of the resource its pods
+    /// request is free: they wait for a tree, not for room. None for a pod that requests no tree, while a tree is free, or
+    /// while the trees are unread.
+    pub trees: Option<String>,
 }
 
 impl Pending {
-    /// `arc-org-light x3 (1.69 cpu 1.2G each)`.
+    /// `arc-org-light x3 (1.69 cpu 1.2G each)`; one waiting for a tree,
+    /// `arc-unity-test x2 (10/10 trees taken)`.
     pub fn line(&self) -> String {
         let n = if self.n > 1 {
             format!(" x{}", self.n)
         } else {
             String::new()
         };
+        if let Some(t) = &self.trees {
+            return format!("{}{n} ({t})", self.kind);
+        }
         let each = if self.n > 1 { " each" } else { "" };
         format!(
             "{}{n} ({} cpu {}{each})",
@@ -465,6 +507,7 @@ pub fn read(infra: &Infra) -> Vec<JobPod> {
         match s.label("resource") {
             "cpu" => p.cpu = v,
             "memory" => p.mem = v,
+            r if v > 0.0 => p.tree = crate::ci::tree_end(r),
             _ => {}
         }
     }
@@ -481,6 +524,7 @@ pub fn read(infra: &Infra) -> Vec<JobPod> {
             let w = by.remove(name).unwrap_or_default();
             if let Some(r) = by.get_mut(runner) {
                 (r.cpu, r.mem) = (r.cpu + w.cpu, r.mem + w.mem);
+                r.tree = r.tree.or(w.tree);
             }
         }
     }
@@ -546,21 +590,30 @@ pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The job pods no node has room for, grouped by kind and size, the most first. A reservation
-/// pod with no node (its node is down) waits on that node, not for room.
-pub fn pending(pods: &[JobPod]) -> Vec<Pending> {
-    let mut by: BTreeMap<(String, u64, u64), u32> = BTreeMap::new();
+/// The job pods no node has taken, grouped by kind, size and tree, the most first. A pod whose
+/// tree resource has no tree free (`taken`, by the resource's end: `10/10 trees taken`, else None)
+/// waits for a tree, whatever room the nodes have. A reservation pod with no node (its node is
+/// down) waits on that node, not for room.
+pub fn pending(pods: &[JobPod], taken: impl Fn(&'static str) -> Option<String>) -> Vec<Pending> {
+    type Key = (String, u64, u64, Option<&'static str>);
+    let mut by: BTreeMap<Key, u32> = BTreeMap::new();
     for p in pods.iter().filter(|p| p.node.is_empty() && !p.reserved) {
-        *by.entry((p.kind.clone(), (p.cpu * 1000.0) as u64, p.mem as u64))
-            .or_default() += 1;
+        let key = (
+            p.kind.clone(),
+            (p.cpu * 1000.0) as u64,
+            p.mem as u64,
+            p.tree,
+        );
+        *by.entry(key).or_default() += 1;
     }
     let mut out: Vec<Pending> = by
         .into_iter()
-        .map(|((kind, cpu, mem), n)| Pending {
+        .map(|((kind, cpu, mem, tree), n)| Pending {
             kind,
             n,
             cpu: cpu as f64 / 1000.0,
             mem: mem as f64,
+            trees: tree.and_then(&taken),
         })
         .collect();
     out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.kind.cmp(&b.kind)));
@@ -742,7 +795,7 @@ pub(crate) mod tests {
         assert_eq!(cores(0.25), "0.3");
         // An idle CI node is a row with nothing booked, never absent.
         assert_eq!((b["tuf-b550"].cpu, b["tuf-b550"].cpu_alloc), (0.0, 32.0));
-        let w = pending(&pods);
+        let w = pending(&pods, |_| None);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].line(), "arc-org-light (1.69 cpu 1.2G)");
         let r = running_by_node(&pods, &Default::default());
@@ -872,7 +925,7 @@ pub(crate) mod tests {
             !r.contains_key("tuf-b550"),
             "a reservation is no job: {r:?}"
         );
-        let w = pending(&pods);
+        let w = pending(&pods, |_| None);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].kind, "arc-org-light");
     }

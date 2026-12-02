@@ -137,7 +137,6 @@ start_items() {
     if [ "$rc" -eq 0 ] && [ -n "$PLACE_HOST" ]; then HOST_FREE[$PLACE_HOST]=$(( HOST_FREE[$PLACE_HOST] - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
     elif [ "$rc" -eq 0 ]; then
       UNITS_FREE=$(( UNITS_FREE - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
-      LOCAL_FREE=$(( ${LOCAL_FREE:-$TARGET} - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
     fi
     [ "$rc" -eq 4 ] && taken=$((taken + 1)) || n=$((n + 1))
   done
@@ -230,19 +229,19 @@ held_waits() {
 # PICK_NOTE names the items ahead of PICKED that the project share cap held (share_why), so the start's
 # activity.log line shows the hold firing, or that the cap let PICKED go (its share_door reads let-go). The cap never lets go onto
 # this machine's units while an item it does not hold waits on them (uheld).
-# The place is the host with the most free room (room_share) among this machine, while the item fits in
-# UNITS_FREE and, when there are fleet workers to go to, its own pace is open (machine_why), and every
-# worker that takes it (place_host): a tie stays here, and a worker gets a start while this machine
-# still has room, once it has more. With this machine held or full, the roomiest worker that takes it;
-# the worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first names its class ahead of
-# this machine (place_host first): the dispatcher keeps its own units for the human and plain work.
+# The place is the roomiest worker that takes the item (place_host), whatever this machine's own room:
+# the workstation runs the human's sessions and the work only it can do, so it takes a start only when no worker
+# can (every one full, held or unplaced) or the item stays here (a red, needs:cluster, a stacked item,
+# a codex resume; host_takers), and then while it fits in UNITS_FREE and, when there are fleet workers to
+# go to, its own pace is open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker
+# whose fleet_first names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
 # floor's, so PICK_WHY says so and names the gate (FLOOR_GATE) the rest of the queue waits on: on
 # 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
 # project while the other 40 waited on account pace, which the message never named.
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
-  local shold=0 sfirst='' shost='' swhy='' mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' lshare='' sfull slhit=0 cause kind causes=''
+  local shold=0 sfirst='' shost='' swhy='' mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' sfull slhit=0 cause kind causes=''
   share_state; sprint_rows_ready; sfull=$(sprint_slots_full)   # in this shell: one share count and the sprints a process, their live slots a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
@@ -257,14 +256,9 @@ pick_item() {
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
     # so a trainee start reads it here either way.
     if host=$(place_host "$it" first); then :
-    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
-      # Here has room: a worker takes the start only when it has more (place_host's third word).
-      host=''
-      if [ ${#HOST_PROBE[@]} -gt 0 ]; then
-        [ -n "$lshare" ] || lshare=$(local_share)
-        host=$(place_host "$it" '' "$lshare") || host=''
-      fi
     elif host=$(place_host "$it"); then :
+    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
+      host=''   # no worker takes it, or each is full or held: it starts here
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
       ! cluster_login_item "$it" || why+=", and it needs the cluster login (needs:cluster), so no fleet worker takes it"
     elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
@@ -400,7 +394,7 @@ preempt_pick() {
   # open worker) it would interrupt a session for a start that cannot run here.
   [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
   PREEMPT_PARKED=1
-  UNITS_FREE=$(( TARGET - $(live_units) )) LOCAL_FREE=$UNITS_FREE
+  UNITS_FREE=$(( TARGET - $(live_units) ))
   pick_item "$PICK_RESERVED"
 }
 
