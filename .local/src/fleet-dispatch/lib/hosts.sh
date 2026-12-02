@@ -21,21 +21,26 @@ ready_probe_why() {
 
 # probe_models_why <probe json> <harness> -> the probe's `models.unknown` message, rc 1, when its `models.cmd`
 # (bounded by the probe's timeout) lists no line for a model id the harness maps (harnesses.json `models`), or
-# nothing. Both sides are compared in one form (lowercased, each run of other characters a dash), since agy lists
-# "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium; an id matches a line holding it between dashes or
-# ends. A retired model then reads as one refused start with its name, not a run per pass that agy refuses (ar-7425).
+# nothing. A list that matches none of them says so with what the command printed, since that is more often a
+# sign-in prompt or a failed fetch than every model retired. Both sides are compared in one form (lowercased, each
+# run of other characters a dash), since agy lists "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium; an
+# id matches a line holding it between dashes or ends. A retired model then reads as one refused start with its
+# name, not a run per pass that agy refuses (ar-7425).
 probe_models_why() {
   local p="$1" h="$2" cmd out rc=0 missing
   mapfile -t cmd < <(jq -r '.models.cmd[]' <<<"$p")
   out=$(timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" 2>&1) || rc=$?
-  [ "$rc" -ne 124 ] || { jq -r .no_answer <<<"$p"; return 1; }
-  [ "$rc" -eq 0 ] || { jq -r --arg rc "$rc" '.failed | gsub("\\{rc\\}"; $rc)' <<<"$p"; return 1; }
+  [ "$rc" -ne 124 ] || { echo "${cmd[*]} did not answer in $(jq -r .timeout <<<"$p")s"; return 1; }
+  [ "$rc" -eq 0 ] || { echo "${cmd[*]} failed here (rc $rc): $(head -c 200 <<<"$out")"; return 1; }
   missing=$(jq -r --arg h "$h" --arg out "$out" '
     def norm: ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | rtrimstr("-");
     [$out | split("\n")[] | norm | select(. != "")] as $listed
-    | [.harnesses[$h].models // {} | to_entries[] | .value as $id | ($id | norm) as $n
-       | select([$listed[] | ("-" + . + "-") | contains("-" + $n + "-")] | any | not) | $id]
-    | unique | join(", ")' "$HARNESSES") || { echo "$HARNESSES has no model table for $h it can read"; return 1; }
+    | [.harnesses[$h].models // {} | to_entries[] | .value | tostring] as $ids
+    | [$ids[] | . as $id | norm as $n | select([$listed[] | ("-" + . + "-") | contains("-" + $n + "-")] | any | not) | $id] | unique
+    | if length == 0 then empty elif length == ($ids | unique | length) then "NONE:" + join(", ") else join(", ") end' "$HARNESSES" 2>&1) ||
+    { echo "$HARNESSES: the model table for $h cannot be read: $missing"; return 1; }
+  [ "${missing#NONE:}" = "$missing" ] ||
+    { echo "${cmd[*]} lists none of the models $h maps (${missing#NONE:}): its list is empty or unreadable, or all of them are retired; it printed: $(head -c 200 <<<"$out" | tr '\n' ' ')"; return 1; }
   [ -z "$missing" ] || { jq -r --arg m "$missing" --arg h "$h" '.models.unknown | gsub("\\{models\\}"; $m) | gsub("\\{harness\\}"; $h)' <<<"$p"; return 1; }
 }
 

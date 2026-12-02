@@ -479,6 +479,10 @@ load 'common'
   harness_set '.harnesses.agy.models = {flash: "gemini-3.8-flash-medium", carbon: "gemini-4-carbon-medium"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
   assert_output "agy: agy models does not list gemini-4-carbon-medium, which agy maps in harnesses.json: agy retired it, so every start would be refused; map its current id"
+  # a list that matches none of the map is said as such, with what agy printed, not as every model retired
+  harness_set '.harnesses.agy.models = {x: "gemini-9-x-medium"}'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
+  assert_output --partial "agy: agy models lists none of the models agy maps (gemini-9-x-medium): its list is empty or unreadable, or all of them are retired; it printed: Fetching available models..."
   harness_set '.harnesses.agy.models = {flash: "gemini-3.8-flash-medium", carbon: "gemini-4-carbon-high"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
   assert_output agy
