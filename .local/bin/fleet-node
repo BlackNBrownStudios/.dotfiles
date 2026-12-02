@@ -52,6 +52,7 @@ set -euo pipefail
 # publish rewrites a record at once when its headroom moved this many cores, so a peer's published reading is
 # never further off than this, well under the lead the fleet lease holder hands over on (fleet-lease PREFER_MARGIN);
 # a smaller move waits for the refresh, so a steady peer still costs two store commits an hour.
+# mechanism: the publish granularity, bounded by that margin, no operator choice
 : "${FLEET_READY_HEADROOM_STEP:=2}"
 # lead reads no record older than this: publish rewrites one at least every refresh, on a 10-minute timer.
 : "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
@@ -248,7 +249,7 @@ tools_needs() {
 headroom() {
   local l15 cores
   read -r _ _ l15 _ 2>/dev/null <"$FLEET_LOADAVG" && [[ "$l15" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
-  cores=${FLEET_NODE_CORES:-$(getconf _NPROCESSORS_ONLN 2>/dev/null)}
+  cores=${FLEET_NODE_CORES:-$(nproc 2>/dev/null)}
   [[ "$cores" =~ ^[0-9]+$ ]] || return 1
   awk -v c="$cores" -v l="$l15" 'BEGIN { printf "%.1f\n", c - l }'
 }
@@ -262,7 +263,7 @@ lead() {
     [ -f "$f" ] || continue
     jq -c 'select(type == "object")' "$f" 2>/dev/null || :
   done | jq -rs --arg me "$HOST" --arg mine "$mine" --argjson m "$1" --argjson now "$(date +%s)" --argjson fresh "$FLEET_READY_FRESH_S" '
-    map(select(.host != $me and (.host | type) == "string" and .candidate == true and .ready == true
+    map(select(.host != $me and (.host | type) == "string" and (.host | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) and .candidate == true and .ready == true
       and (.headroom | type) == "number" and $now - (.at // 0) <= $fresh and .headroom >= ($mine | tonumber) + $m))
     | max_by(.headroom) // empty | "\(.host) \(.headroom) \($mine)"'
 }
@@ -296,8 +297,7 @@ publish() {
       tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != ""))), headroom: $hr}')
   if [ -f "$f" ] && jq -e --argjson n "$rec" --argjson now "$now" --argjson refresh "$FLEET_READY_REFRESH_S" --argjson step "$FLEET_READY_HEADROOM_STEP" '
     del(.at, .headroom) == ($n | del(.at, .headroom)) and $now - (.at // 0) < $refresh
-    and ((.headroom | type) == ($n.headroom | type))
-    and (if ($n.headroom | type) == "number" then (.headroom - $n.headroom | if . < 0 then 0 - . else . end) < $step else true end)' \
+    and ((.headroom // -1e9) - ($n.headroom // -1e9) | if . < 0 then 0 - . else . end) < $step' \
     "$f" >/dev/null 2>&1; then
     return 0
   fi

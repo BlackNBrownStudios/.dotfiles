@@ -56,9 +56,11 @@ TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.p
 # (fleet-node headroom: cores less the 15-minute load) than this machine has now (fleet-node lead), for PREFER_WINDOW_S
 # straight, so the portable lanes run where the room is. Both are the hysteresis: the margin is over twice
 # the singletons' own load (Sentinel and agent-web, about 4 cores between them on 2026-11-30), so the move
-# cannot turn the lead around, and the window outlasts a load spike. A margin of 0 turns it off. `tools`
-# never moves this way: it stays where the tools are.
+# cannot turn the lead around, and the window outlasts a load spike. `tools` never moves this way: it
+# stays where the tools are.
+# mechanism: the hysteresis against flapping, sized by the singletons' load above, no operator choice
 PREFER_MARGIN="${FLEET_LEASE_PREFER_MARGIN:-8}"
+# mechanism: the hysteresis window, longer than a load spike lasts
 PREFER_WINDOW_S="${FLEET_LEASE_PREFER_WINDOW_S:-1800}"
 SYNC_DIR="$STORE/.sync"
 PEER="$SYNC_DIR/peer"
@@ -209,27 +211,28 @@ observe() {
   done
 }
 
-# take -> rc 0 this machine holds the lease (on SOURCE), 1 another does (HOLDER, HELD_TO), 2 no
-# remote answered. origin decides while it answers, and its holder's lease goes over backup's.
+# take [holder] -> rc 0 this machine (or <holder>, a handover) holds the lease (on SOURCE), 1 another
+# does (HOLDER, HELD_TO), 2 no remote answered. origin decides while it answers, and its holder's lease
+# goes over backup's.
 take() {
-  local exp rc
+  local exp rc who="${1:-$ME}"
   exp=$(( $(now) + TTL_S ))
   load_conf
   HOLDER='' HELD_TO=0 SOURCE=''
   if url_of origin >/dev/null; then
-    take_on origin "$exp"; rc=$?
+    take_on origin "$exp" '' "$who"; rc=$?
     case "$rc" in
       0) SOURCE=origin
-         ! url_of backup >/dev/null || take_on backup "$exp" over || :
-         save "$ME" "$exp" origin; return 0 ;;
+         ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
+         save "$who" "$exp" origin; return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; return 1 ;;
       4) return 2 ;;
     esac
   fi
   url_of backup >/dev/null || return 2
-  take_on backup "$exp"; rc=$?
+  take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
-    0) SOURCE=backup; save "$ME" "$exp" backup; return 0 ;;
+    0) SOURCE=backup; save "$who" "$exp" backup; return 0 ;;
     1) save "$HOLDER" "$HELD_TO" backup; return 1 ;;
   esac
   return 2
@@ -238,38 +241,25 @@ take() {
 # busy -> the first oneshot singleton lane of the current lease running here (agentctl@<lane>), nothing when
 # none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once.
 busy() {
-  local c n
-  for c in "$CONF_DIR"/*.conf; do
-    [ -f "$c" ] && ! grep -qE "^KIND=[\"']?persistent" "$c" || continue
-    n=${c##*/}; n=${n%.conf}
-    [ "$(scope "$n")" = singleton ] && [ "$(lease_of "$n")" = "$NAME" ] || continue
+  local n
+  while IFS= read -r n; do
     systemctl --user is-active -q "agentctl@$n.service" 2>/dev/null && { echo "$n"; return 0; }
-  done
+  done < <(lanes oneshot)
   return 0
 }
 
-# hand_over <peer>: name <peer> the holder for a TTL on the remote that decides (origin, then backup over
-# it), so its next renew or gate renews the lease as its own; rc 1, the lease left as it was, when a lane
-# started meanwhile or the remote did not take it. This machine's record names <peer> first, so a gate
+# hand_over <peer>: take the lease for <peer> (take <peer>: origin decides, backup goes over), so its next
+# renew or gate renews it as its own; rc 1, the lease left as it was, when a lane started meanwhile or no
+# remote took it. This machine's record names <peer> first, so a gate
 # here stops passing before the peer can start a lane.
 hand_over() {
-  local to=$1 exp r=origin h e rr rc
-  exp=$(( $(now) + TTL_S ))
-  load_conf
-  url_of origin >/dev/null || r=backup
-  read -r h e rr 2>/dev/null < "$LOCAL" || :
-  save "$to" "$exp" "$r"
-  if [ -z "$(busy)" ]; then
-    take_on "$r" "$exp" '' "$to"; rc=$?
-  else
-    rc=5
-  fi
-  case "$rc" in
-    0) [ "$r" = backup ] || ! url_of backup >/dev/null || take_on backup "$exp" over "$to" || :
-       return 0 ;;
-    1) save "$HOLDER" "$HELD_TO" "$r" ;;
-    *) [ -z "${rr:-}" ] || save "$h" "$e" "$rr" ;;
-  esac
+  local h e r rc=2
+  read -r h e r 2>/dev/null < "$LOCAL" || :
+  save "$1" "$(( $(now) + TTL_S ))" origin
+  if [ -z "$(busy)" ]; then take "$1"; rc=$?; fi
+  [ "$rc" != 0 ] || return 0
+  # take saved the holder it found (1); a lane that started, or no remote that answered, keeps the old record.
+  [ "$rc" = 1 ] || [ -z "${r:-}" ] || save "$h" "$e" "$r"
   return 1
 }
 
@@ -279,16 +269,15 @@ hand_over() {
 # its window over.
 prefer() {
   local st="$SYNC_DIR/prefer-$NAME" to theirs mine since='' last='' t
-  [ "$NAME" = fleet ] && [ "$PREFER_MARGIN" != 0 ] || return 1
+  [ "$NAME" = fleet ] || return 1
   read -r to theirs mine < <("$NODE" lead "$PREFER_MARGIN" 2>/dev/null) || :
-  [[ "${to:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { rm -f "$st"; return 1; }
+  [ -n "${to:-}" ] || { rm -f "$st"; return 1; }
   t=$(now)
   read -r since last 2>/dev/null < "$st" || :
   [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] || since=$t
   printf '%s %s\n' "$since" "$t" > "$st"
   [ $(( t - since )) -ge "$PREFER_WINDOW_S" ] && [ -z "$(busy)" ] || return 1
   hand_over "$to" || return 1
-  rm -f "$st"
   echo "fleet-lease: handed the $NAME lease to $to: it published $theirs cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
 }
 
@@ -319,13 +308,21 @@ cmd_gate() {
 # units -> the current lease's persistent singleton units: UNITS (fleet's), and each KIND=persistent
 # agentctl lane not every-node whose conf names this lease.
 units() {
-  local c n
+  local n
   # shellcheck disable=SC2086 # a word list
   [ "$NAME" != fleet ] || printf '%s\n' $UNITS
+  while IFS= read -r n; do echo "agentctl@$n.service"; done < <(lanes persistent)
+}
+
+# lanes <persistent|oneshot> -> each agentctl lane of that KIND (oneshot: any other) that is a singleton
+# of the current lease, by its conf.
+lanes() {
+  local c n
   for c in "$CONF_DIR"/*.conf; do
-    [ -f "$c" ] && grep -qE "^KIND=[\"']?persistent" "$c" || continue
+    [ -f "$c" ] || continue
+    if grep -qE "^KIND=[\"']?persistent" "$c"; then [ "$1" = persistent ]; else [ "$1" != persistent ]; fi || continue
     n=${c##*/}; n=${n%.conf}
-    [ "$(scope "$n")" = singleton ] && [ "$(lease_of "$n")" = "$NAME" ] && echo "agentctl@$n.service"
+    [ "$(scope "$n")" = singleton ] && [ "$(lease_of "$n")" = "$NAME" ] && echo "$n"
   done
   return 0
 }

@@ -14,7 +14,7 @@ The fleet keeps running when the machine that holds the fleet lease is lost. The
 
 - Each minute the `fleet` holder's `fleet-lease renew` asks `fleet-node lead`, which compares this machine's headroom now with each fresh (40 minutes, `FLEET_READY_FRESH_S`), ready candidate peer's record. When one leads by 8 cores (`FLEET_LEASE_PREFER_MARGIN`) for 30 minutes straight (`FLEET_LEASE_PREFER_WINDOW_S`), and no oneshot `fleet` lane is running here, it writes the lease naming that peer, stops its own persistent singletons and removes its textfiles. The peer's next renew or gate renews the lease as its own and starts them, so the lanes pause for about a minute.
 - The margin and the window are the hysteresis. The margin is more than twice what the singletons themselves load (about 4 cores), so the move cannot turn the lead around, and the window outlasts a load spike. A lead that drops out for one renew starts the window over.
-- The renew journal says each handover: `journalctl --user -u fleet-lease | grep handed`. `FLEET_LEASE_PREFER_MARGIN=0` in the unit's environment turns it off. `tools` never moves this way: it stays where the tools are.
+- The renew journal says each handover: `journalctl --user -u fleet-lease | grep handed`. A machine with `.sync/no-lease` is never a candidate, so it is never handed the lease. `tools` never moves this way: it stays where the tools are.
 
 ## Two leases
 

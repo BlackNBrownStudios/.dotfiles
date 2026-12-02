@@ -510,7 +510,7 @@ renew_until() {
   assert_equal "$(holder "$ORIGIN")" b
 }
 
-@test "a lead that lapses starts the window over, and a margin of 0 turns the preference off" {
+@test "a lead that lapses starts the window over" {
   systemctl_stub
   lead a "b 20 2.0"
   renew_until a 0 1200
@@ -518,12 +518,10 @@ renew_until() {
   lead a
   export FLEET_LEASE_NOW=$((T0 + 1260)); on a renew >/dev/null
   lead a "b 20 2.0"
-  renew_until a 1320 3000
+  renew_until a 1320 3060
   refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" a
   export FLEET_LEASE_NOW=$((T0 + 3120))
-  FLEET_LEASE_PREFER_MARGIN=0 run on a renew
-  refute_output --partial handed
   run on a renew
   assert_line --partial "handed the fleet lease to b"
 }
