@@ -243,7 +243,7 @@ outside_mark() {
     [ -n "$it" ] || continue
     why=''
     if cluster_item "$it"; then
-      [ "$cread" = 1 ] || { cwords=$(fleet-shepherd infra 2>/dev/null); cread=1; }
+      [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
     fi
     [ -n "$why" ] || { why=$(DEEP_LANDING='' POOL_PASSED=0 finding_hold "$it"); why=${why:+finding $why}; }
@@ -973,6 +973,8 @@ floor_gate() {
 # cluster_item <item json> -- rc 0 for cluster work: an item of a project DISPATCH_CLUSTER_PROJECTS
 # names, which waits while the cluster is red or unreadable (pick_item). Every other item starts
 # whatever the cluster says.
+# cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
+cluster_words() { fleet-shepherd infra 2>/dev/null; }
 cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""' <<<"$1") "* ]]; }
 
 # cluster_login_item <item json> -- rc 0 for an item that needs the cluster login (kubeconfig, flux, the Pi
@@ -992,7 +994,7 @@ load_gateway_down() {
   local infra
   [ "${GATEWAY_READ:-0}" = 1 ] && return 0
   GATEWAY_READ=1 GATEWAY_DOWN=''
-  infra=$(fleet-shepherd infra 2>/dev/null); [ -n "$infra" ] || return 0
+  infra=$(cluster_words); [ -n "$infra" ] || return 0
   GATEWAY_DOWN=$(gateway_why); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
 }
 
