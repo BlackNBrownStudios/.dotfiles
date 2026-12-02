@@ -16,9 +16,10 @@
 # It replaced the weekly propose-only skill-refine runner: six reports (2026-09-28 to 11-02) while
 # skill DEADPATH rose from 25 to 31 showed that a report nobody applies fixes nothing.
 #
-# Verdict: WORKED when it filed a pass, NOOP when there was no drift, every drifted area's pass is
-# still open or the board's intake gate refused the pass (the human's policy, no fault), FAILED when a count could not be taken, an add failed, or an area's open pass has sat
-# unstarted (on the board, or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
+# Verdict: WORKED when it filed a pass. NOOP when there was no drift, every drifted area's pass is
+# still open, or the board's intake gate refused the pass (the human's policy, no fault). FAILED when
+# a count could not be taken, an add failed, or an area's open pass has sat unstarted (on the board,
+# or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
 set -uo pipefail
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-docs-cleanup: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
@@ -228,14 +229,16 @@ for a in $AREAS; do
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;
-        # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"). The cap's refusal names
-        # the setting intake.daily_cap (notes-cli gate.rs): the pass is held and filed again next night, and
-        # a cap full for STARVED_DAYS in a row reads FAILED (#3686). Any other exit 6 is the gate or a paused
-        # intake: the human's standing policy since 11-29 ("docs-cleanup passes included"), which a pass with
-        # no #why/ reason can never clear. It is no fault of this runner (ar-5131: FAILED every night
-        # since the outbox door closed), so the night is NOOP and the drift stays in the baseline and the KPIs.
+        # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"), each matched on its
+        # notes-cli gate.rs wording. The cap names the setting intake.daily_cap: the pass is held and filed
+        # again next night, and a cap full for STARVED_DAYS in a row reads FAILED (#3686). The gate says the
+        # board takes a session's row only as an evidenced fault: that is the human's standing policy since
+        # 11-29 ("docs-cleanup passes included"), which a pass with no #why/ reason can never clear, so it
+        # is no fault of this runner (ar-5131: FAILED every night since the outbox door closed). Such a night
+        # is NOOP and the drift stays in the baseline and the KPIs. Any other exit 6 text is unknown: bad.
         6) if grep -qF intake.daily_cap <<<"$out"; then held+=("$slug held by the board's daily cap, filed again next night")
-           else gated+=("$slug refused by the board's intake gate, not filed"); fi ;;
+           elif grep -qF "takes a session's row only as an evidenced fault" <<<"$out"; then gated+=("$slug refused by the board's intake gate, not filed")
+           else bad+=("the board refused pass $slug with an exit 6 that names neither the cap nor the intake gate"); fi ;;
         *) bad+=("could not file pass $slug") ;;
     esac
 done
@@ -255,12 +258,12 @@ if [ "${#held[@]}" -gt 0 ] && [ "$DRY" != 1 ]; then
     held_s="$(cat "$HELDF")"
     [ $(( $(date +%s) - held_s )) -lt $(( STARVED_DAYS * 86400 )) ] ||
         bad+=("passes held by the board's daily cap every night since $(date -d "@$held_s" +%F)")
-elif [ "$DRY" != 1 ]; then rm -f "$HELDF"; fi
+elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 # A FAILED night still names the passes it filed or held, which the verdict would otherwise hide.
-[ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")} ($summary)"
+[ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")}${gated[0]:+; also $(join "${gated[@]}")} ($summary)"
 [ "$DRY" != 1 ] || exit 0
 [ "${#held[@]}" = 0 ] || printf 'docs-cleanup: %s\n' "${held[@]}"
 [ "${#gated[@]}" = 0 ] || printf 'docs-cleanup: %s\n' "${gated[@]}"
-if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" "${held[@]}") ($summary)"
+if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"}) ($summary)"
 elif [ "${#held[@]}" -gt 0 ] || [ "${#gated[@]}" -gt 0 ]; then report NOOP "$(join ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"} ${open[@]+"${open[@]}"}) ($summary)"
 else report NOOP "passes still open: $(join "${open[@]}") ($summary)"; fi
