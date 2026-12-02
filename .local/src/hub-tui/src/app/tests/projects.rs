@@ -199,7 +199,7 @@ fn home_says_nothing_about_proposals_before_the_read_answers() {
         "{s}"
     );
     a.proposals = Some(Ok(vec![]));
-    assert!(screen(&mut a, 120, 40).contains("nothing proposed"));
+    assert!(screen(&mut a, 120, 44).contains("nothing proposed"));
 }
 
 #[test]
