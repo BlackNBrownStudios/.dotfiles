@@ -66,7 +66,9 @@
 #       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
 #       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
 #       (return or keep, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
-#       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it)
+#       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
+#       held on a closed ask (cancelled, missing, answered with another option: ask_dead), returned with the items after it to
+#       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
 #       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; any other tag is "none". --all: every gate tag on the board's open rows
@@ -129,7 +131,7 @@
 # Holds: `after <slug>...` (until every slug named closed ok), and the tags at:HH:MM (that time of day), at:YYYY-MM-DDTHH:MM (that moment)
 # pr:<owner>/<repo>#<N> (until that PR merges; closed unmerged, it says it never releases) and nightly:<repo> (until that repo's night set, the night and wide workflows of its
 # config/ci/nightly.json, has finished its full runs on its at: date, else its newest ones; never a cron; see nightly_pending) and ask:<id>[=<option>[+<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
-# with one of those options when named, or in free text; see ask_pending) and hold:<resource> (while agent-hold holds it; see
+# with one of those options when named, or in free text; see ask_pending; a closed ask holds as dead, ask_dead) and hold:<resource> (while agent-hold holds it; see
 # hold_pending) and rbw:<folder>/<name> (until rbw lists that entry; see rbw_pending). A start on a later day is the dated form, never a held session.
 # The board form (at/..., rbw/..., the #gate on a row) is not an item's tag: add and set tags= refuse it naming the queue form, and one already there holds as dead (ar-6837).
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).

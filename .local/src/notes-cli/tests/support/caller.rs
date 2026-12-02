@@ -36,6 +36,24 @@ fn settings_bin() -> PathBuf {
             }
         }
     }
+    // `agentctl enabled inbox-triage` reads on, so an automated add waits in the outbox as the
+    // tests expect, whatever the workstation's own switch says (ar-7321).
+    let agentctl = dir.join("agentctl");
+    if !agentctl.exists() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = dir.join(format!(
+            ".agentctl.{}.{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::write(
+            &tmp,
+            "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit 0\nexit 2\n",
+        )
+        .unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(&tmp, &agentctl).unwrap();
+    }
     dir
 }
 

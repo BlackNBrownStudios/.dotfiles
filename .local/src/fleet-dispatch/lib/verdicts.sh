@@ -602,6 +602,15 @@ drain_rows() {
     | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\((.tags_cased // .tags // []) | if length > 0 then join(" ") else "-" end)\t\(.raw)"' <<<"$1"
 }
 
+# triage_off -> true only when `agentctl enabled inbox-triage` exits 1 (off, or a malformed override): the
+# one switch notes also reads (its stages::triage_off) to file an automated row itself instead of in the
+# outbox. An agentctl that cannot run reads on, as in notes.
+triage_off() {
+  local rc=0
+  agentctl enabled inbox-triage >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+}
+
 # cmd_drain [--dry-run] -- send each row dispatch has judged and holds back to intake: the board's own
 # reset, so a row nobody will start does not sit open on a lane (ar-7226). A row is drained when its latest
 # verdict still holds for its text and details, is a skip, and carries the exit `hold` (so `exits` has run:
@@ -618,6 +627,7 @@ drain_rows() {
 # not drained twice (a trailing ` (was <id>)` from an earlier drain is stripped first, as triage files the row back with it), and a `#requested` row is the person's own want: both stay where they are, so a row
 # triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
 # judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
+# While inbox-triage is off (triage_off) nothing reads the outbox, so the drain moves no row (ar-7321).
 cmd_drain() {
   local tab=$'\t' key m g dry='' board rows prof p lane id raw line dsig dj body det tags moved=0 failed=0
   local -a flag
@@ -627,6 +637,7 @@ cmd_drain() {
     --dry-run) dry=1 ;;
     *) say "usage: fleet-dispatch drain [--dry-run]"; return 2 ;;
   esac
+  if triage_off; then say "drain: inbox-triage is off, so nothing reads the outbox and no row is drained"; return 0; fi
   load_gates
   [ -z "$GATES_FAILED" ] || { say "drain: $GATES_FAILED, so no row is drained"; return 1; }
   board=$(notes board --json 2>/dev/null) || { say "drain: notes board --json failed"; return 1; }
