@@ -595,8 +595,7 @@ cmd_candidates() {
             rank=$W_RANK worker=$W_NAME tier=$W_TIER
           fi
           row_sig_set "$text"; line=$SIG
-          x=${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t0\t""'}
-          IFS=$'\t' read -r planned unb dj <<<"$x"
+          x=${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t0\t""'}; IFS=$'\t' read -r planned unb dj <<<"$x"
           detail_sig_set "$dj"; dsig=$DSIG
           held "$name" "$lane" "$key" "$line" "$dsig" && continue
           prio_text_rank_set "$text"; prio=$PRIO
