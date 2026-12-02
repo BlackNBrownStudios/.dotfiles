@@ -468,6 +468,9 @@ main() {
       # After the pass, so the floors and the cap's let-go have started what they would; under its lock.
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || held_return
       pass_mark share
+      # What stays queued behind another open red says so on the item (outside_mark), after held_return sent back what it could.
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || outside_mark
+      pass_mark outside
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt

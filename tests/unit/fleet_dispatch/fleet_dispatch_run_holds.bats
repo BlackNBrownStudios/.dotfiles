@@ -25,6 +25,34 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem queued fix-hc)" ] || fail "the home-config item left the queue on a red cluster"
 }
 
+# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes and tripped queue-age, which the
+# node watch had already reported.
+@test "an item another red holds records it as its outside hold, so it has no ready; once that red clears it is ready from then, with no hold either way" {
+  project home-config beta "$SANDBOX/repos/home-config"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
+  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued fix-hc)"
+  # The negative control: findings that cannot be read change no mark.
+  stub fleet-bench 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ "$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.slug == "fix-hc") | .ready')" = 2026-01-01T00:00:00Z ] || fail "unread findings marked the item"
+  findings
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, .ready, .hold]'"
+  assert_output '["cluster infra: k3s nodes red",null,null]'
+  # Held now by this machine's load alone: the outside hold clears and ready starts at the clear.
+  stub fleet-shepherd 'exit 0'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
+  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
+  assert_output '["",true,null]'
+}
+
 # ar-5793 (ask wkvV3B): ar-5373 waited 114m at 34-49 live against a target of 25, and tripped chain-lag (ar-4436).
 # chain_phase <slug> <priority> -- <slug> queued behind a closed item, a plan phase of its own plan.
 chain_phase() {
@@ -413,6 +441,8 @@ chain_phase() {
   refute_output --partial "returned queue item $hand"
   [ -n "$(qitem queued "$red")" ] || fail "the red item went back to its row"
   [ -n "$(qitem queued "$hand")" ] || fail "the handed-off item went back to its row"
+  # What stays queued records the finding as its outside hold, so the queued age skips it (ar-4554).
+  [ "$(agent-queue list --json --state queued 2>/dev/null | jq -r --arg s "$red" 'select(.slug == $s) | "\(.outside_hold) \(.ready)"')" = "finding starved pool:unity null" ] || fail "the red item kept its ready behind the finding"
 }
 
 @test "a pass past held queue items that starts no board row either is BLOCKED by the hold, never NOOP" {

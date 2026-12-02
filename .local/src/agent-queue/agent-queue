@@ -397,6 +397,11 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # blocked note, landing.md) holds on it, so dispatch never starts it and the age check does not age
 # it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 # queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
+# A queued item whose `outside_hold` names another open red that holds it (fleet-dispatch outside_mark: a
+# red cluster, a firing finding) has no ready either, but no hold: dispatch still weighs it each pass and
+# starts it once that red clears. Its `outside_cleared` (when dispatch last saw that red clear) counts as
+# a return to the queue, as `requeued` does. Why: the queued age p90 counted each outage's held items
+# twice, once on the outage's own watch and again as a stuck queue (ar-4554, ask eUUTE6).
 # An item with no weight line gets weight_of's answer, so every reader sees a weight, and one with
 # no priority line reads high, add's default: a missing key there broke every read of the queue (ar-1399).
 # `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the item's
@@ -429,9 +434,9 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
   | (if (.origin // "") == "" then . else .by = ('"$ORIGIN_BY"'[.origin] // .origin) end)
   | (if (.hold // "") != "" then null
      else ([.queued, ($x.afin // "" | select(. != ""))] + at_ready(.tags // ""; .queued)) | max end) as $first_due
-  | (if $first_due == null then null else [$first_due, (.requeued // empty)] | max end) as $due
+  | (if $first_due == null then null else [$first_due, (.requeued // empty), (.outside_cleared // empty)] | max end) as $due
   | (if $due != null and (.started // "") != "" and $due > .started then .started else $due end) as $ready
-  | (if $ready then .ready = $ready else . end)
+  | (if $ready and (.state != "queued" or (.outside_hold // "") == "") then .ready = $ready else . end)
   | (if $first_due != null and (.first_started // "") != "" then .first_ready = ([$first_due, .first_started] | min) else . end)
   | if (.row // "") != "" then . elif (.from // "" | startswith("board:")) then .row = (.from | ltrimstr("board:"))
     else del(.row) end)'
@@ -560,7 +565,7 @@ SIZING_DONE_DAYS=60
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door outside_hold outside_cleared "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
