@@ -347,6 +347,9 @@ impl App {
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  / f s S x table  c cancel  +/- priority  C candidates  p promote  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects => self.projects_hint(),
+            Tab::Overview => {
+                format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit")
+            }
             Tab::Home => format!(
                 "/ query  f state  s/S sort  x clear  F fix  {}{tabs} pages  j/k scroll  r refresh  o Grafana  q quit",
                 if open_rows(&self.proposals).is_empty() { "" } else { "Enter proposals  " }
@@ -443,6 +446,7 @@ impl App {
         let now = jobs::now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
+            (Tab::Overview, _, i) => (crate::overviewtab::page(i.as_ref(), self.p, w), vec![]),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows; Board has the tab's strip. Only
@@ -1061,6 +1065,12 @@ impl App {
         let w = area.width as usize;
         let flagged = releases::flagged(s);
         let strip = crate::innertabs::strip(releases::tab(), on, &flagged, self.p, w);
+        if on == "flags" {
+            let mut lines = vec![strip];
+            lines.extend(releases::flags_lines(self.p, w));
+            f.render_widget(Paragraph::new(lines), area);
+            return;
+        }
         if on == "flow" {
             let mut lines = vec![strip];
             match &self.builds {

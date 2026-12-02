@@ -679,7 +679,7 @@ fn the_fleet_figure_leads_spend_and_burn_leads_limits_all_in_80_columns() {
         "{s}"
     );
     assert!(s.contains("DRIP  15 started in 1h, 349 in 24h"), "{s}");
-    assert!(s.contains("dispatch held -> 5 Sessions"), "{s}");
+    assert!(s.contains("dispatch held -> 6 Sessions"), "{s}");
     assert!(
         s.contains("BACK ON PACE  at this burn: not before the reset; if idle: all by"),
         "{s}"

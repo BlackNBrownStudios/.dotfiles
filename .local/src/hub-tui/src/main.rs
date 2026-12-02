@@ -27,6 +27,7 @@ mod laddertab;
 mod logtab;
 mod machinetab;
 mod outboxtab;
+mod overviewtab;
 mod pipetab;
 mod pooltab;
 mod printonce;
@@ -847,6 +848,10 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     // Each inner tab's exit code is its own reads' errors: Flow reads both, the Apps page
     // Apps the snapshot.
     let errors = match on {
+        "flags" => {
+            lines.extend(releases::flags_lines(a.p, w));
+            vec![]
+        }
         "flow" => {
             let flow = a.rv.flow(&b, &s, now);
             lines.extend(releases::flow_lines(&flow, a.p, now, w));

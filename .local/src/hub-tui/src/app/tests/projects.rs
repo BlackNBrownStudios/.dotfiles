@@ -11,15 +11,12 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
         Some(Tab::Projects),
         "`a` opens it there"
     );
-    // Projects is the sixth tab on the bar, so 6 opens it.
-    a.handle(key('6'));
+    // Projects is the fourth tab on the bar, so 4 opens it.
+    a.handle(key('4'));
     assert_eq!(a.tab, Tab::Projects);
     let s = screen(&mut a, 140, 30);
     let bar = s.lines().next().unwrap();
-    assert!(
-        bar.contains("5 Sessions  6 Projects") && !bar.contains("Fleet"),
-        "{s}"
-    );
+    assert!(bar.contains("4 Projects") && !bar.contains("Fleet"), "{s}");
     assert!(s.contains("Reading notes projects..."), "{s}");
     settle(&mut a, &rx);
     assert!(screen(&mut a, 140, 30).contains("notes projects --stats --json"));
@@ -184,7 +181,7 @@ fn a_session_asked_for_before_the_feed_has_it_stays_wanted_until_the_page_moves_
     ));
     a.handle(Msg::SessionFeed(Box::default()));
     assert!(!a.controls.open && a.session_want.is_some());
-    a.handle(key('1'));
+    a.handle(key(Tab::Home.digit()));
     a.controls.set(crate::controls::tests::fixture());
     a.handle(Msg::SessionFeed(Box::default()));
     assert!(!a.controls.open && a.session_want.is_none());
@@ -338,7 +335,7 @@ fn home_draws_what_needs_you_and_green_collapses() {
     let s = screen(&mut a, 120, 40);
     let first = s.lines().next().unwrap();
     assert!(
-        first.contains("1 Home") && first.contains(" 9 ") && first.contains(" RED"),
+        first.contains("2 Home") && first.contains(" 9 ") && first.contains(" RED"),
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
@@ -401,18 +398,20 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
             "the badges name this digit"
         );
     }
-    assert_eq!((Tab::Alerts.digit(), Tab::Infra.digit()), ('8', '9'));
+    // The ops site's tabs come last and are past the tenth: Tab reaches them.
+    assert_eq!((Tab::Overview.digit(), Tab::Stack.digit()), ('1', '9'));
     assert_eq!(
         (
+            Tab::Settings.digit(),
+            Tab::Alerts.digit(),
             Tab::Schedules.digit(),
-            Tab::Costs.digit(),
             Tab::by_digit('0')
         ),
-        ('0', ' ', Some(Tab::Schedules))
+        ('0', ' ', ' ', Some(Tab::Settings))
     );
     assert_eq!(Tab::Daily.digit(), ' ');
-    assert_eq!(Tab::by_digit('2'), Some(Tab::Reports));
-    assert_eq!(Tab::by_digit('3'), Some(Tab::Log));
+    assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
+    assert_eq!(Tab::by_digit('7'), Some(Tab::Log));
 }
 
 #[test]
@@ -449,8 +448,8 @@ fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
     assert_eq!(a.on.reports, "archive");
     let (t, q) = crate::tabreq::parse("reports archive").unwrap();
     assert_eq!((t, q.as_deref()), (Tab::Reports, Some("archive")));
-    // The tab has no digit of its own to hide: it is the bar's second.
-    assert_eq!(Tab::by_digit('2'), Some(Tab::Reports));
+    // The tab has no digit of its own to hide: it is the bar's third.
+    assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
 }
 
 #[test]
@@ -690,7 +689,7 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     a.handle(Msg::Fleet(Box::new(fleettab::tests::fixture())));
     let s = screen(&mut a, 160, 40);
     let bar = s.lines().next().unwrap();
-    assert!(bar.contains("5 Sessions") && !bar.contains("Fleet"), "{s}");
+    assert!(bar.contains("6 Sessions") && !bar.contains("Fleet"), "{s}");
     assert!(s.contains("RUNNERS  3 of 3 rows"), "{s}");
     assert!(
         !s.contains("WHERE THE TOKENS GO"),
@@ -932,7 +931,10 @@ fn left_and_right_walk_releases_inner_tabs_and_hub_tab_names_one() {
     let mut a = builds_app();
     assert_eq!(a.rv.on(), "apps");
     press(&mut a, KeyCode::Left);
-    assert_eq!(a.rv.on(), "flow", "Left wraps before the first");
+    assert_eq!(a.rv.on(), "flags", "Left wraps before the first");
+    press(&mut a, KeyCode::Left);
+    assert_eq!(a.rv.on(), "flow");
+    press(&mut a, KeyCode::Right);
     press(&mut a, KeyCode::Right);
     assert_eq!(a.rv.on(), "apps", "Right wraps past the last");
     // An open app pane belongs to Apps: another inner tab closes it.

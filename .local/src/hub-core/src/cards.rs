@@ -1320,6 +1320,42 @@ pub const ORDER: &[&str] = &[
     "projects",
 ];
 
+/// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
+/// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
+/// so a section is a filter of the one order and never a second list; the hostnames stay in
+/// home-config `config/sites.yaml`.
+pub const SECTION: &[(&str, &str)] = &[
+    ("needs", "work"),
+    ("red", "ops"),
+    ("health", "ops"),
+    ("board", "work"),
+    ("queue", "agents"),
+    ("sessions", "agents"),
+    ("ci", "ops"),
+    ("done", "agents"),
+    ("alerts", "ops"),
+    ("costs", "agents"),
+    ("releases", "ops"),
+    ("schedules", "ops"),
+    ("projects", "work"),
+];
+
+/// The Overview section `card` sits in, or none for an id no card has.
+pub fn section(card: &str) -> Option<&'static str> {
+    SECTION
+        .iter()
+        .find(|(c, _)| *c == id(card))
+        .map(|(_, s)| *s)
+}
+
+/// The cards in Overview section `site`, in `ORDER`.
+pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
+    ORDER
+        .iter()
+        .copied()
+        .filter(move |c| section(c) == Some(site))
+}
+
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
 /// (`layout.rs` holds the retired tab names beside this).
 pub const ALIASES: &[(&str, &str)] = &[("infra", "health")];

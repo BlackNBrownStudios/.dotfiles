@@ -692,7 +692,7 @@ fn sentinels_page_counts_its_watches_and_sends_them_to_alerts() {
     r.extras = Extras::sentinel(vec![watch("TRIP"), watch("OK")]);
     let lines = page_text(Some(&Ok(r)), 120);
     assert!(
-        lines.contains(&"WATCHES  2 watches, 1 tripped: 8 Alerts, Watches".to_string()),
+        lines.contains(&"WATCHES  2 watches, 1 tripped: Alerts, Watches".to_string()),
         "{lines:?}"
     );
     assert!(!lines.iter().any(|l| l.contains("LAST RUN")), "{lines:?}");

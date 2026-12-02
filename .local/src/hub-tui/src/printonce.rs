@@ -241,7 +241,7 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
     }
     let tabs = match tab {
         Some(t) => vec![t],
-        None => vec![Tab::Home, Tab::Alerts, Tab::Infra],
+        None => vec![Tab::Overview, Tab::Home, Tab::Alerts, Tab::Infra],
     };
     for (n, t) in tabs.into_iter().enumerate() {
         if n > 0 {
