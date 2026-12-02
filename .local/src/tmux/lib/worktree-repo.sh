@@ -209,14 +209,16 @@ wt_nothing_only_here() {
 # stays off the second list, so its trees are judged without the remote-branch rule: offline only
 # ever keeps a tree, and the fetch is not retried for every tree of that repo.
 wt_fetch_pruned() {
-  local main
+  local main err
   for main in "$@"; do
     printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if wt_host_creds timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch --all --prune --quiet >/dev/null 2>&1; then
+    # git's first fatal: line (else its last line) names the cause (a refused key, a 401, no route),
+    # so the warning tells an auth fault from a network one
+    if err=$(wt_host_creds timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch --all --prune --quiet 2>&1 >/dev/null); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
-      panel_warn "fetch --prune failed in $main; its pushed-branch trees stay held this run"
+      panel_warn "fetch --prune failed in $main${err:+ ($(printf '%s\n' "$err" | awk '/^fatal:/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'))}; its pushed-branch trees stay held this run"
     fi
   done
   export WT_FETCHED_REPOS WT_PRUNED_REPOS

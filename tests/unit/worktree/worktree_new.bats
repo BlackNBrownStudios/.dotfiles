@@ -471,6 +471,27 @@ make_unfillable_submodule() {
   assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the fetch's subshell
 }
 
+@test "wt_fetch_pruned fetches over the host's own credentials, and a failure names git's cause (ar-3218)" {
+  make_repo
+  git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
+  export GIT_SSH_COMMAND='sh -c "echo refused-by-ssh >&2; exit 255"' # a broken wiring fails here
+  github_over_https() {
+    local n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  }
+  so_forgejo_git_env() { :; }
+  wt_gh_has_token() { true; }
+  wt_fetch_pruned "$MAIN"
+  printf '%s\n' "$WT_PRUNED_REPOS" | grep -qxF "$MAIN" || fail "the fetch did not go over the host's credentials"
+  # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
+  unset WT_FETCHED_REPOS WT_PRUNED_REPOS
+  wt_gh_has_token() { false; }
+  run wt_fetch_pruned "$MAIN"
+  assert_output --partial 'fetch --prune failed in'
+  assert_output --partial 'Could not read from remote repository'
+}
+
 @test "a host whose gh holds no token keeps GitHub on its own transport" {
   make_empty_submodule
   github_over_https() { : >"$SANDBOX/https-called"; }
