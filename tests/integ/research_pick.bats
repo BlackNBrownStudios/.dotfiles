@@ -288,6 +288,7 @@ repo() {
 @test "end to end on the real notes: the pick's row waits in the outbox tagged #interrupt, and filed by inbox-triage under a locked sprint it joins it; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP" AGENT_QUEUE_START=0
   unset AGENT_CALLER_FAKE NOTES_PROFILE

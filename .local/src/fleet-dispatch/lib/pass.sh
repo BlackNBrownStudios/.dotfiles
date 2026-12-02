@@ -278,8 +278,8 @@ kick_start() {
   local live room gap
   KICK_AT_CAP=0
   fleet_hosts >/dev/null
-  # `agent-hold check` exits 0 when nothing holds dispatch, as cmd_run reads it.
-  agent-hold check dispatch >/dev/null 2>&1 || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
+  # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
+  ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
   # within a kick, not at the next timed pass.
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
@@ -357,7 +357,7 @@ cmd_run() {
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }; pass_mark exits
+  [ "$DRY" = 1 ] || stage_held promote >/dev/null || { skip_exits; ask_stale_skips; }; pass_mark exits
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
