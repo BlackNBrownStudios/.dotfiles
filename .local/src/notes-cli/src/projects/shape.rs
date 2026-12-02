@@ -871,10 +871,10 @@ fn row_count_findings(label: &str, content: &str) -> Vec<String> {
         .collect()
 }
 
-/// The agent board's open rows a session may take that carry no brief (README "The task row",
+/// The agent board's open rows a session may take that carry no brief (README
 /// "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
-/// triage filed (`check(watch)`, `check(alert)`, or `<name> flipped red <day>`), an ask row
-/// (`ask:<id>` marker) and a plan-phase story (an `item:` detail, whose brief is the plan
+/// triage filed (see [`is_triage_red`]), an ask row
+/// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
 /// file). A finding, never a write refusal, so `ptask add` still takes a one-line row.
 pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
@@ -885,13 +885,13 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
             l.starts_with("- [")
                 && md::is_open_task(l)
                 && !is_brief_exempt(l)
-                && !has_brief(&md::row_details(&lines, *i))
+                && !has_brief(&md::brief_details(&lines, *i))
         })
         .map(|(i, _)| i + 1)
         .collect();
     let first = rows.first()?;
     Some(format!(
-        "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; README \"The task row\", the brief)",
+        "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; README \"The brief\")",
         rows.len()
     ))
 }
@@ -900,17 +900,32 @@ fn is_brief_exempt(line: &str) -> bool {
     let marker = line.find("<!--").map_or("", |i| &line[i..]);
     crate::epics::is_epic(line)
         || marker.split_whitespace().any(|t| t.starts_with("ask:"))
-        || line.contains("flipped red")
-        || is_check_red(line)
+        || is_triage_red(line)
 }
 
-/// `check(watch): ` and `check(alert): `, the two types a red row is filed under.
-fn is_check_red(line: &str) -> bool {
-    row_type_area(line).is_some_and(|(t, a)| t == "check" && (a == "watch" || a == "alert"))
+/// The rows fleet-triage files for a red: `check(watch)`, `check(alert)`, `fix(hold)`,
+/// `fix(logs)` and `fix(unit)` (its `triage_retire` list), or a watch `row:` titled
+/// `<name> flipped red <day>, expected: ...`.
+fn is_triage_red(line: &str) -> bool {
+    const RED_TYPES: &[(&str, &str)] = &[
+        ("check", "watch"),
+        ("check", "alert"),
+        ("fix", "hold"),
+        ("fix", "logs"),
+        ("fix", "unit"),
+    ];
+    if row_type_area(line).is_some_and(|(t, a)| RED_TYPES.contains(&(t.as_str(), a.as_str()))) {
+        return true;
+    }
+    // The `, expected:` tail tells a manifest trip from a title that only says the words.
+    md::task_text(line)
+        .split_once(" flipped red ")
+        .is_some_and(|(_, tail)| tail.contains(", expected:"))
 }
 
 /// A row's details hold the brief when they carry a `goal:` line and a `check:` line, or an
-/// `item:` line, which names the plan whose phase this row is.
+/// `item:` line, which an item's own story row ends with (agent-queue `add`) and whose brief
+/// is the plan file. Only the row's own lines count: a nested child's are indented.
 fn has_brief(details: &[String]) -> bool {
     let key = |k: &str| details.iter().any(|d| d.starts_with(k));
     key("item: ") || (key("goal: ") && key("check: "))

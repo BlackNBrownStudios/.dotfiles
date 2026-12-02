@@ -1150,7 +1150,9 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
         \x20 item: some-plan-p1\n\
         - [ ] epic(a): an outcome <!-- id:t-6 -->\n\
         - [ ] check(watch): web flipped red <!-- id:t-7 -->\n\
-        - [ ] chore(a): sentinel flipped red 12-01 <!-- id:t-8 -->\n\
+        - [ ] fix(hold): ci-foo <!-- id:t-11 -->\n\
+        - [ ] fix(logs): runner error <!-- id:t-12 -->\n\
+        - [ ] chore(a): sentinel flipped red Tue, expected: up <!-- id:t-8 -->\n\
         - [ ] decide(a): ask row <!-- ask:abc id:t-9 -->\n\
         - [x] fix(a): closed <!-- pr:1 -->\n\
         \x20 - [ ] fix(a): a child row <!-- id:t-10 -->\n";
@@ -1163,4 +1165,22 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
     );
     let ok = "- [ ] fix(a): fine <!-- id:t-1 -->\n  goal: g\n  check: c\n";
     assert_eq!(unbriefed_finding(ok), None);
+}
+
+// A brief may hold a paragraph break; a nested child's brief is not the parent's; a title that
+// only mentions "flipped red" is an ordinary row (the controls the first test lacks).
+#[test]
+fn unbriefed_reads_the_whole_block_and_only_the_rows_own_lines() {
+    let blank = "- [ ] fix(a): spaced <!-- id:t-1 -->\n  goal: g\n\n  check: c\n";
+    assert_eq!(unbriefed_finding(blank), None);
+    let nested = "- [ ] fix(a): parent <!-- id:t-2 -->\n  - [ ] fix(a): child <!-- id:t-3 -->\n    goal: g\n    check: c\n";
+    assert!(unbriefed_finding(nested)
+        .unwrap()
+        .starts_with("1 open row(s)"));
+    let mention = "- [ ] fix(sentinel): stop alerts that flipped red twice <!-- id:t-4 -->\n";
+    assert!(unbriefed_finding(mention)
+        .unwrap()
+        .starts_with("1 open row(s)"));
+    let red = "- [ ] chore(a): sentinel flipped red Tue, expected: up <!-- id:t-5 -->\n";
+    assert_eq!(unbriefed_finding(red), None);
 }

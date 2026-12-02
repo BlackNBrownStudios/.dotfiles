@@ -291,11 +291,11 @@ An open agent row a session may take carries a brief in its detail lines: one `g
 | `out:` | no | a non-goal or constraint |
 | `approach:` | no | a hint |
 | `src: inbox-plan <MMDD>` | on a machine-drafted brief | marks a brief inbox-plan wrote, so a hand review can find it |
-| `was:`, `item:` | no | unchanged: the human's original words; the queue item or plan a phase row belongs to |
+| `was:`, `item:` | no | unchanged: the human's original words; the queue item an item's own story row names |
 
 Keep it short: a brief is a few lines. A session does not rewrite its own row's `check:`; a check it finds wrong is an ask. The brief keys are apart from the `#why/` priority reason.
 
-`notes doctor --projects` counts each agent board's open rows with no `goal:` and `check:` line as `no brief`, with the first line. A write is never refused for it. Exempt: an epic, a red row triage filed (`check(watch)`, `check(alert)`, or a `<name> flipped red <day>` title), an ask row (an `ask:<id>` marker) and a plan-phase row (an `item:` detail line, whose brief is the plan file). The count is `shape::unbriefed_finding`.
+`notes doctor --projects` counts each agent board's open rows with no `goal:` and `check:` line as `no brief`, with the first line. A write is never refused for it. Exempt: an epic, a red row triage filed (`check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)`, `fix(unit)`, or a `<name> flipped red <day>, expected: ...` title), an ask row (an `ask:<id>` marker) and an item's own story row, which ends in an `item: <slug>` detail line and whose brief is the plan file. The count is `shape::unbriefed_finding`.
 
 ### The task feed
 
