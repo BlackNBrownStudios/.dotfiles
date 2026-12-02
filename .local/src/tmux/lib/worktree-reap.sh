@@ -164,7 +164,7 @@ cmd_revive() {
   # shellcheck disable=SC2064 # expand $lock now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$lock")" EXIT
   remote=$(wt_trunk_remote "$main")
-  cause=$(wt_fetch "$main" "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
+  cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
   # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
   # add: wt's own hold comes off and prune drops it. Another tool's lock stays, and the add fails.
   local held

@@ -162,7 +162,7 @@ wt_hold() {
 wt_prepare() {
   local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause
   # Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
-  cause=$(wt_fetch "$main" "$(wt_trunk_remote "$main")") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
+  cause=$(wt_fetch "$main" 0 "$(wt_trunk_remote "$main")") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
   if [ -n "$pin" ]; then
     base=$(git -C "$main" rev-parse --verify --quiet "$pin^{commit}") ||
       panel_fail "--base $pin is no commit in $main after the fetch" || return 1

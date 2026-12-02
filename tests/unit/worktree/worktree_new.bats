@@ -508,6 +508,11 @@ make_unfillable_submodule() {
   run cat "$SANDBOX/err"
   assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
+  # a killed fetch prints nothing of its own, so the cause names the bound
+  timeout() { return 124; }
+  run wt_fetch "$MAIN" 7 origin
+  assert_failure
+  assert_output 'timed out after 7s'
 }
 
 @test "wt_fetch_pruned fetches over the host's own credentials, and a failure names git's cause (ar-3218)" {
