@@ -99,10 +99,23 @@ relay_fixture() { # <kind> <text> <shown>
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'merge it' "$id" park
   assert_failure 1; assert_output --partial 'contain: merge it'
   refute_output --partial "line per ask"
-  # The quote is there, but about another ask: the id is in neither what they saw nor said.
-  relay_fixture answer 'Park them' 'Ask zzzzzz: park something else?'
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
+  # The quote is there but the session showed another ask: a plain ask still takes it (an upfront "do it"
+  # covers asks shown later), and one at the human floor does not (ar-7270).
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  local fl; fl="$("$AGENT_ASK" post --project demo --options 'go=go|no=no' 'change the ask-judge policy?')"
+  relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
   assert_failure 1; assert_output --partial 'is in neither what the human was shown nor their words'
+  run "$AGENT_ASK" show "$fl"; assert_line 'status: pending'; refute_output --partial 'relayed'
+  relay_fixture typed 'do it' "Ask $fl: change the ask-judge policy? go or no"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
+  assert_success
+  unset AGENT_ASK_PROMPT
+  local pl; pl="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait?')"
+  relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$pl" park
+  assert_success
+  relay_fixture answer 'Park them' "Ask $id: park the 611 rows?"
   # No human entry after the ask (agent-panel prints nothing and exits 1): refused.
   rm "$NOTES_FIXTURE/agent-panel.human"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
@@ -136,7 +149,7 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer 'wait for CI' "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'wait for CI' "$id" park
   assert_failure 1; assert_output --partial "does not pick 'park'"
-  assert_output --partial "line per ask; their next words answer it"
+  refute_output --partial "line per ask"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
   # A fragment of a longer message that names the option does not pick it when the whole message names another.
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"
