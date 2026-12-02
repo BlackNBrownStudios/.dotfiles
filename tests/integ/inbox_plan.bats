@@ -606,6 +606,20 @@ hold_stubs() {
   [ ! -e "$log" ] || ! grep -q 'outcome=' "$log" || fail "a backfill reported the runner's outcome"
 }
 
+@test "--backfill also briefs a row aimed at a later release, which doctor counts and the feed holds in later" {
+  export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
+  mkdir -p "$PROJ/scratch/agent"
+  printf '# scratch agent board\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] fix(ui): aimed later #low #v0.2.0 <!-- id:sc-1 -->\n' >"$PROJ/scratch/agent/README.md"
+  notes board --json | jq -e '[.rows[] | select(.id == "sc-1")] | length == 0' >/dev/null || fail "sc-1 is in the open version's rows"
+  answer '{"goal": "the menu draws once a frame", "checks": ["one"]}'
+  run "$PLAN" --backfill
+  assert_success
+  assert_output --partial 'briefed 1, refused 0'
+  run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
+  assert_output --partial '  goal: the menu draws once a frame'
+  assert_output --partial '  check: one'
+}
+
 @test "--backfill: a row the model cannot brief is refused as needs info and not asked again" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
   agent_sheet '- [ ] fix(ui): the thing #low <!-- id:sc-1 -->\n'
