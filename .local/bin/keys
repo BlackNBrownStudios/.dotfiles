@@ -334,7 +334,7 @@ case "${1:-}" in
     --usage) shift; usage "$@" ;;
     wrap-tmux) wrap_tmux ;;
     preview) shift; preview "$@" ;;
-    -h|--help) sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+    -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SELF" ;;
     -*) echo "keys: unknown argument '$1' (try --help)" >&2; exit 2 ;;
     *) sheet "$1" ;;
 esac

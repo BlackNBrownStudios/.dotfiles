@@ -90,8 +90,9 @@ press() { local n; n="$(lines)"; tmux -L "$OUT" send-keys -t o "$@"; wait_until 
   press C-b '#'
   press C-b "'"
   press M-l
+  press C-b %                    # tmux's own split: % next to a format's # in the run-shell text
   run cut -f3- "$LOG"
-  assert_output "$(printf 'tmux\tprefix\tY\ntmux\tprefix\t#\ntmux\tprefix\t'"'"'\ntmux\troot\tM-l')"
+  assert_output "$(printf 'tmux\tprefix\tY\ntmux\tprefix\t#\ntmux\tprefix\t'"'"'\ntmux\troot\tM-l\ntmux\tprefix\t%%')"
 }
 
 @test "a copy-mode key logs nothing" {

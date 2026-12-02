@@ -289,8 +289,8 @@ _refresh_landing() {
       ;;
   esac
 
-  # Case 2: an editor sitting on something that is not this world's page.
-  [ "$cmd" = "nvim" ] || return 0
+  # Case 2: an editor sitting on something that is not this world's page. page keeps its note.
+  [ "$cmd" = nvim ] && [ "${3:-}" != page ] || return 0
   page="$(_startup_page "$srv" "$sess")"
   [ -n "$page" ] && [ -e "$page" ] || return 0
 
@@ -617,7 +617,7 @@ cmd_hop_take() {
   cat "$f" && rm -f "$f"
 }
 
-# land <server> [last|root|<session>|<session>:<window>] -- the far side of a hop.
+# land <server> [last|root|page|<session>|<session>:<window>] -- the far side of a hop.
 # Never consults $TMUX, because it is reached from `detach-client -E`, where $TMUX is
 # still set to the OLD server.
 cmd_land() {
@@ -674,7 +674,7 @@ cmd_land() {
     printf 'tmx: nothing %s boots exists on this machine; opened a shell in ~\n' "$target" >&2
   fi
 
-  # An explicit target from pick. Anything that is not one of the two keywords
+  # An explicit target from pick. Anything that is not one of the three keywords
   # is a session name, optionally with a window after a colon.
   case "$mode" in
     last|root|page) ;;
@@ -704,7 +704,7 @@ cmd_land() {
       local lwin
       lwin="$(_landing_window "$target" "$landing")"
       [ -n "$lwin" ] && tmux -L "$target" select-window -t "$landing:$lwin" 2>/dev/null
-      [ "$mode" = page ] || _refresh_landing "$target" "$landing"   # page keeps the open note
+      _refresh_landing "$target" "$landing" "$mode"
       _arrive "$target" "$landing"
     fi
   fi

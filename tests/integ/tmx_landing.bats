@@ -344,6 +344,16 @@ real_shape() {
   refute_output --partial ":e "
 }
 
+@test "page on a pane back at a shell still restarts the notes editor" {
+  # Only the :e is root's; an editor that exited comes back on N too, or N lands on a bare shell.
+  in_landing hub hub
+  STUB_PANE_CMD=bash run "$TMX" land hub page
+  assert_success
+  run bash -c "cat '$NOTES_FIXTURE/calls.log'"
+  assert_output --partial 'send-keys -t hub: nvim "$(fake_notes_path)" Enter'
+  refute_output --partial ":e "
+}
+
 @test "page from another world hops there with page, not root" {
   # Inside tmux on lab, page must detach into `land hub page`: a far side running root
   # would reset the note the key exists to keep.

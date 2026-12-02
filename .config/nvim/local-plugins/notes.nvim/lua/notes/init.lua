@@ -328,7 +328,7 @@ function M.setup()
     callback = sync_notes_harpoon_slots,
   })
 
-  -- The hub nvim lives for days, so VimEnter alone leaves yesterday's daily pinned. Prefix+N
+  -- The hub nvim lives for days, so VimEnter alone leaves yesterday's daily pinned. Prefix+C-n
   -- (`tmx root hub`) `:e`s today's daily; entering that file is the day-turn event, so the
   -- list resets there rather than on a timer. Lab keeps its own list and is left alone.
   autocmd("BufEnter", {
