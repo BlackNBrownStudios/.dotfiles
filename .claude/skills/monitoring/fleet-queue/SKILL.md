@@ -18,7 +18,7 @@ metadata:
 
 # fleet-queue
 
-The agent-queue is the one intake for agent work: one file per item under `~/.agent/queue/<state>/`, and the item is the only record of that work. `agent-queue` is its only writer. `~/.config/agentctl/QUEUE.md` owns the design, the item fields and where each record lives; read it for the fields. `~/.local/src/agent-queue/docs/contract.md` lists every verb. This skill is the operator path: file an item, see why it is not running, close it.
+The agent-queue is the one intake for agent work: one file per item under `~/.agent/queue/<state>/`, and the item is the only record of that work. `agent-queue` is its only writer. `~/.config/agentctl/QUEUE.md` owns the design, the item fields and where each record lives; read it for the fields. The flow the queue sits in (the arrows, loops back and exits) is `~/.config/agentctl/ARCHITECTURE.md` "Words". `~/.local/src/agent-queue/docs/contract.md` lists every verb. This skill is the operator path: file an item, see why it is not running, close it.
 
 ## Scope and triggers
 
