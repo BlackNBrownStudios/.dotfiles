@@ -331,9 +331,8 @@ pick_item() {
       return 1
     fi
   fi
-  waits=$(held_waits "$waits" "$causes")
   PICK_WHY=$(held_pass_why "$PICK_FULL" "$fhit" "$chit" "$mhit" "$shold" "$causes" \
-    "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits")
+    "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$(held_waits "$waits" "$causes")")
   return 1
 }
 
