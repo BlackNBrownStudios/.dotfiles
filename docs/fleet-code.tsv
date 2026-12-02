@@ -1123,8 +1123,6 @@ fleet-dispatch	host_agent	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_lacks_clone	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_takers	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	room_share	.local/src/fleet-dispatch/lib/hosts.sh
-fleet-dispatch	mem_avail_pct	.local/src/fleet-dispatch/lib/hosts.sh
-fleet-dispatch	local_share	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_share	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	place_host	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	stuck_on	.local/src/fleet-dispatch/lib/hosts.sh
