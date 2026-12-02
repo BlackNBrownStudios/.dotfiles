@@ -441,8 +441,7 @@ fn head(
 /// Home as lines.
 pub fn page(
     h: &Home,
-    chain: Option<&Chain>,
-    grid: &[Card],
+    (chain, grid): (Option<&Chain>, &[Card]),
     view: &HomeView,
     night: &NightView,
     p: Palette,
@@ -553,8 +552,7 @@ mod tests {
         let grid = hub_core::cards::grid(&Default::default());
         page(
             h,
-            None,
-            &grid,
+            (None, &grid),
             view,
             &v,
             Palette { no_color: true },

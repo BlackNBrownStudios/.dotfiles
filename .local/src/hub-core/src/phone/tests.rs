@@ -318,7 +318,7 @@ fn disagree(
     };
     let head = |h: &str| texts(p, h).first().cloned().unwrap_or_default();
     // The chain line is the Home head's, not the Queue card's: its Done count is the Done card's.
-    bad.extend(chain_miss(&head("queue"), &part("done", "Shipped")));
+    bad.extend(chain_miss(&head("queue"), part("done", "Shipped")));
     let mut says = |what: &str, got: String, want: String| {
         // The figures lead the head; what may follow is more text, never more digits, so
         // "of 2" does not pass for "of 20".
