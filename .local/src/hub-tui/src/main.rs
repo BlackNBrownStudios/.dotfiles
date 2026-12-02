@@ -650,7 +650,10 @@ fn phone(args: Vec<String>) -> i32 {
     );
     let projects = hub_core::projects::gather();
     let now = chrono::Utc::now().timestamp();
-    let chain = hub_core::chain::Chain::live(&queue, now);
+    let backlog = hub_core::queue::candidates(&hub_core::boards::candidates_file())
+        .ok()
+        .and_then(|c| c.backlog_at(now));
+    let chain = hub_core::chain::Chain::live(&queue, backlog, now);
     let phone = hub_core::phone::build(
         &home,
         &hub_core::phone::Inputs {

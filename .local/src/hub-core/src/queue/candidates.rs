@@ -10,7 +10,8 @@ pub const CANDIDATES_SHOWN: usize = 30;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Candidate {
-    /// Its place in fleet-dispatch's ranking, from 1: the line it is on (`parse_candidates`).
+    /// Its place in fleet-dispatch's ranking, from 1: the line it is on (`parse_candidates`), kept
+    /// when the parse moves the human's rows after the backlog.
     #[serde(skip_deserializing)]
     pub rank: usize,
     pub profile: String,
@@ -42,6 +43,12 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// On the agent backlog: every row but the human's own lane. The one rule `Candidates::backlog`,
+    /// the fold and the table's first chip all count by.
+    pub fn in_backlog(&self) -> bool {
+        self.lane != "human"
+    }
+
     /// The row's words, [`crate::text::clean`] and capped.
     pub fn title(&self) -> String {
         cap(&crate::text::clean(&self.text).shown(), TITLE_MAX)
@@ -94,11 +101,16 @@ impl crate::table::Row for Candidate {
     /// `blocked` is each reason as `Candidate::reasons` words it, one row holding several.
     const COLUMNS: &'static [&'static str] =
         &["rank", "project", "key", "task", "start", "why", "blocked"];
-    const STATES: &'static [&'static str] = &["all", "clear", "blocked"];
+    /// The table opens on the agent backlog, what its heading counts; `all` adds the human's rows.
+    const STATES: &'static [&'static str] = &["agent", "clear", "blocked", "all"];
     const FACETS: &'static [&'static str] = &["project", "blocked"];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["project", "start"];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
+        (
+            "agent",
+            "the agent backlog: every row but the human's own lane",
+        ),
         (
             "clear",
             "a worker takes it and no judge, size or held area stops it",
@@ -133,6 +145,10 @@ impl crate::table::Row for Candidate {
                 .collect(),
             _ => vec![self.val(col)],
         }
+    }
+
+    fn in_default(&self) -> bool {
+        self.in_backlog()
     }
 
     fn in_state(&self, s: &str) -> bool {
@@ -182,9 +198,10 @@ pub struct Candidates {
 }
 
 impl Candidates {
-    /// The first `CANDIDATES_SHOWN`, what the TUI's fold lists.
+    /// The backlog's first `CANDIDATES_SHOWN`, what the TUI's fold lists. The parse puts the
+    /// backlog's rows first, so they are a prefix.
     pub fn shown(&self) -> &[Candidate] {
-        &self.rows[..self.rows.len().min(CANDIDATES_SHOWN)]
+        &self.rows[..self.backlog().min(CANDIDATES_SHOWN)]
     }
 
     /// When the snapshot was written, `HH:MM` (the day in front once it is not today's); empty
@@ -193,8 +210,23 @@ impl Candidates {
         self.written.map_or(String::new(), |t| as_of(t.into(), now))
     }
 
+    /// The backlog's rows past `shown`.
     pub fn more(&self) -> usize {
-        self.rows.len() - self.shown().len()
+        self.backlog() - self.shown().len()
+    }
+
+    /// The agent backlog (`Candidate::in_backlog`). The Flow rail's backlog state, the Candidates
+    /// heading and the rows the fold and the table open on all count this one set.
+    pub fn backlog(&self) -> usize {
+        self.rows.iter().filter(|r| r.in_backlog()).count()
+    }
+
+    /// The backlog as a live count at `now`: None once the snapshot is past
+    /// `bar::SNAPSHOT_STALE_SECS`, so the rail and the bar read `-` for a stale pass, never a number.
+    pub fn backlog_at(&self, now: i64) -> Option<usize> {
+        let stale =
+            (self.written_epoch()).is_some_and(|t| now - t > crate::bar::SNAPSHOT_STALE_SECS);
+        (!stale).then(|| self.backlog())
     }
 
     /// When the snapshot was written, unix seconds; None when the rows came from no file.
@@ -227,7 +259,8 @@ pub(super) fn uncovered_reason(r: &str) -> bool {
 }
 
 /// `fleet-dispatch suggest --json` prints one object per line, in rank order, and nothing when
-/// there is no row; a line that does not parse is skipped.
+/// there is no row; a line that does not parse is skipped. The backlog's rows come first, each
+/// part in rank order, so `shown` is a prefix.
 pub fn parse_candidates(jsonl: &str) -> Candidates {
     let mut c = Candidates::default();
     for mut row in jsonl
@@ -248,6 +281,7 @@ pub fn parse_candidates(jsonl: &str) -> Candidates {
         c.rows.push(row);
     }
     c.uncovered.sort();
+    c.rows.sort_by_key(|r| !r.in_backlog());
     c
 }
 

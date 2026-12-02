@@ -299,11 +299,12 @@ impl Chain {
 
     /// The strip over the live registry and fleet-bench's snapshot, for a surface that holds
     /// neither (agent-web's Home head, `hub phone`). A surface that already holds them (the
-    /// hub's Flow line) builds the Rail once and calls `strip`.
-    pub fn live(queue: &Queue, now: i64) -> Chain {
+    /// hub's Flow line) builds the Rail once and calls `strip`. `backlog` is the caller's
+    /// Candidates read (`Candidates::backlog_at`), so every surface counts the backlog one way.
+    pub fn live(queue: &Queue, backlog: Option<usize>, now: i64) -> Chain {
         let pipeline = crate::pipeline::read();
         let stages = Stages::read();
-        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, now);
+        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, backlog, now);
         Chain::strip(&rail, &stages, queue, now)
     }
 
@@ -343,7 +344,8 @@ impl Chain {
                 continue;
             };
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            let snapshot = matches!(st.id.as_str(), "inbox" | "backlog");
+            // Only the inbox counts from the pipeline snapshot; the backlog's own staleness reads `-`.
+            let snapshot = st.id == "inbox";
             let (tone, why) = if r.count.is_none() {
                 (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
             } else if let Some(s) = r.stop.clone().or(held.clone()) {

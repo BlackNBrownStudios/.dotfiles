@@ -7,14 +7,26 @@ use crate::settings_live::{HoldRow, Holds};
 
 const NOW: i64 = 1_794_000_000; // mechanism: a fixed clock for the tests
 
+/// The agent backlog the candidates count in these tests.
+const BACKLOG: Option<usize> = Some(312);
+
 fn rail(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Rail {
-    Rail::build(Some(q), Some(read), st, NOW)
+    Rail::build(Some(q), Some(read), st, BACKLOG, NOW)
 }
 
 fn chain_of(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Chain {
+    chain_with(q, read, st, BACKLOG)
+}
+
+fn chain_with(
+    q: &Queue,
+    read: &Result<Option<Pipeline>, String>,
+    st: &Stages,
+    backlog: Option<usize>,
+) -> Chain {
     let ready = Ready::default();
     Chain::build(
-        &rail(q, read, st),
+        &Rail::build(Some(q), Some(read), st, backlog, NOW),
         st,
         &Feeds {
             queue: q,
@@ -61,10 +73,11 @@ fn each_count_is_the_rails_and_done_is_the_items_shipped_today() {
 
 #[test]
 fn an_unread_source_reads_dash_and_red_never_zero() {
-    // No snapshot: inbox and board have no count. A failed queue list: none of the queue's states do.
+    // No snapshot: inbox has no count. No candidates: board has none. A failed queue list: none of
+    // the queue's states do.
     let mut q = queue();
     q.errors.push(format!("{LIST_FAILED}: exit 1"));
-    let c = chain_of(&q, &Ok(None), &stages());
+    let c = chain_with(&q, &Ok(None), &stages(), None);
     assert_eq!(c.nodes.len(), 6);
     for n in &c.nodes {
         assert_eq!(n.count, None, "{} must not read 0", n.key);
