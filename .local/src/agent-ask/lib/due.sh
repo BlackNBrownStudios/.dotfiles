@@ -411,7 +411,7 @@ cmd_expire() {
       while IFS= read -r sid; do session_alive "$sid" && { live=1; break; }; done < <(ask_sessions "$f")
       [ -z "$live" ] || continue
       if [ "${ASK[parked_by]:-}" = idle ]; then
-        act=cancel why="closed: unanswered $((age / 86400))d with no session waiting; ask again when it matters"
+        act=cancel why="closed: unanswered $((age / 86400))d with no session waiting; post again only when a later step changes the question"
       else
         act=park why="idle $((age / 86400))d with no session waiting"
       fi

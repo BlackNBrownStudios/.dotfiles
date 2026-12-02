@@ -408,11 +408,37 @@ load 'fleet_dispatch_run_holds'
   unset UNITS_FREE SHARE_LET_GO
   # Load holds the app item and the share the game item: the load names the pass.
   pick_item "$fleet"$'\n'"$other" && fail "an item was picked"
-  [[ "$PICK_WHY" == "machine pace: fix-game (project share: "* ]] || fail "a pass load held read: $PICK_WHY"
+  [[ "$PICK_WHY" == "machine pace: 1 on project share, 1 on machine pace; fix-game (project share: "* ]] || fail "a pass load held read: $PICK_WHY"
   assert_equal "$(grep -c 'over the 0.99 pace, and no fleet worker takes it' <<<"$PICK_WHY")" 1
   # The negative control: with the share's item alone held, the share names the pass.
   pick_item "$fleet" && fail "the capped item was picked"
   [[ "$PICK_WHY" == "project share full: fix-game (project share: "* ]] || fail "a pass the share alone held read: $PICK_WHY"
+}
+
+# 2026-12-01 (ar-7272): two NotReady k3s nodes held every home-config item from 15:00 to 16:46 while starved
+# pools held the Unity ones, and the pass read "finding firing: hc-1453, db-423, db-463, 24 more": the
+# Stopped line said a finding would clear what the cluster held.
+@test "a held pass leads with the cause that held the most items and tallies each cause" {
+  local hc1='{"slug":"hc-1","project":"home-config"}' hc2='{"slug":"hc-2","project":"home-config"}' db='{"slug":"db-1","project":"game"}'
+  HOST_PROBE=()
+  load_findings() { FIRING=''; }
+  share_state() { :; }
+  share_why() { :; }
+  place_host() { return 1; }
+  fleet-shepherd() { echo "infra: k3s nodes red"; }
+  held_by() { [ "$(jq -r .project <<<"$1")" != game ] || echo "starved pool:unity"; }
+  TARGET=4 DRY=0 UNITS_FREE=4
+  unset SHARE_LET_GO
+  # The finding holds the first item, the cluster the next two: the cluster leads, counts first.
+  pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
+  assert_equal "$PICK_WHY" "cluster: 2 on infra: k3s nodes red, 1 on starved pool:unity; db-1 (starved pool:unity), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), every queue item waits"
+  assert_equal "$(held_clears "$(held_short "$PICK_WHY")")" "Clears when fleet-shepherd infra reads the k3s cluster green"
+  # Negative control: one cause alone gets no tally, as before.
+  pick_item "$hc1"$'\n'"$hc2" && fail "an item was picked"
+  assert_equal "$PICK_WHY" "cluster: hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), every queue item waits"
+  # A tie keeps the old order: the finding leads.
+  pick_item "$db"$'\n'"$hc1" && fail "an item was picked"
+  [[ "$PICK_WHY" == "finding firing: 1 on starved pool:unity, 1 on infra: k3s nodes red; db-1 "* ]] || fail "a tie read: $PICK_WHY"
 }
 
 # 2026-11-23 (ar-4499): 86 of 124 fleet Claude starts in 24h went out on the let-go, a light fleet item
@@ -437,6 +463,12 @@ load 'fleet_dispatch_run_holds'
   [[ "$PICK_WHY" == "finding firing: "* ]] || fail "a pass a finding held read: $PICK_WHY"
   assert_equal "$PICK_FULL" 0
   held_by() { :; }
+  # So does a red cluster holding cluster work: the pass is BLOCKED on it, not a full fleet (ar-7272).
+  fleet-shepherd() { echo "infra: k3s nodes red"; }
+  pick_item "$heavy"$'\n'"$fleet"$'\n''{"slug":"hc-1","project":"home-config"}' && fail "an item was picked past the cluster"
+  [[ "$PICK_WHY" == "cluster: "* ]] || fail "a pass the cluster held read: $PICK_WHY"
+  assert_equal "$PICK_FULL" 0
+  unset -f fleet-shepherd
   # Off the let-go pass the share's hold names it, as before.
   SHARE_LET_GO=0 pick_item "$heavy"$'\n'"$fleet" && fail "an item was picked off the let-go pass"
   [[ "$PICK_WHY" == "project share full: "* ]] || fail "a pass off the let-go read: $PICK_WHY"
