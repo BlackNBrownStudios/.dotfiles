@@ -46,14 +46,16 @@ in_force() {
     printf '%s' "$v"
 }
 
-# can_patch -> exit 0 when this login may change nodes, 1 when kubectl is missing, its kubeconfig has no
-# $CI_NODE_CONTEXT context or the API answers a definite no (the skip: a host that is not the
-# workstation), dying when the call itself fails (an expired login, an unreachable API), so the
-# workstation's timer goes red rather than skipping for good.
+# can_patch -> exit 0 when this login may change nodes; 1, with SKIP_WHY set, when kubectl is missing, this
+# host's kubeconfig holds no context at all (no cluster login: a fleet worker) or the API answers a
+# definite no (the skip: a host that is not the workstation). It dies when the call itself fails (an
+# expired login, an unreachable API, an unreadable kubeconfig, a kubeconfig whose contexts do not include
+# $CI_NODE_CONTEXT), so the workstation's timer goes red rather than skipping for good.
 can_patch() {
     local out err
-    command -v kubectl >/dev/null 2>&1 || return 1
-    kubectl config get-contexts "$CI_NODE_CONTEXT" >/dev/null 2>&1 || return 1
+    command -v kubectl >/dev/null 2>&1 || { SKIP_WHY="kubectl is not installed here"; return 1; }
+    out=$(kubectl config get-contexts -o name 2>&1) || die "cannot read this host's kubeconfig: $out"
+    [[ -n "$out" ]] || { SKIP_WHY="this host has no kubeconfig context"; return 1; }
     # can-i prints its yes or no on stdout (exit 1 for a no); any other failure has no answer there. Stderr
     # is kept apart, for the error text only: kubectl warns on it (a context with a namespace warns that
     # nodes have none), and a warning is never the answer. CAN_I_ERR is global so the EXIT trap sees it.
@@ -63,7 +65,7 @@ can_patch() {
     err=$(tr -s '\n' ' ' <"$CAN_I_ERR"); err=${err% }
     case "$out" in
         yes) return 0 ;;
-        no*) return 1 ;;
+        no*) SKIP_WHY="this account cannot patch nodes on $CI_NODE_CONTEXT"; return 1 ;;
         *) die "cannot ask $CI_NODE_CONTEXT whether this login may patch nodes: ${out:+$out; }${err:-no answer}" ;;
     esac
 }
@@ -96,7 +98,7 @@ lift() {
 cmd_apply() {
     local nodejson domain n want have changed=0 bad=0
     if ! can_patch; then
-        echo "ci-node: skipped, this account cannot patch nodes on $CI_NODE_CONTEXT (the workstation applies)"
+        echo "ci-node: skipped, $SKIP_WHY (the workstation applies)"
         return 0
     fi
     nodejson=$(kube get nodes -o json) || die "cannot read the nodes of $CI_NODE_CONTEXT"

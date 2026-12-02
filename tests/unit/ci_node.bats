@@ -25,8 +25,9 @@ setup() {
 args=" \$* "
 echo "\$*" >> "$SANDBOX/kubectl.log"
 case "\$args" in
-  *" config get-contexts "*) [ -e "$SANDBOX/nocontext" ] && { echo "error: context \"\${args##* get-contexts }\" not found" >&2; exit 1; }; echo "* home-k3s" ;;
-  *" auth can-i "*) [ -e "$SANDBOX/nswarn" ] && echo "Warning: resource 'nodes' is not namespace scoped" >&2; [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
+  *" config get-contexts "*) [ -e "$SANDBOX/badconfig" ] && { echo "error: error loading config file: yaml: line 3: mapping values are not allowed" >&2; exit 1; }; [ -e "$SANDBOX/nocontext" ] || { [ -e "$SANDBOX/othercontext" ] && echo other || echo home-k3s; } ;;
+  *" auth can-i "*) [ -e "$SANDBOX/othercontext" ] && { echo 'error: context "home-k3s" does not exist' >&2; exit 1; }
+    [ -e "$SANDBOX/nswarn" ] && echo "Warning: resource 'nodes' is not namespace scoped" >&2; [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
   *" get nodes "*) if [ -e "$SANDBOX/stale.json" ]; then cat "$SANDBOX/stale.json"; else cat "$NODES"; fi ;;
   *" taint node "*)
     set -- \${args##* taint node }
@@ -127,15 +128,29 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_equal "$(off_nodes)" ""
 }
 
-@test "a host whose kubeconfig has no cluster context skips and exits 0, asking no API" {
+@test "a host whose kubeconfig has no context at all skips and exits 0, asking no API" {
   touch "$SANDBOX/nocontext"
   "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
   run "$CN" apply
   assert_success
-  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_output "ci-node: skipped, this host has no kubeconfig context (the workstation applies)"
   assert_equal "$(off_nodes)" ""
-  run grep -c 'can-i' "$SANDBOX/kubectl.log"
-  assert_output 0
+  run cat "$SANDBOX/kubectl.log"
+  assert_output "config get-contexts -o name"
+}
+
+@test "a kubeconfig whose contexts lack the cluster's fails loudly instead of skipping" {
+  touch "$SANDBOX/othercontext"
+  run "$CN" apply
+  assert_failure
+  assert_output --partial "cannot ask home-k3s whether this login may patch nodes"
+}
+
+@test "an unreadable kubeconfig fails loudly instead of skipping" {
+  touch "$SANDBOX/badconfig"
+  run "$CN" apply
+  assert_failure
+  assert_output --partial "ci-node: cannot read this host's kubeconfig: error: error loading config file"
 }
 
 @test "a node with no ci taint is no CI node: its row is called stale and nothing is tainted" {
