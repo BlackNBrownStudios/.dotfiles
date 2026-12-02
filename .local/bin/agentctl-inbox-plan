@@ -2,6 +2,7 @@
 # agentctl-inbox-plan: plan each open board row tagged #plan, before anyone starts it.
 #
 #   agentctl-inbox-plan [--dry-run] [--project <name>] [--kick]
+#   agentctl-inbox-plan --backfill [--dry-run] [--project <name>] [--max <n>]
 #
 # Triage tags a row #plan when it is more than one small change; a person can tag one by hand.
 # Per row (INBOX_PLAN_MAX a pass, oldest first) one model call (the conf's MODEL) reads the row,
@@ -13,6 +14,13 @@
 # runner's unit, without waiting, when a row waits and its budget has room for the call; the inbox
 # sweep and fleet-dispatch's skip_exits call it after they tag rows. How it all fits: notes-cli
 # README, "Intake".
+#
+# --backfill briefs instead (notes-cli README, "The brief"): it takes the open agent rows the board
+# feed marks `unbriefed` (no #plan; those are the planner's), board by board, and writes only the
+# brief's missing keys, never the row's words, size, split or parent. --max caps the pass's model
+# calls (default INBOX_PLAN_MAX). A row the model cannot brief from its words, details and code is
+# refused as "needs info", never given an invented check, and later passes skip it until its words
+# change. A hand run in a window the human opened (README, "Proving the intake runners").
 #
 # A row the person asked for (#requested) is theirs to review: unless it carries #go, it is held
 # instead, `fleet-dispatch start --mode plan` opening a plan-mode session that writes a phased plan
@@ -51,7 +59,7 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
-DRY=0; ONLY=""; KICK=0; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""
+DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""
 SAY_PREFIX='inbox-plan'
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
@@ -64,6 +72,15 @@ WAITING_JQ='[.rows[] | select(.state == "open" and .id != null and (.text | test
   | select($only == "" or .project == $only)
   | select($seen[.project + "\t" + .text] | not)
   | .hold = (.requested == true and (.text | test("(^| )#go( |$)"; "i") | not))] | sort_by(.since // "") | .[]'
+
+# --backfill: the open agent rows with no brief (the feed's `unbriefed`, doctor's `no brief` test)
+# the record has not refused, and no #plan row (the planner's own), board by board, oldest first.
+# shellcheck disable=SC2016 # jq source, not shell
+BACKFILL_JQ='[.rows[] | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
+  | select(.text | test("(^| )#plan( |$)"; "i") | not)
+  | select($only == "" or .project == $only)
+  | select($seen[.project + "\t" + .text] | not)
+  | .hold = false] | sort_by(.project, .since // "") | .[]'
 
 # The open plan items of requested rows, each a session that waits on the person or is building
 # what they approved: what INBOX_PLAN_REVIEW_MAX counts.
@@ -140,6 +157,55 @@ split_fault() {
   return 1
 }
 
+# plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (README "The
+# brief"), or return 1 with BRIEF_FAULT set: the model's own refusal ("needs info", which goes to
+# the drop review, never an invented check), no goal, or no check. A backfill writes only the keys
+# the row lacks.
+plan_brief() {
+  local row="$1" ans="$2" no has goal
+  BRIEF_FAULT=""
+  no="$(jq -r '.refuse // "" | tostring' <<<"$ans" | clean 160)"
+  [ -z "$no" ] || { BRIEF_FAULT="needs info: $no"; return 1; }
+  has="$(jq -r '[.details[]? | capture("^(?<k>goal|check): ").k] | unique | join(" ")' <<<"$row")"
+  if [ "$BACKFILL" != 1 ] || [[ " $has " != *" goal "* ]]; then
+    goal="$(jq -r '.goal // "" | tostring' <<<"$ans" | clean 200)"
+    [ -n "$goal" ] || { BRIEF_FAULT="the plan had no goal"; return 1; }
+    dets=(--detail "goal: $goal")
+  fi
+  brief_lines ctx ctx 3; brief_lines out out 3
+  brief_lines approach approach "$([ "$BACKFILL" = 1 ] && echo 3 || echo 6)"
+  if [ "$BACKFILL" != 1 ] || [[ " $has " != *" check "* ]]; then
+    brief_lines checks check 3
+    [[ " ${dets[*]} " == *" check: "* ]] || { BRIEF_FAULT="the plan had no check"; return 1; }
+  fi
+  dets+=(--detail "src: inbox-plan $(date +%m%d)")
+}
+
+# brief_lines <answer key> <detail key> <max>: append up to <max> `<detail key>: <line>` details
+# from the answer's <answer key> list to the caller's dets (dynamic scope: plan_row's locals).
+brief_lines() {
+  local d
+  while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && dets+=(--detail "$2: $d"); done \
+    < <(jq -r --arg k "$1" --argjson n "$3" '[.[$k][]? | strings] | .[:$n][]' <<<"$ans")
+}
+
+# brief_row <project> <id> <lane> <raw> <text>: a backfill's one write, the brief lines in the
+# caller's dets under the row, its words untouched.
+brief_row() {
+  local p="$1" id="$2" lane="$3" raw="$4" text="$5" err
+  local -a lanes=()
+  [ "$lane" = agent ] && lanes=(--agent)
+  if [ "$DRY" = 1 ]; then
+    printf 'would brief [%s] %s:' "$p" "$id"; printf ' %q' "${dets[@]}"; echo; return 0
+  fi
+  if ! { err="$(notes ptask "$p" "${lanes[@]}" --exact edit "${dets[@]}" -- "$raw" 2>&1 1>&3)"; } 3>&1; then
+    refused "$p" "$(tail -n 1 <<<"${err:-not edited}" | clean 160)" "$text"; return 1
+  fi
+  PLANNED=$((PLANNED + 1))
+  notes ingest record --action planned --from "$p" --id "$id" --why "backfill: $(( ${#dets[@]} / 2 )) brief lines" -- "$text" >/dev/null \
+    || say "$p $id: not recorded as briefed"
+}
+
 # plan_row <row json> <board json>: one model call and its writes.
 plan_row() {
   local row="$1" board="$2" p id lane text raw details open epics epic repo sub prompt out rc wd err ans first
@@ -153,7 +219,8 @@ plan_row() {
   [ -n "$repo" ] && [ -d "$repo" ] || repo=""
   local -a lanes=() add=()
   [ "$lane" = agent ] && lanes=(--agent)
-  local code="$repo${sub:+/$sub}" types="$TYPES" project_epics
+  local code="$repo${sub:+/$sub}" types="$TYPES" project_epics backfill=""
+  [ "$BACKFILL" = 1 ] && backfill=1
   project_epics="$(epics_of "$p" "$epics")"
   # A template that does not render is this script's fault, not the row's: no refusal on the record.
   prompt_render_into prompt "$PLAN_PROMPT" || { say "$p $id: $PLAN_PROMPT did not render"; proof_why "$p $id: its prompt did not render"; FAILED=$((FAILED + 1)); return 1; }
@@ -179,15 +246,10 @@ plan_row() {
   ans="$(sed -n '/^INBOX-PLAN-START$/,/^INBOX-PLAN-END$/p' <<<"$out" | sed '1d;$d' | jq -c -n '[inputs | select(type == "object")] | .[:1][]' 2>/dev/null)"
   [ -n "$ans" ] || { refused "$p" "the model returned no plan" "$text"; return 1; }
 
-  local goal size new d r why
+  local size new d r why
   local -a dets=() rows=()
-  goal="$(jq -r '.goal // "" | tostring' <<<"$ans" | clean 200)"
-  [ -n "$goal" ] || { refused "$p" "the plan had no goal" "$text"; return 1; }
-  dets=(--detail "goal: $goal")
-  while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && dets+=(--detail "approach: $d"); done \
-    < <(jq -r '[.approach[]? | strings] | .[:6][]' <<<"$ans")
-  while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && dets+=(--detail "check: $d"); done \
-    < <(jq -r '[.checks[]? | strings] | .[:6][]' <<<"$ans")
+  plan_brief "$row" "$ans" || { refused "$p" "$BRIEF_FAULT" "$text"; return 1; }
+  [ "$BACKFILL" = 1 ] && { brief_row "$p" "$id" "$lane" "$raw" "$text"; return; }
   mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
   size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
@@ -274,16 +336,28 @@ hold_row() {
   HELD=$((HELD + 1))
 }
 
-main() {
+# parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL and INBOX_PLAN_MAX; returns 2 on a
+# bad one, and 1 after --help, which main ends the run on with 0.
+parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) DRY=1; shift ;;
       --project) ONLY="${2:-}"; shift 2 ;;
       --kick) KICK=1; shift ;;
-      -h|--help) sed -n '2,4p' "$0"; return 0 ;;
+      --backfill) BACKFILL=1; shift ;;
+      --max) MAX="${2:-}"; [ $# -ge 2 ] || { say "--max takes a number"; return 2; }; shift 2 ;;
+      -h|--help) sed -n '2,5p' "$0"; return 1 ;;
       *) say "unknown argument: $1"; return 2 ;;
     esac
   done
+  [ -z "$MAX" ] || [[ "$MAX" =~ ^[0-9]+$ ]] || { say "--max takes a number: $MAX"; return 2; }
+  [ -n "$MAX" ] && [ "$BACKFILL" = 0 ] && { say "--max goes with --backfill"; return 2; }
+  [ "$KICK$BACKFILL" = 11 ] && { say "--backfill is a hand run, never kicked"; return 2; }
+  [ -z "$MAX" ] || INBOX_PLAN_MAX="$MAX"
+}
+
+main() {
+  parse_args "$@"; case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
   local dir board rows rc=0 r row summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
@@ -292,7 +366,9 @@ main() {
     return 1
   fi
   board="$BOARD"
-  rows="$(jq -c --arg only "$ONLY" --argjson seen "$(seen)" "$WAITING_JQ" <<<"$board")"
+  local pick="$WAITING_JQ"
+  [ "$BACKFILL" = 1 ] && pick="$BACKFILL_JQ"
+  rows="$(jq -c --arg only "$ONLY" --argjson seen "$(seen)" "$pick" <<<"$board")"
   if grep -q '"hold":true' <<<"$rows"; then
     if open="$(agent-queue list --json --state active 2>/dev/null | jq -s "$REVIEWS_JQ" 2>/dev/null)" && [ -n "$open" ]; then
       slots=$((INBOX_PLAN_REVIEW_MAX - open))
@@ -355,6 +431,7 @@ main() {
     [ "$r" = 0 ] || rc=1
   done <<<"$rows"
   summary="planned $PLANNED, split into $SPLIT rows, refused $FAILED"
+  [ "$BACKFILL" = 1 ] && summary="briefed $PLANNED, refused $FAILED"
   [ "$HELD$KEPT" = 00 ] || summary="$summary, held $HELD for review, $KEPT waiting ($([ -n "$blind" ] && echo "queue unread" || echo "cap $INBOX_PLAN_REVIEW_MAX"))"
   [ "$GATED" = 0 ] || summary="$summary, $GATED gated"
   say "$summary"
