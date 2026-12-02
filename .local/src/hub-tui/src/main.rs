@@ -618,7 +618,7 @@ fn cards(args: Vec<String>) -> i32 {
             got(infra),
             got(tasks),
         );
-        (a.proposals, a.pipeline, a.boards) = (proposals, pipeline, boards);
+        (a.proposals, a.line.pipeline, a.boards) = (proposals, pipeline, boards);
         (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
     });
     a.read_home_cards_now();

@@ -93,7 +93,7 @@ pub fn set(v: Option<&str>) -> Option<String> {
 pub const ORIGIN_STORY: &str = "agent-queue";
 
 /// The stages the inbox page and the board channel read: intake's own lines ([`Event::new`]) and the row
-/// writes ([`Event::row`], stage `backlog`). Every other ledger stage the registry (`stages.json`) names is
+/// writes ([`Event::row`], stage `backlog`). Every other ledger stage the registry (`flow.json`) names is
 /// a chain step that `notes ingest record --stage` writes, so a stage added there stays off the page.
 const INTAKE_STAGES: [&str; 2] = ["intake", "backlog"];
 

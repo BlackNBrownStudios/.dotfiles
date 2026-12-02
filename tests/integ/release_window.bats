@@ -38,8 +38,11 @@ setup() {
 project_repo_path() { [ "$1" = game ] && printf '%s' "$REPO"; }
 project_release_version() { git -C "$REPO" tag -l 'v*' --sort=-v:refname | head -n 1; }
 project_release_tags_since() { git -C "$REPO" tag -l 'v*'; }
-project_field() { return 0; }
+project_field() { [ "$1/$2" = game/artifactStore ] && echo .github/actions/artifact/artifact.py; return 0; }
 EOF
+  # The game's home-store lister: run 5 holds no tested-sha pin, so the cut is at its head.
+  mkdir -p "$REPO/.github/actions/artifact"
+  printf 'import sys\n' > "$REPO/.github/actions/artifact/artifact.py"
   export RELEASE_CUT_CONF="$FX/conf.json"
   echo '{"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", "tests": {"workflow": "test.yml", "title": "Tests (all)"}}}' > "$RELEASE_CUT_CONF"
 
@@ -65,7 +68,6 @@ case "$*" in
   *matching-refs/tags/*) j="$(git -C "$ORIGIN" tag -l v1.2.0 | jq -Rsc 'split("\n") | map(select(. != "") | {ref: "refs/tags/\(.)"})')" ;;
   "run list"*cut.yml*) j='[]' ;;
   "run list"*test.yml*) j='[{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
-  *runs/5/artifacts*) j='{"artifacts":[]}' ;;
   *) echo "gh stub: $*" >&2; exit 1 ;;
 esac
 jq -r "$q" <<<"$j"

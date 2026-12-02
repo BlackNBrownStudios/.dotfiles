@@ -237,9 +237,10 @@ J
   stub claude-acct 'exit 2'
   run gate
   assert_output --partial 'account usage unreadable (claude-acct room --json gave no answer); load 99.00'
+  # A check that prints no hold line (the real one always prints it on exit 1) is a switch nobody can read.
   stub agent-hold 'exit 1'
   run gate
-  assert_output 'held (agent-hold dispatch)'
+  assert_output 'held (agent-hold dispatch) by agent-hold: agent-hold check dispatch failed, so the switch cannot be read'
   stub agent-hold 'echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load 72.9; no new sessions"; exit 1'
   run gate
   assert_output 'held (agent-hold dispatch) by binks: load 72.9; no new sessions'

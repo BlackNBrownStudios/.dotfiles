@@ -893,11 +893,13 @@ impl App {
     }
 
     /// The flow strip's inbox and agent backlog are fleet-bench's snapshot, a file with no watch on it: read
-    /// on entering Home or Queue, on `r` and on the tick while one is shown.
+    /// on entering Home or Queue, on `r` and on the tick while one is shown, with the stages and their holds.
     pub fn read_pipeline(&mut self) {
         if self.pipeline_read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
+                let stages = hub_core::stage_switch::Stages::read();
+                let _ = tx.send(Msg::Stages(Box::new(stages)));
                 let _ = tx.send(Msg::Pipeline(hub_core::pipeline::read()));
             });
         }

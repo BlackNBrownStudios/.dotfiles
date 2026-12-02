@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # store-sync-age - is the ~/.agent store sync current, and with --notes the ~/.notes one?
 #
-#   store-sync-age [--max-min N] [--peers] [--notes] [sync.log]
+#   store-sync-age [--max-min N] [--origin] [--peers] [--notes] [sync.log]
 #
 # store-sync logs a COMPLETE line each time origin (Forgejo) took HEAD, pushed or already up to
 # date; BACKUP, SKIP and ERROR lines mean it did not reach Forgejo. Exit 0 when the newest COMPLETE
@@ -13,14 +13,17 @@
 # the watch sees a stuck worker; one that does not answer is fleet-liveness's. --notes also judges
 # this machine's notes store (store-sync --store notes keeps its log outside the vault) the same
 # way: on 2026-11-20 a zero-byte object stopped every notes sync for a day while this read ~/.agent only.
+# --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not red:
+# fleet-dispatch reads it before placing on a worker and before counting a worker miss (ar-7271).
 set -uo pipefail
 
-max_min=30 peers=0 notes=0
+max_min=30 peers=0 notes=0 origin=0
 log="${AGENT_SYNC_LOG:-$HOME/.agent/.sync/sync.log}"
 notes_log="${NOTES_SYNC_LOG:-$HOME/.local/state/notes-sync/sync.log}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --max-min) [ $# -ge 2 ] || { echo "store-sync-age: --max-min needs a number" >&2; exit 2; }; max_min="$2"; shift 2 ;;
+    --origin) origin=1; shift ;;
     --peers) peers=1; shift ;;
     --notes) notes=1; shift ;;
     -*) echo "store-sync-age: unknown flag $1" >&2; exit 2 ;;
@@ -42,7 +45,7 @@ local_age() {
   # A merge-item last resort kept this side's copy of an item and the other side's as a file here
   # (store-sync keep_ours): the sync goes on, but a write one host made is lost until settled.
   local lost; lost=("${log%/*}"/lost/*)
-  if [ -e "${lost[0]}" ]; then
+  if [ "$origin" = 0 ] && [ -e "${lost[0]}" ]; then
     echo "${what}store sync lost a side: ${#lost[@]} item copy(s) the merge could not keep, first ${lost[0]/#"$HOME"/\~}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (QUEUE.md, Troubleshooting)"
     return 1
   fi

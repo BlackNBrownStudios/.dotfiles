@@ -77,6 +77,7 @@ row_done_items() {
 # row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
 unstart_orphans() {
   local items landed board feed owners prof name key lane first now slug marker tag out flag=() seen=''
+  ! settle_held || return 0
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
   # A row an active item or a gated board row owns (row_owned: its row, its takes, or its plan's live chain) is no orphan.

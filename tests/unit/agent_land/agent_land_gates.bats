@@ -632,6 +632,26 @@ EOF
   assert_output --partial 'landed #42'
 }
 
+# The land stage's one switch is its hold (flow.json, stage_held land): no merge while it stands, but one it grants
+# (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
+@test "the land hold stops every merge before the checks, and a grant to the item lets that one land (ar-7247)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  "$HOLD" set land --kind resource --by coordinator "release freeze"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'agent-land: hold failed: land is held: land since'
+  assert_output --partial 'by coordinator: release freeze. Nothing merged: wait for agent-hold release land'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  # Negative control: the same PR lands once the hold grants the item by a name grant-names gives it.
+  "$HOLD" grant land "$(agent-queue grant-names ship | cut -d' ' -f1)"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   item ship

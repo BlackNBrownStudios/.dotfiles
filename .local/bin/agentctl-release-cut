@@ -34,6 +34,8 @@ CUT_HEADROOM=300
 # Re-sends of one version's failed cut at the same commit after a main-side change (cut_inputs);
 # past this the lane pages and waits for a newer green run, since an unrelated change also counts.
 CUT_RESENDS=2
+# Seconds one artifact-store lister call may take before green_sha calls the store unreadable.
+STORE_SECS=60
 # The local minute, in the `cut=` stamp's own format, so the two compare as strings.
 NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 
@@ -69,16 +71,23 @@ repo_of() {
   dir="$(project_repo_path "$1" 2>/dev/null)" && origin_on_github "$dir" && origin_repo "$dir"
 }
 
-# green_sha REPO WORKFLOW TITLE: the commit the newest green full run on main tested: its
-# tested-sha-<sha> artifact (a pinned night), else its head (playground scripts/ci/tested-runs.py).
+# green_sha NAME REPO WORKFLOW TITLE: the commit the newest green full run on main tested: its
+# tested-sha-<sha> artifact (a pinned night) in the project's home artifact store, through the
+# artifactStore lister its project-map tracker declares in its clone, else its head (playground
+# scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no green run:
+# GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
 green_sha() {
-  local id head tested
-  read -r id head < <(gh run list -R "$1" --workflow "$2" --branch main --status success -L 40 \
+  local id head tested store
+  read -r id head < <(gh run list -R "$2" --workflow "$3" --branch main --status success -L 40 \
     --json databaseId,displayTitle,headSha \
-    --jq "first(.[] | select(.displayTitle == \"$3\")) | \"\(.databaseId) \(.headSha)\"") || return 1
+    --jq "first(.[] | select(.displayTitle == \"$4\")) | \"\(.databaseId) \(.headSha)\"") || return 1
   [ -n "${id:-}" ] || return 1
-  tested="$(gh api "repos/$1/actions/runs/$id/artifacts" \
-    --jq '[.artifacts[].name | select(startswith("tested-sha-")) | ltrimstr("tested-sha-")][0] // empty')" || return 1
+  store="$(project_field "$1" artifactStore)"
+  [ -n "$store" ] || { echo "release-cut: $1: declares no artifactStore in project-map.json, so its tested sha cannot be read" >&2; return 1; }
+  store="$(project_repo_path "$1")/$store"
+  tested="$(GITHUB_REPOSITORY="$2" timeout "$STORE_SECS" python3 -I "$store" ls tested-sha- --run "$id")" ||
+    { echo "release-cut: $1: artifact store ls tested-sha- --run $id failed" >&2; return 1; }
+  tested="$(awk 'NR == 1 { sub(/^tested-sha-/, "", $1); print $1 }' <<<"$tested")"
   printf '%s' "${tested:-$head}"
 }
 
@@ -161,7 +170,7 @@ cut_release() {
     0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
     2) fail "$name $ver: cannot ask GitHub whether tag $ver exists"; return 1 ;;
   esac
-  sha="$(green_sha "$repo" "$tw" "$tt")" && [ -n "$sha" ] || {
+  sha="$(green_sha "$name" "$repo" "$tw" "$tt")" && [ -n "$sha" ] || {
     fail "$name $ver: no green $tt run on main to cut at ($why)"
     notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but main has no green $tt run."
     return 1
@@ -237,7 +246,7 @@ cut_release() {
 # them all; 1 while one is not in a green run yet, or GitHub cannot say.
 patch_ready() {
   local name="$1" ver="$2" repo="$3" cfg="$4" fix sha st
-  sha="$(green_sha "$repo" "$(jq -r '.tests.workflow' <<<"$cfg")" "$(jq -r '.tests.title' <<<"$cfg")")" && [ -n "$sha" ] || return 1
+  sha="$(green_sha "$name" "$repo" "$(jq -r '.tests.workflow' <<<"$cfg")" "$(jq -r '.tests.title' <<<"$cfg")")" && [ -n "$sha" ] || return 1
   for fix in $5; do
     # ahead or identical: the green commit has the fix; behind or diverged: not yet.
     st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \

@@ -51,9 +51,12 @@ panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
 claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; }
 
-# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago.
+# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
+# no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight
+# such an item read as just started and reap left it (fleet_dispatch_reap_partial.bats red at 00:02 UTC).
 past_reap_grace() {
   local t
+  [ -n "$1" ] || return 0
   t=$(date -d "$1" +%s 2>/dev/null) || return 1
   [ $(( $(date +%s) - t )) -ge "$DISPATCH_REAP_GRACE" ]
 }
@@ -243,8 +246,8 @@ host_lost() {
   if [ -z "${REAP_HOST[$h]+set}" ]; then
     REAP_HOST[$h]=0
     if fleet_host_run "$h" true >/dev/null 2>&1 || [ $? -ne 255 ]; then rm -f "$f"
-    elif ! store-sync-age >/dev/null 2>&1; then
-      # No witness of our own link: the store has not reached origin in 30 minutes (store-sync-age), so a
+    elif [ -n "$(store_split_why)" ]; then
+      # No witness of our own link: the store has not reached origin in 30 minutes (store_split_why), so a
       # worker that does not answer may be this machine cut off (2026-09-08: 21h of link loss): no miss is
       # counted, and one past DISPATCH_HOST_DEAD after the last starts the run again.
       logline "reap: fleet worker $h did not answer, and this machine has not synced the store in 30 minutes either: no miss counted"
@@ -328,6 +331,11 @@ item_ask() {
     END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
 }
 
+# settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
+# (merged -> done) into land, so the one switch stops both. No row is closed or handed back, and once it is released
+# the next pass settles them (close_row, settle_row, unstart_orphans). Nothing is logged: `stopped` and Home show the hold.
+settle_held() { stage_held land >/dev/null; }
+
 # close_row <slug> [open] [item json] -- an item with a row, done ok, whose row is still started (or, with `open`, not
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
@@ -336,6 +344,7 @@ item_ask() {
 # refuses (an open child row) goes the same way: its first error line is logged, keyed on the row so a changing error is one fact.
 close_row() {
   local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
@@ -398,6 +407,7 @@ close_row() {
 # so is a row a newer item names (row_newer_item).
 settle_row() {
   local it row prof project lane key flag=()
+  ! settle_held || return 0
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r '.state + "/" + (.status // "")' <<<"$it")" = done/ok ] && return 0
   [ "$(jq -r .state <<<"$it")" = "done" ] || return 0

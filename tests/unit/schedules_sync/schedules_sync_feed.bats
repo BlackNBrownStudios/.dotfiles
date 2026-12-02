@@ -20,51 +20,14 @@ print(json.dumps({"today": a[a.index("--today") + 1], "entries": n, "rows": [{"r
 P.A.two  2025-11-10  ucp-1 leak'
 }
 
-# zip_art <id> <member> <text> [<member> <text> ...]: artifact <id>'s zip, served at its /zip path
-zip_art() {
-  local id="$1"; shift
-  python3 - "$GHD/$(key "repos/o/game/actions/artifacts/$id/zip")" "$@" <<'EOF'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1], "w") as z:
-    for name, text in zip(sys.argv[2::2], sys.argv[3::2]):
-        z.writestr(name, text)
-EOF
-}
-
-# The nightly 50 uploaded its summary and suite output; 51, newer, skipped (no summary).
+# The nightly 50 stored its summary and suite output in the home store; 51, newer, skipped (no summary).
+# o/game's clone has a stub artifact.py lister: `ls "" --run N` prints run N's artifacts (the
+# entries of store/N), `get <name> --run N --dir D` copies that artifact's files into D, and a
+# listed name that is not a directory fails its get; every call is logged to store/calls.
 nightly_artifacts() {
-  echo '{"artifacts":[]}' | serve 'repos/o/game/actions/runs/51/artifacts?per_page=100&page=1'
-  serve 'repos/o/game/actions/runs/50/artifacts?per_page=100&page=1' <<'EOF'
-{"artifacts":[{"id":7,"name":"playmode-summary"},{"id":8,"name":"test-runs-playmode-1"},
- {"id":9,"name":"test-runs-editmode"},{"id":10,"name":"ui-shots-1"},{"id":11,"name":"test-runs-playmode-2","expired":true}]}
-EOF
-  zip_art 7 summary.txt 'ok    A  ==> 3/5 passed, 0 failed, 2 known red, 0 skipped
-FAIL  B  ==> 1/3 passed, 1 failed, 1 known red, 0 skipped
-NOT RUN C  never started' durations.txt '12 P.A'
-  zip_art 8 suite-1/A.txt '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one
-  KNOWN    P.B.four (2.5s)
-  Passed   P.A.one (0.3s)
-==> 3/5 passed' suite-1/batch-1.txt '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one
-==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.two' \
-    run/editor.log '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.Log.ignored
-  KNOWN    P.Log.ignored (1.0s)'
-  zip_art 9 suite-2/E.txt '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.E.three("a b")
-  KNOWN    P.E.five("x (y)") (10.0s)
-  KNOWN    P.B.four (2.4s)'
-}
-
-nightly_runs() {
-  runs "$(gh_run 51 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success 1 workflow_dispatch '' 'Tests (all)')" \
-       "$(gh_run 50 .github/workflows/test.yml 2025-11-05T10:01:00Z completed failure 1 schedule '' 'Tests (all)')" \
-       "$(gh_run 49 .github/workflows/test.yml 2025-11-05T09:00:00Z completed failure 1 push '' 'Tests (affected)')" \
-       "$(gh_run 48 .github/workflows/test.yml 2025-11-04T10:01:00Z completed cancelled 1 schedule '' 'Tests (all)')" "$@" | page1
-}
-
-# A clone whose artifact.py is a stub lister: `ls "" --run N` prints run N's artifacts, `get <name> --run N --dir D`
-# copies that artifact's files into D; every call is logged. Run 50 holds the nightly, 51 nothing.
-store_artifacts() {
   local c="$SANDBOX/clone" s="$SANDBOX/clone/store"
-  mkdir -p "$c/.github/actions/artifact" "$s/51" "$s/50/playmode-summary" "$s/50/test-runs-playmode-1/suite-1"
+  mkdir -p "$c/.github/actions/artifact" "$s/51" "$s/50/playmode-summary" "$s/50/test-runs-playmode-1/suite-1" \
+    "$s/50/test-runs-playmode-1/run" "$s/50/test-runs-editmode/suite-2" "$s/50/ui-shots-1"
   cat > "$c/.github/actions/artifact/artifact.py" <<'PY'
 import os, shutil, sys
 a = sys.argv[1:]
@@ -81,9 +44,25 @@ elif os.path.isdir(os.path.join(d, a[1])):
 else:
     sys.exit("artifact: no such artifact " + a[1])
 PY
-  printf 'ok  A  ==> 3/5 passed, 0 failed, 2 known red, 0 skipped\n' > "$s/50/playmode-summary/summary.txt"
-  printf '==> known red now passes, take it off q.txt: P.A.one\n  KNOWN    P.B.four (2.5s)\n' > "$s/50/test-runs-playmode-1/suite-1/A.txt"
+  printf '%s\n' 'ok    A  ==> 3/5 passed, 0 failed, 2 known red, 0 skipped' 'FAIL  B  ==> 1/3 passed, 1 failed, 1 known red, 0 skipped' \
+    'NOT RUN C  never started' > "$s/50/playmode-summary/summary.txt"
+  echo '12 P.A' > "$s/50/playmode-summary/durations.txt"
+  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one' '  KNOWN    P.B.four (2.5s)' \
+    '  Passed   P.A.one (0.3s)' '==> 3/5 passed' > "$s/50/test-runs-playmode-1/suite-1/A.txt"
+  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one' \
+    '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.two' > "$s/50/test-runs-playmode-1/suite-1/batch-1.txt"
+  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.Log.ignored' \
+    '  KNOWN    P.Log.ignored (1.0s)' > "$s/50/test-runs-playmode-1/run/editor.log"
+  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.E.three("a b")' \
+    '  KNOWN    P.E.five("x (y)") (10.0s)' '  KNOWN    P.B.four (2.4s)' > "$s/50/test-runs-editmode/suite-2/E.txt"
   jq --arg c "$c" '.paths = {($c): "game"} | .trackers.game.artifactStore = ".github/actions/artifact/artifact.py"' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+}
+
+nightly_runs() {
+  runs "$(gh_run 51 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success 1 workflow_dispatch '' 'Tests (all)')" \
+       "$(gh_run 50 .github/workflows/test.yml 2025-11-05T10:01:00Z completed failure 1 schedule '' 'Tests (all)')" \
+       "$(gh_run 49 .github/workflows/test.yml 2025-11-05T09:00:00Z completed failure 1 push '' 'Tests (affected)')" \
+       "$(gh_run 48 .github/workflows/test.yml 2025-11-04T10:01:00Z completed cancelled 1 schedule '' 'Tests (all)')" "$@" | page1
 }
 
 # night_file <sha> <json>: o/game's config/ci/nightly.json on main, as the contents API answers it
@@ -398,7 +377,7 @@ night_file() {
   run jq -c '.repos | map([.repo, .base, .error, .report.today, .report.entries, .report.rows[0].row, .files])' "$QUAR"
   assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"quarantine.py":"q1","quarantine.txt":"q2"}]]'
   # 51 has no summary (a skipped night), so 50 is the last nightly; an editor.log is not read,
-  # an expired artifact is not asked for, and a test named in a batch and alone counts once.
+  # and a test named in a batch and alone counts once.
   run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing, .nightly.now_passing_tests, .nightly.logs, .no_summary]' "$QUAR"
   assert_output '[50,3,3,["P.A.one","P.A.two","P.E.three(\"a b\")"],2,["51:1"]]'
   # the quarantined tests results.py marked KNOWN (failed), once each; a test in neither list did not run
@@ -407,13 +386,11 @@ night_file() {
   # a repo with no quarantine is no lane, and is asked again a day later, not every pass
   run jq -c '.absent' "$QUAR"
   assert_output '{"o/empty":"2025-11-06T12:00:00Z"}'
-  run grep -c 'artifacts/11' "$GHD/calls"
-  assert_output 0
 
   : > "$GHD/calls"
   TZ=UTC run "$SUBJECT"
   assert_success
-  # warm: an unchanged listing is a 304, no blob, artifact or zip is asked again, o/empty waits
+  # warm: an unchanged listing is a 304, no blob is asked again, o/empty waits
   run grep -E 'scripts/test|blobs/q|artifacts' "$GHD/calls"
   assert_output 'repos/o/game/contents/scripts/test?ref=main (conditional)'
   run jq -c '.repos[0] | [.nightly.run_id, .nightly.now_passing, .report.entries, .error]' "$QUAR"
@@ -428,13 +405,12 @@ night_file() {
   assert_output 0
 }
 
-@test "quarantine: a repo with an artifactStore reads the nightly's test-runs from the store, never GitHub's artifacts API" {
-  game_files; quarantine_files; nightly_runs
-  store_artifacts
+@test "quarantine: the nightly's test-runs come from the store, never GitHub's artifacts API" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"
   assert_success
-  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing_tests, .nightly.known_tests, .nightly.logs, .no_summary, .error]' "$QUAR"
-  assert_output '[50,2,["P.A.one"],["P.B.four"],1,["51:1"],null]'
+  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.logs, .no_summary, .error]' "$QUAR"
+  assert_output '[50,3,2,["51:1"],null]'
   run grep -c 'artifacts' "$GHD/calls"
   assert_output 0
   run cat "$SANDBOX/clone/store/calls"
@@ -450,9 +426,18 @@ night_file() {
   assert_output '[50,null]'
 }
 
-@test "negative control: an artifactStore the map cannot place in a clone is the lane's error, and GitHub is not asked instead" {
+@test "negative control: a repo with no artifactStore has no nightly read, and GitHub's artifacts API is never asked" {
   game_files; quarantine_files; nightly_runs
-  store_artifacts
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.nightly, .error, (.no_summary | length > 0)]' "$QUAR"
+  assert_output '[null,null,true]'
+  run grep -c 'artifacts' "$GHD/calls"
+  assert_output 0
+}
+
+@test "negative control: an artifactStore the map cannot place in a clone is the lane's error, and GitHub is not asked instead" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
   jq '.paths = {}' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
   TZ=UTC run "$SUBJECT"
   assert_success
@@ -466,12 +451,12 @@ night_file() {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"
   assert_success
-  # a newer nightly with a summary whose zip is gone
-  echo '{"artifacts":[{"id":12,"name":"playmode-summary"}]}' | serve 'repos/o/game/actions/runs/52/artifacts?per_page=100&page=1'
+  # a newer nightly whose listed summary cannot be fetched
+  mkdir -p "$SANDBOX/clone/store/52" && touch "$SANDBOX/clone/store/52/playmode-summary"
   nightly_runs "$(gh_run 52 .github/workflows/test.yml 2025-11-06T11:00:00Z completed success 1 workflow_dispatch '' 'Tests (all)')"
   TZ=UTC run "$SUBJECT"
   assert_success
-  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .report.entries, (.error | test("Not Found"))]' "$QUAR"
+  run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .report.entries, (.error | test("no such artifact"))]' "$QUAR"
   assert_output '[50,3,2,true]'
   # a report that fails is the lane's error too, never a blank
   blob o/game q1b 'import sys; sys.exit("quarantine.txt:3: needs a date")'

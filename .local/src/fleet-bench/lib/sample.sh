@@ -300,12 +300,12 @@ bench_prom() {
         ($pd[] | ([.origins[] | select(.origin != "unrecorded")] | first) as $o | select($o != null) | [{kpi: "prio_default", subject: $o.origin}, 1])),
       gauge("agent_bench_vital"; "The front-page KPIs from BENCH_VITALS, by the question each answers; the value is its row. Read each one from agent_bench_kpi.";
         vitals($vitals) | to_entries[] | [{question: .value.question, kpi: .value.kpi}, .key]),
-      gauge("agent_chain_wip"; "Items at each step of the work chain now, from the state files.";
-        $pl.steps[] | [{step}, .wip]),
+      gauge("agent_chain_wip"; "Items at each step (a stage-registry state) of the work chain now, from the state files, and at each stage that counts one: promote the rows the queue cap held in 24h, dispatch what could start.";
+        ($pl.steps[] | [{step}, .wip]), ($pl.stages[]? | [{stage}, .wip])),
       gauge("agent_chain_age_ratio"; "Each step'"'"'s age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.";
         $pl.steps[] | [{step}, .ratio]),
-      gauge("agent_chain_score"; "Each step'"'"'s measure over its bound (fleet-bench pipeline): an age p90, the rows admission held in 24h, or the minutes dispatch has been held; 1 or more is over.";
-        $pl.steps[] | [{step}, .score]),
+      gauge("agent_chain_score"; "Each step'"'"'s or stage'"'"'s measure over its bound (fleet-bench pipeline): a step'"'"'s age p90, the rows the queue cap held from promote in 24h, or the minutes dispatch has been held; 1 or more is over.";
+        ($pl.steps[] | [{step}, .score]), ($pl.stages[]? | [{stage}, .score])),
       gauge("agent_chain_moves"; "Items each step took in and let out over the last hour, from the record.";
         $pl.steps[] | {step} as $l | (["in", .in_1h], ["out", .out_1h]) | [$l + {dir: .[0]}, .[1]]),
       gauge("agent_chain_drift"; "Queue items the record and the queue folders place at different steps.";

@@ -147,6 +147,10 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     if r.absent {
         out.push(Line::styled("inbox, agent backlog: no snapshot", p.bad()));
     }
+    // The stage registry or its holds: every stage arrow reads stopped, and this says why.
+    if let Some(e) = &r.stages_error {
+        out.push(Line::styled(format!("stages: {e}"), p.bad()));
+    }
     out
 }
 
@@ -177,10 +181,14 @@ fn detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
 }
 
 fn width(n: &Node) -> usize {
-    [UnicodeWidthStr::width(n.label), count(n).len(), n.sub.len()]
-        .into_iter()
-        .max()
-        .unwrap_or(0)
+    [
+        UnicodeWidthStr::width(n.label.as_str()),
+        count(n).len(),
+        n.sub.len(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0)
 }
 
 fn pad(text: String, w: usize) -> String {
@@ -261,8 +269,8 @@ mod tests {
 
     fn node(key: &'static str, label: &'static str, count: &str, sub: &str) -> Node {
         Node {
-            key,
-            label,
+            key: key.into(),
+            label: label.into(),
             count: Some(count.into()),
             sub: sub.into(),
             hot: false,
@@ -303,7 +311,7 @@ mod tests {
                 node("backlog", "agent backlog", "1234", "p90 18.8d"),
                 q,
                 run,
-                node("needs", "needs you", "7", "p90 1.2d"),
+                node("waiting", "needs you", "7", "p90 1.2d"),
                 node("done", "done 24h", "299", "24h"),
             ],
             worst: 2,
@@ -349,7 +357,7 @@ mod tests {
     fn the_headline_leads_under_the_title_and_the_new_steps_draw_in_order() {
         let mut r = rail();
         r.headline = Some("Bottleneck: dispatch, stopped 1h04m (106% of 1h): slots.".into());
-        r.nodes.insert(2, node("admission", "promote", "0", "0%"));
+        r.nodes.insert(2, node("promote", "promote", "0", "0%"));
         r.nodes
             .insert(4, node("dispatch", "dispatch", "21", "106%"));
         r.worst = 4;
@@ -440,5 +448,10 @@ mod tests {
         assert_eq!(t[1], "inbox, agent backlog: snapshot cannot be read");
         assert_eq!(t[2], "inbox, agent backlog: no snapshot");
         assert!(t[4].contains('-') && !t[4].contains('0'), "{t:?}");
+        r.stages_error = Some("holds: denied".into());
+        assert_eq!(
+            text(&r, &LineView::default(), 80)[3],
+            "stages: holds: denied"
+        );
     }
 }
