@@ -12,8 +12,6 @@
 
 // The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
 const SETTINGS_LIVE_MS = 15e3;
-// How long the toast of a click stays, in ms: a UI timer, there is no event to end it.
-const SETTINGS_TOAST_MS = 10e3;
 
 const slive = {
   // The switches, the last refusal per section, the action waiting on its second click ("kind:arg") and the one write in flight.
@@ -30,16 +28,13 @@ let settingsToastTimer = 0;
 
 // A hold and its release are rows of the typed action table (hub_core::action_table), not routes of
 // their own: `/api/action/<LIVE_ACTIONS[kind]>`.
-const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release", "stage-hold": "hold-set", "stage-release": "hold-release" };
+const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release" };
 const LIVE_ROUTES = { pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
 // What stops work or silences a check asks twice.
-const LIVE_ASKS = new Set(["pause", "release", "stage-hold", "stage-release", "watch-pause"]);
+const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
 const liveReq = (kind, arg) => ({
   hold: () => ({ target: (slive.draft.holdResource || "").trim() || "dispatch", hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
   release: () => ({ target: arg }),
-  // A stage's Hold takes the hours and reason from the Hold form under Holds.
-  "stage-hold": () => ({ ...liveReq("hold"), target: arg }),
-  "stage-release": () => ({ target: arg }),
   pause: () => ({ reason: slive.draft.pauseReason.trim() }),
   resume: () => ({}),
   mode: () => ({ mode: arg }),
@@ -49,7 +44,7 @@ const liveReq = (kind, arg) => ({
   unquarantine: () => ({ name: arg }),
 })[kind]();
 // The section a write's refusal shows under.
-const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind.startsWith("stage") ? "stage" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
+const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
 
 // A button, or for a dangerous one its second click: "Sure?" with a way out.
 function liveButton(kind, arg, label, cls = "btn") {
@@ -70,7 +65,6 @@ const LIVE_TOAST = {
     return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
   hold: (w, arg, req) => (w?.holds?.error ? null : { text: `${req.target === "dispatch" ? "Dispatch" : req.target} held for ${req.hours} hours (was ${req.target === "dispatch" ? "running" : "free"}).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } }),
-  "stage-hold": (w, arg, req) => (w?.stages?.error ? null : { text: `Stage ${arg} held for ${req.hours} hours (was running).`, undo: { kind: "stage-release", arg, body: { target: arg } } }),
   resume: (w) => {
     const p = w?.pause;
     if (!p || p.error || !p.paused) return null;
@@ -81,7 +75,7 @@ const LIVE_TOAST = {
 function settingsShowToast(t) {
   clearTimeout(settingsToastTimer);
   slive.toast = t;
-  if (t) settingsToastTimer = setTimeout(() => { slive.toast = null; settingsRender(); }, SETTINGS_TOAST_MS);
+  if (t) settingsToastTimer = setTimeout(() => { slive.toast = null; settingsRender(); }, TOAST_MS);
 }
 
 const settingsToast = () => slive.toast
@@ -132,22 +126,9 @@ function settingsHolds(h) {
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
 }
 
-// Each pipeline stage's switch (hub_core::stage_switch): one row per stage of the registry, held or
-// running. Hold and Release write the stage's agent-hold resource, the one `stage_held` reads.
-function settingsStages(s) {
-  if (!s.rows.length) return liveRead("the stage registry", s.error || "it lists no stage");
-  const rows = s.rows.map((r) => {
-    const h = r.held;
-    const state = s.error ? `<span class="bad">unknown</span>` : h ? `<span class="warn">held</span>` : "running";
-    const act = s.error ? "" : !h ? liveButton("stage-hold", r.hold, "Hold") : h.can_release ? liveButton("stage-release", r.hold, "Release") : `<span class="muted">its holder releases it</span>`;
-    return `<tr>${labelCell("stage", esc(r.stage), "n")}${labelCell("from -> to", esc(r.path), "muted")}${labelCell("state", state)}` +
-      `${labelCell("by", esc(h?.by || "-"), "muted")}${labelCell("since", esc(h?.since || "-"), "n")}${labelCell("until", esc(h?.until || "-"), "n")}` +
-      `${labelCell("why", esc(h ? shownFull(h.reason) : ""), "wrap")}${labelCell("", act)}</tr>`;
-  }).join("");
-  return (s.error ? `<div class="panel down">${esc(s.error)}: every stage reads as stopped.</div>` : "") +
-    `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">stage</th><th>from -&gt; to</th><th data-role="glance">state</th><th>by</th><th data-role="glance">since</th><th>until</th><th>why</th><th></th></tr>${rows}</table></div>` +
-    liveMsg("stage") + `<div class="muted fold">A stage's Hold lasts the hours, with the reason, set in the Hold form under Holds; the same resource as <code>agent-hold set &lt;stage&gt;</code>.</div>`;
-}
+// A stage's switch sits on its connector in Flow (flow.js `railSwitch`); Settings keeps the one line
+// that says so, and the Holds list below still shows a stage's hold with the rest.
+const settingsStages = () => `<div class="panel muted">Each stage's switch is on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>; a held one shows under Holds.</div>`;
 
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
 // status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
@@ -172,11 +153,11 @@ async function settingsRenew() {
 }
 
 function settingsSwitches(d) {
-  const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn") || d.stages.rows.some((r) => r.held);
-  const bad = [d.pause.error, d.mode.error, d.holds.error, d.stages.error].some(Boolean);
+  const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
+  const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
   return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() +
-    secHead("settings-stages", "Stages", d.stages.rows.length || null, d.stages.error ? "bad" : d.stages.rows.some((r) => r.held) ? "warn" : "", "h3") + settingsStages(d.stages) +
+    secHead("settings-stages", "Stages", null, "", "h3") + settingsStages() +
     secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 

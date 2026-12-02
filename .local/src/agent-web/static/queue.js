@@ -543,6 +543,7 @@ function qRailPick(key) {
 }
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
+  if (railClick(t, qfl.data?.line, () => qst.render())) return;
   const point = t.closest("[data-rail]");
   if (point) { qRailPick(point.dataset.rail); return; }
   const stuck = t.closest("[data-qstuck]");

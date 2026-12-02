@@ -463,6 +463,76 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!(r.head.unwrap().key, "promote");
 }
 
+/// A rail with promote held by the human, land by a session's claim, and dispatch paused by a gate.
+fn switched() -> Rail {
+    let row = |resource: &str, can_release| crate::settings_live::HoldRow {
+        resource: resource.into(),
+        by: "human".into(),
+        until: "Dec 01 14:00".into(),
+        reason: crate::display::Shown::note("held from Flow"),
+        can_release,
+        ..Default::default()
+    };
+    let holds = Holds {
+        rows: vec![row("promote", true), row("land", false)],
+        ..Holds::default()
+    };
+    let mut q = queue();
+    q.verdict = Some(Verdict {
+        paused: Some("no account has room".into()),
+        ..Verdict::default()
+    });
+    let reg = agent_core::stages::fixture();
+    build(Some(&q), None, &Stages::of(Ok(reg), &holds))
+}
+
+#[test]
+fn each_link_switch_says_what_a_click_does() {
+    let r = switched();
+    let at = |k: &str| {
+        let l = link_at(&r, k);
+        (l.state, l.switch, l.hold.as_str())
+    };
+    assert_eq!(at("intake"), (LinkState::On, Toggle::Hold, "intake"));
+    assert_eq!(at("promote"), (LinkState::Held, Toggle::Release, "promote"));
+    // A session's claim: only its holder lifts it.
+    assert_eq!(at("land"), (LinkState::Held, Toggle::Locked, "land"));
+    // A gate pause has no switch: a hold would change nothing it shows.
+    assert_eq!(
+        at("dispatch"),
+        (LinkState::Paused, Toggle::None, "dispatch")
+    );
+    let json = serde_json::to_value(link_at(&r, "promote")).unwrap();
+    assert_eq!(
+        (json["switch"].as_str(), json["hold"].as_str()),
+        (Some("release"), Some("promote"))
+    );
+}
+
+#[test]
+fn a_held_link_names_who_since_until_and_why_and_unread_holds_leave_no_switch() {
+    let stop = link_at(&switched(), "promote").stop.clone().unwrap();
+    assert!(
+        stop.starts_with("held by human since ")
+            && stop.contains(" until Dec 01 14:00: held from Flow"),
+        "{stop}"
+    );
+    // NEGATIVE CONTROL: holds that cannot be read leave no link a switch.
+    let unread = Stages::of(
+        Ok(agent_core::stages::fixture()),
+        &Holds {
+            error: Some("denied".into()),
+            ..Holds::default()
+        },
+    );
+    let r = build(None, None, &unread);
+    assert!(
+        r.links.iter().all(|l| l.switch == Toggle::None),
+        "{:?}",
+        r.links
+    );
+}
+
 #[test]
 fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
     let mut reg = agent_core::stages::fixture();

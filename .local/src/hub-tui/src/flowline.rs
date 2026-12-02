@@ -7,7 +7,7 @@
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
-use hub_core::flow::{Link, LinkState, Node, Pick, Rail, Trouble};
+use hub_core::flow::{Link, LinkState, Node, Pick, Rail, Toggle, Trouble};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -235,6 +235,13 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
         out.push(Line::styled(
             format!("{} {}: {s}", l.state.as_str().to_uppercase(), l.label),
             st,
+        ));
+    }
+    // The hub writes no hold; its switch is agent-web's Flow, or `agent-hold` here.
+    if l.switch == Toggle::Locked {
+        out.push(Line::styled(
+            "  a session's claim: its holder releases it",
+            p.dim(),
         ));
     }
     out.push(Line::styled(
@@ -479,6 +486,8 @@ mod tests {
             owner: "fleet-dispatch".into(),
             count,
             state: LinkState::On,
+            hold: key.into(),
+            switch: Toggle::Hold,
             stop: None,
             held: None,
             hot: false,
@@ -653,6 +662,18 @@ mod tests {
         r.links[1].stop = Some("held by human since Dec 01 10:00: verify".into());
         r.open = "promote".into();
         let t = text(&r, &LineView::default(), 80);
+        assert!(
+            !t.iter().any(|l| l.contains("its holder releases it")),
+            "{t:?}"
+        );
+        r.links[1].switch = Toggle::Locked;
+        let locked = text(&r, &LineView::default(), 80);
+        assert!(
+            locked
+                .iter()
+                .any(|l| l == "  a session's claim: its holder releases it"),
+            "{locked:?}"
+        );
         assert!(t.iter().any(|l| l.contains("PROMOTE 12 held")), "{t:?}");
         assert!(
             t.iter()
