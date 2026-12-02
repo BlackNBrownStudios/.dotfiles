@@ -16,13 +16,14 @@
 # README, "Intake".
 #
 # --backfill briefs instead (notes-cli README, "The brief"): it takes the open agent rows the board
-# feed marks `unbriefed` (no #plan; those are the planner's), board by board, and writes only the
-# brief's missing keys, never the row's words, size, split or parent. --max caps the pass's model
-# calls (default INBOX_PLAN_MAX). A row the model cannot brief from its words, details and code is
-# refused as "needs info", never given an invented check, and later passes skip it until its words
-# or detail lines change. A doing row is left alone: the session working it owns its brief. A hand
-# run in a window the human opened (README, "Proving the intake runners"): it reports no outcome for
-# the runner, and a needs-info refusal does not fail it.
+# feed marks `unbriefed`, those aimed at a later release included (no #plan; those are the
+# planner's), board by board, and writes only the brief's missing keys, never the row's words,
+# size, split or parent. --max caps the pass's model calls (default INBOX_PLAN_MAX). A row the
+# model cannot brief from its words, details and code is refused as "needs info", never given an
+# invented check, and later passes skip it until its words or detail lines change. A doing row is
+# left alone: the session working it owns its brief. A hand run in a window the human opened
+# (README, "Proving the intake runners"): it reports no outcome for the runner, and a needs-info
+# refusal does not fail it.
 #
 # A row the person asked for (#requested) is theirs to review: unless it carries #go, it is held
 # instead, `fleet-dispatch start --mode plan` opening a plan-mode session that writes a phased plan
@@ -80,9 +81,10 @@ WAITING_JQ='[.rows[] | select(.state == "open" and .id != null and (.text | test
 DETAILS_SIG='def sig: "\((.details // []) | length)/\((.details // []) | join("\n") | length)";'
 # --backfill: the open agent rows with no brief (the feed's `unbriefed`, doctor's `no brief` test;
 # not doing, a session owns that one) the record has not refused with these details, and no #plan
-# row (the planner's own), board by board, oldest first.
+# row (the planner's own), board by board, oldest first. The feed's `later` rows too (read_board
+# --later): doctor counts a row aimed at a later release, and it is dispatched once that opens.
 # shellcheck disable=SC2016 # jq source, not shell
-BACKFILL_JQ="$DETAILS_SIG"'[.rows[] | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
+BACKFILL_JQ="$DETAILS_SIG"'[(.rows[], .later[]?) | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
   | select(.text | test("(^| )#plan( |$)"; "i") | not)
   | select($only == "" or .project == $only)
   | select($seen[.project + "\t" + .text + "\t" + sig] | not)
@@ -379,7 +381,9 @@ main() {
   local dir board rows rc=0 r row summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
-  if ! read_board; then
+  local -a feed=()
+  [ "$BACKFILL" = 1 ] && feed=(--later)
+  if ! read_board "${feed[@]}"; then
     [ "$KICK$DRY$BACKFILL" != 000 ] || proof_report "$NAME" FAILED
     return 1
   fi
