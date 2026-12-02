@@ -835,6 +835,9 @@ struct FeedSprint {
     queued: bool,
     /// When a queued sprint starts, `YYYY-MM-DDTHH:MM`: the cut of the window before it.
     start: Option<String>,
+    /// The sessions dispatch may run its rows in at once (`--slots`, [`crate::window::set_slots`]);
+    /// `None` when it was locked without them.
+    slots: Option<u32>,
     /// The rows the window holds, as they stand.
     tasks: Vec<crate::window::Task>,
     /// The ids of the open version's unstarted agent-lane rows the window does not hold
@@ -1000,6 +1003,7 @@ fn feed_sprint(
         locked: frame.locked.map(moment),
         queued: frame.queued,
         start: frame.start.map(moment),
+        slots: frame.slots,
         remaining_weight: tasks.iter().filter(|t| t.is_open()).map(|t| t.weight).sum(),
         tasks: tasks.to_vec(),
         uncommitted: uncommitted.to_vec(),

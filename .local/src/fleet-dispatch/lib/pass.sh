@@ -11,6 +11,7 @@ held_short() {
   # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
   sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
     s/,? (queue item [^ ]+|every queue item) waits$//
+    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
     s/, runs out [^,]* at this rate//
     s/ \([^)]*\)//g' <<<"$1"
 }
@@ -25,7 +26,7 @@ pass_gate() {
     *"human is not away"*) echo "the human is here"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(finding firing|cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns

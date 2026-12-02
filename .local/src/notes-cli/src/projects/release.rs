@@ -961,11 +961,13 @@ pub(super) fn cadence_for_dir(dir: &Path, stage: &str) -> i64 {
 /// With `hours`, lock it as a sprint of that many hours instead ([`crate::window::lock_sprint`]),
 /// replacing an earlier snapshot; with `queue` too, lock a sprint queued behind the open one:
 /// the version it names, or `""` for the one after the last queued ([`crate::window::queue_sprint`]).
+/// With `slots`, the sprint locked carries them ([`crate::window::set_slots`]), refused before
+/// anything is written when every open sprint's slots would pass the live target.
 pub fn commit_window(
     p: &Profile,
     log: &Logger,
     name: &str,
-    hours: Option<f64>,
+    (hours, slots): (Option<f64>, Option<u32>),
     queue: Option<&str>,
     writer: &crate::project_tasks::Writer,
 ) -> Result<()> {
@@ -990,13 +992,15 @@ pub fn commit_window(
             max / 60.0
         );
         let now = chrono::Local::now().naive_local();
-        let l = if let Some(q) = queue {
-            let target = match q {
-                "" => None,
-                v => Some(parse_version(v).ok_or_else(|| {
-                    anyhow::anyhow!("--queue takes a version like v0.5.6, not {v:?}")
-                })?),
-            };
+        let target = match queue {
+            None | Some("") => None,
+            Some(v) => Some(parse_version(v).ok_or_else(|| {
+                anyhow::anyhow!("--queue takes a version like v0.5.6, not {v:?}")
+            })?),
+        };
+        let relock = if queue.is_some() { target } else { Some(cur) };
+        slots_room(&dir, slots, relock, now)?;
+        let l = if queue.is_some() {
             if let Some(t) = target {
                 crate::window::refuse_relock(&dir, t, writer)?;
             }
@@ -1019,21 +1023,17 @@ pub fn commit_window(
         } else {
             String::new()
         };
+        if let Some(n) = slots {
+            crate::window::set_slots(&dir, l.version, n)?;
+        }
+        let slotted = slots.map_or_else(String::new, |n| format!(", {n} slot(s)"));
         let msg = format!(
-            "{name} {v}: {} row(s) committed of capacity {}, cut {cut}{queued} (replaced {}; {} pinned row(s) too heavy, left out)",
+            "{name} {v}: {} row(s) committed of capacity {}, cut {cut}{queued}{slotted} (replaced {}; {} pinned row(s) too heavy, left out)",
             l.rows, l.capacity, l.replaced, l.pinned_left_out
         );
         log.info("projects", &msg);
         println!("{msg}");
         extend_focus(&dir, l.cut)?;
-        if !crate::window::runs_sprints(&dir) {
-            let w = format!(
-                "{name} is not on focus now, so the board shows no sprint for it; \
-                 `notes projects --prio {name} --set focus` makes it one"
-            );
-            log.warn("projects", &w);
-            eprintln!("warning: {w}");
-        }
         return Ok(());
     }
     let ix = crate::epics::Index::of(&dir, Some(cur));
@@ -1053,6 +1053,63 @@ pub fn commit_window(
         None => println!("{name} {v} already has its window snapshot"),
     }
     Ok(())
+}
+
+/// Refuse a `--slots` lock that would pass the live target, before anything is written: the slots
+/// every other project's sprints hold plus this one's, where `relock` (the open version, or the one
+/// `--queue` names) holds none of its old ones.
+fn slots_room(
+    dir: &Path,
+    slots: Option<u32>,
+    relock: Option<V>,
+    now: chrono::NaiveDateTime,
+) -> Result<()> {
+    let Some(n) = slots else { return Ok(()) };
+    let mine = n.max(crate::window::slots_held(dir, relock, now));
+    crate::window::slots_fit(others_slots(dir, now)?, mine, live_target()?)
+}
+
+/// The slots every other project's sprints hold ([`crate::window::slots_held`]), across every
+/// profile, each project read once: what a `--slots` lock of project `dir` adds to.
+fn others_slots(dir: &Path, now: chrono::NaiveDateTime) -> Result<u32> {
+    let me = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut seen = std::collections::HashSet::from([me]);
+    let mut held = 0;
+    for name in crate::config::all_profile_names()? {
+        let Ok(p) = crate::config::resolve(Some(&name)) else {
+            continue;
+        };
+        for (_, summary) in crate::daily::discover_project_dirs(&p) {
+            let Some(d) = summary.parent() else { continue };
+            if seen.insert(fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())) {
+                held += crate::window::slots_held(d, None, now);
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// The live target dispatch fills to now (`fleet-dispatch headroom --json`'s `target`), which the
+/// open sprints' slots may not pass. Unreadable is an error, never a default, so no lock
+/// oversubscribes it unseen.
+fn live_target() -> Result<u32> {
+    use anyhow::Context as _;
+    let out = std::process::Command::new("fleet-dispatch")
+        .args(["headroom", "--json"])
+        .output()
+        .context(
+            "cannot run `fleet-dispatch headroom --json` for the live target --slots fits in",
+        )?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).with_context(|| {
+        format!(
+            "`fleet-dispatch headroom --json` printed no JSON (exit {}), so --slots has no live target to fit in",
+            out.status
+        )
+    })?;
+    v.get("target")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|t| u32::try_from(t).ok())
+        .ok_or_else(|| anyhow::anyhow!("`fleet-dispatch headroom --json` has no target, so --slots has no live target to fit in"))
 }
 
 /// The marker on a version note written for a tag no sheet version was planned as: a hotfix

@@ -444,7 +444,21 @@ pipeline_flow_fixture() {
   rm "$BENCH_PASSES"; echo "[$(lt 100)] outcome=WORKED started queue item f0" > "$SANDBOX/activity.log"
   run "$SUBJECT" pipeline --json
   run jq -c '.stages[] | select(.stage == "dispatch") | .why' <<<"$output"
-  assert_output 'null'
+  assert_output '[]'
+}
+
+# hub-core's Step reads why as a list (pipeline.rs), and serde's default covers a missing key, not a null:
+# one null why made the whole snapshot unreadable on the Queue tab's Pipeline view.
+@test "pipeline: every step's and stage's why is a list, empty when nothing is tallied, never null" {
+  pipeline_fixture
+  run "$SUBJECT" pipeline --json
+  assert_success
+  json=$output
+  run jq -c '[(.steps + .stages)[] | select(.why | type != "array") | (.step // .stage)]' <<<"$json"
+  assert_output '[]'
+  # NEGATIVE CONTROL: the check sees a null why when one is there
+  run jq -c '(.stages[] | select(.stage == "dispatch") | .why) = null | [(.steps + .stages)[] | select(.why | type != "array") | (.step // .stage)]' <<<"$json"
+  assert_output '["dispatch"]'
 }
 
 @test "pipeline: the dispatch stop reason reaches the snapshot whole, past the 160 the stop line keeps (ar-4985)" {

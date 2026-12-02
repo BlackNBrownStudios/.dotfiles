@@ -1,6 +1,6 @@
 //! `notes phone` as the real binary against a throwaway HOME: each verb on a temp daily note,
 //! the exit 3 miss that leaves the note byte-identical, two adds started together, carry-over by
-//! `notes today` and the `notes doctor` line.
+//! `notes today` and the `notes doctor` lines (phone section, daily headings).
 
 use std::fs;
 use std::path::PathBuf;
@@ -233,5 +233,37 @@ fn doctor_warns_on_prose_and_duplicates_in_the_section() {
     assert!(
         line.contains("not checkboxes") && line.contains("duplicate"),
         "{line}"
+    );
+}
+
+#[test]
+fn doctor_warns_when_a_dated_note_lacks_focus() {
+    let h = Home::new("headings");
+    let line = |h: &Home| {
+        let out = h.run(&["doctor"]);
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find(|l| l.contains("daily headings"))
+            .unwrap_or_default()
+            .to_string()
+    };
+    h.write_note("2026-01-02", "# day\n\n## Focus\n- [ ] a\n");
+    let ok = line(&h);
+    assert!(
+        ok.starts_with("✓") && ok.contains("every note has Focus"),
+        "{ok}"
+    );
+
+    h.write_note("2026-01-03", "# day\n\n## Due\n- [ ] a\n");
+    // a file whose name is not a date is not a daily note, so it is never counted
+    h.write_note("scratch", "# no focus here\n");
+    let bad = line(&h);
+    assert!(
+        bad.starts_with("⚠") && bad.contains("1 note(s) missing Focus: 2026-01-03"),
+        "{bad}"
+    );
+    assert!(
+        !bad.contains("scratch") && !bad.contains("2026-01-02"),
+        "{bad}"
     );
 }

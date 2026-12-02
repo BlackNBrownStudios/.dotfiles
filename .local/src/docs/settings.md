@@ -207,6 +207,19 @@ Each stage of the work flow's registry (`~/.config/agentctl/stages.json`, its fi
 
 The intake hold replaced the `intake.open` setting (P3 of plan lib-caller-sh-69-caller-hand-breezy-prism, ar-7247), and a machine-level switch (`runner.<n>.ENABLED`, `agentctl pause`, the machine mode) is not a stage switch: the registry's `not_stages` names them.
 
+### Stage switches
+
+Each stage of the work flow's registry (`~/.config/agentctl/stages.json`, its fixture `tests/fixtures/stages/stages.json`) names one agent-hold resource, its `hold`, and that hold is the stage's only switch: `agent-hold set <res> "<why>"` stops the stage, `agent-hold release <res>` restarts it, and the Holds row above sets either. Shell readers ask through `.local/lib/stage-hold.sh` (`stage_held <stage>`), and the notes gate through `config::intake_held`. A registry that cannot be read, or a stage it names no hold for, reads as held. `fleet-dispatch stopped` adds one line per held stage, each with how it clears (with `--json`, objects carrying `stage`).
+
+| Stage | Hold | What stops while it is held | What still passes |
+| --- | --- | --- | --- |
+| intake | `intake` | every new agent row on every board (`notes` gate, "intake is closed for every board") | the person's own words (`--want`), a story row of an item already started, a plan phase |
+| promote | `promote` | every automatic board -> queue move: the run's fill, adopt and judge, a hand `fleet-dispatch fill`, pull-after, the trainee floor, skip_exits; each skipped row is one `promote held` ledger event | the human's own Start or promote (`fleet-dispatch start`/`promote` under the human's caller, `caller_start`), logged as passing |
+| dispatch | `dispatch` | starts only: run, kick, unpark and `start_jobs` start nothing; the pass still tops the queue up to the low water (`held_fill`) unless promote is held too | a hand `fleet-dispatch start`, which reads no dispatch hold |
+| land | `land` | `agent-land` merges nothing (a granted item still lands), and settle closes no row and hands none back (the registry folds settle into land); a later pass picks them up | nothing |
+
+The intake hold replaced the `intake.open` setting (P3 of plan lib-caller-sh-69-caller-hand-breezy-prism, ar-7247), and a machine-level switch (`runner.<n>.ENABLED`, `agentctl pause`, the machine mode) is not a stage switch: the registry's `not_stages` names them.
+
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
 ## Apps
