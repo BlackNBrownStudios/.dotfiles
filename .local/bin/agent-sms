@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# agent-sms: print the newest SMS verification code sent to an agent phone.
+#
+# The agent phones sit on the mac-mini's USB. The adb shell user holds READ_SMS, so the
+# phone's SMS provider is read with `content query` over adb: no app on the phone, and Doze
+# does not stop it. Only the phones in the allowlist are read (~/.config/agent-sms/phones,
+# one "<serial> <name>" a line), so a phone plugged in for any other reason, the person's
+# own carry phone included, is never read. Run from another machine, it reaches the phones
+# over ssh to $AGENT_SMS_HOST; the device filters on --since, so only texts newer than that
+# leave the phone, and only the code is printed, never a text.
+#
+# Usage:
+#   agent-sms [--since 10m|1h|30s|<epoch-ms>] [--match <regex>] [--timeout <secs>]
+#   agent-sms --status        each listed phone: reachable, and its SIM state
+#
+# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout);
+#       2 usage or allowlist error; 3 no listed phone answered.
+set -euo pipefail
+
+PHONES_FILE="${AGENT_SMS_PHONES:-$HOME/.config/agent-sms/phones}"
+HOST="${AGENT_SMS_HOST:-mac-mini}"
+# Seconds between reads while --timeout waits. adb offers no push signal for a new SMS,
+# so a bounded poll is the only way to wait for one.
+POLL_SECS="${AGENT_SMS_POLL_SECS:-5}"
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+die() { echo "agent-sms: $1" >&2; exit "${2:-2}"; }
+
+since="10m" match="" timeout="" status=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --since) since="${2:?--since needs a value}"; shift 2 ;;
+    --match) match="${2:?--match needs a value}"; shift 2 ;;
+    --timeout) timeout="${2:?--timeout needs a value}"; shift 2 ;;
+    --status) status=true; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+done
+
+# since_ms <spec>: epoch milliseconds for "30s", "2m", "1h" ago, or an epoch-ms value as is.
+since_ms() {
+  local now; now=$(date +%s)
+  [[ "$1" =~ ^[0-9]+[smh]?$ ]] || return 1
+  case "$1" in
+    *s) echo $(( (now - ${1%s}) * 1000 )) ;;
+    *m) echo $(( (now - ${1%m} * 60) * 1000 )) ;;
+    *h) echo $(( (now - ${1%h} * 3600) * 1000 )) ;;
+    *) [ "${#1}" -ge 13 ] || return 1; echo "$1" ;;
+  esac
+}
+
+[ -r "$PHONES_FILE" ] || die "no phone allowlist at $PHONES_FILE"
+PHONES=()   # bash 3.2 (macOS /bin/bash) has no mapfile
+while read -r serial name _; do
+  [ -n "${name:-}" ] && PHONES+=("$serial $name")
+done < <(sed 's/#.*//' "$PHONES_FILE")
+[ "${#PHONES[@]}" -gt 0 ] || die "the allowlist $PHONES_FILE lists no phone"
+[ -z "$timeout" ] || [[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout takes whole seconds"
+SINCE_MS=$(since_ms "$since") || die "--since takes 30s, 2m, 1h or epoch milliseconds"
+
+# Read the phones here when this machine's adb sees a listed one, else over ssh to $HOST.
+local_adb=false
+if [ "$HOST" = local ]; then
+  local_adb=true
+elif command -v adb >/dev/null 2>&1; then
+  attached=$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" {print $1}')
+  for p in "${PHONES[@]}"; do
+    grep -qxF "${p%% *}" <<< "$attached" && { local_adb=true; break; }
+  done
+fi
+
+# phone_shell <serial> <device-command>: run a command in the phone's shell.
+phone_shell() {
+  if $local_adb; then
+    adb -s "$1" shell "$2"
+  else
+    ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "adb -s $(printf %q "$1") shell $(printf %q "$2")"
+  fi
+}
+
+if $status; then
+  rc=0
+  for p in "${PHONES[@]}"; do
+    serial=${p%% *} name=${p#* }
+    if sim=$(phone_shell "$serial" 'getprop gsm.sim.state' 2>/dev/null); then
+      echo "$name $serial adb=ok sim=${sim//$'\r'/}"
+    else
+      echo "$name $serial adb=missing"; rc=3
+    fi
+  done
+  exit "$rc"
+fi
+
+# newest_code: the code in the newest matching text on any listed phone, or nothing.
+# Returns 3 when no listed phone answered.
+newest_code() {
+  local p rows="" out answered=false
+  local query="content query --uri content://sms/inbox --projection date:body --where 'date>$SINCE_MS' --sort 'date DESC'"
+  for p in "${PHONES[@]}"; do
+    out=$(phone_shell "${p%% *}" "$query" 2>/dev/null) || continue
+    answered=true
+    rows+=$(awk '
+      /^Row: [0-9]+ date=[0-9]+, body=/ {
+        if (d != "") print d "\t" b
+        sub(/^Row: [0-9]+ date=/, ""); d = $0; sub(/,.*/, "", d)
+        b = $0; sub(/^[0-9]+, body=/, "", b); next
+      }
+      d != "" { b = b " " $0 }
+      END { if (d != "") print d "\t" b }
+    ' <<< "${out//$'\r'/}")$'\n'
+  done
+  $answered || return 3
+  local date body code
+  while IFS=$'\t' read -r date body; do
+    [ -n "$date" ] || continue
+    if [ -n "$match" ] && ! grep -qiE -- "$match" <<< "$body"; then continue; fi
+    # A 6-digit run first (most codes), else any 4-8 digit run; neither part of a longer number.
+    code=$(grep -oE '(^|[^0-9])[0-9]{6}([^0-9]|$)' <<< "$body" | head -1 | tr -cd '0-9') || true
+    [ -n "$code" ] || code=$(grep -oE '(^|[^0-9])[0-9]{4,8}([^0-9]|$)' <<< "$body" | head -1 | tr -cd '0-9') || true
+    if [ -n "$code" ]; then echo "$code"; return 0; fi
+  done < <(sort -t$'\t' -k1,1nr <<< "$rows")
+  return 1
+}
+
+deadline=$(( $(date +%s) + ${timeout:-0} ))
+while :; do
+  rc=0; newest_code || rc=$?
+  [ "$rc" -eq 0 ] && exit 0
+  [ "$rc" -eq 3 ] && die "no listed phone answered (agent-sms --status)" 3
+  [ "$(date +%s)" -lt "$deadline" ] || exit 1
+  sleep "$POLL_SECS"
+done
