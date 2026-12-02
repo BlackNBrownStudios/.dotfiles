@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# QUEUE.md (private overlay, ~/.config/agentctl/) defines eight rows of ARCHITECTURE.md's Flows
-# table: Work flow, Queue states, Admission, the Fleet lease, Doors, Outbox to
+# QUEUE.md (private overlay, ~/.config/agentctl/) defines seven rows of ARCHITECTURE.md's Flows
+# table: Queue states, Admission, the Fleet lease, Doors, Outbox to
 # board, Red triage and Alert ownership. Its Proposals section is no Flows row: no watch could
 # probe it (QUEUE.md "Proposals"). Each test here reads
 # one section's enumerable facts (a state, a source, a verb, a default, a lane) and the code that
@@ -42,14 +42,6 @@ doc_states() {
   active=$(sed -nE 's/^ACTIVE="([a-z ]+)"$/\1/p' "$AQ")
   [ -n "$active" ]
   run diff <(doc_states) <(printf '%s\n' $active done | sort)
-  assert_success
-}
-
-@test "Work flow: the flow diagram walks the same queue states as the States table" {
-  local line
-  line=$(section 'The flow: inbox to ledger' | grep -m1 'queue item:')
-  [ -n "$line" ]
-  run diff <(sed -E 's/.*queue item: //; s/ \([^)]*\)//g; s#/<date>/##; s/ (->|or) /\n/g' <<<"$line" | sort) <(doc_states)
   assert_success
 }
 
