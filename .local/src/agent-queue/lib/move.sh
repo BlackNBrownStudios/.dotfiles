@@ -196,10 +196,13 @@ cmd_move() {
     return 0
   fi
   [ "$to" = done ] && [ "$status" = ok ] || return 0
-  close_row_on_item "$slug" "$dest"
-  close_plan_rows_on_item "$slug" "$dest"
+  close_done_rows "$slug" "$dest"
   pull_after "$slug" "$dest"
 }
+
+# close_done_rows <slug> <file> -- the rows an item closed ok closes: its own (close_row_on_item) and, on a plan with
+# nothing left to run, the plan's (close_plan_rows_on_item).
+close_done_rows() { close_row_on_item "$@"; close_plan_rows_on_item "$@"; }
 
 # close_plan_rows_on_item <slug> <file> -- an item closed ok on a plan with nothing left to run closes the plan's
 # `rows:` line (plan_rows_due), its PR or the item as proof. agent-land closes them after it ticks the last phase,
