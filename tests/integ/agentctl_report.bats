@@ -163,12 +163,17 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: b holds the fleet lease until 10:00 (on origin)' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'idle'
   assert_equal "$(field detail)" 'b holds the fleet lease until 10:00 (on origin)'
+  # The fire was the holder's run: liveness here reads lease_skip, and a start here ends it.
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/alpha/lease_skip")" 'b holds the fleet lease until 10:00 (on origin)'
+  "$AGENTCTL_BIN" report --name alpha --lifecycle start
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/lease_skip" ]
   # No machine known to hold the lease is a fault: maybe no machine runs the lane.
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'error'
   # The lease held here and no pause: the gate failed, and the detail counts the skips.
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'skipped on the lease holder (1 in a row)'
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/lease_skip" ]
   : > "$AGENTCTL_STATE_DIR/PAUSED"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'paused'

@@ -458,7 +458,9 @@ _skip_kvs() {
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
     lease=${lease%%$'\n'*}
     case $lrc in
-        1) printf '%s\n' state=idle "detail=${lease#fleet-lease: }" ;;
+        # lease_skip: this fire was the holder's run, so liveness here does not hold it to one (_lease_skipped).
+        1) printf '%s\n' state=idle "detail=${lease#fleet-lease: }"
+           { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
         2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
     esac
     if [ "$lrc" != 0 ] || [ "$(settings_runner_enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
@@ -470,6 +472,17 @@ _skip_kvs() {
     n=$((n + 1))
     { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
     printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
+}
+
+# _lease_skipped <name> <fired>: exit 0 when the timer's newest fire (epoch) was skipped here because another
+# machine held the lane's lease (lease_skip, written by the stop hook, removed by a start). That fire was the
+# holder's run, judged by the holder's own liveness. The fleet lease moves to the peer with the most headroom
+# (fleet-lease PREFER_*), so the new holder's own record of a lane can be days older than the lane's last run,
+# or missing: it paged "never reported an outcome" for each lane the old holder ran (ar-2940). Systemd's
+# Result=exec-condition cannot say this: a restart of the user manager resets it to success.
+_lease_skipped() {
+    local t
+    [ -n "$2" ] && t=$(stat -c %Y "$STATE_DIR/$1/lease_skip" 2>/dev/null) && [ $(($2 - t)) -le 60 ]
 }
 
 # _skip_standing <name>: exit 0, printing the liveness fault, once its skip_streak reaches
@@ -563,7 +576,7 @@ cmd_report() {
             # different fixes and looked identical before. A run that STARTS declares
             # PENDING and is expected to overwrite it.
             _outcome_seed "$name"
-            rm -f "$STATE_DIR/$name/skip_streak"
+            rm -f "$STATE_DIR/$name/skip_streak" "$STATE_DIR/$name/lease_skip"
             _ledger_start "$name"
             STATUS_PUBLISH_ASYNC=1 ;;
         stop)
@@ -1029,6 +1042,8 @@ _leases_held() {
 #     no other trace
 # A start the pause skipped (Result=exec-condition) is the pause working, not a fault, while
 # the pause is on and for a day after the skipped fire; past that the missed run is a fault.
+# A singleton whose newest fire was skipped here while another machine held its lease is out of
+# scope (_lease_skipped): that fire ran on the holder of the time, though this machine holds it now.
 # Fails closed: an empty roster, or nobody reporting, is exit 1, because "no runner reports"
 # looks exactly like "the reporting broke".
 cmd_liveness() {
@@ -1075,6 +1090,7 @@ cmd_liveness() {
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
+        [ "$(kv_get SCOPE <<<"$conf")" = singleton ] && _lease_skipped "$n" "$fired" && continue
         [ "${held[${lease:-fleet}]}" = 1 ] && [ "$paused" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
