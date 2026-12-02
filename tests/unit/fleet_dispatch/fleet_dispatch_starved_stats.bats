@@ -267,11 +267,17 @@ load 'main'
 
 # ar-7280: a project-scoped hold names its projects in the lead and no longer ends "every queue item waits".
 @test "held_short and pass_gate: a lead naming projects keeps them in the Stopped line, the gate tally drops them" {
-  local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no other project has a queued item'
+  local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace'
   assert_equal "$(held_short "$why")" 'cluster for home-config: hc-1'
   assert_equal "$(held_short 'finding firing for game: fix-game (starved pool:unity), 3 other items wait on run units or machine pace')" 'finding firing for game: fix-game'
+  assert_equal "$(held_short 'finding firing for game: fix-game (x), no item waits on run units or machine pace')" 'finding firing for game: fix-game'
   assert_equal "$(held_short 'finding firing for game: fix-game (x), 1 other item waits on run units or machine pace')" 'finding firing for game: fix-game'
   assert_equal "$(pass_gate "$why")" 'cluster'
+  # More than three projects are cut to three and a count.
+  local c; c=$(printf 'finding\tstarved pool:x\ta\nfinding\tstarved pool:x\tb\nfinding\tstarved pool:x\tc\nfinding\tstarved pool:x\td\nfinding\tstarved pool:x\te\n')
+  [[ "$(held_pass_why 0 5 0 0 0 "$c" 'x')" == "finding firing for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 "$c" x)"
+  assert_equal "$(held_waits 'every queue item waits' "$c")" 'no item waits on run units or machine pace'
+  assert_equal "$(held_waits 'every queue item waits' "$(printf 'units\trun units\tx\n')")" 'every queue item waits'
   assert_equal "$(pass_gate 'finding firing for game, app: fix-game (x), every queue item waits')" 'finding firing'
 }
 

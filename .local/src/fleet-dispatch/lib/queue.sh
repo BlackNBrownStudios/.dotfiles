@@ -194,8 +194,8 @@ held_pass_why() {
   # of a project-scoped one; the lead names the projects of its own kind, so no reader takes a
   # finding or the cluster for a full stop (ar-7280).
   tally=$(awk -F'\t' 'NF { if (!($2 in n)) o[++k] = $2; n[$2]++
-      if ($3 != "" && $1 != "units" && $1 != "machine" && index("/" pj[$2] "/", "/" $3 "/") == 0) pj[$2] = pj[$2] (pj[$2] == "" ? "" : "/") $3 }
-    END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pj[o[i]] == "" ? "" : " in " pj[o[i]]) }' <<<"$6" \
+      if ($3 != "" && $1 != "units" && $1 != "machine" && !(($2, $3) in seen)) { seen[$2, $3] = 1; if (++pc[$2] <= 3) pj[$2] = pj[$2] (pj[$2] == "" ? "" : "/") $3 } }
+    END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$6" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
   elif [ $(( $2 + $3 + $4 )) = 0 ]; then [ "$5" = 0 ] || { lead='project share full' lk=share; }
@@ -205,22 +205,22 @@ held_pass_why() {
     [ "$4" -le "$top" ] || { lead='machine pace' lk=''; }
   fi
   if [ -n "$lk" ]; then
-    projs=$(awk -F'\t' -v k="$lk" '$1 == k && $3 != "" && !($3 in s) { s[$3] = 1; printf "%s%s", (c++ ? ", " : ""), $3 }' <<<"$6")
+    projs=$(awk -F'\t' -v k="$lk" '$1 == k && $3 != "" && !($3 in s) { s[$3] = 1; if (++c <= 3) printf "%s%s", (c > 1 ? ", " : ""), $3 } END { if (c > 3) printf ", %d more", c - 3 }' <<<"$6")
     [ -z "$projs" ] || lead="$lead for $projs"
   fi
   echo "$lead: ${tally:+$tally; }$7"
 }
 
 # held_waits <waits> <causes> -> the tail of a held pass's reason. "every queue item waits" reads as a full
-# stop when a project-scoped hold (finding, cluster, share) is in the mix, so it says what else waits instead
+# stop when a project-scoped hold (finding, cluster, share) is in the mix, so it says what waits on units or pace instead
 # (ar-7280). Any other <waits> (a floor pass's own) stands.
 held_waits() {
   local n
   if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(finding|cluster|share)$/ { f = 1 } END { exit !f }' <<<"$2"; then
     echo "$1"; return
   fi
-  n=$(awk -F'\t' '$1 == "units" || $1 == "machine"' <<<"$2" | wc -l)
-  if [ "$n" = 0 ]; then echo "no other project has a queued item"
+  n=$(awk -F'\t' '$1 == "units" || $1 == "machine" { c++ } END { print c + 0 }' <<<"$2")
+  if [ "$n" = 0 ]; then echo "no item waits on run units or machine pace"
   elif [ "$n" = 1 ]; then echo "1 other item waits on run units or machine pace"
   else echo "$n other items wait on run units or machine pace"; fi
 }
@@ -313,7 +313,7 @@ pick_item() {
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
     held+=("$(jq -r .slug <<<"$it") ($why)")
-    causes+="$kind"$'\t'"$cause"$'\t'"$(jq -r '.project // ""' <<<"$it")"$'\n'
+    causes+="$kind"$'\t'"${cause//[$'\t\n']/ }"$'\t'"$(jq -r '.project // ""' <<<"$it")"$'\n'
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
   # it had, unless the free units wait for a reserved item or one the share does not hold (uheld); a

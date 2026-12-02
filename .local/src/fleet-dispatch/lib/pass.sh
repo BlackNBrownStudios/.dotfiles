@@ -11,7 +11,7 @@ held_short() {
   # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
   sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
     s/,? (queue item [^ ]+|every queue item) waits$//
-    s/, (no other project has a queued item|[0-9]+ other items? waits? on run units or machine pace)$//
+    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
     s/, runs out [^,]* at this rate//
     s/ \([^)]*\)//g' <<<"$1"
 }

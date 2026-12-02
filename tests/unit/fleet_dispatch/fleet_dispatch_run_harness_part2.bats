@@ -391,7 +391,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project home-config --slug hc --priority high "fix the cluster janitor" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'queue item fix-menu has no source with room it may run on'
-  assert_output --partial 'cluster: hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
+  assert_output --partial 'cluster for home-config: hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
   refute_output --partial 'fix-menu (infra: k3s nodes red'
   refute_output --partial 'started queue item hc'
   [ -n "$(qitem queued hc)" ] || fail "the home-config item left the queue on a red cluster"
