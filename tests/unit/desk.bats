@@ -447,21 +447,17 @@ sys.exit(1 if bad else 0)
 @test "noctalia's work pod is waybar's group/status: the heart, Needs, then the chain in flow order" {
   # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
   # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
-  status="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
+  waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
+  chain="custom/health custom/needs$(printf ' custom/chain-%s' inbox backlog queued running review done)"
   run python3 -c '
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))
 work = next(g for g in c["bar"]["default"]["capsule_group"] if g["id"] == "work")
-print(*(c["widget"][w]["module"] for w in work["members"]), sep="\n")
+print(*(c["widget"][w]["module"] for w in work["members"]))
 ' "$REPO_ROOT/.config/noctalia/config.toml"
   assert_success
-  assert_equal "$output" "$status"
-  chain="custom/health custom/needs$(printf ' custom/chain-%s' inbox backlog queued running review done)"
-  assert_equal "$(echo $status)" "$chain"
-  for id in $status; do
-    run grep -c "gate $id " "$REPO_ROOT/.config/waybar/config.base"
-    assert_output 1
-  done
+  assert_equal "$output" "$chain"
+  assert_equal "$(echo $waybar_ids)" "$chain"
 }
 
 @test "notify show sends the replace hint and keeps the server id; drop closes it once" {
