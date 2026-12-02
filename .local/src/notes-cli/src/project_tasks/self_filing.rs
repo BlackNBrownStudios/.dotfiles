@@ -4,6 +4,25 @@
 
 use super::*;
 
+/// A keyed filer triage files for proposes its key once, on the outbox path and while it files
+/// its own row: an open outbox line, or a triage drop within the window, under the key holds the
+/// add, and the filer still takes exit 4 ([`proposed_earlier`]).
+pub(super) fn keyed_earlier(
+    p: &Profile,
+    writer: &Writer,
+    name: &str,
+    text: &str,
+) -> Result<Option<i32>> {
+    let Some(k) = writer.key.as_deref().filter(|_| writer.triages()) else {
+        return Ok(None);
+    };
+    if !proposed_earlier(p, name, k)? {
+        return Ok(None);
+    }
+    println!("inboxed earlier: {text}");
+    Ok(Some(EXIT_INBOXED))
+}
+
 /// The origin an outbox line's row records when the line names no writer (`#agent` alone).
 pub(crate) const OUTBOX_ORIGIN: &str = "outbox";
 
@@ -78,6 +97,16 @@ impl Writer {
     /// ([`Writer::self_checks`]).
     pub(super) fn self_files(&self) -> bool {
         self.triages() && !self.triage.on()
+    }
+
+    /// The lane an add goes on: a writer filing its own row while triage is off puts an epic on
+    /// the human sheet, where triage would have filed it ([`inbox_followup`] drops its `#agent`).
+    pub(super) fn epic_lane(&self, text: &str, lane: Lane) -> Lane {
+        if self.self_files() && crate::epics::is_epic(text) {
+            Lane::Human
+        } else {
+            lane
+        }
     }
 
     /// The writer vouched for a carried origin: a plan's phases (`--origin plan`) or agent-queue's

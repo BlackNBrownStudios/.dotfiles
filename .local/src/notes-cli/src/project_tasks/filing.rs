@@ -29,6 +29,34 @@ pub(crate) fn inbox_put(
     Ok(path)
 }
 
+/// An untyped add on the human lane: it waits in the sheet's `## Inbox` for `ptask file`, its
+/// `--to` as a version tag and its details under it, and records `added` with its `--want`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn inbox_untyped(
+    p: &Profile,
+    log: &Logger,
+    proj_dir: &Path,
+    name: &str,
+    typed: &str,
+    to: Option<V>,
+    details: &[String],
+    want: Option<&str>,
+) -> Result<i32> {
+    let mut line = format!("- [ ] {typed}");
+    if let Some(v) = to {
+        line = md::add_tag(&line, &projects::fmt_version(v));
+    }
+    let mut block = vec![line];
+    block.extend(md::detail_lines("", details));
+    let path = inbox_put(p, proj_dir, name, &block)?;
+    log.info("ptask", &format!("inboxed in {} ({name})", path.display()));
+    let mut ev = crate::ingest::Event::row("added", name, "", Lane::Human.name(), &block[0]);
+    ev.want = want.map(str::to_string);
+    crate::ingest::record(p, &ev);
+    println!("inbox: {}", block.join("\n"));
+    Ok(0)
+}
+
 /// The file every inbox writer touches, the event the triager's path unit waits on:
 /// `<state_dir>/inbox.changed` (`~/.local/state/notes/inbox.changed` by default). A path
 /// unit takes no glob, so one flag stands in for every sheet.
@@ -584,13 +612,6 @@ pub(super) fn inbox_followup(
     want: Option<&str>,
     details: &[String],
 ) -> Result<i32> {
-    // A keyed filer proposes its key once: the filer still takes exit 4.
-    if let Some(k) = writer.key.as_deref() {
-        if proposed_earlier(p, name, k)? {
-            println!("inboxed earlier: {text}");
-            return Ok(EXIT_INBOXED);
-        }
-    }
     let text = &without_origin(text);
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
