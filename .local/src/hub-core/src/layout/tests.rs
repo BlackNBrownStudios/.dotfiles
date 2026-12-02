@@ -28,7 +28,8 @@ fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(resolve("waiting").map(|t| t.id), Some("home"));
     assert_eq!(resolve("Overview").map(|t| t.id), Some("home"));
     assert_eq!(resolve("numbers").map(|t| t.id), Some("home"));
-    assert_eq!(resolve("QUEUE").map(|t| t.id), Some("queue"));
+    assert_eq!(resolve("QUEUE").map(|t| t.id), Some("flow"), "the Queue tab is Flow");
+    assert_eq!(resolve("Flow").map(|t| t.id), Some("flow"));
     assert_eq!(resolve("focus").map(|t| t.id), Some("daily"));
     assert_eq!(resolve("Outbox").map(|t| t.id), Some("daily"));
     assert_eq!(resolve("Daily").map(|t| t.id), Some("daily"));
@@ -108,8 +109,8 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
     assert_eq!(moved("infra", "machines"), None, "machines stayed");
     assert_eq!(
         moved("home", "running").map(|(t, s)| (t.id, s)),
-        Some(("queue", "running")),
-        "Home's Running list is the Queue's Running section"
+        Some(("flow", "running")),
+        "Home's Running list is the Flow tab's Running section"
     );
     for old in ["governor", "cloud"] {
         assert_eq!(
@@ -226,7 +227,7 @@ fn the_groups_are_today_agents_projects_system_one_subject_each() {
         groups,
         [
             ("Today", vec!["home", "daily", "reports", "log"]),
-            ("Agents", vec!["queue", "sessions"]),
+            ("Agents", vec!["flow", "sessions"]),
             ("Projects", vec!["projects", "releases"]),
             (
                 "System",
@@ -234,14 +235,14 @@ fn the_groups_are_today_agents_projects_system_one_subject_each() {
             ),
         ]
     );
-    // The number row: Home 1, Reports 2, Log 3, Queue 4, Sessions 5, Projects 6, Releases 7,
+    // The number row: Home 1, Reports 2, Log 3, Flow 4, Sessions 5, Projects 6, Releases 7,
     // Alerts 8, Infra 9, Schedules 0 (Fleet, 5 until 2026-11-12, is Sessions' Runners); Costs,
     // Stack and Settings are past the tenth, so Tab reaches them.
     let ids = [
         "home",
         "reports",
         "log",
-        "queue",
+        "flow",
         "sessions",
         "projects",
         "releases",
@@ -581,13 +582,13 @@ fn the_inner_tab_a_word_opens() {
     let (tab, sec) = moved("fleet", "tokens").unwrap();
     assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("models"));
     // a tab with no inner tabs has none
-    assert_eq!(inner_tab(resolve("queue").unwrap(), Some("needs")), None);
+    assert_eq!(inner_tab(resolve("flow").unwrap(), Some("needs")), None);
     // the Queue's old table and state ids still land on a section
     for (old, tab, sec) in [
-        ("table", "queue", "needs"),
-        ("waiting", "queue", "needs"),
-        ("review", "queue", "pr"),
-        ("queued", "queue", "next"),
+        ("table", "flow", "needs"),
+        ("waiting", "flow", "needs"),
+        ("review", "flow", "pr"),
+        ("queued", "flow", "next"),
         ("done", "log", "work"),
     ] {
         assert_eq!(

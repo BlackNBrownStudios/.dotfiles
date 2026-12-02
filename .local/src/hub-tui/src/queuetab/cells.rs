@@ -1,4 +1,4 @@
-//! The Queue table's cells: one row's columns, in hub-core `QueueRow::COLUMNS` order.
+//! The Flow table's cells: one row's columns, in hub-core `QueueRow::COLUMNS` order.
 
 use agent_core::fmt::dur_min;
 use hub_core::queue::{QueueRow, State};

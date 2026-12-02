@@ -25,8 +25,8 @@ fn read_sessions_now_fills_everything_the_tab_draws() {
 fn o_on_the_queue_tab_opens_the_agents_overview_through_the_shared_grafana_path() {
     // `o` is not a Queue key (queuetab::key passes it), so the app-wide `o` handles it;
     // Queue was the only tab with trends in Grafana and no dashboard named.
-    assert_eq!(Tab::Queue.dashboard(), Some("kb-agents-overview"));
-    let mut a = app(Tab::Queue);
+    assert_eq!(Tab::Flow.dashboard(), Some("kb-agents-overview"));
+    let mut a = app(Tab::Flow);
     assert_eq!(
         queuetab::QueueView::default().key(
             KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
@@ -44,7 +44,7 @@ fn o_on_the_queue_tab_opens_the_agents_overview_through_the_shared_grafana_path(
 
 #[test]
 fn a_queue_request_opens_the_table_on_the_chip_an_old_section_id_names() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.open_query(Some("waiting".into()));
     assert_eq!(a.qv.table.view.state, "needs you");
@@ -69,13 +69,13 @@ fn a_queue_request_opens_the_table_on_the_chip_an_old_section_id_names() {
 #[test]
 fn typing_a_queue_query_keeps_every_key_for_the_query_and_the_footer_says_so() {
     let esc = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc)));
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.handle(key('/'));
     a.handle(key('3'));
     a.handle(key('q'));
     a.handle(key('g'));
-    assert!(a.qv.table.typing.as_deref() == Some("3qg") && a.tab == Tab::Queue && !a.quit);
+    assert!(a.qv.table.typing.as_deref() == Some("3qg") && a.tab == Tab::Flow && !a.quit);
     let s = screen(&mut a, 140, 30);
     assert!(
         s.lines()
@@ -99,7 +99,7 @@ fn typing_a_queue_query_keeps_every_key_for_the_query_and_the_footer_says_so() {
 
 #[test]
 fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.handle(Msg::Stages(Box::new(hub_core::stage_switch::Stages::of(
         Ok(agent_core::stages::fixture()),
@@ -132,7 +132,7 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
 
 #[test]
 fn the_queue_page_follows_the_selection_past_the_bottom() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(long_queue(40))));
     assert!(!screen(&mut a, 80, 20).contains("Task 30"));
     for _ in 0..30 {
@@ -148,7 +148,7 @@ fn the_queue_page_follows_the_selection_past_the_bottom() {
 
 #[test]
 fn g_and_shift_g_jump_the_queue_selection_and_the_page_with_it() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(long_queue(40))));
     screen(&mut a, 80, 20);
     a.handle(key('G'));
@@ -169,7 +169,7 @@ fn g_and_shift_g_jump_the_queue_selection_and_the_page_with_it() {
 
 #[test]
 fn ctrl_d_and_ctrl_u_move_the_queue_selection_half_a_page() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(long_queue(40))));
     screen(&mut a, 80, 20);
     let half = a.page / 2;
@@ -284,7 +284,7 @@ fn a_link_opens_the_tab_and_the_word_its_tab_args_name() {
     a.follow(&Link::to(Kind::Session, "lab/x:1"));
     assert_eq!(a.tab, Tab::Sessions);
     a.follow(&Link::to(Kind::Queue, "the-item"));
-    assert_eq!(a.tab, Tab::Queue);
+    assert_eq!(a.tab, Tab::Flow);
     a.follow(&Link::to(Kind::Row, "ar-1"));
     assert_eq!(a.tab, Tab::Projects, "the Board is the Projects tab's rows");
     a.follow(&Link::to(Kind::CiRun, "4412"));
@@ -368,7 +368,7 @@ fn a_run_link_opens_its_record_now_or_once_the_ledger_is_read() {
 #[test]
 fn a_session_link_opens_by_its_target_or_its_queue_item() {
     use hub_core::links::{Kind, Link};
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.controls.set(crate::controls::tests::fixture());
     a.follow(&Link::to(Kind::Session, "fix-the-thing"));
     assert_eq!(a.tab, Tab::Sessions);
@@ -1055,7 +1055,7 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
     assert!(!s.contains("RUNNING (1)"), "{s}");
 
     a.handle(key('4'));
-    assert_eq!(a.tab, Tab::Queue);
+    assert_eq!(a.tab, Tab::Flow);
     let s = screen(&mut a, 140, 30);
     assert!(
         s.contains(
@@ -1074,7 +1074,7 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
 #[test]
 fn a_confirmed_cancel_runs_agent_queue_through_hub_core() {
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut a = with_tx(Tab::Queue, tx);
+    let mut a = with_tx(Tab::Flow, tx);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));

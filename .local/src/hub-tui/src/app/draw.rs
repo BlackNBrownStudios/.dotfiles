@@ -50,8 +50,8 @@ impl App {
             // kept in view on it.
             let max = lines.len().saturating_sub(body.height as usize);
             self.scroll = self.scroll.min(max);
-            // The Projects and Queue tabs' one section is the selected card or row, kept in view.
-            if let (Tab::Projects | Tab::Queue, Some(&(_, at))) = (self.tab, sections.first()) {
+            // The Projects and Flow tabs' one section is the selected card or row, kept in view.
+            if let (Tab::Projects | Tab::Flow, Some(&(_, at))) = (self.tab, sections.first()) {
                 let h = (body.height as usize).max(1);
                 if at < self.scroll {
                     self.scroll = at.saturating_sub(2);
@@ -338,12 +338,12 @@ impl App {
                 if self.log_shows("work") || self.log_shows("actions") { "Enter table  " } else { "" },
                 if self.log_shows("verdicts") { "V verdict filter  " } else { "" },
             ),
-            Tab::Queue if self.qv.confirm.is_some() => "y/Enter yes  n/Esc no".into(),
-            Tab::Queue if self.qv.table.typing.is_some() => QUERY_HINT.into(),
-            Tab::Queue if self.qv.detail => format!(
+            Tab::Flow if self.qv.confirm.is_some() => "y/Enter yes  n/Esc no".into(),
+            Tab::Flow if self.qv.table.typing.is_some() => QUERY_HINT.into(),
+            Tab::Flow if self.qv.detail => format!(
                 "j/k another row  l link, Enter opens it  c cancel  +/- priority  Esc close  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Queue => format!(
+            Tab::Flow => format!(
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] step  {{ }} problem  / f s S x table  c cancel  +/- priority  C candidates  p promote  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects => self.projects_hint(),
@@ -448,7 +448,7 @@ impl App {
             // One project's card stays on top of its rows; Board has the tab's strip. Only
             // Rows reads the board, so the other inner tabs draw while it is read or failed.
             (Tab::Projects, ..) => self.project_open_page(w),
-            (Tab::Queue, ..) => self.queue_page(now, w, win),
+            (Tab::Flow, ..) => self.queue_page(now, w, win),
             // Runners: the runners' table, or one runner's page, under the strip.
             (Tab::Sessions, ..) if self.sessions_inner == "runners" => {
                 let (mut l, at) = match (&self.fleet_page, &self.fleet) {

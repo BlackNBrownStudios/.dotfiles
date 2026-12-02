@@ -126,10 +126,10 @@ pub const TABS: [Tab; 14] = [
         ],
     },
     Tab {
-        id: "queue",
+        id: "flow",
         group: "Agents",
-        title: "Queue",
-        question: "What will agents do next?",
+        title: "Flow",
+        question: "Where is work, and what moves it?",
         sections: &[
             "flow",
             "needs",
@@ -523,11 +523,11 @@ pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("rules", 30),
     ("board", 30),
     ("sessions/sessions", 20),
-    ("queue/needs", 8),
-    ("queue/stuck", 8),
-    ("queue/running", 6),
-    ("queue/pr", 6),
-    ("queue/next", 6),
+    ("flow/needs", 8),
+    ("flow/stuck", 8),
+    ("flow/running", 6),
+    ("flow/pr", 6),
+    ("flow/next", 6),
     ("candidates", 30),
     ("jobs", 200),
     ("runs", 100),
@@ -559,6 +559,9 @@ pub const RETIRED: &[(&str, &str)] = &[
     // Fleet: its runners are Sessions' Runners (the `fleet` section) and its session rows were
     // the Sessions table again (2026-11-12); `#fleet/<runner>` is links::RETIRED_TAB_PAGES.
     ("fleet", "sessions"),
+    // The Queue tab became Flow (2026-12-01, P4 of expressive-conjuring-twilight.md): the rail is
+    // its header and the queue stays the store behind it. `#queue/<item>` opens that item on Flow.
+    ("queue", "flow"),
     // The TUI's Jobs, CI and Machines tabs and agent-web's Jobs tab: sections of Infra now,
     // one MACHINES table in place of POOLS, CI by machine and the Machines tab.
     ("jobs", "infra"),
@@ -624,13 +627,13 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Home's Running list: the Queue tab's Running section holds every running item, with its
     // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
     // abundant-diffie, 2026-11-24).
-    ("home", "running", "queue", "running"),
+    ("home", "running", "flow", "running"),
     // The Queue's one table became a section per state (2026-11-24, q2 of abundant-diffie):
     // `table` opens the first, an old state id its own, and Done left for Log.
-    ("queue", "table", "queue", "needs"),
-    ("queue", "waiting", "queue", "needs"),
-    ("queue", "review", "queue", "pr"),
-    ("queue", "queued", "queue", "next"),
+    ("queue", "table", "flow", "needs"),
+    ("queue", "waiting", "flow", "needs"),
+    ("queue", "review", "flow", "pr"),
+    ("queue", "queued", "flow", "next"),
     ("queue", "done", "log", "work"),
 ];
 

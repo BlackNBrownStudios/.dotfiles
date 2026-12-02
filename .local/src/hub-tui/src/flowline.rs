@@ -1,7 +1,8 @@
-//! The pipeline line as the hub draws it, leading the Queue tab: one point per step over
-//! `hub_core::flow::Rail` (the same builder agent-web draws from), the selected step's detail
-//! under it. `[` and `]` move between steps and the worst one starts open; `{` and `}` walk the
-//! open step's problems and Enter opens the Queue item the marked one names. Amber is a step
+//! The rail as the hub draws it, heading the Flow tab: one point per state and arrow over
+//! `hub_core::flow::Rail` (the same builder agent-web draws from), then a loops line and an exits
+//! line, each entry with its 24h count, and the selected entry's detail. `[` and `]` move between
+//! entries (steps, then loops, then exits) and the worst step starts open; `{` and `}` walk the
+//! open step's problems and Enter opens the queue item the marked one names. Amber is a step
 //! past its bound and red one nothing can leave; a `!` says the same with no colour. The
 //! snapshot's headline, the worst step and why, leads under the title.
 
@@ -21,6 +22,9 @@ const GAP: &str = "    ";
 const SHOWN_PROBLEMS: usize = 4;
 /// The narrow form's label column: `needs you`.
 const LABEL_COLS: usize = 9;
+/// The loops and exits lines: the head's column (`loops 24h`) and the gap between entries.
+const MOVES_HEAD: usize = 11;
+const MOVES_GAP: &str = "  ";
 
 /// What the human has picked on the line: a step by key, so a redraw keeps it, and the marked
 /// problem of that step.
@@ -34,21 +38,23 @@ pub struct LineView {
 pub enum Took {
     No,
     Moved,
-    /// Open the Queue item with this slug.
+    /// Open the queue item with this slug.
     Open(String),
 }
 
 impl LineView {
+    /// The picked entry's place among `Rail::all` (a step, then a loop, then an exit); the worst
+    /// step until one is picked.
     fn at(&self, r: &Rail) -> usize {
         let picked = self.node.as_deref();
         picked
-            .and_then(|k| r.nodes.iter().position(|n| n.key == k))
+            .and_then(|k| r.all().position(|n| n.key == k))
             .unwrap_or(r.worst)
     }
 
     pub fn key(&mut self, code: KeyCode, r: &Rail) -> Took {
         let at = self.at(r);
-        let Some(node) = r.nodes.get(at) else {
+        let Some(node) = r.all().nth(at) else {
             return Took::No;
         };
         let shown = node.problems.len().min(SHOWN_PROBLEMS);
@@ -59,7 +65,7 @@ impl LineView {
                 } else {
                     at + 1
                 };
-                if let Some(n) = r.nodes.get(to) {
+                if let Some(n) = r.all().nth(to) {
                     self.node = Some(n.key.to_string());
                     self.problem = None;
                 }
@@ -109,10 +115,10 @@ fn label(n: &Node, selected: bool) -> String {
     }
 }
 
-/// `PIPELINE  as of 09:41  [ ] node  { } problem  o graph`, and a red line when the snapshot
+/// `FLOW  as of 09:41  [ ] step  { } problem  o graph`, and a red line when the snapshot
 /// cannot be trusted.
 fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
-    let mut spans = vec![Span::styled("PIPELINE", p.head())];
+    let mut spans = vec![Span::styled("FLOW", p.head())];
     if let Some(t) = &r.as_of {
         let (text, st) = if r.stale {
             (format!("  as of {t} (stale)"), p.bad())
@@ -196,7 +202,14 @@ fn pad(text: String, w: usize) -> String {
 }
 
 /// The line across the page: labels joined by arrows, each step's count and age under its label.
-fn wide(r: &Rail, at: usize, widths: &[usize], p: Palette, out: &mut Vec<Line<'static>>) {
+/// `at` is the open step, None while a loop or an exit is the open entry.
+fn wide(
+    r: &Rail,
+    at: Option<usize>,
+    widths: &[usize],
+    p: Palette,
+    out: &mut Vec<Line<'static>>,
+) {
     let mut labels = vec![];
     let mut counts = vec![];
     let mut subs = vec![];
@@ -206,54 +219,104 @@ fn wide(r: &Rail, at: usize, widths: &[usize], p: Palette, out: &mut Vec<Line<'s
             counts.push(Span::raw(GAP));
             subs.push(Span::raw(GAP));
         }
-        labels.push(Span::styled(pad(label(n, i == at), *w), style(n, p)));
+        labels.push(Span::styled(pad(label(n, Some(i) == at), *w), style(n, p)));
         counts.push(Span::styled(pad(count(n), *w), style(n, p)));
         subs.push(Span::styled(pad(n.sub.clone(), *w), p.dim()));
     }
-    let before: usize = widths[..at].iter().map(|w| w + ARROW.len()).sum();
     out.push(Line::from(labels));
     out.push(Line::from(counts));
     out.push(Line::from(subs));
-    out.push(Line::styled(
-        format!(
-            "{}{}",
-            " ".repeat(before),
-            "^".repeat(r.nodes[at].label.len())
-        ),
-        p.dim(),
-    ));
+    if let Some(at) = at {
+        let before: usize = widths[..at].iter().map(|w| w + ARROW.len()).sum();
+        out.push(Line::styled(
+            format!(
+                "{}{}",
+                " ".repeat(before),
+                "^".repeat(r.nodes[at].label.len())
+            ),
+            p.dim(),
+        ));
+    }
 }
 
 /// One step per line, for a page too narrow for the arrows; the open step's detail under it.
-fn narrow(r: &Rail, at: usize, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
+fn narrow(r: &Rail, at: Option<usize>, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
     for (i, n) in r.nodes.iter().enumerate() {
         let stopped = if n.stopped { "  STOPPED" } else { "" };
         out.push(Line::styled(
             format!(
                 "{:<LABEL_COLS$} {:>5}  {}{stopped}",
-                label(n, i == at),
+                label(n, Some(i) == at),
                 count(n),
                 n.sub
             ),
             style(n, p),
         ));
-        if i == at {
+        if Some(i) == at {
             detail(n, v, p, out);
         }
     }
 }
 
+/// One line of the rail's loops or exits: its head, then each entry's words and 24h count in the
+/// registry's order, wrapped under the head at `w` columns (0 for no limit). Nothing for a
+/// registry that lists none.
+fn moves(
+    head: &str,
+    list: &[Node],
+    picked: Option<&str>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
+    if list.is_empty() {
+        return;
+    }
+    let lead = format!("{head:<MOVES_HEAD$}");
+    let mut spans = vec![Span::styled(lead.clone(), p.dim())];
+    let mut used = lead.len();
+    for n in list {
+        let seg = format!("{} {}", label(n, picked == Some(n.key.as_str())), count(n));
+        let cols = UnicodeWidthStr::width(seg.as_str());
+        if w > 0 && used + cols + MOVES_GAP.len() > w && used > MOVES_HEAD {
+            out.push(Line::from(std::mem::take(&mut spans)));
+            spans.push(Span::raw(" ".repeat(MOVES_HEAD)));
+            used = MOVES_HEAD;
+        }
+        spans.push(Span::styled(seg, style(n, p)));
+        spans.push(Span::raw(MOVES_GAP));
+        used += cols + MOVES_GAP.len();
+    }
+    out.push(Line::from(spans));
+}
+
 pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = header(r, graph, p);
+    let at = v.at(r);
+    // A step is open, or a loop or an exit is: its detail sits under its own line.
+    let step = Some(at).filter(|i| *i < r.nodes.len());
     if !r.nodes.is_empty() {
-        let at = v.at(r);
         let widths: Vec<usize> = r.nodes.iter().map(width).collect();
         let total = widths.iter().sum::<usize>() + ARROW.len() * (widths.len() - 1);
         if w == 0 || total <= w {
-            wide(r, at, &widths, p, &mut out);
-            detail(&r.nodes[at], v, p, &mut out);
+            wide(r, step, &widths, p, &mut out);
+            if let Some(n) = step.and_then(|i| r.nodes.get(i)) {
+                detail(n, v, p, &mut out);
+            }
         } else {
-            narrow(r, at, v, p, &mut out);
+            narrow(r, step, v, p, &mut out);
+        }
+    }
+    let on_move = !r.nodes.is_empty() && step.is_none();
+    let picked = r.all().nth(at).map(|n| n.key.as_str()).filter(|_| on_move);
+    moves("loops 24h", &r.loops, picked, p, w, &mut out);
+    moves("exits 24h", &r.exits, picked, p, w, &mut out);
+    if let Some(n) = &r.moves_note {
+        out.push(Line::styled(n.clone(), p.dim()));
+    }
+    if on_move {
+        if let Some(n) = r.all().nth(at) {
+            detail(n, v, p, &mut out);
         }
     }
     out.into_iter().map(|l| clip_line(l, w)).collect()
@@ -270,13 +333,14 @@ mod tests {
     fn node(key: &'static str, label: &'static str, count: &str, sub: &str) -> Node {
         Node {
             key: key.into(),
+            kind: "state",
             label: label.into(),
             count: Some(count.into()),
             sub: sub.into(),
             hot: false,
             stopped: false,
             to: Some(Target {
-                tab: "queue",
+                tab: "flow",
                 state: "",
                 section: "",
             }),
@@ -332,7 +396,7 @@ mod tests {
         let t = text(&rail(), &LineView::default(), 80);
         assert_eq!(
             t[0],
-            "PIPELINE  as of 09:41  [ ] step  { } problem  o graph"
+            "FLOW  as of 09:41  [ ] step  { } problem  o graph"
         );
         assert_eq!(
             t[1],
@@ -432,6 +496,72 @@ mod tests {
             v.key(KeyCode::Char('['), &r);
         }
         assert_eq!(r.nodes[v.at(&r)].key, "inbox");
+    }
+
+    fn moved(kind: &'static str, id: &'static str, label: &'static str, count: Option<&str>) -> Node {
+        let mut n = node(id, label, "", "24h");
+        n.key = format!("{kind}:{id}");
+        n.kind = kind;
+        n.count = count.map(str::to_string);
+        n
+    }
+
+    fn with_moves() -> Rail {
+        let mut r = rail();
+        r.loops = vec![
+            moved("loop", "back-to-queue", "back to queue", Some("41")),
+            moved("loop", "requeue", "requeue", Some("3")),
+        ];
+        r.exits = vec![
+            moved("exit", "dropped", "dropped", Some("2")),
+            moved("exit", "capped", "capped", None),
+        ];
+        r
+    }
+
+    #[test]
+    fn a_loops_line_and_an_exits_line_follow_the_rail_one_entry_per_registry_entry() {
+        let t = text(&with_moves(), &LineView::default(), 80);
+        let at = t.iter().position(|l| l.starts_with("loops 24h")).unwrap();
+        assert_eq!(t[at], "loops 24h  back to queue 41  requeue 3");
+        assert_eq!(t[at + 1], "exits 24h  dropped 2  capped -", "a ledger it could not read is `-`, never 0");
+        // Negative control: a registry with no loops or exits draws neither line.
+        let bare = text(&rail(), &LineView::default(), 80);
+        assert!(bare.iter().all(|l| !l.starts_with("loops") && !l.starts_with("exits")));
+        // A planted loop is one more entry on its line.
+        let mut r = with_moves();
+        r.loops.push(moved("loop", "planted", "planted", Some("9")));
+        let t = text(&r, &LineView::default(), 80);
+        assert!(t.iter().any(|l| l == "loops 24h  back to queue 41  requeue 3  planted 9"), "{t:?}");
+    }
+
+    #[test]
+    fn the_brackets_walk_on_into_the_loops_and_exits_and_the_open_one_has_its_detail() {
+        let mut r = with_moves();
+        r.loops[0].facts = vec!["review -> queued".into(), "24h: 41".into()];
+        let mut v = LineView::default();
+        for _ in 0..4 {
+            assert_eq!(v.key(KeyCode::Char(']'), &r), Took::Moved);
+        }
+        // worst is queued (2): four steps on is the first loop, past the six steps' end.
+        assert_eq!(r.all().nth(v.at(&r)).unwrap().key, "loop:back-to-queue");
+        let t = text(&r, &v, 80);
+        assert!(t.iter().any(|l| l.starts_with("loops 24h  BACK TO QUEUE 41")), "{t:?}");
+        assert!(t.iter().any(|l| l == "  review -> queued"), "{t:?}");
+        assert!(t.iter().all(|l| !l.starts_with("STOPPED queued")), "the step's detail is shut: {t:?}");
+        for _ in 0..9 {
+            v.key(KeyCode::Char(']'), &r);
+        }
+        assert_eq!(r.all().nth(v.at(&r)).unwrap().key, "exit:capped", "stops at the last exit");
+        assert_eq!(v.key(KeyCode::Char('}'), &r), Took::No, "a loop has no problems to walk");
+    }
+
+    #[test]
+    fn at_phone_width_a_long_loops_line_wraps_under_its_head() {
+        let t = text(&with_moves(), &LineView::default(), 30);
+        assert!(t.iter().any(|l| l == "loops 24h  back to queue 41"), "{t:?}");
+        assert!(t.iter().any(|l| l == "           requeue 3"), "{t:?}");
+        assert!(t.iter().all(|l| l.chars().count() <= 30), "{t:?}");
     }
 
     #[test]

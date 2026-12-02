@@ -307,7 +307,7 @@ fn home_query_reads_needs_you_and_proposals_apart() {
     assert_eq!(out["table"]["q"], "project:b");
     assert!(
         out.get("running").is_none() && out.get("running_table").is_none(),
-        "Home lists no running items: the Queue tab does"
+        "Home lists no running items: the Flow tab does"
     );
 
     let Query(plain) = Query::<HomeQuery>::try_from_uri(&"/api/home?q=x".parse().unwrap()).unwrap();

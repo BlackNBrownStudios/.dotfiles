@@ -1205,14 +1205,14 @@ pub fn running_areas(c: &Card) -> Vec<(String, usize)> {
     v
 }
 
-/// The card's In flight as a linked count: how many items run, and the Queue tab filtered to
+/// The card's In flight as a linked count: how many items run, and the Flow tab filtered to
 /// this project, where the Running table is the one full home of them (docs/dashboards.md
 /// rule 2). The page's own counts line (`counts`) stays beside it.
 pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
     use crate::links::{Kind, Link};
     let n = c.running.len();
     crate::count_line::CountLine::new(
-        format!("In flight: {n} running -> Queue (project:{})", c.name),
+        format!("In flight: {n} running -> Flow (project:{})", c.name),
         n,
         crate::vocab::Level::Neutral,
         Link::to(Kind::ProjectQueue, &c.name),

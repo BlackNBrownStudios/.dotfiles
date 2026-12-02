@@ -16,7 +16,7 @@ const shownFull = (x) => (x ? x.full || x.text : "");
 // hub_core::links::WEB_KINDS: the address of each kind a page links to without a server round trip,
 // `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
 // `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
-const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#queue/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "source_rules": "#stack/rules?rs=mechanisms&rq=source%3A%3D{}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "source_rules": "#stack/rules?rs=mechanisms&rq=source%3A%3D{}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
 // A record's address (rule 8), as Link::href draws it: `hrefTo("runner", name)`. No page spells a
 // `#tab/...` string for a record; tests/agent-web/links.test.mjs fails on one.
 const hrefTo = (kind, id) => {

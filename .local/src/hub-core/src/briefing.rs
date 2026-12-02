@@ -773,7 +773,7 @@ fn delivery(i: &Inputs) -> Area {
         level,
         line: parts.join("; "),
         details,
-        link: "#queue",
+        link: "#flow",
     }
 }
 

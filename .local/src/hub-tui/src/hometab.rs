@@ -604,7 +604,7 @@ mod tests {
         }
         assert!(
             !out.contains("RUNNING"),
-            "Running is the Queue tab's: {out}"
+            "Running is the Flow tab's: {out}"
         );
         assert!(out.find("PROJECTS").unwrap() < out.find("NEEDS YOU (1)").unwrap());
         assert!(out.contains("Question") && out.contains("dodginballs") && out.contains("2m"));
