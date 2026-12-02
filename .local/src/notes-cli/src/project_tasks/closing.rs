@@ -593,7 +593,6 @@ pub fn reopen(
         Lane::Human => Lane::Agent,
         Lane::Agent => Lane::Human,
     };
-    let stamp = reopened_token(chrono::Utc::now());
     let mut sheets = 0;
     for lane in [lane, other] {
         let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
@@ -611,7 +610,7 @@ pub fn reopen(
             println!("reopened {}", row.trim());
         };
         if let Some((new, _)) =
-            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose(l, &stamp)))
+            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
         {
             write_sheet(&sheet, &new)?;
             let row = new
@@ -632,7 +631,7 @@ pub fn reopen(
                 else {
                     continue;
                 };
-                let mut block = vec![unclose(&row, &stamp)];
+                let mut block = vec![unclose_now(&row)];
                 block.extend(detail);
                 // The board first: a failure between the two writes leaves the row in both, never
                 // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
@@ -715,6 +714,11 @@ pub(super) fn unclose(line: &str, stamp: &str) -> String {
         .collect();
     keep.push(stamp);
     format!("{head} <!-- {} -->{tail}", keep.join(" "))
+}
+
+/// [`unclose`] stamped with this second.
+fn unclose_now(line: &str) -> String {
+    unclose(line, &reopened_token(chrono::Utc::now()))
 }
 
 /// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared

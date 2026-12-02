@@ -774,26 +774,8 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
         "the reopen event keeps its why for `notes log --id`: {events}"
     );
     let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
-    // ar-6521: each reopened row carries when, to the UTC second, for a host whose record lacks the event
-    let stamped = |id: &str| {
-        let row = board
-            .lines()
-            .find(|l| l.contains(&format!("id:{id}")))
-            .unwrap_or_default();
-        crate::md::marker_token(row, "reopened:")
-            .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%SZ").ok())
-            .is_some()
-    };
-    assert!(
-        stamped("dm-2") && stamped("dm-4") && !stamped("dm-1"),
-        "{board}"
-    );
-    let board: String = board
-        .lines()
-        .map(|l| crate::md::remove_marker_token(l, "reopened:") + "\n")
-        .collect();
     assert_eq!(
-            board,
+            unstamped(&board, &["dm-2", "dm-4"]),
             "# demo - agent board\n\n## Tasks\n### Board\n- [ ] fix(d): wrong #size/m <!-- id:dm-4 -->\n  - a detail under it\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s <!-- id:dm-2 -->\n- [ ] \n\n---\n### Done\n"
         );
     let note = fs::read_to_string(dir.join("agent/versions/v0.1.0.md")).unwrap();
@@ -801,6 +783,28 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
             note,
             "# demo v0.1.0\n\n## Done rows\n- [x] fix(c): kept #size/s <!-- id:dm-3 done:2026-11-06 pr:9 -->\n- [x] fix(e): dropped #size/s <!-- id:dm-5 dropped: stale -->\n"
         );
+    let _ = fs::remove_dir_all(&root);
+}
+
+// `board` with the `reopened:` tokens off, once each row in `ids`, and only those, carries one to
+// the UTC second: a host whose ingest record lacks the reopen reads it there (ar-6521).
+fn unstamped(board: &str, ids: &[&str]) -> String {
+    for row in board.lines().filter(|l| l.contains("<!--")) {
+        let stamp = crate::md::marker_token(row, "reopened:")
+            .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%SZ").ok());
+        let id = crate::md::row_id(row).unwrap_or_default();
+        assert_eq!(stamp.is_some(), ids.contains(&id.as_str()), "{row}");
+    }
+    board
+        .lines()
+        .map(|l| crate::md::remove_marker_token(l, "reopened:") + "\n")
+        .collect()
+}
+
+// A row opens again with what the close stamped off and the reopen's own stamp on, which
+// replaces an earlier reopen's.
+#[test]
+fn unclose_opens_the_row_and_stamps_the_reopen() {
     let at = chrono::DateTime::parse_from_rfc3339("2026-12-02T11:20:22Z")
         .unwrap()
         .to_utc();
@@ -823,7 +827,6 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
         "- [ ] t <!-- id:a-1 reopened:2026-12-02T11:20:22Z -->",
         "a second reopen replaces the first one's stamp"
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 // ar-5902: a version note holds copies of a row's id (the sprint snapshot under `## Committed`,
