@@ -76,28 +76,33 @@ current_view() {
 }
 
 # read_monitor: the focused monitor's name, logical size and shown special workspace, into
-# MON_NAME MON_W MON_H MON_SPECIAL. Run in this shell, never in $(...), so its die exits the script.
+# MON_NAME MON_W MON_H MON_SPECIAL, a rotated monitor's sides swapped. Run in this shell, never
+# in $(...), so its die exits the script.
 read_monitor() {
     local m
     m=$(hyprctl monitors -j 2>/dev/null | jq -er 'first(.[] | select(.focused))
-        | "\(.name) \((.width / .scale) | floor) \((.height / .scale) | floor) \(.specialWorkspace.name // "")"') \
+        | (if (.transform // 0) % 2 == 1 then [.height, .width] else [.width, .height] end) as [$w, $h]
+        | "\(.name) \(($w / .scale) | floor) \(($h / .scale) | floor) \(.specialWorkspace.name // "")"') \
         || die "could not read the focused monitor from hyprctl"
     read -r MON_NAME MON_W MON_H MON_SPECIAL <<<"$m"
 }
 
 shown() { read_monitor; [ "$MON_SPECIAL" = "special:$WS" ]; }
 
-# apply_view: set the panel's gaps for the current view on the focused monitor. Keyed, so a
-# toggle that changes nothing adds no rule; the old rule is disabled before the new one, since
-# disabling the newest rule falls back to the defaults, not to the one under it.
+# apply_view: set the panel's gaps for the current view on the focused monitor. Keyed on the
+# view, the monitor and views.conf's checksum, so a toggle that changes nothing adds no rule;
+# conf/rules.lua clears the key on every config load, so a reload sets the rule again. The old
+# rule is disabled before the new one, since disabling the newest rule falls back to the
+# defaults, not to the one under it.
 apply_view() {
-    local v gaps t r b l
+    local v gaps t r b l sum
     need_conf views.conf
+    sum=$(cksum <"$CONF/views.conf"); sum=${sum%% *}
     v=$(current_view)
     read_monitor
     gaps=$(view_gaps "$v" "$MON_W" "$MON_H") || die "view $v not in $CONF/views.conf"
     read -r t r b l <<<"$gaps"
-    hyprctl eval "local key = '$v:$MON_NAME:${MON_W}x$MON_H'
+    hyprctl eval "local key = '$v:$MON_NAME:${MON_W}x$MON_H:$sum'
 if KBLAB_VIEW_KEY ~= key then
     if KBLAB_VIEW then KBLAB_VIEW:set_enabled(false) end
     KBLAB_VIEW = hl.workspace_rule({ workspace = 'special:$WS', gaps_out = { top = $t, right = $r, bottom = $b, left = $l } })
@@ -141,6 +146,13 @@ front() {
     printf '%s\n' "$url"
 }
 
+# front's die runs in $(...), so its failure is passed on here.
+open_home() {
+    local url
+    url=$(front) || exit 1
+    open_url "$url"
+}
+
 sections() {
     [ -f "$CONF/sites.conf" ] || return 0
     conf sites.conf section | awk '{ print $1 "\t" $2 }'
@@ -159,11 +171,12 @@ served() {
 }
 
 open_section() {
-    local url
+    local url home
     need_conf sites.conf
     url=$(sections | awk -F'\t' -v n="$1" '$1 == n { print $2; exit }')
     [ -n "$url" ] || die "no section $1 in $CONF/sites.conf"
-    if [ "$url" != "$(front)" ] && ! served "$url"; then
+    home=$(front) || exit 1
+    if [ "$url" != "$home" ] && ! served "$url"; then
         notify "$1 is not served yet" || true
         exit 0
     fi
@@ -177,7 +190,7 @@ panel_toggle() {
     elif hyprctl clients -j | jq -e --arg p "-$PROFILE" 'any(.[]; .class | startswith("chrome-") and endswith($p))' >/dev/null; then
         panel_show
     else
-        open_url "$(front)"
+        open_home
     fi
 }
 
@@ -198,7 +211,7 @@ main() {
         sections) sections ;;
         toggle) panel_toggle ;;
         view) [ -n "${2:-}" ] || die "usage: kblab-app view <name>|cycle"; view "$2" ;;
-        home) open_url "$(front)" ;;
+        home) open_home ;;
         *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home" >&2; exit 2 ;;
     esac
 }

@@ -18,11 +18,13 @@ gen="${HOME_CONFIG:-$HOME/dev/home/home-config}/scripts/ingress/gen-ha-launcher.
 app="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/kblab-app"
 
 # One line per site: name | group | url. The url stays last so the selection can
-# be cut back to it. A site that is also a section is listed once, as the section.
+# be cut back to it. A site that is also a section is listed once, as the section: the two
+# addresses are compared without scheme, case or trailing slash.
 sites=$("$gen" --list-sites) || { notify "could not list sites from $gen"; exit 1; }
 sections=$("$app" sections) || sections=""
 lines=$(awk -F'\t' '$2 != "" { print $1 "  |  section  |  " $2 }' <<<"$sections"
-    awk -F'\t' 'NR == FNR { s[$2] = 1; next } !($3 in s) { print $1 "  |  " $2 "  |  " $3 }' \
+    awk -F'\t' 'function key(u) { u = tolower(u); sub(/^[a-z]+:\/\//, "", u); sub(/\/+$/, "", u); return u }
+        NR == FNR { s[key($2)] = 1; next } !(key($3) in s) { print $1 "  |  " $2 "  |  " $3 }' \
         <(printf '%s\n' "$sections") <(printf '%s\n' "$sites") | sort -f)
 choice=$(menu "kblab" <<<"$lines") || exit 0
 url=${choice##*  |  }

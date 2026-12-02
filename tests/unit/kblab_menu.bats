@@ -45,12 +45,12 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1";
 }
 
 @test "the panel's sections come first, and a site that is a section is listed once" {
-  printf '%s\n' 'front https://front.example' 'section agents https://agents.example' >"$KBLAB_APP_CONF/sites.conf"
+  printf '%s\n' 'front https://front.example' 'section agents HTTPS://Agents.example/' >"$KBLAB_APP_CONF/sites.conf"
   stub wofi 'cat >"$OPENED.menu"; exit 1'
   run "$SUBJECT"
   assert_success
   run cat "$OPENED.menu"
-  assert_equal "${lines[0]}" "agents  |  section  |  https://agents.example"
+  assert_equal "${lines[0]}" "agents  |  section  |  HTTPS://Agents.example/"
   assert_equal "${lines[1]}" "Zeta  |  Ops  |  https://zeta.example"
   assert_equal "${#lines[@]}" 2
 }

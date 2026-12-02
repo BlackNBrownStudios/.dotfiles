@@ -45,6 +45,9 @@ rule("game-ws10",       { content = "game" },                   { workspace = "1
 -- chrome-<host>__<path>-kblab, drops into special:kblab, stacked in one group.
 rule("kblab-panel", { class = "^(chrome-.+-kblab)$" },                 { workspace = "special:kblab" })
 rule("kblab-group", { class = "^(chrome-.+-kblab)$", float = false }, { group = "set" })
+-- kblab-app's view is a workspace rule it adds at runtime, keyed in these globals; each config
+-- load clears them, so the next show sets the view's rule again.
+KBLAB_VIEW, KBLAB_VIEW_KEY = nil, nil
 
 -- Automation windows land on 7 without stealing focus.
 local quiet = function() return { workspace = "7", no_initial_focus = true, suppress_event = "activate" } end
