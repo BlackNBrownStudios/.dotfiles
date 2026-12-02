@@ -342,12 +342,17 @@ const MOVED = {
   "settings/settings-intake": ["settings", "set-intake"],
   "settings/settings-projects": ["settings", "set-projects"],
   "settings/settings-apps": ["settings", "set-apps"],
-  "home/running": ["flow", "running"],
-  "queue/table": ["flow", "needs"],
-  "queue/waiting": ["flow", "needs"],
-  "queue/review": ["flow", "pr"],
-  "queue/queued": ["flow", "next"],
+  "home/running": ["flow", "state", "s=running"],
+  "queue/table": ["flow", "state"],
+  "queue/waiting": ["home", "needs"],
+  "queue/review": ["flow", "state", "s=on%20a%20PR"],
+  "queue/queued": ["flow", "state", "s=ready"],
   "queue/done": ["log", "work"],
+  "flow/needs": ["home", "needs"],
+  "flow/stuck": ["flow", "state", "s=stuck"],
+  "flow/running": ["flow", "state", "s=running"],
+  "flow/pr": ["flow", "state", "s=on%20a%20PR"],
+  "flow/next": ["flow", "state", "s=ready"],
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.

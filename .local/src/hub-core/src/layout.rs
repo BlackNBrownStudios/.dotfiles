@@ -130,15 +130,9 @@ pub const TABS: [Tab; 14] = [
         group: "Agents",
         title: "Flow",
         question: "Where is work, and what moves it?",
-        sections: &[
-            "flow",
-            "needs",
-            "stuck",
-            "running",
-            "pr",
-            "next",
-            "candidates",
-        ],
+        // The rail, then the picked state's panel: its one table (`state`, under that state's
+        // chip) or, for the agent backlog, the candidates.
+        sections: &["flow", "state", "candidates"],
         inner: &[],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
@@ -523,11 +517,7 @@ pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("rules", 30),
     ("board", 30),
     ("sessions/sessions", 20),
-    ("flow/needs", 8),
-    ("flow/stuck", 8),
-    ("flow/running", 6),
-    ("flow/pr", 6),
-    ("flow/next", 6),
+    ("flow/state", 8),
     ("candidates", 30),
     ("jobs", 200),
     ("runs", 100),
@@ -624,22 +614,36 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-intake", "settings", "set-intake"),
     ("settings", "settings-projects", "settings", "set-projects"),
     ("settings", "settings-apps", "settings", "set-apps"),
-    // Home's Running list: the Queue tab's Running section holds every running item, with its
-    // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
-    // abundant-diffie, 2026-11-24).
-    ("home", "running", "flow", "running"),
-    // The Queue's one table became a section per state (2026-11-24, q2 of abundant-diffie):
-    // `table` opens the first, an old state id its own, and Done left for Log.
-    ("queue", "table", "flow", "needs"),
-    ("queue", "waiting", "flow", "needs"),
-    ("queue", "review", "flow", "pr"),
-    ("queue", "queued", "flow", "next"),
+    // Home's Running list: Flow's one table under the running chip holds every running item,
+    // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
+    ("home", "running", "flow", "state"),
+    // The Queue's state ids and the Flow tab's sections per state: one table now, the picked
+    // state's (2026-12-02, P2 of we-ned-to-sclen-lexical-rossum.md). Each opens it under its
+    // chip (`MOVED_CHIPS`); what waits on the human is Home's Needs you, and Done left for Log.
+    ("queue", "table", "flow", "state"),
+    ("queue", "waiting", "home", "needs"),
+    ("queue", "review", "flow", "state"),
+    ("queue", "queued", "flow", "state"),
     ("queue", "done", "log", "work"),
+    ("flow", "needs", "home", "needs"),
+    ("flow", "stuck", "flow", "state"),
+    ("flow", "running", "flow", "state"),
+    ("flow", "pr", "flow", "state"),
+    ("flow", "next", "flow", "state"),
 ];
 
 /// A moved name that opens its new table under a state chip, on both surfaces: (tab, old
 /// section, table, chip). agent-web's app.js MOVED carries the same chips as a query.
-pub const MOVED_CHIPS: &[(&str, &str, &str, &str)] = &[("infra", "cloud", "machines", "cloud")];
+pub const MOVED_CHIPS: &[(&str, &str, &str, &str)] = &[
+    ("infra", "cloud", "machines", "cloud"),
+    ("home", "running", "state", "running"),
+    ("queue", "review", "state", "on a PR"),
+    ("queue", "queued", "state", "ready"),
+    ("flow", "stuck", "state", "stuck"),
+    ("flow", "running", "state", "running"),
+    ("flow", "pr", "state", "on a PR"),
+    ("flow", "next", "state", "ready"),
+];
 
 /// A moved name that opens its new table filtered by a search, on both surfaces: (tab, old
 /// section, table, query). The query is the table's own search words, the ones `Link` carries
@@ -677,9 +681,10 @@ pub const ALIASES: &[(&str, &str)] = &[
 pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> {
     let id = resolve(&tab.trim().to_ascii_lowercase())?.id;
     let sec = sec.trim().to_ascii_lowercase();
+    // A retired tab's rows (`queue review`) match as `moved` matches them.
     MOVED_CHIPS
         .iter()
-        .find(|m| m.0 == id && m.1 == sec)
+        .find(|m| m.1 == sec && resolve(m.0).is_some_and(|t| t.id == id))
         .map(|m| (m.2, m.3))
 }
 

@@ -113,9 +113,10 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
     assert_eq!(moved("infra", "machines"), None, "machines stayed");
     assert_eq!(
         moved("home", "running").map(|(t, s)| (t.id, s)),
-        Some(("flow", "running")),
-        "Home's Running list is the Flow tab's Running section"
+        Some(("flow", "state")),
+        "Home's Running list is the Flow tab's table"
     );
+    assert_eq!(moved_chip("home", "running"), Some(("state", "running")));
     for old in ["governor", "cloud"] {
         assert_eq!(
             moved("infra", old).map(|(t, s)| (t.id, s)),
@@ -130,7 +131,12 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
     assert_eq!(moved_chip("infra", "machines"), None);
     for (_, old, table, chip) in MOVED_CHIPS {
         assert!(MOVED.iter().any(|m| m.1 == *old && m.3 == *table), "{old}");
-        assert!(<crate::machines::Machine as crate::table::Row>::STATES.contains(chip));
+        let states = match *table {
+            "machines" => <crate::machines::Machine as crate::table::Row>::STATES,
+            "state" => <crate::queue::QueueRow as crate::table::Row>::STATES,
+            t => panic!("{old}: no table {t}"),
+        };
+        assert!(states.contains(chip), "{old}: {chip}");
     }
     // Fleet is Sessions now: `#fleet` and `hub --tab fleet` open Runners, its `fleet` section.
     let sessions = resolve("fleet").unwrap();
@@ -586,20 +592,27 @@ fn the_inner_tab_a_word_opens() {
     let (tab, sec) = moved("fleet", "tokens").unwrap();
     assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("models"));
     // a tab with no inner tabs has none
-    assert_eq!(inner_tab(resolve("flow").unwrap(), Some("needs")), None);
-    // the Queue's old table and state ids still land on a section
-    for (old, tab, sec) in [
-        ("table", "flow", "needs"),
-        ("waiting", "flow", "needs"),
-        ("review", "flow", "pr"),
-        ("queued", "flow", "next"),
-        ("done", "log", "work"),
+    assert_eq!(inner_tab(resolve("flow").unwrap(), Some("state")), None);
+    // the Queue's old table and state ids, and the Flow tab's sections per state, still land:
+    // a state on the one table under its chip, what waits on the human on Home
+    for (tab0, old, tab, sec, chip) in [
+        ("queue", "table", "flow", "state", None),
+        ("queue", "waiting", "home", "needs", None),
+        ("queue", "review", "flow", "state", Some("on a PR")),
+        ("queue", "queued", "flow", "state", Some("ready")),
+        ("queue", "done", "log", "work", None),
+        ("flow", "needs", "home", "needs", None),
+        ("flow", "stuck", "flow", "state", Some("stuck")),
+        ("flow", "running", "flow", "state", Some("running")),
+        ("flow", "pr", "flow", "state", Some("on a PR")),
+        ("flow", "next", "flow", "state", Some("ready")),
     ] {
         assert_eq!(
-            moved("queue", old).map(|(t, s)| (t.id, s)),
+            moved(tab0, old).map(|(t, s)| (t.id, s)),
             Some((tab, sec)),
             "{old}"
         );
+        assert_eq!(moved_chip(tab0, old).map(|m| m.1), chip, "{old}");
     }
     // Releases: the apps and an opened one, then Flow; its old Release runs tab is Infra's.
     let rel = resolve("releases").unwrap();

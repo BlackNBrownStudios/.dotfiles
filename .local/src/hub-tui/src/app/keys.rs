@@ -232,9 +232,18 @@ impl App {
         if line_key && !typing && !k.modifiers.contains(KeyModifiers::CONTROL) {
             if let Some(q) = &self.queue {
                 let rail = self.rail(q, jobs::now());
+                let was = self.qv.line.picked(&rail).map(|e| e.key().to_string());
                 match self.qv.line.key(k.code, &rail) {
                     flowline::Took::No => {}
-                    flowline::Took::Moved => return true,
+                    flowline::Took::Moved => {
+                        // A new pick on the rail picks the table's state with it.
+                        if let Some(e) = self.qv.line.picked(&rail) {
+                            if was.as_deref() != Some(e.key()) {
+                                self.qv.follow(e);
+                            }
+                        }
+                        return true;
+                    }
                     flowline::Took::Open(slug) => {
                         self.open_queue(&slug);
                         self.scroll = 0;

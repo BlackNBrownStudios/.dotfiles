@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_core::account::GATEWAY;
-use agent_core::fmt::{dur_min, usd};
+use agent_core::fmt::usd;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -72,13 +72,18 @@ pub enum State {
     Done,
 }
 
-/// The old section ids (`#queue/running`, `hub --tab "queue running"`) and the state chip each
-/// one opens the table on, so a link made before the table still lands on that view.
-pub const SECTION_ALIASES: [(&str, &str); 5] = [
+/// The old section ids (`#queue/running`, `hub --tab "queue running"`, and the Flow tab's
+/// sections before its one table: `needs`, `stuck`, `pr`, `next`) and the state chip each opens
+/// the table on, so a link made before the table still lands on that view.
+pub const SECTION_ALIASES: [(&str, &str); 9] = [
     ("waiting", "needs you"),
+    ("needs", "needs you"),
     ("running", "running"),
+    ("stuck", "stuck"),
     ("review", "on a PR"),
+    ("pr", "on a PR"),
     ("queued", "ready"),
+    ("next", "ready"),
     ("done", "done"),
 ];
 
@@ -89,103 +94,6 @@ pub fn section_chip(section: &str) -> Option<&'static str> {
         .iter()
         .find(|(old, _)| *old == s)
         .map(|(_, chip)| *chip)
-}
-
-/// The Queue tab's sections on agent-web, worst first (`hub_core::layout`'s `queue/<id>` page
-/// sizes): what waits on the human, what is stuck, then the states as the work moves. Finished
-/// work is not one: Log owns it, and the tab shows only its count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Needs,
-    Stuck,
-    Running,
-    Pr,
-    Next,
-}
-
-impl Section {
-    pub const ALL: [Section; 5] = [
-        Section::Needs,
-        Section::Stuck,
-        Section::Running,
-        Section::Pr,
-        Section::Next,
-    ];
-
-    /// The section id: the `#queue/<id>` word and the `layout` section.
-    pub fn id(self) -> &'static str {
-        match self {
-            Section::Needs => "needs",
-            Section::Stuck => "stuck",
-            Section::Running => "running",
-            Section::Pr => "pr",
-            Section::Next => "next",
-        }
-    }
-
-    /// The prefix of the section's view keys (`nxsort`, `nxdir`, `nxpg`) in the page URL and the
-    /// API: the shared `q` and `s` stay bare, each section sorts and pages on its own.
-    pub fn pre(self) -> &'static str {
-        match self {
-            Section::Needs => "nd",
-            Section::Stuck => "sk",
-            Section::Running => "rn",
-            Section::Pr => "pr",
-            Section::Next => "nx",
-        }
-    }
-
-    /// The section's title: its state's label in `flow.json`, first letter up (`Waiting`, `Up next`),
-    /// so a renamed state is renamed here by its one registry edit; the words below only stand when
-    /// the registry cannot be read. Stuck is no state: a word within running and on a PR.
-    pub fn title(self) -> String {
-        let (state, said) = match self {
-            Section::Needs => ("waiting", "Waiting"),
-            Section::Stuck => return "Stuck".into(),
-            Section::Running => ("running", "Running"),
-            Section::Pr => ("review", "On a PR"),
-            Section::Next => ("queued", "Up next"),
-        };
-        let label = crate::stage_switch::registry()
-            .map_or(said.to_string(), |r| r.label(state).to_string());
-        let mut c = label.chars();
-        c.next()
-            .map_or(label.clone(), |f| f.to_uppercase().chain(c).collect())
-    }
-
-    /// The state chip the hub TUI's one table opens on for this section; Stuck has none (it is a
-    /// state word within running and on a PR), so it opens the page as it is.
-    pub fn chip(self) -> Option<&'static str> {
-        match self {
-            Section::Needs => Some("needs you"),
-            Section::Stuck => None,
-            Section::Running => Some("running"),
-            Section::Pr => Some("on a PR"),
-            Section::Next => Some("ready"),
-        }
-    }
-
-    /// The section a table state chip (`QueueRow::STATES`, a flow chip's target) lands on.
-    pub fn of_chip(chip: &str) -> Option<Section> {
-        match chip.trim().to_ascii_lowercase().as_str() {
-            "needs you" => Some(Section::Needs),
-            "running" => Some(Section::Running),
-            "on a pr" => Some(Section::Pr),
-            "ready" => Some(Section::Next),
-            _ => None,
-        }
-    }
-
-    /// The section a word names: its id, an old section id (`waiting`, `review`, `queued`) or a
-    /// state chip.
-    pub fn of_word(word: &str) -> Option<Section> {
-        let w = word.trim().to_ascii_lowercase();
-        Section::ALL
-            .into_iter()
-            .find(|s| s.id() == w)
-            .or_else(|| section_chip(&w).and_then(Section::of_chip))
-            .or_else(|| Section::of_chip(&w))
-    }
 }
 
 /// One item: its header keys as agent-queue prints them, plus `state` and `task`. A key this
@@ -881,20 +789,6 @@ pub struct Recent {
     pub failed_24h: u64,
     pub shipped_today: u64,
     pub checks_today: u64,
-}
-
-impl Stats {
-    /// The window as one line, what the Pipeline head carries: how many finished since it began
-    /// and the typical wait and time to a PR.
-    pub fn line(&self) -> String {
-        let done: u64 = self.done.values().sum();
-        format!(
-            "{done} done since {}, wait median {}, to PR median {}",
-            self.since,
-            dur_min(self.wait_minutes_median),
-            dur_min(self.to_pr_minutes_median)
-        )
-    }
 }
 
 /// One day's finished items: how many, how many failed, and the dollars of those priced.

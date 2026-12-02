@@ -139,7 +139,7 @@ test("a hash routes to its tab and the note it opens, decoded", () => {
   assert.deepEqual(r(""), { name: "", tab: "home", arg: "", query: "" }, "the landing tab is the first");
   assert.deepEqual(r("#queue?q=lab&s=open"), { name: "queue", tab: "flow", arg: "", query: "q=lab&s=open" }, "after a ? is the tab's view state");
   assert.deepEqual(r("#queue/ucp-412"), { name: "queue", tab: "flow", arg: "ucp-412", query: "" }, "an old Queue link keeps its slug and lands on Flow");
-  assert.deepEqual(r("#flow/next"), { name: "flow", tab: "flow", arg: "next", query: "" });
+  assert.deepEqual(r("#flow/next"), { name: "flow", tab: "flow", arg: "", query: "s=ready", section: "state" }, "an old section link opens its state in the one table");
   assert.deepEqual(r("#nope"), { name: "nope", tab: "home", arg: "", query: "" });
 });
 

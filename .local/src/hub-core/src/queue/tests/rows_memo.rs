@@ -187,29 +187,25 @@ fn a_row_with_its_own_session_shows_the_window_and_its_ci_and_links_the_session(
 }
 
 #[test]
-fn a_stuck_run_or_pr_leaves_its_state_for_stuck_and_a_finished_item_has_no_section() {
+fn the_stuck_chip_keeps_the_stuck_runs_and_prs_and_nothing_else() {
     let q = stuck_queue();
     let rows = q.rows(at("2026-11-06T12:00:00Z"));
-    let sec = |slug: &str| {
-        rows.iter()
-            .find(|r| r.item.slug == slug)
-            .unwrap()
-            .section()
-            .map(Section::id)
+    let slugs = |s: &str| -> Vec<String> {
+        let mut v: Vec<String> = crate::table::View::new::<QueueRow>("", s, "", "")
+            .apply(&rows)
+            .iter()
+            .map(|r| r.item.slug.clone())
+            .collect();
+        v.sort();
+        v
     };
-    assert_eq!(sec("stuck"), Some("stuck"));
-    assert_eq!(sec("gone"), Some("stuck"));
-    assert_eq!(sec("red"), Some("stuck"));
-    // NEGATIVE CONTROLS: a working run, a plain PR and a run inside the grace stay put.
-    assert_eq!(sec("ok"), Some("running"));
-    assert_eq!(sec("fresh"), Some("running"));
-    assert_eq!(sec("plain"), Some("pr"));
-    let done = parse(r#"{"slug":"d","state":"done","task":"t"}"#);
-    let q = Queue {
-        items: done,
-        ..Queue::default()
-    };
-    assert_eq!(q.rows(chrono::Utc::now())[0].section(), None);
+    assert_eq!(slugs("stuck"), ["gone", "green", "handed", "red", "stuck"]);
+    // NEGATIVE CONTROLS: a working run, a plain PR and a run inside the grace are not stuck,
+    // and the running chip still holds the stuck run beside them.
+    for slug in ["ok", "fresh", "plain"] {
+        assert!(!slugs("stuck").contains(&slug.to_string()), "{slug}");
+    }
+    assert!(slugs("running").contains(&"stuck".to_string()));
 }
 
 #[test]
@@ -272,48 +268,6 @@ fn the_queued_state_is_one_count_whole_ready_and_held() {
         }
     );
     assert_eq!(old.counts_line(), "0 running, 5 queued");
-}
-
-#[test]
-fn a_section_names_itself_by_the_registry_label_of_its_state() {
-    assert_eq!(Section::Needs.title(), "Waiting");
-    assert_eq!(Section::Next.title(), "Up next");
-    assert_eq!(Section::Pr.title(), "On a PR");
-    // NEGATIVE CONTROL: stuck is no registry state, so it keeps its own word.
-    assert_eq!(Section::Stuck.title(), "Stuck");
-}
-
-#[test]
-fn a_section_word_is_its_id_an_old_section_id_or_a_state_chip() {
-    for (word, want) in [
-        ("needs", Some("needs")),
-        ("waiting", Some("needs")),
-        ("needs you", Some("needs")),
-        ("running", Some("running")),
-        ("review", Some("pr")),
-        ("On a PR", Some("pr")),
-        ("queued", Some("next")),
-        ("ready", Some("next")),
-        ("stuck", Some("stuck")),
-        ("done", None),
-        ("table", None),
-    ] {
-        assert_eq!(Section::of_word(word).map(Section::id), want, "{word}");
-    }
-}
-
-#[test]
-fn the_stats_line_is_one_line_with_the_window_and_the_typical_times() {
-    let s = Stats {
-        since: "11-16".into(),
-        done: BTreeMap::from([("ok".to_string(), 3u64), ("failed".to_string(), 1)]),
-        wait_minutes_median: Some(5),
-        to_pr_minutes_median: Some(71),
-        ..Stats::default()
-    };
-    let l = s.line();
-    assert!(l.starts_with("4 done since 11-16"), "{l}");
-    assert!(!l.contains('\n'));
 }
 
 #[test]
@@ -515,23 +469,15 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
             ("running", 1),
             ("on a PR", 0),
             ("ready", 0),
+            ("stuck", 0),
             ("done", 1),
             ("cancelled", 0),
             ("all", 3)
         ]
     );
-    let kinds = View::new::<QueueRow>("project:dotfiles", "", "", "").facets(&rows);
-    let kind = kinds.iter().find(|f| f.key == "kind").unwrap();
-    let counts: Vec<(&str, usize)> = kind
-        .values
-        .iter()
-        .map(|v| (v.value.as_str(), v.n))
-        .collect();
-    assert_eq!(
-        counts,
-        [("fix", 2)],
-        "the done feat is a chip away, so it counts there"
-    );
+    // Kind is a search key, not a dropdown: it still narrows, and the done feat is a chip away.
+    let fixes = View::new::<QueueRow>("project:dotfiles kind:fix", "", "", "").apply(&rows);
+    assert_eq!(fixes.len(), 2);
 }
 #[test]
 fn the_table_opens_in_exceptions_first_order() {
@@ -657,18 +603,17 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     );
     let facets = View::default().facets(&rows);
     let keys: Vec<&str> = facets.iter().map(|f| f.key).collect();
-    assert_eq!(
-        keys,
-        ["project", "priority", "state", "hold", "from", "ci", "kind", "acct", "plan"]
-    );
-    let hold: Vec<&str> = facets[3].values.iter().map(|v| v.value.as_str()).collect();
-    assert_eq!(hold, ["ask"], "the kinds, not each object");
+    assert_eq!(keys, ["project", "priority"], "the rest are search keys");
 }
 
 #[test]
 fn an_old_section_id_opens_its_state_chip() {
     assert_eq!(section_chip("Waiting"), Some("needs you"));
     assert_eq!(section_chip("queued"), Some("ready"));
+    // The Flow tab's sections before its one table.
+    assert_eq!(section_chip("next"), Some("ready"));
+    assert_eq!(section_chip("pr"), Some("on a PR"));
+    assert_eq!(section_chip("stuck"), Some("stuck"));
     assert_eq!(section_chip("table"), None, "a live section is no alias");
     for (_, chip) in SECTION_ALIASES {
         assert!(<QueueRow as crate::table::Row>::STATES.contains(&chip));

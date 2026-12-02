@@ -1,15 +1,15 @@
 "use strict";
 // The rail that heads the Flow tab: hub-core's `flow::Rail` (`line` in /api/flow), the six main
-// states in flow order with the link (stage) that feeds each drawn before it, then the picked
-// entry's panel. The head's entry (`open`) starts open; a click picks another, the same one again
-// shuts it. A state is amber past its bound and red when nothing can leave it; a link is red when
+// states in flow order with the link (stage) that feeds each drawn before it. The picked entry's
+// panel sits under the rail (`railPanel`, drawn by queue.js over the one table): the head's entry
+// (`open`) starts picked; a click picks another, the same one again shuts it. A state is amber past its bound and red when nothing can leave it; a link is red when
 // a hold stops it and amber when a gate paused it. The hub draws the same builder (`flowline.rs`).
 
-// A step's view: the Queue's section for its state, or the tab it names on its chip. A tab can
-// carry its section (`projects/all`), so it takes the nested slot, which keeps the slash.
+// A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip.
+// A tab can carry its section (`projects/all`), so it takes the nested slot, which keeps the slash.
 function flowHref(to) {
-  if (to.section) return hrefTo("section", to.tab + "/" + to.section);
-  return hrefTo("section", to.tab) + (to.state ? "?s=" + encodeURIComponent(to.state) : "");
+  const chip = to.state ? "?s=" + encodeURIComponent(to.state) : "";
+  return hrefTo("section", to.section ? to.tab + "/" + to.section : to.tab) + chip;
 }
 
 // A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`, `7 waiting`. One that
@@ -48,13 +48,22 @@ function railProblems(e, view) {
 // A loop or exit that leaves the state: its words, 24h count (`-` unread) and path.
 const railMove = (m) => `<div>${esc(m.kind)} ${esc(m.label)} <b>${esc(m.count ?? "-")}</b>: ${esc(m.path)}</div>`;
 
-function railDetail(e, isLink) {
-  const view = e.table ? ` <a class="glink" href="${esc(flowHref(e.table))}">open</a>` : "";
+// The picked entry's panel lines: why it stopped, a link's path and owner, its facts, the views
+// its subs open elsewhere, its moves (a state's loops and exits) and its problems. A view on the
+// Flow tab itself is the table under the panel, so only another page's gets an `open` link.
+function railPanel(e, isLink) {
+  const off = e.table && !(e.table.tab === "flow" && e.table.section);
+  const view = off ? ` <a class="glink" href="${esc(flowHref(e.table))}">open</a>` : "";
   const stop = e.stop ? `<div class="rstop">${isLink ? esc(e.state === "held" ? "Held" : "Paused") : "Stopped"}: ${esc(e.stop)}</div>` : "";
   const where = isLink ? `<div class="muted">${esc(e.path)}${e.owner ? `, owner: ${esc(e.owner)}` : ""}</div>` : "";
   const subs = isLink ? "" : e.subs.filter((s) => s.to).map((s) => `<div><a class="glink" href="${esc(flowHref(s.to))}">${esc(s.text)}</a></div>`).join("");
   return `<div class="rdetail">${stop}${where}` + e.facts.map((f) => `<div>${esc(f)}</div>`).join("") + subs +
     (isLink ? "" : e.moves.map(railMove).join("")) + railProblems(e, view) + `</div>`;
+}
+
+// The entry `key` names, with whether it is a link; null when the rail has none.
+function railEntry(r, key) {
+  return railWalk(r).find(([e]) => e.key === key) || null;
 }
 
 // The rail in drawing order, which hub-core sends as `order` (`Rail::walk`): each entry with
@@ -76,20 +85,21 @@ function railSaid(r, walk) {
     walk.flatMap(([e]) => (e.said || []).map((l) => row(e.label, l))).join("");
 }
 
-// `picked` is the entry the human opened, "" when they shut it, null to take the rail's `open`.
-function railHtml(r, picked, grafana) {
-  const key = picked ?? r.open, walk = railWalk(r);
-  const pts = walk.map(([e, isLink]) => {
-    const open = e.key === key;
-    return (isLink ? railLink(e, open) : railNode(e, open)) + (open ? railDetail(e, isLink) : "");
-  }).join("");
-  const age = r.as_of ? `<span class="${r.stale ? "rstop" : ""}">as of ${esc(r.as_of)}${r.stale ? " (stale)" : ""}</span>`
-    : r.stale ? `<span class="rstop">age unknown</span>` : r.reading ? "reading" : "";
+// `picked` is the entry whose panel is open under the rail, "" for none.
+function railHtml(r, picked) {
+  const walk = railWalk(r);
+  const pts = walk.map(([e, isLink]) => (isLink ? railLink : railNode)(e, e.key === picked)).join("");
   const trouble = [r.error ? `inbox: ${r.error}` : r.absent ? "inbox: no snapshot" : "",
     r.stages_error ? `stages: ${r.stages_error}` : ""].filter(Boolean);
-  const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
   return `<div class="flow"><div class="rail">${pts}</div>${railSaid(r, walk)}` +
     (r.moves_note ? `<div class="muted fnote">${esc(r.moves_note)}</div>` : "") +
-    trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") +
-    (age || graph ? `<div class="muted fnote">${age}${graph}</div>` : "") + `</div>`;
+    trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") + `</div>`;
+}
+
+// The page head's right side: the snapshot's age (red when stale) and the graph of it.
+function railAge(r, grafana) {
+  const age = r?.as_of ? (r.stale ? `<span class="rstop">as of ${esc(r.as_of)} (stale)</span>` : `as of ${esc(r.as_of)}`)
+    : r?.stale ? `<span class="rstop">age unknown</span>` : r?.reading ? "reading" : "";
+  const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
+  return age || graph ? `<span class="muted fnote">${age}${graph}</span>` : "";
 }

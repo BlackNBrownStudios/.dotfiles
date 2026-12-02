@@ -339,7 +339,6 @@ fn router(state: Shared) -> Router {
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes())
         .route("/api/queue/projects", get(queue::projects))
-        .route("/api/queue/stats", get(queue::stats))
         .route("/api/queue/candidates", get(queue::candidates))
         .route("/api/queue/history", get(queue::history))
         .route("/api/shepherd", get(shepherd::get))
