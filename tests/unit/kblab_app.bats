@@ -154,3 +154,19 @@ firefox file:///tmp/a.html"
   run grep -x 'MimeType=x-scheme-handler/http;x-scheme-handler/https;' "$entry"
   assert_success
 }
+
+@test "route refuses an argument that is not a link, so the browser never reads it as an option" {
+  run "$SUBJECT" route --kiosk
+  assert_failure
+  assert_equal "$(cat "$NOTES")" "not a link: --kiosk"
+  assert [ ! -e "$CALLS" ]
+}
+
+@test "a site listed with an empty group still counts as served" {
+  printf '#!/usr/bin/env bash\nprintf "Ops\\t\\thttps://ops.lab.example\\n"\n' \
+    >"$HOME_CONFIG/scripts/ingress/gen-ha-launcher.py"
+  run "$SUBJECT" section ops
+  assert_success
+  run cat "$CALLS"
+  assert_line --partial "--app=https://ops.lab.example/"
+}

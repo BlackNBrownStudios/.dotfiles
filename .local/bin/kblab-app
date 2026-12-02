@@ -167,9 +167,10 @@ served() {
     [ -f "$gen" ] || die "home-config not found: $gen"
     sites=$("$gen" --list-sites) || die "could not list sites from $gen"
     host=$(url_host "${1%%[?#]*}")
-    while IFS=$'\t' read -r _ _ site; do
+    # cut, not read: a tab is IFS whitespace, so read would merge an empty group with the url.
+    while read -r site; do
         [ "$(url_host "${site%%[?#]*}")" = "$host" ] && return 0
-    done <<<"$sites"
+    done < <(cut -f3 <<<"$sites")
     return 1
 }
 
@@ -192,6 +193,7 @@ open_section() {
 # opens in the browser.
 route_link() {
     local url=$1 u home host browser
+    [[ $url == [a-zA-Z]*:* ]] || die "not a link: $url"
     u=${url%%[?#]*}
     host=$(url_host "${u//\\//}")
     if [[ $url == http*://* ]] && home=$(front) && home=$(url_host "$home") \
