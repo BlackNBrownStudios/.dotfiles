@@ -75,7 +75,7 @@
   {"file":".local/src/fleet-bench/lib/core.sh","by":"keeps: the one site is max_by(.b | length) picking the longest project base a worktree name starts with, a regex match and no count; the Commits on main column it feeds counts git log on the base","fns":{"merge_rows":1}},
   {"file":".local/src/fleet-bench/lib/kpi.sh","by":"ar-5362: claude's non-landing share, the baseline of the per-pair parity KPI, sums the claude rows of models (done and landed over its models), which hub-core has no figure for","fns":{"parity_kpi":1}},
   {"file":".local/src/fleet-bench/lib/canary.sh","by":"keeps: sweep counts and ratios by model, and the mean of the sweeps' fleet_cost by_session dollars (the hub Costs figure publishes no per-sweep figure), no hub-core card figure","fns":{"canary_dream":6}},
-  {"file":".config/waybar/ai_agents.sh","by":"keeps: the session counts are the published Sessions figures; what is counted here is textfile freshness per host, a column width and an empty-section check, no fleet figure","fns":{"main":5}},
+  {"file":".config/waybar/ai_agents.sh","by":"keeps: the session counts are the published Sessions figures; what is counted here is textfile freshness per host, a column width and an empty-section check, the line budget the Machines block takes, no fleet figure","fns":{"main":7}},
   {"file":".config/waybar/queue.sh","by":"keeps: counts hover lines against the bar's line budget, no figure","fns":{"main":1}},
   {"file":".local/bin/agent-mqtt-publish","by":"ar-4397: publisher drops asks_open and sensor.agent_sessions","fns":{"snapshot":3}},
   {"file":".local/bin/agent-mqtt-publish","by":"keeps: the messages it sent, for its own log line","fns":{"main":2}}
