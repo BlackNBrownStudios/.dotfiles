@@ -105,7 +105,12 @@ finding_facts() {
 # A pool whose own cc:pool_slots is 0 is switched off (a scale set at maxRunners 0, Unity off 2026-11-29): no job in it
 # can start, so its starved row is a report that says so, with the pool's own slots, never the fleet slots read as
 # demand (ar-7201: 0/580) and never the human's after the hour (finding_stamp).
-FINDING_JQ='def pool_off($n): "pool off, \($n) jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity";'
+# own_slots: with no matching slots read, a starved pool reads its own slots and the jobs of its kind running. The
+# fleet sum ($fu) counts slots no job of the kind can take (2026-12-01: unity read 22/640 with 12 slots of its own,
+# hc-1457), so it stands in only for a pool with no slots row. A slot runs every kind its caps take, so the kind
+# can fill fewer slots than are taken (ar-3729): finding_rows reads a low share as unread, never as labels.
+FINDING_JQ='def pool_off($n): "pool off, \($n) jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity";
+def own_slots($a; $pool; $fu): ($a["cc:pool_slots"][$pool]) as $s | if $s != null then {u: (($a["cc:pool_busy"][$pool]) // 0), s: $s} else $fu end;'
 
 # finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows.
 finding_rows() {
@@ -136,16 +141,15 @@ finding_rows() {
             | ($a["cc:pool_match_slots"][$pool]) as $ms | ($a["cc:pool_match_busy"][$pool]) as $mu | ($a["cc:pool_match_runners"][$pool]) as $mr
             | ([($a["cc:pool_match_labels"] // {}) | keys[] | select(startswith($pool + "/")) | ltrimstr($pool + "/")] | first) as $want
             | ($ms == null and $a["cc:pool_match_unread"] != null) as $unread
-            # No labels read: the fleet slots taken against capacity. A kind runs fewer jobs than slots it
-            # holds when another kind fills them, so its own cc:pool_busy would read labels (ar-3729).
-            | (($a["cc:pool_slots"][$pool]) == 0) as $off | (if $off then {u: (($a["cc:pool_busy"][$pool]) // 0), s: 0} elif $ms != null and $mu != null then {u: $mu, s: $ms} else $fu end) as $k
-            # The fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
+            | ($ps[$pool]) as $s | own_slots($a; $pool; $fu) as $own
+            | ($s == 0) as $off | (if ($off | not) and $ms != null and $mu != null then {u: $mu, s: $ms} else $own end) as $k
+            # A pool or fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
             # bind: capacity when the slots that fit are full, labels when slots sit free, none can
             # take the job, or the jobs carry no pool label (pool "other": pinned to one host, say), so
             # more sessions add no demand to it. admission when the slots that fit are full but most runners
             # with the labels are parked or offline: on 2026-11-18 a playground gate waited 4h41m on 3
             # admitted of about 13 Unity runners, read as demand, and nobody looked at the hosts (ar-3132).
-            | (if $off then "off" elif $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $k.u != null and $k.s != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
+            | (if $off then "off" elif $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $mu != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
                then "labels"
                elif $ms != null and $mr != null and $mr > 0 and ($ms / $mr) < $l.finding_pool_admitted_share then "admission"
                else "capacity" end) as $bind
@@ -154,11 +158,12 @@ finding_rows() {
             | ($pool == "other" and $ms != null and $ms > 0 and $mu >= $ms
                and (($want // "") | split(" | ") | length > 0 and all(.[]; test("(^|,)host-")))) as $pinned
             | row("starved"; "pool:\($pool)"; (if $off then "report" else "shepherd" end); {waiting: $n, busy: $k.u, slots: $k.s, oldest_s: $w}
-                + (if $ms != null then {fleet_taken: $fu.u, fleet_units: $fu.s, labels: $want, runners: $mr} elif $unread then {match_unread: 1} else {} end); "now"; "cc:pool_*";
+                + (if $ms != null then (if $s == null then {fleet_busy: $own.u, fleet_slots: $own.s} else {pool_busy: $own.u, pool_slots: $own.s} end) + {labels: $want, runners: $mr} elif $unread then {match_unread: 1} else {} end); "now"; "cc:pool_*";
                 (if $off then pool_off($n) else "oldest job waited \($w | dur) with \($k.u | units)/\($k.s | units) slots busy"
                 + (if $unread then " (the slots matching its labels unread)" else "" end)
-                + (if $ms != null then " among those matching its labels (\($want // "?")), \($fu.u | units)/\($fu.s | units) in the fleet" else "" end) + ": "
-                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end) end);
+                + (if $s == null and $ms == null then " in the fleet (the pool has no slots row)" else "" end)
+                + (if $ms != null then " among those matching its labels (\($want // "?")), \($own.u | units)/\($own.s | units) \(if $s == null then "in the fleet" else "in the pool" end)" else "" end) + ": "
+                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" elif $ms == null and $s != null and $s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share then "its own jobs hold \($k.u | units) of its \($k.s | units) slots; jobs of other kinds may hold the rest, or labels bind, unread" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end) end);
                 "\($n) jobs waiting") + {repos: $repos, bind: $bind} ),
           ( ($a["cc:host_load1"] // {}) | to_entries[] | .key as $h | .value as $v | ($a["cc:host_cores"][$h]) as $n
             | select($n != null and $n > 0)
