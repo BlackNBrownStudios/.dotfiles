@@ -300,9 +300,21 @@ pub fn build(
         }
         Err(e) => bar.errors.push(format!("dispatch candidates: {e}")),
     }
-    let slots = match workers {
+    let slots = slots_of(workers, now, &mut bar.errors);
+    bar.hosts = hosts(&bar.sessions, &slots);
+    bar.chain = chain_of(&bar, &queue, reads, now);
+    bar
+}
+
+/// The workers' slots, or none and why in `errors` when the snapshot is stale or unreadable.
+fn slots_of(
+    workers: Result<Workers, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> Vec<(String, Option<i64>, Option<i64>)> {
+    match workers {
         Ok(w) if stale(w.written_epoch(), now) => {
-            bar.errors.push(format!(
+            errors.push(format!(
                 "dispatch hosts: the snapshot was written {} ago, so the workers' slots are not shown",
                 agent_core::fmt::age(now - w.written_epoch().unwrap_or(0))
             ));
@@ -310,25 +322,27 @@ pub fn build(
         }
         Ok(w) => w.rows,
         Err(e) => {
-            bar.errors.push(format!("dispatch hosts: {e}"));
+            errors.push(format!("dispatch hosts: {e}"));
             vec![]
         }
-    };
-    bar.hosts = hosts(&bar.sessions, &slots);
-    let rail = flow::Rail::build(Some(&queue), Some(&reads.pipeline), &reads.stages, now);
-    bar.chain = crate::chain::Chain::build(
+    }
+}
+
+/// The chain over the Rail of the live queue, with the bar's sessions, ready items and candidates.
+fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::chain::Chain {
+    let rail = flow::Rail::build(Some(queue), Some(&reads.pipeline), &reads.stages, now);
+    crate::chain::Chain::build(
         &rail,
         &reads.stages,
         &crate::chain::Feeds {
-            queue: &queue,
+            queue,
             sessions: &bar.sessions,
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
             now,
         },
-    );
-    bar
+    )
 }
 
 /// The reads only the chain needs: fleet-bench's snapshot, the flow registry with its holds, and
@@ -681,22 +695,13 @@ mod tests {
             }
             s
         };
+        let razer = Some("razer-laptop");
         let mut st = state(json!([
             on("lab/a:1", "WORKING", None, "opus"),
             on("lab/b:1", "NEEDS", None, "opus"),
             on("hub/c:1", "WORKING", None, "sonnet"),
-            on(
-                "razer-laptop@lab/d:1",
-                "STALLED",
-                Some("razer-laptop"),
-                "opus"
-            ),
-            on(
-                "razer-laptop@lab/e:1",
-                "WORKING",
-                Some("razer-laptop"),
-                "sonnet"
-            ),
+            on("razer-laptop@lab/d:1", "STALLED", razer, "opus"),
+            on("razer-laptop@lab/e:1", "WORKING", razer, "sonnet"),
         ]));
         st["host"] = json!("workstation");
         let slots = json!([{"name": "razer-laptop", "max_live": 7, "free": 1},

@@ -19,7 +19,10 @@ use crate::stage_switch::Stages;
 use crate::vocab::Level;
 
 /// The most rows a node carries; the rest are counted in `more`.
-pub const ROWS_MAX: usize = 8;
+pub const ROWS_MAX: usize = 8; // mechanism: the dropdown's height, dashboards.md "at most 8 rows"
+
+/// The board candidates the Board dropdown names.
+const NEXT_SHOWN: usize = 3; // mechanism: the bar sends CANDIDATES_SENT of them, so this is that many
 
 /// One stage of the chain.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -52,7 +55,8 @@ pub struct Chain {
     pub stale: bool,
     /// When fleet-bench last wrote the snapshot inbox and board read.
     pub as_of: Option<String>,
-    /// Why the stage registry could not be read: with no registry there are no nodes.
+    /// Why the stage registry or the holds could not be read: with no registry there are no nodes;
+    /// with no holds every node with an arrow leaving it is red.
     pub error: Option<String>,
 }
 
@@ -103,96 +107,124 @@ fn project_counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usiz
     by
 }
 
-/// The rows of a state's node, worst first, before the cap.
-fn rows_of(key: &str, rail: &Node, f: &Feeds) -> Vec<String> {
-    let mut rows: Vec<String> = vec![];
-    match key {
-        "backlog" => rows.extend(f.candidates.iter().take(3).map(|c| {
-            format!(
-                "Next to promote: {} {} ({})",
-                c.project,
-                c.title.full(),
-                c.priority
-            )
-        })),
-        "queued" => {
-            let q = f.queue.queued_counts();
-            rows.extend(
-                f.ready
-                    .items
-                    .iter()
-                    .map(|i| format!("{} {}: {}", i.priority, i.project, i.title.full())),
-            );
-            if let Some(h) = q.held.filter(|h| *h > 0) {
-                rows.push(format!("{h} held"));
-            }
-        }
-        "running" => {
-            let live = f
-                .sessions
-                .iter()
-                .filter(|s| !s.done && matches!(s.bucket.as_str(), "STALLED" | "WORKING"));
-            rows.extend(live.map(|s| {
-                let idle = s
-                    .idle_min
-                    .map(|m| format!(", idle {}", agent_core::fmt::age_min(m as f64)))
-                    .unwrap_or_default();
-                format!("{} {}{idle}, {}", s.project, s.task, s.runs_on)
-            }));
-            let closing = f.sessions.iter().filter(|s| s.done).count();
-            if closing > 0 {
-                rows.push(format!("ready to close {closing}"));
-            }
-        }
-        "review" => {
-            let mut prs: Vec<&BarSession> = f
-                .sessions
-                .iter()
-                .filter(|s| !s.done && s.pr.as_deref().is_some_and(no_dash))
-                .collect();
-            // Red first, then running, then green waiting to land.
-            let order = |ci: &str| match ci {
-                "fail" => 0,
-                "pending" => 1,
-                _ => 2,
-            };
-            prs.sort_by_key(|s| order(&s.ci));
-            rows.extend(prs.into_iter().map(|s| {
-                let ci = if no_dash(&s.ci) {
-                    s.ci.as_str()
-                } else {
-                    "no checks"
-                };
-                format!(
-                    "PR #{} {ci}: {} {}",
-                    s.pr.as_deref().unwrap_or_default(),
-                    s.project,
-                    s.task
-                )
-            }));
-        }
-        "done" => {
-            let midnight = crate::text::local_day_start(f.now);
-            let shipped: Vec<&str> = f
-                .queue
-                .items
-                .iter()
-                .filter(|i| i.state == State::Done && i.closed_as() == Some(Closed::Shipped))
-                .filter(|i| i.finished_at().is_some_and(|t| t.timestamp() >= midnight))
-                .map(|i| i.project.as_str())
-                .collect();
-            let by = project_counts(shipped.into_iter());
-            rows.extend(by.iter().map(|(p, n)| format!("Shipped {p}: {n}")));
-            if let Some(m) = f.merged {
-                rows.push(format!("PRs merged today: {}", m.len()));
-            }
-        }
-        _ => {}
+/// A node's dropdown before the cap: `lead` rows say why the node is as it is (held, ready to close)
+/// and are never cut by a long `list`; `omitted` counts list rows the bar did not send at all.
+#[derive(Default)]
+struct Rows {
+    lead: Vec<String>,
+    list: Vec<String>,
+    omitted: usize,
+}
+
+fn backlog_rows(f: &Feeds) -> Rows {
+    let next = |c: &BarCandidate| {
+        format!(
+            "Next to promote: {} {} ({})",
+            c.project,
+            c.title.full(),
+            c.priority
+        )
+    };
+    Rows {
+        list: f.candidates.iter().take(NEXT_SHOWN).map(next).collect(),
+        ..Rows::default()
     }
-    // The Rail's own lines about the node (counts against the bound, why waiting, what clears it)
-    // follow the rows this chain reads itself.
-    rows.extend(rail.facts.iter().cloned());
-    rows
+}
+
+fn queued_rows(f: &Feeds) -> Rows {
+    let held = f.queue.queued_counts().held.filter(|h| *h > 0);
+    let item =
+        |i: &crate::bar::BarItem| format!("{} {}: {}", i.priority, i.project, i.title.full());
+    Rows {
+        lead: held.map(|h| format!("{h} held")).into_iter().collect(),
+        list: f.ready.items.iter().map(item).collect(),
+        omitted: f.ready.total.saturating_sub(f.ready.items.len()),
+    }
+}
+
+fn running_rows(f: &Feeds) -> Rows {
+    let live = |s: &&BarSession| !s.done && matches!(s.bucket.as_str(), "STALLED" | "WORKING");
+    let row = |s: &BarSession| {
+        let idle = s
+            .idle_min
+            .map(|m| format!(", idle {}", agent_core::fmt::age_min(m as f64)))
+            .unwrap_or_default();
+        format!("{} {}{idle}, {}", s.project, s.task, s.runs_on)
+    };
+    let closing = f.sessions.iter().filter(|s| s.done).count();
+    Rows {
+        lead: (closing > 0)
+            .then(|| format!("ready to close {closing}"))
+            .into_iter()
+            .collect(),
+        list: f.sessions.iter().filter(live).map(row).collect(),
+        omitted: 0,
+    }
+}
+
+fn review_rows(f: &Feeds) -> Rows {
+    let mut prs: Vec<&BarSession> = f
+        .sessions
+        .iter()
+        .filter(|s| !s.done && s.pr.as_deref().is_some_and(no_dash))
+        .collect();
+    // Red first, then running, then green waiting to land.
+    prs.sort_by_key(|s| match s.ci.as_str() {
+        "fail" => 0,
+        "pending" => 1,
+        _ => 2,
+    });
+    let row = |s: &&BarSession| {
+        let ci = if no_dash(&s.ci) {
+            s.ci.as_str()
+        } else {
+            "no checks"
+        };
+        let pr = s.pr.as_deref().unwrap_or_default();
+        format!("PR #{pr} {ci}: {} {}", s.project, s.task)
+    };
+    Rows {
+        list: prs.iter().map(row).collect(),
+        ..Rows::default()
+    }
+}
+
+fn done_rows(f: &Feeds) -> Rows {
+    let midnight = crate::text::local_day_start(f.now);
+    let shipped = f
+        .queue
+        .items
+        .iter()
+        .filter(|i| i.state == State::Done && i.closed_as() == Some(Closed::Shipped))
+        .filter(|i| i.finished_at().is_some_and(|t| t.timestamp() >= midnight))
+        .map(|i| i.project.as_str());
+    Rows {
+        lead: f
+            .merged
+            .map(|m| format!("PRs merged today: {}", m.len()))
+            .into_iter()
+            .collect(),
+        list: project_counts(shipped)
+            .iter()
+            .map(|(p, n)| format!("Shipped {p}: {n}"))
+            .collect(),
+        omitted: 0,
+    }
+}
+
+/// The rows of a state's node: the lead, the list worst first, then the Rail's own lines about the
+/// node (counts against the bound, why waiting, what clears it), which the cap cuts first.
+fn rows_of(key: &str, rail: &Node, f: &Feeds) -> Rows {
+    let mut r = match key {
+        "backlog" => backlog_rows(f),
+        "queued" => queued_rows(f),
+        "running" => running_rows(f),
+        "review" => review_rows(f),
+        "done" => done_rows(f),
+        _ => Rows::default(),
+    };
+    r.list.extend(rail.facts.iter().cloned());
+    r
 }
 
 /// The sub-count of a state, in words.
@@ -235,10 +267,14 @@ impl Chain {
                 (Level::Ok, None)
             };
             let mut rows = rows_of(&st.id, r, f);
-            if let Some(h) = held {
-                rows.insert(0, h);
+            // The hold leads the dropdown unless the node's own stop line already says it.
+            if let Some(h) = held.filter(|h| Some(h) != r.stop.as_ref()) {
+                rows.lead.insert(0, h);
             }
-            let (rows, more) = capped(rows);
+            let omitted = rows.omitted;
+            let all = [rows.lead, rows.list].concat();
+            let (rows, more) = capped(all);
+            let more = more + omitted;
             nodes.push(ChainNode {
                 key: st.id.clone(),
                 chip: st.chip.clone(),
@@ -252,11 +288,17 @@ impl Chain {
                 to: r.to,
             });
         }
+        // A registry that loads but marks no state with a chip is a registry the bar cannot draw.
+        let error = stages.error.clone().or_else(|| {
+            nodes
+                .is_empty()
+                .then(|| "no state in flow.json has a chip".to_string())
+        });
         Chain {
             nodes,
             stale: rail.stale,
             as_of: rail.as_of.clone(),
-            error: stages.error.clone(),
+            error,
         }
     }
 }

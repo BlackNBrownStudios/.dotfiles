@@ -5,7 +5,7 @@ use crate::pipeline::Pipeline;
 use crate::queue::LIST_FAILED;
 use crate::settings_live::{HoldRow, Holds};
 
-const NOW: i64 = 1_794_000_000;
+const NOW: i64 = 1_794_000_000; // mechanism: a fixed clock for the tests
 
 fn rail(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Rail {
     Rail::build(Some(q), Some(read), st, NOW)
@@ -121,7 +121,7 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
         })
         .collect();
     let ready = Ready {
-        total: 11,
+        total: 20,
         items,
         ..Ready::default()
     };
@@ -142,7 +142,8 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
     );
     let n = node(&c, "queued");
     assert_eq!(n.rows.len(), ROWS_MAX);
-    assert!(n.more >= 3, "{}", n.more);
+    // 11 sent rows and the rail's lines beyond the cap of 8, and 9 more the bar never sent.
+    assert!(n.more >= 3 + 9, "{}", n.more);
     assert_eq!(n.rows[0], "high dotfiles: task 0");
 }
 
@@ -191,4 +192,61 @@ fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
     assert_eq!(c.error.as_deref(), Some("flow.json: not found"));
+}
+
+#[test]
+fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
+    let hold = HoldRow {
+        resource: "dispatch".into(),
+        kind: "resource".into(),
+        by: "human".into(),
+        since: "Dec 01 10:00".into(),
+        until: "-".into(),
+        reason: Shown::note("verify"),
+        can_release: true,
+        level: "ok",
+    };
+    let st = Stages::of(
+        Ok(agent_core::stages::fixture()),
+        &Holds {
+            rows: vec![hold],
+            ..Holds::default()
+        },
+    );
+    let items = (0..12).map(|i| crate::bar::BarItem {
+        title: Shown::name(&format!("t{i}")),
+        ..Default::default()
+    });
+    let ready = Ready {
+        total: 12,
+        items: items.collect(),
+        ..Ready::default()
+    };
+    let q = queue();
+    let read = Ok(Some(pipe(0.5)));
+    let c = Chain::build(
+        &rail(&q, &read, &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &[],
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    );
+    let n = node(&c, "queued");
+    assert!(n.rows[0].starts_with("held by human"), "{:?}", n.rows);
+    assert_eq!(n.rows.len(), ROWS_MAX);
+}
+
+#[test]
+fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
+    let mut reg = agent_core::stages::fixture();
+    reg.states.iter_mut().for_each(|s| s.chip.clear());
+    let st = Stages::of(Ok(reg), &Holds::default());
+    let c = chain_of(&queue(), &Ok(None), &st);
+    assert!(c.nodes.is_empty());
+    assert_eq!(c.error.as_deref(), Some("no state in flow.json has a chip"));
 }
