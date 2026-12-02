@@ -99,8 +99,10 @@ pub(super) fn note_refused(writer: &Writer, inbox: bool) {
     if let Some(o) = &writer.refused {
         let then = if inbox {
             "the row goes to the outbox"
-        } else {
+        } else if writer.self_files() {
             "the row is filed under triage's gate and cap (inbox-triage is off)"
+        } else {
+            "the row is filed with no origin"
         };
         eprintln!("--origin {o} is neither this runner's AGENTCTL_NAME nor the script that ran notes, so {then}");
     }
