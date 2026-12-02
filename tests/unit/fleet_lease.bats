@@ -322,22 +322,32 @@ EOS
   assert_output ''
 }
 
-@test "check passes on the holder, and names each way the lease stops being live" {
+@test "check passes on the holder and off it, and names each way the lease stops being live" {
   on a fleet-dispatch 2>/dev/null
   run on a check
   assert_success
   assert_output ""
-  # The renewer stopped: the expiry is inside MARGIN_S.
+  # Another machine holding a live lease is a state: Sentinel holds tools and checks fleet from there.
+  run on b check
+  assert_success
+  assert_output ""
+  # The renewer stopped: the expiry is inside MARGIN_S, seen from the holder and from any other machine.
   FLEET_LEASE_NOW=$((T0 + 250)) run -1 on a check
-  assert_output --partial "origin lease expires in 50s"
-  # Another machine holds it: on that machine the watch cannot run, so this is a fault there.
-  run -1 on b check
-  assert_output --partial "b does not hold the fleet lease on its own record"
-  assert_output --partial "origin names a as holder, not b"
-  # The holder's own record lapsed.
+  assert_output "origin lease expires in 50s, so the renewer on a has stopped (fleet-lease.timer)"
+  FLEET_LEASE_NOW=$((T0 + 250)) run -1 on b check
+  assert_output "origin lease expires in 50s, so the renewer on a has stopped (fleet-lease.timer)"
+  # The holder's own record lapsed while the remote still names it.
   FLEET_LEASE_NOW=$((T0 + 301)) run -1 on a check
-  assert_output --partial "a does not hold the fleet lease on its own record"
+  assert_output --partial "origin names a as holder of the fleet lease, but its own record does not"
   assert_output --partial "origin lease lapsed at"
+  FLEET_LEASE_NOW=$((T0 + 301)) run -1 on b check
+  assert_output --partial "so the renewer on a has stopped"
+  refute_output --partial "own record"
+}
+
+@test "check faults when no machine holds the lease" {
+  run -1 on b check
+  assert_output "origin names no holder of the fleet lease"
 }
 
 @test "check reads backup while origin is unreachable, as the renewer does" {
@@ -395,14 +405,22 @@ EOS
   assert_output --partial "b holds the tools lease"
   run on b held --lease tools
   assert_success
+  # --lane reads the lease the lane's conf names: comms is on tools, fleet-dispatch on fleet.
+  run on b held --lane comms
+  assert_success
+  run -1 on a held --lane comms
+  run on a held --lane fleet-dispatch
+  assert_success
   run on b status --lease tools
   assert_line "this machine (b) holds the tools lease"
   run on b status --json --lease tools
   assert_equal "$(jq -r '[.lease, .held, .remotes[0].holder] | @tsv' <<<"$output")" "$(printf 'tools\ttrue\tb')"
   run on b check --lease tools
   assert_success
-  run -1 on a check --lease tools
-  assert_output --partial "a does not hold the tools lease on its own record"
+  run on a check --lease tools
+  assert_success
+  FLEET_LEASE_NOW=$((T0 + 250)) run -1 on a check --lease tools
+  assert_output "origin lease expires in 50s, so the renewer on b has stopped (fleet-lease.timer)"
   run -2 on a held --lease nonsense
   assert_output --partial "usage: --lease"
 }

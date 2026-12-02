@@ -46,8 +46,9 @@ exit 0
 EOF
   chmod +x "$SANDBOX/bin/getent"
 
-  # This host holds the fleet lease unless a test says otherwise (FLEET_LEASE_RC).
-  printf '#!/usr/bin/env bash\n[ "$1" = held ] && exit "${FLEET_LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"
+  # This host holds the fleet lease unless a test says otherwise (FLEET_LEASE_RC), and Sentinel's
+  # (FLEET_LEASE_SENTINEL_RC).
+  printf '#!/usr/bin/env bash\n[ "$1 $2 $3" = "held --lane sentinel" ] && exit "${FLEET_LEASE_SENTINEL_RC:-0}"\n[ "$1" = held ] && exit "${FLEET_LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"
   chmod +x "$SANDBOX/bin/fleet-lease"
 
   # Stubbed so the host's own hub never reads the host's Prometheus into a test.
@@ -170,6 +171,24 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   assert_equal "$(jq -c '[.state, .runnable_urgent]' <<< "$p")" '[3,1]'
   c="$(payload homeassistant/sensor/agent_testhost_summary_dispatch/config)"
   assert_equal "$(jq -r .name <<< "$c")" 'Dispatch queue'
+}
+
+# A machine Sentinel left keeps the watch states it last wrote; republished, they read as live reds
+# (razer-laptop, 2026-12-02). Off Sentinel's lease none are sent, and the ones sent before are retracted.
+@test "a machine that does not hold Sentinel's lease sends no watches and retracts the ones it sent" {
+  "$PUB" --quiet
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/watch/skill_drift)")" TRIP
+  : > "$PUBLOG"
+  FLEET_LEASE_SENTINEL_RC=1 run "$PUB" --quiet
+  assert_success
+  grep -qxF "agents/testhost/watch/skill_drift"$'\t' "$PUBLOG"
+  grep -qxF "homeassistant/sensor/agent_testhost_watch_skill_drift/config"$'\t' "$PUBLOG"
+  # The runners still go out: only the watch states follow Sentinel.
+  : > "$PUBLOG"
+  FLEET_LEASE_SENTINEL_RC=1 run "$PUB" --full --quiet
+  run grep -q "/watch/" "$PUBLOG"
+  assert_failure
+  grep -q "^agents/testhost/runner/alpha"$'\t' "$PUBLOG"
 }
 
 # ar-4306: a peer that does not hold the lease (its store clone may be days stale) sends no

@@ -231,6 +231,11 @@ dispatch_here() { command -v fleet-dispatch >/dev/null 2>&1 && fleet-lease held 
 # reads its queue, fleet state and dispatch snapshot (ar-4362), and the cards chip takes only its figures.
 bar_here() { command -v hub >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1; }
 
+# watches_here -> rc 0 when this machine sends the watch states: it holds Sentinel's lease, so its
+# watch-companion state is live. A machine Sentinel left keeps the states it last wrote, and every
+# agentctl status write here republished them as live reds (razer-laptop, 64 of them, 2026-12-02).
+watches_here() { fleet-lease held --lane sentinel >/dev/null 2>&1; }
+
 # overview_lines <fd> -> the HA sensor lines for `hub phone --json` read from <fd>, the phone widget's
 # rows. They ride as attributes because an HA state over 255 chars is rejected; the state is the worst
 # row. A run within READER_TTL of the last send repeats it (slow_reader), and PROM_TIMEOUT keeps a dead
@@ -347,9 +352,14 @@ snapshot() {
               outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
     done
 
-    # Watches: the registry is the manifest dir; a paused manifest stays visible as paused.
-    local qnow; qnow="$(date +%s)"; load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
-    for f in "$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused; do
+    # Watches: the registry is the manifest dir; a paused manifest stays visible as paused. Only where
+    # Sentinel runs (watches_here); anywhere else none are sent, so the ones sent before are retracted.
+    local qnow wfiles=(); qnow="$(date +%s)"
+    if watches_here; then
+        load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
+        wfiles=("$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused)
+    fi
+    for f in "${wfiles[@]}"; do
         [ -f "$f" ] || continue
         name="$(basename "$f")"; name="${name%.paused}"; name="${name%.yaml}"
         local ws paused=false lr stale=false since quarantined=false
