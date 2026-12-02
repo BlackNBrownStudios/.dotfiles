@@ -782,17 +782,20 @@ models_fixture() {
 
 @test "models: escaped per landed charges a reverted or named-fix PR to the pairing that wrote it, over 30 days, judged only on a final row" {
   ago() { date -u -d "@$((T0 - $1 * 86400))" +%FT%TZ; }
-  # opus: a reverted, b fixed (rework verified), c held; d is too new for a final row, e is past the
-  # 30 days, h names a PR no row read. sol on codex wrote f, which its Claude reviewer's row reads reverted.
+  # opus: a reverted, b fixed (rework verified), c held (its second PR reads reverted on a row not final yet,
+  # a verdict still open); d is too new for a final row, e is past the
+  # 30 days, h names a PR no row read. sol on codex wrote f, which its Claude reviewer's row reads reverted,
+  # and f2, which gives sol its row: rows are the pairings of the 7-day window.
   # g carries an empty model stamp, so it goes by the model its session spent on (sonnet), never a blank row.
   models_fixture "{\"slug\":\"a\",\"model\":\"opus\",\"pr\":\"o/r#1\",\"sessions\":\"s1\",\"outcome\":\"landed\",\"finished\":\"$(ago 10)\"}
 {\"slug\":\"b\",\"model\":\"opus\",\"pr\":\"https://github.com/o/r/pull/2\",\"sessions\":\"s2\",\"outcome\":\"landed\",\"finished\":\"$(ago 12)\"}
-{\"slug\":\"c\",\"model\":\"opus\",\"pr\":\"o/r#3\",\"sessions\":\"s3\",\"outcome\":\"landed\",\"finished\":\"$(ago 9)\"}
+{\"slug\":\"c\",\"model\":\"opus\",\"pr\":\"o/r#3 o/r#10\",\"sessions\":\"s3 s11\",\"outcome\":\"landed\",\"finished\":\"$(ago 9)\"}
 {\"slug\":\"d\",\"model\":\"opus\",\"pr\":\"o/r#4\",\"sessions\":\"s4\",\"outcome\":\"landed\",\"finished\":\"$(ago 1)\"}
 {\"slug\":\"e\",\"model\":\"opus\",\"pr\":\"o/r#5\",\"sessions\":\"s5\",\"outcome\":\"landed\",\"finished\":\"$(ago 40)\"}
 {\"slug\":\"h\",\"model\":\"opus\",\"pr\":\"o/r#7\",\"sessions\":\"s9\",\"outcome\":\"landed\",\"finished\":\"$(ago 2)\"}
-{\"slug\":\"g\",\"model\":\"\",\"pr\":\"o/r#8\",\"sessions\":\"s8\",\"outcome\":\"landed\",\"finished\":\"$(ago 11)\"}
-{\"slug\":\"f\",\"model\":\"sol\",\"agent\":\"codex\",\"pr\":\"o/r#6\",\"sessions\":\"s6 s7\",\"outcome\":\"landed\",\"finished\":\"$(ago 15)\"}" \
+{\"slug\":\"g\",\"model\":\"\",\"pr\":\"o/r#8\",\"sessions\":\"s8\",\"outcome\":\"landed\",\"finished\":\"$(ago 3)\"}
+{\"slug\":\"f\",\"model\":\"sol\",\"agent\":\"codex\",\"pr\":\"o/r#6\",\"sessions\":\"s6 s7\",\"outcome\":\"landed\",\"finished\":\"$(ago 15)\"}
+{\"slug\":\"f2\",\"model\":\"sol\",\"agent\":\"codex\",\"pr\":\"o/r#9\",\"sessions\":\"s10\",\"outcome\":\"landed\",\"finished\":\"$(ago 2)\"}" \
     '{"session_id":"s1","final":true,"prs":[{"repo":"o/r","number":1,"state":"MERGED","reverted":true}]}
 {"session_id":"s2","final":true,"prs":[{"repo":"o/r","number":2,"state":"MERGED","reverted":false,"rework":{"candidate":true,"verified":true}}]}
 {"session_id":"s3","final":true,"prs":[{"repo":"o/r","number":3,"state":"MERGED","reverted":false,"rework":{"candidate":true,"verified":false}}]}
@@ -800,13 +803,14 @@ models_fixture() {
 {"session_id":"s5","final":true,"prs":[{"repo":"o/r","number":5,"state":"MERGED","reverted":true}]}
 {"session_id":"s6","harness":"codex","final":true,"prs":[{"repo":"o/r","number":6,"state":"MERGED","reverted":false}]}
 {"session_id":"s7","harness":"claude","final":true,"prs":[{"repo":"o/r","number":6,"state":"MERGED","reverted":true}]}
-{"session_id":"s8","final":true,"models":["sonnet"],"prs":[{"repo":"o/r","number":8,"state":"MERGED","reverted":false}]}' ''
+{"session_id":"s8","final":true,"models":["sonnet"],"prs":[{"repo":"o/r","number":8,"state":"MERGED","reverted":false}]}
+{"session_id":"s11","final":false,"prs":[{"repo":"o/r","number":10,"state":"MERGED","reverted":true}]}' ''
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '.escape_days' <<<"$output")" 30
   # Done stays the 7-day window (d and h); escaped reads a, b, c: a candidate rework alone (c) is no escape
   assert_equal "$(jq -c '.models[] | select(.model == "opus") | [.done, .landed, .escaped, .escaped_n, .escaped_rate, .reverts, .fixed]' <<<"$output")" '[2,2,2,3,0.67,1,1]'
-  assert_equal "$(jq -c '.models[] | select(.model == "sol") | [.run_type, .done, .escaped, .escaped_n, .reverts]' <<<"$output")" '["codex",0,1,1,1]'
+  assert_equal "$(jq -c '.models[] | select(.model == "sol") | [.run_type, .done, .escaped, .escaped_n, .reverts]' <<<"$output")" '["codex",1,1,1,1]'
   assert_equal "$(jq -c '[.models[] | select(.model == "sonnet" or .model == "") | [.model, .escaped, .escaped_n]]' <<<"$output")" '[["sonnet",0,1]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
   assert_success

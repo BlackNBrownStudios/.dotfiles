@@ -286,7 +286,9 @@ queue_section() {
 # once its revert window had passed) read merged. Charged to the item's pairing, the model that wrote
 # it, never to the sessions that reverted or fixed it. A landed item no final row read is in neither, so
 # "not judged yet" never passes as "held". reverts and fixed split escaped by cause. A floor: a fix
-# that names no PR, or a repo with no clone, is unseen.
+# that names no PR, or a repo with no clone, is unseen, and a row reads fixes named after its first
+# week only once session-outcomes re-reads it at SO_REWORK_VERIFY_DAYS. Rows are the pairings of the
+# 7-day window; one with nothing in it shows no escapes.
 # landed_rate is landed over landed_n, the items a harness could have landed (landed, no_pr, failed);
 # an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary (the canary profile's item_match, run_mode_is) in canary alone. A run model-lane voided
 # (voids.jsonl, `model-lane void`) is left out of runs, rated and redo; it still names its item's lane.
@@ -342,7 +344,7 @@ models_json() {
     # $firsts: the first rated run of each item on any pair (eval lane left out), so an item a trainee had
     # rejected is a miss for the trainee pair and no first success for the claude run that landed it.
     | ($rs | map(select(.outcome and .lane != "eval")) | group_by(.item // .id) | map(min_by(.ts))) as $firsts
-    | ([($done + $ret + $elanded)[] | {m, h, c, l}] + (if $cl then [] else [$rs[] | {m: .ran, h, c: null, l: (if $ln then .lane else null end)}] end) | unique_by([.m, .h, .c, .l])) as $pairs
+    | ([($done + $ret)[] | {m, h, c, l}] + (if $cl then [] else [$rs[] | {m: .ran, h, c: null, l: (if $ln then .lane else null end)}] end) | unique_by([.m, .h, .c, .l])) as $pairs
     | {days: $days, escape_days: $edays, models: ($pairs | map(. as {m: $m, h: $h, c: $c, l: $l}
         | ($done | map(select(.m == $m and .h == $h and .c == $c and .l == $l))) as $ia
         | ($ia | map(select(canary | not))) as $it
@@ -407,7 +409,7 @@ models_section() {
   echo
   echo "Rate and First pass show their Wilson 95% interval and n (rated items; PRs whose CI ran a gate), so a rate on a few items reads as the range it is; CI red is a mean count per PR, so it shows its n (PRs with a \`pr-ci\` row) and no interval."
   echo
-  echo "Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last ${BENCH_ESCAPE_DAYS} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified \`rework\`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, and an item landed in the last week is not judged yet."
+  echo "Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last ${BENCH_ESCAPE_DAYS} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified \`rework\`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, an item landed in the last week is not judged yet, and a fix named after the first week shows once session-outcomes re-reads the row at 30 days."
   echo
   local redo_h="Redo | " redo_c='\(.redo) | ' hdr
   case ",$by," in *,class,*) redo_h="" redo_c="" ;; esac
