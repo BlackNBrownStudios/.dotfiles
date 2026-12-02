@@ -407,7 +407,7 @@ ingest_flow() {
 # (plan expressive-conjuring-twilight P4, P5) rename it with them. `flow` is what ingest_flow counts.
 pipeline_registry() {
   jq -ce '{states: [.states[].id], stages: [.arrows[] | {id, from, to}],
-      flow: {arrows: [.arrows[] | select((.ledger.stage | type) == "string" and (.ledger.forward | type) == "array" and (.ledger.forward | length) > 0) | {id, stage: .ledger.stage, forward: .ledger.forward, distinct: .ledger.distinct}],
+      flow: {arrows: [.arrows[] | select((.ledger.stage | type) == "string" and (.ledger.forward | type) == "array" and .ledger.forward != []) | {id, stage: .ledger.stage, forward: .ledger.forward, distinct: .ledger.distinct}],
              loops: [(.loops // [])[] | {id, ledger}], exits: [(.exits // [])[] | {id, ledger}]}}
     | select(.states != [] and all(.states[], .stages[].id; type == "string")
         and all(.flow.loops[], .flow.exits[]; (.id | type == "string") and (.ledger.stage | type == "string") and (.ledger.action | type == "string")
