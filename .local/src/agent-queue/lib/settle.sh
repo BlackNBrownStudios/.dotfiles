@@ -191,7 +191,8 @@ cmd_return() {
   local AQ_RETURN_GATES="" own=""
   [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
   for t in "${gtags[@]}"; do
-    t="${t#\#}"
+    # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
+    t="${t#\#}"; ! gate_board_tag "$t" || t=$GB
     # A row gated after itself waits on its own close, which never comes; its open row reads pending.
     [ -z "$own" ] || [ "$t" != "after/${own#*:}" ] || die "cannot return $slug behind $t: that is its own row, which would wait on itself for good"
     gw="$( (cmd_gate --json "$t") 2>/dev/null)"

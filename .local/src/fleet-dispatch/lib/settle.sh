@@ -654,16 +654,15 @@ settle_provider() {
 # sweep, reap_ask_held) is returned only while still queued (AQ_RETURN_QUEUED). Prints where it went; fails
 # when neither took it, or when a waiting item's row refused it.
 ask_home() {
-  local gate err cur
-  gate="ask/${3%%=*}"; [[ "$3" != *=* ]] || gate+="/${3#*=}"; gate=${gate//+//}
+  local err cur
   if row_carries "$2"; then
-    if err=$(AQ_RETURN_QUEUED=$([ "$4" != queued ] || echo 1) agent-queue return "$1" --gate "$gate" \
+    if err=$(AQ_RETURN_QUEUED=$([ "$4" != queued ] || echo 1) agent-queue return "$1" --gate "ask:$3" \
       --why "$5: its board row waits on that ask, and the answer starts it again" 2>&1 >/dev/null); then
       echo "returned to its board row behind ask ${3%%=*}"; return 0
     fi
     # A return that closed the item but did not finish the row says so and leaves no item to park.
     cur=$(item_state "$1")
-    [ "$cur" != done ] || { echo "returned behind ask ${3%%=*}, but: ${err##*$'\n'}"; return 0; }
+    [ "$cur" != "done" ] || { echo "returned behind ask ${3%%=*}, but: ${err##*$'\n'}"; return 0; }
     [ "$cur" = "$4" ] || return 1
   fi
   # Already in waiting/, its row refused it: reap_stuck holds it, rather than a note and a log line every pass.
