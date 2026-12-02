@@ -39,9 +39,9 @@ trap '[ "${#said[@]}" -eq 0 ] || jq -nc --arg c "plan-approved: ${said[*]}" '"'"
 # An approval grants nothing on a hold: a grant on a hold the human set takes the human's answered
 # ask (agent-hold grant --ask, ar-6046), and approving a plan is no answer about a hold.
 
-# An `epic: new` line (plan_epic_new) is proposed once: `notes ptask add` files it in a hand session,
-# after its self-check, with the ids the plan reviewed on Overlap: as --checked, and sends it to the
-# outbox for inbox-triage otherwise. Its tag (plan_epic_tag) is how plan_epic_verdict finds the verdict
+# An `epic: new` line (plan_epic_new) is proposed once through notes' one intake path (ar-7422): it waits
+# in the outbox while inbox-triage reads it, and `notes ptask add` files it at once while triage is off.
+# The plan reviewed its shortlist at approval (plan-standard.sh, Overlap:). Its tag (plan_epic_tag) is how plan_epic_verdict finds the verdict
 # later. A filed epic's id replaces the line, so every reader sees an ordinary `epic: <id>`.
 declare -F plan_epic_new >/dev/null || exit 0
 title=$(plan_epic_new "$plan")
@@ -56,8 +56,7 @@ board=$(project_board "$project")
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"
 tag=$(plan_epic_tag "$plan")
 text="$title $tag"
-checked=$(plan_overlap_ids "$plan" | paste -sd,)
-out=$(notes ptask "$board" add ${checked:+--checked "$checked"} -- "$text" 2>&1)
+out=$(notes ptask "$board" add -- "$text" 2>&1)
 rc=$?
 id=''
 [[ "$out" =~ '<!-- id:'([a-z][a-z0-9]*-[0-9]+)' -->' ]] && id=${BASH_REMATCH[1]}
@@ -67,7 +66,7 @@ case "$rc" in
      else msg="epic: new filed as $id on $board, but the plan could not be rewritten: write epic: $id on its epic: line."
      fi ;;
   4) msg="epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '$tag' shows." ;;
-  *) msg="epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line, or the shortlist ids on Overlap:), then run: notes ptask $board add --checked <ids> -- \"$text\", and write its id on the epic: line. Output: $out" ;;
+  *) msg="epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line), then run: notes ptask $board add -- \"$text\", and write its id on the epic: line. Output: $out" ;;
 esac
 tell "$msg"
 exit 0

@@ -75,7 +75,7 @@ STUB
   [ "$(field "$(item queued my-plan-p2)" after)" = hand ]
 }
 
-@test "a queued add like a running item's row waits after it (an urgent one only records it), and the item's session is told of a --running one; unrelated text waits on nothing" {
+@test "a queued add like a running item's row waits after it (an urgent one or the person's only records it), and the item's session is told of a --running one; unrelated text waits on nothing" {
   overlap_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   CLAUDE_CODE_SESSION_ID=s-live "$AQ" add --project level --running --slug live "feat(menu): live now" >/dev/null
   [ "$(field "$(item running live)" sessions)" = s-live ]
@@ -93,6 +93,12 @@ STUB
   assert_output --partial "rush overlaps live"
   [ -z "$(field "$(item queued rush)" after)" ]
   [ "$(field "$(item queued rush)" overlaps)" = live ]
+  # The person at a terminal is told and never held either (admission row notes-similar-person, ar-7422).
+  AGENT_CALLER_FAKE='{"kind":"human"}' AGENT_QUEUE_START=0 run "$AQ" add --project level --slug mine "feat(menu): the menu, my way"
+  assert_success
+  assert_output --partial "mine overlaps live"
+  [ -z "$(field "$(item queued mine)" after)" ]
+  [ "$(field "$(item queued mine)" overlaps)" = live ]
   # A --running add like it tells live's session, through its pane; a pane in a dialog is never sent to.
   printf '%s\n' '{"session_id":"s-live","pane":"%7","status":"idle"}' > "$NOTES_FIXTURE/agent-panel.list.json"
   : > "$NOTES_FIXTURE/calls.log"

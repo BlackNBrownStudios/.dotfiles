@@ -17,7 +17,7 @@ fn queue(v: &Vault) -> String {
 }
 
 fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
-    add_via(
+    intake::file(
         &v.p,
         &v.log,
         "scratch",

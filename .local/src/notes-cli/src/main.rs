@@ -797,16 +797,12 @@ enum PtaskCmd {
         #[arg(long, value_name = "CHANNEL")]
         want: Option<String>,
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
-        /// counted only when the process vouches for it: it labels the row's origin and spares a
-        /// hand session's tool triage's checks. It files nothing directly: an automated add other
-        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4),
-        /// or, while inbox-triage is off, files itself under triage's gate and cap
+        /// counted only when the process vouches for it: it labels the row's origin, and a plan's
+        /// phase or a story row passes the gate and the cap by it. It files nothing directly: any
+        /// automated add but an ingest runner's goes to the outbox for inbox-triage (exit 4), or,
+        /// while inbox-triage is off, files itself under triage's gate and cap
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
-        /// The shortlist ids a hand session read and found to be other work (comma-separated or
-        /// repeated). Its add exits 5 with the shortlist until every id shown is named here
-        #[arg(long, value_name = "IDS", value_delimiter = ',')]
-        checked: Vec<String>,
         /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
         /// and, when the text names no priority, the reason's own
         #[arg(long, value_name = "SLUG")]
