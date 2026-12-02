@@ -99,6 +99,12 @@ chain_notes() {
   local t=$1 stats lead held
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
+  local orphans
+  if orphans=$(orphan_started_rows "$t"); then
+    [ -z "$orphans" ] || echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
+  else
+    echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+  fi
   oldest_requested "$t" | jq -r '"requested_unstarted_h: oldest is \(.project):\(.id), open since \(.since) (\(.h)h)"' 2>/dev/null
   board_links "$t" | jq -r 'def few: (.[0:8] | join(", ")) + (if length > 8 then ", \(length - 8) more" else "" end);
     (.orphans // [] | select(. != []) | "orphan_request_rows: " + (map("\(.project):\(.id) (\(.why))") | few)),
@@ -193,40 +199,67 @@ chain_counts() {
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
 }
 
-# row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
-# it cannot be read, so merged_open_rows then counts every reopened row too (an over-count, never a hidden lost close)
-row_reopens() {
+# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the ingest record; {} when
+# it cannot be read, so the KPI reading it over-counts (merged_open_rows every reopened row, board_orphan_started
+# every row started a moment ago), never hides a lost close or an orphan
+row_last() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
-  { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
+  { grep -hE "\"action\":\"($1)\"" "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
     reduce (inputs | fromjson? | select((.id // "") != "" and (.from // "") != "" and (.ts | type) == "string")
         | {k: "\(.from):\(.id)", t: (.ts | epoch // empty)}) as $e ({};
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
 }
 
 # orphan_grace -> the seconds the reap's orphan pass leaves a started row alone (DISPATCH_REAP_GRACE), which
-# board_orphan_started gives an item closed that recently: agent-land moves an item to done, then closes its row
-# in a second write, and reap hands a cancelled item's row back on its next pass. Unset or unreadable is 0, the
-# strict count: an over-count, never a hidden orphan (ar-6517).
+# board_orphan_started gives an item closed that recently and a row started that recently (ORPHAN_STARTED_JQ).
+# Unset or unreadable is 0, the strict count: an over-count, never a hidden orphan (ar-6517).
 orphan_grace() {
   local g
   g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0
   echo "$g"
 }
 
+# ORPHAN_STARTED_JQ: orphan_started($items; $done; $gated; $started; $t; $grace), over the board's rows, ->
+# the started agent rows no owner holds (row_owned, the orphan pass's rule, so ROW_OWNED_JQ goes before it):
+# the active items, the gated rows (plan_gated_rows), and an item closed within $grace, since agent-land moves
+# an item to done and closes its row in a second write, and reap hands a cancelled item's row back on its next
+# pass. A row whose newest start ($started, row_last 'started|running'; add --running starts its row too) is within $grace is not one yet, as the orphan
+# pass waits $grace from its first sighting: promote starts a row before its agent-queue add, which takes
+# seconds and, when admission refuses it, un-starts the row again (ar-6517, 2026-12-02 04:23:14-04:23:17).
+ORPHAN_STARTED_JQ='
+  def orphan_started($items; $done; $gated; $started; $t; $grace):
+    ($items + $gated + ($done | map(select(((.finished // "") | fromdateiso8601? // 0) > $t - $grace)))) as $own
+    | map(select(.lane == "agent" and .state == "doing" and (row_owned($own) | not)
+        and ($started["\(.project):\(.id)"] // 0) <= $t - $grace));'
+
+# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line, read now; rc 1
+# when the board or the queue cannot be read
+orphan_started_rows() {
+  local t=$1 grace board items fin
+  grace=$(orphan_grace)
+  board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1
+  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
+  fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - grace))" +%F)" 2>/dev/null | jq -sc .) || return 1
+  jq -r --argjson t "$t" --argjson grace "$grace" --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") \
+     --slurpfile g <(plan_gated_rows "$board") --slurpfile s <(row_last 'started|running') "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
+     .rows | orphan_started($a[0]; $d[0]; $g; $s[0]; $t; $grace)[] | "\(.project):\(.id)"' <<<"$board"
+}
+
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
 chain_links() {
-  local t=$1 since active done board projects ci links reopens rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
+  local t=$1 since active done board projects ci links reopens started rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
   since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -sc .) || done=null
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || board=null   # the feed: .rows and open_of
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
-  reopens=$(row_reopens) || reopens='{}'
+  reopens=$(row_last reopened) || reopens='{}'
+  started=$(row_last 'started|running') || started='{}'
   ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson grace "$(orphan_grace)" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$rt"'
+     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --slurpfile s <(printf '%s' "$started") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
@@ -246,8 +279,7 @@ chain_links() {
     | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
       "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
-      "board_orphan_started=\(n(if $a == null or $b == null then null else ($a + $g + (($d // []) | map(select(((.finished // "") | fromdateiso8601? // 0) > $t - $grace)))) as $own
-        | $agent | map(select(.state == "doing" and (row_owned($own) | not))) | length end))",
+      "board_orphan_started=\(n(if $a == null or $b == null then null else $agent | orphan_started($a; $d // []; $g; $s[0]; $t; $grace) | length end))",
       "merged_open_rows=\(n(if $a == null or $d == null or $b == null or ($parents | type) != "object" then null
         else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
           | $d | map(select(landed)
