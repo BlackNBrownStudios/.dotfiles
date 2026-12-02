@@ -54,7 +54,7 @@ Prometheus pages re-read every 60s (`PROM_REFRESH`; Prometheus has no push). Eve
 
 | Key | Does |
 |---|---|
-| `1`-`9`, `0`, Tab, Shift-Tab | Switch tab, in `hub_core::layout` order less Daily (web only): 1 Overview, 2 Home, 3 Reports, 4 Projects, 5 Flow, 6 Sessions, 7 Log, 8 Costs, 9 Stack, 0 Settings; Alerts, Infra, Releases and Schedules have no digit (Tab reaches them). Costs, Stack and Settings have no digit: Tab reaches them. Tab cycles the thirteen, except on Home, where Tab and Shift-Tab move the keys between NEEDS YOU and RUNNING. Too narrow for every title, the bar keeps each digit and the open tab's title |
+| `1`-`9`, `0`, Tab, Shift-Tab | Switch tab, in `hub_core::layout` order less Daily (web only): 1 Overview, 2 Home, 3 Reports, 4 Projects, 5 Flow, 6 Sessions, 7 Log, 8 Costs, 9 Stack, 0 Settings; Alerts, Infra, Releases and Schedules have no digit (Tab reaches them). Tab cycles the fourteen, except on Home, where Tab and Shift-Tab move the keys between NEEDS YOU and RUNNING. Too narrow for every title, the bar keeps each digit and the open tab's title |
 | Esc | With `--popup`, once nothing is left to close (a pane, filter, prompt, confirm or the jobs table), quit; without it Esc never quits |
 | `r` | Re-read now |
 | `o` | Open this tab's Grafana dashboard (in the jobs table: the selected row's URL) |
