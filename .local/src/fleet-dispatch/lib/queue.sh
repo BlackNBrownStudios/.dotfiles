@@ -211,6 +211,20 @@ held_pass_why() {
   echo "$lead: ${tally:+$tally; }$7"
 }
 
+# held_waits <waits> <causes> -> the tail of a held pass's reason. "every queue item waits" reads as a full
+# stop when a project-scoped hold (finding, cluster, share) is in the mix, so it says what else waits instead
+# (ar-7280). Any other <waits> (a floor pass's own) stands.
+held_waits() {
+  local n
+  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(finding|cluster|share)$/ { f = 1 } END { exit !f }' <<<"$2"; then
+    echo "$1"; return
+  fi
+  n=$(awk -F'\t' '$1 == "units" || $1 == "machine"' <<<"$2" | wc -l)
+  if [ "$n" = 0 ]; then echo "no other project has a queued item"
+  elif [ "$n" = 1 ]; then echo "1 other item waits on run units or machine pace"
+  else echo "$n other items wait on run units or machine pace"; fi
+}
+
 # pick_item <item json lines> -- PICKED is the first item that has a place and no firing finding
 # holds, except that the first urgent item or fresh ask (runs_now) waiting only on run units (PICK_RESERVED, which
 # preempt_pick may make room for) keeps the free ones: a later item that would use them waits too. Rc 1 with the reason in PICK_WHY when every one is held, or the findings cannot be read.
@@ -230,7 +244,7 @@ held_pass_why() {
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
   local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare=''
-  local cause kind causes='' n
+  local cause kind causes=''
   share_state   # in this shell, so every share_why reads one count
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
@@ -317,13 +331,7 @@ pick_item() {
       return 1
     fi
   fi
-  # With a project-scoped hold in the mix, "every queue item waits" reads as a full stop: say what else waits instead.
-  if [ "$waits" = "every queue item waits" ] && awk -F'\t' '$1 ~ /^(finding|cluster|share)$/ { f = 1 } END { exit !f }' <<<"$causes"; then
-    n=$(awk -F'\t' '$1 == "units" || $1 == "machine"' <<<"$causes" | wc -l)
-    if [ "$n" = 0 ]; then waits="no other project has a queued item"
-    elif [ "$n" = 1 ]; then waits="1 other item waits on run units or machine pace"
-    else waits="$n other items wait on run units or machine pace"; fi
-  fi
+  waits=$(held_waits "$waits" "$causes")
   PICK_WHY=$(held_pass_why "$PICK_FULL" "$fhit" "$chit" "$mhit" "$shold" "$causes" \
     "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits")
   return 1
