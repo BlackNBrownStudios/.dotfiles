@@ -130,17 +130,35 @@ chain_of() {
 # runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,
 # so a worker whose ~/.notes does not sync lost it (ar-6517: razer-laptop's notes sat in a merge conflict from
 # 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
+# A plan row, which no item's row: names, goes by the newest done item on its plan (plan_row_last_done): its close.
 cmd_reclose() {
-  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close_row_on_item
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
   f="$(row_last_done "$row")"
-  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
+  if [ -z "$f" ]; then
+    f="$(plan_row_last_done "${row#*:}")" close=close_plan_rows_on_item
+    [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
+  else
+    [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
+  fi
   row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
   [ "$rc" != 0 ] || return 1
   [ "$rc" = 1 ] || return 2
-  out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
+  out="$("$close" "$(fm_get "$f" slug)" "$f")"
   [ -z "$out" ] || printf '%s\n' "$out"
   [[ "$out" == *": board row ${row#*:} closed" || "$out" == *": board row ${row#*:} un-started, "* ]]
+}
+
+# plan_row_last_done <key> -> the newest done item on a plan whose `rows:` line names row <key>: a plan row is
+# named by its plan, never by an item's row:, so its close lost (the item closed before ar-6517) is found here.
+plan_row_last_done() {
+  local l f p
+  local -A has=()
+  grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
+    f=${l%%:plan: *} p=${l#*:plan: }
+    [ -n "${has[$p]+x}" ] || { has[$p]=0; plan_rows "$p" | grep -qxF -- "$1" && has[$p]=1; }
+    [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
+  done | newest_done
 }
 
 # return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:

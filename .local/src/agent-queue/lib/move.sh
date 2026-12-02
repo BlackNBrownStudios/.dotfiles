@@ -197,7 +197,38 @@ cmd_move() {
   fi
   [ "$to" = done ] && [ "$status" = ok ] || return 0
   close_row_on_item "$slug" "$dest"
+  close_plan_rows_on_item "$slug" "$dest"
   pull_after "$slug" "$dest"
+}
+
+# close_plan_rows_on_item <slug> <file> -- an item closed ok on a plan with nothing left to run closes the plan's
+# `rows:` line (plan_rows_due), its PR or the item as proof. agent-land closes them after it ticks the last phase,
+# which is after its move, so this closes the rows of a last phase it never landed: other work landed it, and its
+# session or settle_landed closed the item (ar-6517: db-613 stayed started over a finished plan). A row another
+# active item works (its row or takes) closes with that item. Prints "<slug>: board row <id> closed" a row, as
+# close_row_on_item does, which reclose reads.
+close_plan_rows_on_item() {
+  local slug=$1 plan pr proof ids feed active id hit prof proj lane flag=()
+  IFS=$'\x1f' read -r plan pr < <(item_json "$2" | jq -r '[.plan // "", (.pr // "" | tostring | split(" ")[0])] | join("\u001f")')
+  [ -n "$plan" ] && ids=$(plan_rows_due "$plan") || return 0
+  proof="item:$slug"; [ -z "$pr" ] || proof="pr:$pr"
+  if ! feed=$(notes board --json 2>/dev/null) || ! active=$(collect_rows $ACTIVE); then
+    echo "agent-queue: $slug closed the last phase of $plan, but the board or the queue could not be read, so its rows are left open: $(paste -sd' ' <<<"$ids")" >&2
+    return 0
+  fi
+  while IFS= read -r id; do
+    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project, .lane] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null)
+    [ -n "$hit" ] || continue
+    IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+    jq -e --arg r "$proj:$id" --arg k "$id" 'any(.[]; ((.row // "") | ascii_downcase) == $r
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k))' <<<"$active" >/dev/null && continue
+    flag=(); [ "$lane" = agent ] && flag=(--agent)
+    if notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" done "$id" --proof "$proof" >/dev/null 2>&1; then
+      echo "$slug: board row $id closed"
+    else
+      echo "agent-queue: $slug closed the last phase of $plan, but its row $id on $proj did not close: notes ${prof:+--profile $prof }ptask $proj ${flag[*]} done $id --proof $proof" >&2
+    fi
+  done <<<"$ids"
 }
 
 # close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its

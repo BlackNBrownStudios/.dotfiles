@@ -329,11 +329,23 @@ epic_plans() {
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
-# open rows the plan answers (a request row like ucp-134), which agent-land closes once the plan's
-# last phase lands, so the row the human filed closes with the work and not by hand.
+# open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
+# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() {
   [ -f "$1" ] || return 0
   sed -nE '/^rows: *(.*)$/{s//\1/p;q;}' "$1" | tr -cs 'A-Za-z0-9-' '\n' | { grep -xiE '[a-z0-9]+-[0-9]+' || true; } | tr 'A-Z' 'a-z' | sort -u
+}
+
+# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
+# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
+# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
+# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
+plan_rows_due() {
+  local ids
+  ids=$(plan_rows "$1") && [ -n "$ids" ] && [ "$(plan_left "$1")" = 0 ] || return 1
+  ! plan_superseded "$1" || return 2
+  ! plan_phase_list "$1" | jq -e 'any(.[]; .state == "deferred")' >/dev/null || return 3
+  printf '%s\n' "$ids"
 }
 
 # phase_takes <phase text> -> each board row the phase line says it takes (`takes ucp-2701`, `takes board

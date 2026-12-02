@@ -363,6 +363,51 @@ notes ptask game --agent unstart gm-5'
   assert_failure 1
 }
 
+# ar-6517: db-613, the whole-plan row of a finished plan, stayed [/] after the session of its last phase found that
+# phase landed by other work and closed its item ok with no PR: only agent-land closed a plan's rows: line.
+@test "an ok close on a plan with nothing left closes its rows: line; reclose settles one lost (ar-6517)" {
+  story_notes
+  plan="$SANDBOX/plan-x.md"
+  printf '%s\n' '# plan' 'rows: gm-20' '' '## Phases' '' '- [x] 1. first (#1)' '- [ ] 2. last' > "$plan"
+  jq -n '{rows: [{project: "game", lane: "agent", id: "gm-20", state: "doing"}]}' > "$NOTES_FIXTURE/board.json"
+  "$AQ" add --project game --from board:game:gm-21 --running --slug p2 "feat(x): last phase" >/dev/null
+  "$AQ" set p2 plan="$plan" >/dev/null
+  # NEGATIVE CONTROL: with a phase still open the plan's row stays
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p2 done --status ok
+  assert_success
+  assert_line 'p2: board row gm-21 closed'
+  refute_output --partial 'gm-20'
+  # Other work ticks the last phase after p2 closed: reclose, the orphan pass's path, finds the plan's newest item.
+  sed -i 's/^- \[ \] 2. last/- [x] 2. last (#2)/' "$plan"
+  rm -f "$NOTES_FIXTURE/reopened.jsonl"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" reclose game:gm-20
+  assert_success
+  assert_output 'p2: board row gm-20 closed'
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ptask game --agent done gm-20 --proof item:p2'
+  # An item closing ok on the finished plan closes its rows itself, its PR as proof (settle_landed records one).
+  "$AQ" add --project game --running --slug p3 "feat(x): landed by other work" >/dev/null
+  "$AQ" set p3 plan="$plan" pr=o/r#7 merged=abc123 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p3 done --status ok
+  assert_success
+  assert_line 'p3: board row gm-20 closed'
+  run grep ' done gm-20 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 'notes ptask game --agent done gm-20 --proof pr:o/r#7'
+  # A plan row another active item works closes with that item.
+  "$AQ" add --project game --from board:game:gm-20 --running --slug worker "feat(x): works the plan row" >/dev/null
+  "$AQ" add --project game --running --slug p4 "feat(x): one more" >/dev/null
+  "$AQ" set p4 plan="$plan" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move p4 done --status ok
+  assert_success
+  refute_output --partial 'gm-20'
+  run grep -c ' done gm-20 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "a row two active items name closes with the last of them, not under the other (ar-6417)" {
   story_notes
   "$AQ" add --project game --from board:game:gm-8 --running --slug first-apply "chore(x): apply one" >/dev/null
