@@ -142,24 +142,22 @@ load 'fleet_dispatch_run_holds'
   assert_not_called 'wt new --host'
 }
 
-@test "fleet_first: a canary starts here when no worker lists its class" {
+@test "fleet_first: a canary goes to a worker that does not list its class too, since workers fill first (ar-7338)" {
   project game beta "$SANDBOX/repos/game"   # no board row: the canary is the only item
   worker '2.0 16 1 50' true '[other-only]'
   agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'started queue item c'
-  assert_not_called 'wt new --host'
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=c"
 }
 
-@test "fleet_first: a plain item starts here even when a worker lists canary" {
+@test "fleet_first: a plain item goes to a worker that lists canary, since workers fill first (ar-7338)" {
   project game beta "$SANDBOX/repos/game"   # no board row: the queue item is the only one
   worker '2.0 16 1 50' true '[canary]'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'started queue item fix-menu'
-  assert_not_called 'wt new --host'
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
 
 @test "unpark of preempted sessions draws on the wake budget: 3 a settle window, the rest wait for a later pass" {
