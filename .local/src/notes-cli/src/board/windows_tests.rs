@@ -1,15 +1,15 @@
 use super::tests::{sheet, write_agent_sheet};
 use super::*;
 
-/// `.windows` lists every project's open window, focus or not, and never a queued one:
-/// release-cut cuts the open window on its due day either way. Why: the playground lost
-/// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
-#[test]
-fn the_open_window_is_listed_for_the_cut_focus_or_not() {
-    let focus = "# demo\nVersion: v0.2.0 #alpha #prio/focus\nFocus until: 2099-01-01 00:00 +0000\n\n## Tasks\n";
-    let dir = sheet("feed-windows", focus);
-    // The shipped row today gives the lock its capacity ([`crate::window::capacity`]).
-    let today = chrono::Local::now().date_naive();
+const FOCUS: &str =
+    "# demo\nVersion: v0.2.0 #alpha #prio/focus\nFocus until: 2099-01-01 00:00 +0000\n\n## Tasks\n";
+
+/// A focus sheet `name` whose v0.2.0 window is locked from `at` for 4 hours, v0.2.1 queued
+/// behind it, then its README set to `readme`. A shipped row on `at`'s day gives the lock its
+/// capacity ([`crate::window::capacity`]). [`crate::window::runs_sprints`] reads the real clock,
+/// so `at` near now runs the lock and `at` 5 hours back has cut it.
+fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::path::PathBuf {
+    let dir = sheet(name, FOCUS);
     write_agent_sheet(
         &dir,
         &format!(
@@ -17,46 +17,99 @@ fn the_open_window_is_listed_for_the_cut_focus_or_not() {
                  - [ ] fix(a): open one #size/s <!-- id:dm-1 -->\n\
                  - [ ] fix(a): next one #size/s #v0.2.1 <!-- id:dm-2 -->\n\
                  ### Done\n\
-                 - [x] fix(z): shipped #size/xl <!-- id:dm-3 pr:9 done:{today} -->\n"
+                 - [x] fix(z): shipped #size/xl <!-- id:dm-3 pr:9 done:{} -->\n",
+            at.date()
         ),
     );
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
     let ix = crate::epics::Index::of(&dir, Some((0, 2, 0)));
-    crate::window::lock_sprint(&dir, "demo", (0, 2, 0), now, 240, &ix).unwrap();
-    crate::window::queue_sprint(&dir, "demo", (0, 2, 0), None, now, 240).unwrap();
-    // (sprints, windows) as the feed lists them: versions, and whether the window holds rows.
-    let lists = |dir: &std::path::Path| {
-        let (proj, rows) = feed_for_dir("bnb", "demo", dir, today);
-        let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), now)
+    crate::window::lock_sprint(&dir, "demo", (0, 2, 0), at, 240, &ix).unwrap();
+    crate::window::queue_sprint(&dir, "demo", (0, 2, 0), None, at, 240).unwrap();
+    std::fs::write(dir.join("README.md"), readme).unwrap();
+    dir
+}
+
+/// A project's windows are sprints while it is `#prio/focus` or its lock runs
+/// ([`crate::window::runs_sprints`]): its open window and the one queued behind it show, and the
+/// Sprint total counts it. A project neither focus nor under a running lock keeps its windows on
+/// disk and its tiers line, but shows no sprint.
+#[test]
+fn a_focus_project_or_a_running_lock_shows_sprints() {
+    let lines = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
+        let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
+        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let v: Vec<String> = sprint_lines(&[proj], (&rows, &[]), at)
             .into_iter()
             .map(|s| s.version)
             .collect();
-        let w: Vec<(String, bool)> = open_window(&proj, (&rows, &[]), now)
+        (v, t.sprint.committed)
+    };
+    let both = ["v0.2.0", "v0.2.1"];
+    let now = chrono::Local::now().naive_local();
+    let dir = locked_sheet("feed-sprints-focus", FOCUS, now);
+    let (v, committed) = lines(&dir, now);
+    assert_eq!(v, both, "focus: the open sprint, then the queued one");
+    assert!(committed > 0, "the Sprint total counts the focus window");
+    let plain = FOCUS.replace(" #prio/focus", "");
+    std::fs::write(dir.join("README.md"), &plain).unwrap();
+    let (v, committed) = lines(&dir, now);
+    assert_eq!(v, both, "not focus, its lock running: still a sprint");
+    assert!(committed > 0, "and the Sprint total still counts it");
+    // NEGATIVE CONTROL: the same windows, not focus, and the lock cut an hour ago.
+    let past = now - chrono::Duration::hours(5);
+    let cut = locked_sheet("feed-sprints-cut", &plain, past);
+    assert_eq!(
+        lines(&cut, past),
+        (Vec::<String>::new(), 0),
+        "not focus, no running lock: no sprint"
+    );
+    // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
+    let (proj, _) = feed_for_dir("bnb", "demo", &cut, past.date());
+    assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&cut);
+}
+
+/// `.windows` lists every project's open window, sprint or not, and never a queued one:
+/// release-cut cuts the open window on its due day either way. Why: the playground lost
+/// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
+#[test]
+fn the_open_window_is_listed_for_the_cut_focus_or_not() {
+    // (sprints, windows) as the feed lists them: versions, and whether the window holds rows.
+    let lists = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
+        let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
+        let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), at)
+            .into_iter()
+            .map(|s| s.version)
+            .collect();
+        let w: Vec<(String, bool)> = open_window(&proj, (&rows, &[]), at)
             .into_iter()
             .map(|s| (s.version, !s.tasks.is_empty()))
             .collect();
         (s, w)
     };
     let open = vec![("v0.2.0".to_string(), true)];
+    let now = chrono::Local::now().naive_local();
+    let dir = locked_sheet("feed-windows", FOCUS, now);
     assert_eq!(
-        lists(&dir),
+        lists(&dir, now),
         (vec!["v0.2.0".into(), "v0.2.1".into()], open.clone()),
         "focus: both sprints, and the open window for the cut"
     );
-    std::fs::write(dir.join("README.md"), focus.replace(" #prio/focus", "")).unwrap();
+    let plain = FOCUS.replace(" #prio/focus", "");
+    let past = now - chrono::Duration::hours(5);
+    let cut = locked_sheet("feed-windows-cut", &plain, past);
     assert_eq!(
-        lists(&dir),
+        lists(&cut, past),
         (vec![], open),
-        "not focus: no sprint, but the open window is still listed for the cut"
+        "not focus, no running lock: no sprint, but the open window is still listed for the cut"
     );
     // NEGATIVE CONTROL: a version with no window lists none.
-    std::fs::write(
-        dir.join("README.md"),
-        focus
-            .replace("v0.2.0", "v0.3.0")
-            .replace(" #prio/focus", ""),
-    )
-    .unwrap();
-    assert_eq!(lists(&dir), (vec![], vec![]), "no window: nothing to cut");
+    std::fs::write(dir.join("README.md"), plain.replace("v0.2.0", "v0.3.0")).unwrap();
+    assert_eq!(
+        lists(&dir, now),
+        (vec![], vec![]),
+        "no window: nothing to cut"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&cut);
 }

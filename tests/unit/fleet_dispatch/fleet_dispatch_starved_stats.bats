@@ -597,18 +597,18 @@ load 'main'
   assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
 }
 
-@test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day is null, an unreadable board leaves it out, never []" {
+@test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day or slots is null, an unreadable board leaves it out, never []" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
   notes() {
     echo '{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
-      {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
+      {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"slots":3,"uncommitted":["gm-9"],"tasks":[]},
       {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
       {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
   }
   run dispatch_stats
   assert_success
-  assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
+  assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","slots":3,"days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"slots":null,"days_left":null}]'
   # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
   notes() { echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
   run dispatch_stats

@@ -1,0 +1,4 @@
+# The phones agent-sms reads, "<adb serial> <name>" a line; every other phone is never read.
+# Both sit on the mac-mini's USB. List only phones whose texts belong to the agents.
+R3CR40W97CN s21           # Galaxy S21, the permanent agent number once its prepaid SIM is in (ask 00KXpm)
+3C15CF002VY00000 oneplus  # OnePlus CPH2749, the agents' SMS number until then (adb-ops "SMS codes")

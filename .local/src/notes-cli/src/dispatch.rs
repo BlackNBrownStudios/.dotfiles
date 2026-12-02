@@ -670,8 +670,8 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         return Ok(Some(0));
     }
     if let Some(n) = &a.commit {
-        let writer = project_tasks::Writer::from_env(None, Vec::new());
-        projects::commit_window(prof, log, n, a.hours, a.queue.as_deref(), &writer)?;
+        let w = project_tasks::Writer::from_env(None, Vec::new());
+        projects::commit_window(prof, log, n, (a.hours, a.slots), a.queue.as_deref(), &w)?;
         return Ok(Some(0));
     }
     // Two values (name + destination), so it sits beside --stage, not in the lifecycle tuple.
