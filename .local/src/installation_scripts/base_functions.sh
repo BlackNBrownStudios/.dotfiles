@@ -675,11 +675,14 @@ setup_dotfiles_private() {
 
     local PRV="$HOME/.dotfiles-private"
     if [ ! -d "$PRV" ]; then
-        # gh clones with its own auth and git protocol: a fleet worker signed in to gh
-        # over https has no github.com host key, so an ssh clone failed there.
+        # Signed in to gh: clone over https with gh as the credential helper. Not `gh repo clone`,
+        # which follows the login's git_protocol: a worker whose login chose ssh has no github.com
+        # host key or key, and its clone failed (hp-victus, hc-1365).
         if gh auth status &>/dev/null; then
             log_info "Cloning private overlay -> $PRV"
-            gh repo clone Kblack0610/.dotfiles-private "$PRV" \
+            git -c credential.https://github.com.helper= \
+                -c 'credential.https://github.com.helper=!gh auth git-credential' \
+                clone https://github.com/Kblack0610/.dotfiles-private.git "$PRV" \
                 || { log_warn "Private overlay clone failed; continuing public-only"; return 0; }
         elif ssh -T -o BatchMode=yes -o ConnectTimeout=5 git@github.com 2>&1 | grep -qiE 'success|authenticat'; then
             log_info "Cloning private overlay -> $PRV"
