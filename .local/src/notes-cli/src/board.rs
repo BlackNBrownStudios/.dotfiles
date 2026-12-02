@@ -707,7 +707,8 @@ struct FeedProject {
 }
 
 /// The board's one count: every open task (open or doing) on the human, agent and playtest
-/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row. Home's Board card and the waybar
+/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
+/// `#at/` date is ahead counts from that date). Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from
 /// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
@@ -755,9 +756,10 @@ impl Totals {
         }
         for r in rows
             .iter()
-            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic"))
+            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic") && !r.held())
         {
-            // A held agent row is still open work on a sheet; only Today leaves it out.
+            // A row held to a future `#at/` date is no open work until that date, on any lane: it
+            // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
                 "human" => t.human += 1,
                 "agent" => {}
@@ -833,6 +835,9 @@ struct FeedSprint {
     queued: bool,
     /// When a queued sprint starts, `YYYY-MM-DDTHH:MM`: the cut of the window before it.
     start: Option<String>,
+    /// The sessions dispatch may run its rows in at once (`--slots`, [`crate::window::set_slots`]);
+    /// `None` when it was locked without them.
+    slots: Option<u32>,
     /// The rows the window holds, as they stand.
     tasks: Vec<crate::window::Task>,
     /// The ids of the open version's unstarted agent-lane rows the window does not hold
@@ -998,6 +1003,7 @@ fn feed_sprint(
         locked: frame.locked.map(moment),
         queued: frame.queued,
         start: frame.start.map(moment),
+        slots: frame.slots,
         remaining_weight: tasks.iter().filter(|t| t.is_open()).map(|t| t.weight).sum(),
         tasks: tasks.to_vec(),
         uncommitted: uncommitted.to_vec(),

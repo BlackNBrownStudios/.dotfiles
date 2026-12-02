@@ -166,10 +166,10 @@ cmd_move() {
       esac ;;
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
-    # A run that landed or was cancelled has no end to report: a reason left from a wait on its PR goes.
+    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
     done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why"
-      case "$status" in ok | cancelled) header_del "$f" end_reason; end="" ;; esac ;;
+      case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
   [ "$to" != done ] || stamp_outcome "$f"
@@ -232,8 +232,9 @@ close_row_on_item() {
   fi
   row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
+  # Every release: a row aimed past the open one is still open, and promote queues one (ar-7282).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
-  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
+  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list --all 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
     return 0
   fi
   echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2

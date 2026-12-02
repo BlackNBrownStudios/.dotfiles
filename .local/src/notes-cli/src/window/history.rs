@@ -195,11 +195,22 @@ pub(super) fn cut_day(line: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(rest.get(..10)?, "%Y-%m-%d").ok()
 }
 
-/// Whether a project's windows are sprints: it is `#prio/focus`. Only then does its open window
-/// freeze new rows ([`frozen_window`]) and show as a sprint on the board (`board::sprint_lines`);
-/// any other project's window still opens, scores its cut and sets its state word.
+/// Whether a project's windows are sprints: it is `#prio/focus`, or its open window is a sprint
+/// lock (`--commit --hours`) still before its cut, so any project may lock one. Only then does its
+/// open window freeze new rows ([`frozen_window`]) and show as a sprint on the board
+/// (`board::sprint_lines`); any other project's window still opens, scores its cut and sets its
+/// state word.
 pub(crate) fn runs_sprints(dir: &Path) -> bool {
-    projects::prio_of(dir) == "focus"
+    projects::prio_of(dir) == "focus" || lock_runs(dir, chrono::Local::now().naive_local())
+}
+
+/// Whether project `dir`'s open window is a sprint lock whose cut is still ahead of `now`: a
+/// lock runs its project as a sprint until its cut, as it holds a focus project's focus that long
+/// (`projects::extend_focus`).
+pub(crate) fn lock_runs(dir: &Path, now: chrono::NaiveDateTime) -> bool {
+    projects::open_version(dir)
+        .and_then(|v| read(dir, v))
+        .is_some_and(|s| s.locked.is_some() && s.cut.is_some_and(|c| c > now))
 }
 
 /// The open version of a project whose window is frozen: a [`runs_sprints`] project whose open

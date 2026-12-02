@@ -366,12 +366,36 @@ fn check_gaps(r: &mut Report, p: &Profile) {
     if !p.daily.is_dir() {
         return;
     }
-    let cutoff = Local::now().date_naive() - Duration::days(1);
-    let mut gaps: Vec<String> = Vec::new();
+    let gaps = summarize_gaps(p, Local::now().date_naive());
+    if gaps.is_empty() {
+        r.add(Status::Pass, "summarize gaps", "none");
+    } else {
+        let sample: Vec<String> = gaps.iter().take(8).cloned().collect();
+        r.add(
+            Status::Warn,
+            "summarize gaps",
+            &format!(
+                "{} un-summarized day(s): {}{}",
+                gaps.len(),
+                sample.join(", "),
+                if gaps.len() > sample.len() {
+                    " …"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+}
 
+/// Past days (before yesterday) that have content but no `### <date>` entry in their month's
+/// continuous log. Non-date files and content-free days are skipped.
+fn summarize_gaps(p: &Profile, today: NaiveDate) -> Vec<String> {
+    let cutoff = today - Duration::days(1);
+    let mut gaps: Vec<String> = Vec::new();
     let entries = match fs::read_dir(&p.daily) {
         Ok(e) => e,
-        Err(_) => return,
+        Err(_) => return gaps,
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -400,26 +424,7 @@ fn check_gaps(r: &mut Report, p: &Profile) {
         }
     }
     gaps.sort();
-
-    if gaps.is_empty() {
-        r.add(Status::Pass, "summarize gaps", "none");
-    } else {
-        let sample: Vec<String> = gaps.iter().take(8).cloned().collect();
-        r.add(
-            Status::Warn,
-            "summarize gaps",
-            &format!(
-                "{} un-summarized day(s): {}{}",
-                gaps.len(),
-                sample.join(", "),
-                if gaps.len() > sample.len() {
-                    " …"
-                } else {
-                    ""
-                }
-            ),
-        );
-    }
+    gaps
 }
 
 fn check_headings(r: &mut Report, p: &Profile) {
@@ -531,5 +536,89 @@ fn check_services(r: &mut Report) {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vault(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("notes-doctor-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn profile(root: &Path) -> Profile {
+        crate::config::test_profile(root.to_str().unwrap())
+    }
+
+    #[test]
+    fn summarize_gaps_flags_a_missing_past_day_not_today_yesterday_or_non_date() {
+        let root = vault("gaps");
+        let p = profile(&root);
+        fs::create_dir_all(&p.daily).unwrap();
+        fs::create_dir_all(&p.continuous).unwrap();
+        let day = "## Notes\n\n- shipped a thing\n";
+        for name in [
+            "2026-11-20", // past, not logged: the gap
+            "2026-11-21", // past, logged
+            "2026-11-30", // yesterday
+            "2026-12-01", // today
+            "scratch",    // not a date
+        ] {
+            fs::write(p.daily.join(format!("{name}.md")), day).unwrap();
+        }
+        // A past day with only an open carried task has nothing to summarize.
+        fs::write(
+            p.daily.join("2026-11-22.md"),
+            "## Carry Over\n\n- [ ] still open\n",
+        )
+        .unwrap();
+        fs::write(
+            p.continuous.join("2026-11.md"),
+            "### 2026-11-21\n\n**Notes:**\n",
+        )
+        .unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        assert_eq!(summarize_gaps(&p, today), vec!["2026-11-20".to_string()]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checks_accumulate_only_warnings_and_failures() {
+        let root = vault("counts");
+        fs::create_dir(&root).unwrap();
+        let file = root.join("note.md");
+        fs::write(&file, "# Note\n").unwrap();
+        let missing = root.join("missing");
+        let mut report = Report::new();
+        assert_eq!((report.fails, report.warns), (0, 0));
+
+        dir_check(&mut report, "required", &root, false);
+        dir_check(&mut report, "optional", &root, true);
+        file_check(&mut report, "note", &file);
+        assert_eq!((report.fails, report.warns), (0, 0));
+
+        dir_check(&mut report, "required missing", &missing, false);
+        assert_eq!((report.fails, report.warns), (1, 0));
+        dir_check(&mut report, "optional missing", &missing, true);
+        assert_eq!((report.fails, report.warns), (1, 1));
+        file_check(&mut report, "note missing", &missing);
+        assert_eq!((report.fails, report.warns), (1, 2));
+
+        dir_check(&mut report, "required file", &file, false);
+        assert_eq!((report.fails, report.warns), (2, 2));
+        dir_check(&mut report, "optional file", &file, true);
+        assert_eq!((report.fails, report.warns), (2, 3));
+        file_check(&mut report, "directory", &root);
+        assert_eq!((report.fails, report.warns), (2, 4));
+
+        dir_check(&mut report, "required", &root, false);
+        dir_check(&mut report, "optional", &root, true);
+        file_check(&mut report, "note", &file);
+        assert_eq!((report.fails, report.warns), (2, 4));
+        fs::remove_dir_all(root).unwrap();
     }
 }

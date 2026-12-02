@@ -118,7 +118,7 @@
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
 #   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
-#                                | shepherd [--days N] [--json] | dream [--days N] [--json]
+#                                | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. fleet-triage canary queue adds one canary item per task a week (retro runs it) and retire cancels
 #                                an earlier week's queued ones; release sends a queued one its lane cannot
@@ -128,6 +128,7 @@
 #                                pass, fail, not-run or instrument (fleet-dispatch canary-close closes the item by it); verify proves each oracle fails at base, passes at merge;
 #                                shepherd compares the shepherd's pass lanes (its CANARY_MODEL) by model, over the span every lane ran;
 #                                list --by sets each lane beside the claude lane on their shared tasks;
+#                                harvest (nightly-measure) turns merged PRs that added their own tests into tasks verify passes, a few a week, each run once a lane;
 #                                matrix is BENCH_MATRIX's kind by stack grid and run modes for one
 #                                harness: each cell proven, failing, excluded, no work, or empty
 #   fleet-bench room             exit 1 while board_days is past board_days_max; information only,
@@ -147,7 +148,9 @@
 #                                of it: fixing, needs merge, fixed (merged, not red now), still red,
 #                                came back (red again after the merge), alert route (red, but
 #                                TRIAGE_ROUTES sends it to alert: its watch pages on a KPI no merge
-#                                clears, so reds_unfixed leaves it out), cancelled (closed cancelled
+#                                clears, so reds_unfixed leaves it out), owned (red, but its route is
+#                                owned:<row> or a live quarantine taken after the merge covers it: that
+#                                owner holds it, and reds_unfixed leaves it out too), cancelled (closed cancelled
 #                                with no merge, as when handed to an owner), cleared (ok with no PR)
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
@@ -243,6 +246,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/forecast.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/canary.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/canary-harvest.sh"
 # <<< fleet-split
 
 set -uo pipefail
@@ -391,6 +396,7 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_CANARY_MODEL:=}"
 : "${BENCH_CANARY_RUN_LOG:=}"   # canary score: a command printing the harness's own log of the run (fleet-dispatch run-log), kept as <run>.harness.log
 : "${BENCH_CANARY_CONFIG_REPOS:=$PUB:$PRIV}"   # canary score: the config a run ran under, by HEAD (colon-separated)
+: "${BENCH_CANARY_HARVEST:=$HOME/.config/fleet-bench/canary-harvest.json}"   # canary harvest: which projects' merged PRs become tasks, how many a week, and each stack's test files and oracle argv (content as data)
 : "${BENCH_CANARY_LANES:=$HOME/.config/fleet-bench/canary-lanes}"   # the lanes canary_queue_top_up fills beside claude, `harness model [effort]` a line (content as data)
 : "${BENCH_MATRIX:=$HOME/.config/fleet-bench/matrix.json}"   # canary matrix: kinds, stacks, modes and excluded cells (content as data)
 : "${BENCH_HARNESSES:=$HOME/.config/agentctl/harnesses.json}"   # each harness's `source`: a lane's capacity, a session's and an item's source
@@ -487,6 +493,8 @@ SCORES="$DIR/scores.jsonl"
 CI="$DIR/pr-ci.jsonl"
 FINDINGS="$DIR/findings.jsonl"
 CANARY="$DIR/canary.jsonl"   # canary: one score row per run; append-only, fleet-bench score the one writer
+: "${BENCH_CANARY_HARVEST_DIR:=$DIR/canary-harvest}"   # canary harvest: the tasks it kept, one <id>.json each, read beside BENCH_CANARY_DIR (generated, so state, not config)
+HARVEST_LOG="$DIR/canary-harvest.jsonl"   # canary harvest: one row per PR it decided on, kept or why not; append-only, canary harvest the one writer
 EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # fleet-bench respond: what answered each finding
 FORECASTS="$DIR/forecasts.jsonl"
@@ -619,6 +627,19 @@ def kind: sub("\\(.*"; "");
 def shown_eta: if . == null then null else .cal_eta_epoch // .eta_epoch end;
 # the ETA column of a live row: the time, or how late it is once that time has passed
 def eta_cell: if .late_min != null then "late \(.late_min * 60 | dur)" else (.eta | shown_eta | hm) end;
+# the one arithmetic of a session ETA, on an estimate (a sample.sh new_estimates line): the seconds a
+# phase takes as the estimate shows it (calibrated when a factor was applied) and as measured (raw),
+# both read off its own eta_epoch, so cmd_eta and schedule never rebuild it from the floored
+# per_phase_min. An estimate with no phases left has no pace: its phase_s is 0
+def phase_s: (shown_eta - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
+def phase_raw_s: (.eta_epoch - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
+# the pace of the first candidate [label, per-phase minutes] with $minb or more measured phases, else
+# the default: {m, basis}. One rule for a session (session, then project) and an agent-queue item
+# (project, then fleet).
+def pace_pick($minb; $def; $cands):
+  (first($cands[] | {label: .[0], v: .[1]} | .n = (.v | length) | if .n >= $minb then . else empty end) // null) as $c
+  | if $c == null then {m: $def, basis: "default"}
+    else {m: ($c.v | median), basis: "\($c.label)(\($c.n))"} end;
 def basis_label: if . == null then null
   else .basis + (if .factor != null then " x\(.factor) (n=\(.factor_n))" else "" end) end;
 # scores in -> one object per basis kind: how far its raw ETAs ran, and the calibration factor
@@ -645,20 +666,19 @@ def phase_minutes:
   | [range(1; $s | length) | ($s[.].epoch - $s[. - 1].epoch) / 60 / ($s[.].to - $s[.].from)];
 def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;
 # live rows (latest_live) in -> each session with phases left and a measured pace, every open
-# phase given a p50 end (per-phase minutes x the estimate factor) and a slow end (x $slow, the
+# phase given a p50 end (phase_s of its estimate) and a slow end (phase_raw_s x $slow, the
 # last window scored ratio), in plan order. A session past its ETA has its current phase due
 # now and the rest after it. $names maps session_id to the open phase names of its plan.
 def schedule($t; $slow; $names):
   map(select((.finished | not) and .phases_total != null and .phases_done != null and .eta != null)
     | (.phases_total - .phases_done) as $left | select($left > 0)
-    | . as $r | ($r.eta.per_phase_min * 60) as $m
-    | ($m * ($r.eta.factor // 1)) as $P | ($m * $slow) as $S
+    | . as $r | ($r.eta | phase_s) as $P | (($r.eta | phase_raw_s) * $slow) as $S
     | ([$r.eta.made_epoch + $P, $t] | max) as $p1 | ([$r.eta.made_epoch + $S, $t] | max) as $s1
     | ($names[$r.session_id] // []) as $nm
     | {session_id, target, project, bucket, phases_done, phases_total, left: $left, late_min,
        basis: ($r.eta | basis_label),
        phases: [range(0; $left) | {name: ($nm[.] // "phase \($r.phases_done + . + 1)"),
-                                   p50: ($p1 + . * $P | floor), slow: ($s1 + . * $S | floor)}]}
+                                   p50: ($p1 + . * $P | round), slow: ($s1 + . * $S | round)}]}
     | . + {finish_p50: .phases[-1].p50, finish_slow: .phases[-1].slow});
 def fleet_finish: {median_p50: (map(.finish_p50) | median | if . == null then null else floor end),
   p90_p50: (map(.finish_p50) | pct(0.9)), last_p50: (map(.finish_p50) | max),
@@ -879,7 +899,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
 # reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
 # reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (reds_json),
-# leaving out a red TRIAGE_ROUTES sends to alert, which no merge can clear; ? when a cleanup hold cannot be read.
+# leaving out a red TRIAGE_ROUTES sends to alert or owned:<row>, or a live quarantine covers, which no merge
+# can clear; ? when a cleanup hold cannot be read.
 # admission_held: adds the queue cap held in the last 7 days (agent-queue admit).
 # cost_per_merged_item rides the same read but is not a link: the work ledger's spend per landed
 # item, cost_usd (the nightly outcomes pass sums it over the item's sessions) plus gateway_cost_usd,

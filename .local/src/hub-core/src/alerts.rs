@@ -318,6 +318,7 @@ pub struct Alerts {
     pub at: i64,
     /// The tab's hue: the worst row's (`Alert::hue`: a high or urgent row red, a normal one or an
     /// error amber), no data when nothing fires but a firing source could not be read, else ok.
+    #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     /// `cc:domain_status`, in Home's strip order.
     pub health: Vec<Chip>,

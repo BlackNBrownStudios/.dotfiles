@@ -11,7 +11,7 @@
 #   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's exit, and move the #after/ gates on a row sent to the sheet (skip_exits; each run pass does); --dry-run lists them
 #   fleet-dispatch stale [--dry-run] ask about, or keep in improvements.md and drop when #low, each agent row a skip has held DISPATCH_STALE_DAYS days (ask_stale_skips; each run pass does); --dry-run lists them
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
-#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] --raw LINE  queue one board row as it stands: the Board tab's Start; --tags rides on the item; --restart takes a started row no live item holds (row_restart)
+#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
 #   fleet-dispatch reap              settle items whose session is gone; waiting/ <-> running/ by the session; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
@@ -451,7 +451,10 @@ def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_do
 # the snapshot counted, 20 open v0.5.5 rows waited on a human relock (2026-11-21, ar-4331).
 # SPRINT_PROJECT[<project>]: a project one of whose open sprint's rows nobody has started yet (`open` or
 # `uncommitted`, not `doing`), the projects the sprint floor's board scan reads (sprint_top_up).
-declare -gA SPRINT_ROW=() SPRINT_PROJECT=()
+# SPRINT_SLOTS[<project>]: the slots its open sprint was locked with (`notes projects --commit --hours H --slots N`,
+# the feed's `slots`): how many of its sprint items may run at once (sprint_slots_why). A sprint locked without
+# them has none, and its items start as before.
+declare -gA SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_SLOTS=()
 SPRINT_LOADED=''
 
 # POOL_IDLE["<repo>"]=<pool>: each repo whose CI gates on an idle pool, read once a pass (its entry point
@@ -521,7 +524,8 @@ declare -gA REAP_HOST=()
 # (plan swhow-me-asll-data-modular-otter P3). A canary pinned to a harness with its own source ($s.sourced,
 # harnesses.json `source`) is `canary` and passes, as a trainee start does: it spends no Claude session,
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
-# counts in n and total. `share_passes` (share_exempt names a door) is the test held_return also applies
+# counts in n and total. A `sprint` item of a project whose open sprint has slots ($s.slotted, SPRINT_SLOTS)
+# is `sprint slots` and passes: its slots hold it instead (sprint_slots_why). `share_passes` (share_exempt names a door) is the test held_return also applies
 # to an item a finding holds.
 # The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
@@ -539,9 +543,12 @@ SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ$CHAIN_JQ"'def share_exempt:
 def share_passes: share_exempt != null;
 def share_canary($s): (.agent // "claude") as $a | canary_item
   and any(($s.sourced // [])[]; . == $a);
+def share_slotted($s): (.project // "") as $p | ((" " + (.tags // "") + " ") | contains(" sprint "))
+  and any(($s.slotted // [])[]; . == $p);
 def share_held($s): (.project // "") as $p | ($s.projects[$p].full // false)
-  and (share_passes | not) and (share_canary($s) | not);
-def share_door_at($s): share_exempt // (if share_canary($s) then "canary" elif share_held($s) then "let-go" else "gated" end);
+  and (share_passes | not) and (share_canary($s) | not) and (share_slotted($s) | not);
+def share_door_at($s): share_exempt // (if share_canary($s) then "canary" elif share_slotted($s) then "sprint slots"
+  elif share_held($s) then "let-go" else "gated" end);
 def share_tally: group_by(.) | map({key: .[0], value: length}) | from_entries;
 def share_doors: map((.share_door // "") as $d
     | if (.by // "") != "dispatch" then {g: "outside", d: (if (.by // "") == "" then "running add" else .by end)}
@@ -683,8 +690,9 @@ FLOOR_SHUT=10
 
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
-# The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY). With none, every pass
-# runs as it does with no workers.
+# The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY), and a pass places on every
+# host in it but this machine (fleet_peer_rows), which it already counts as its own room. With none,
+# every pass runs as it does with no workers.
 
 # probe_hosts <live_runs> -- one ssh to each placed worker (fleet_place) for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the

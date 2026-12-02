@@ -271,6 +271,65 @@ fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Any project may lock a sprint: a lock runs it as one until its cut, focus or not. `--slots`
+/// writes `slots=N` on the head once, a second set replaces it, and the slots a project holds
+/// leave out the version being relocked and a sprint past its cut. Slots past the live target are
+/// refused.
+#[test]
+fn a_lock_runs_any_project_as_a_sprint_and_carries_its_slots() {
+    let today = chrono::Local::now().date_naive();
+    let board = format!(
+        "- [ ] fix(a): small #size/s <!-- id:db-70 -->\n\
+             ### Done\n\
+             - [x] fix(z): shipped #size/xl <!-- id:db-71 pr:9 done:{today} -->\n"
+    );
+    let dir = project("slots", "", "", &board);
+    let v = (0, 2, 0);
+    let ix = Index::of(&dir, Some(v));
+    let now = today.and_hms_opt(12, 0, 0).unwrap();
+    // NEGATIVE CONTROL: a window recorded at a cut is no sprint on a project off focus.
+    record(&dir, "demo", v, today, None, &ix).unwrap();
+    assert!(!lock_runs(&dir, now));
+    assert!(
+        set_slots(&dir, (0, 9, 0), 2).is_err(),
+        "no window, no slots"
+    );
+    let l = lock_sprint(&dir, "demo", v, now, 4 * 60, &ix).unwrap();
+    assert!(lock_runs(&dir, now), "a lock runs the project as a sprint");
+    assert!(!lock_runs(&dir, l.cut), "and stops at its cut");
+    // NEGATIVE CONTROL: a lock without --slots has none, and holds none.
+    assert_eq!(read(&dir, v).unwrap().slots, None);
+    assert_eq!(slots_held(&dir, None, now), 0);
+    assert!(set_slots(&dir, v, 0).is_err());
+    set_slots(&dir, v, 3).unwrap();
+    set_slots(&dir, v, 2).unwrap();
+    let snap = read(&dir, v).unwrap();
+    assert_eq!(
+        (snap.slots, snap.cut, snap.locked),
+        (Some(2), Some(l.cut), Some(now))
+    );
+    let note = fs::read_to_string(sprint_path(&dir, v)).unwrap();
+    assert_eq!(note.matches("slots=").count(), 1, "{note}");
+    assert_eq!(frame(&dir, v).unwrap().slots, Some(2));
+    assert_eq!(slots_held(&dir, None, now), 2);
+    assert_eq!(
+        slots_held(&dir, Some(v), now),
+        0,
+        "a relock does not count itself"
+    );
+    assert_eq!(
+        slots_held(&dir, None, l.cut),
+        0,
+        "a sprint past its cut holds none"
+    );
+    // A relock rewrites the head: without --slots it has none.
+    lock_sprint(&dir, "demo", v, now, 4 * 60, &ix).unwrap();
+    assert_eq!(read(&dir, v).unwrap().slots, None);
+    assert!(slots_fit(30, 5, 35).is_ok());
+    assert!(slots_fit(31, 5, 35).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A sprint lock ranks the release's blockers, rows under an epic aimed at the version at any
 /// depth, ahead of `#requested`; rows under an untagged epic or one aimed later rank as the rest.
 #[test]
@@ -984,6 +1043,7 @@ fn a_sprint_line_reads_project_version_count_cut_build_and_carried() {
         locked: None,
         cut: None,
         start: None,
+        slots: None,
         queued: false,
         carried,
     };
@@ -1030,6 +1090,7 @@ fn carried_reads_the_cut_line_it_was_written_in() {
             cut: None,
             locked: None,
             start: None,
+            slots: None,
             keys: HashSet::new(),
             rows: Vec::new(),
         },

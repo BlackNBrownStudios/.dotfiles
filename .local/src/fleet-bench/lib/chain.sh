@@ -203,6 +203,16 @@ row_reopens() {
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
 }
 
+# orphan_grace -> the seconds the reap's orphan pass leaves a started row alone (DISPATCH_REAP_GRACE), which
+# board_orphan_started gives an item closed that recently: agent-land moves an item to done, then closes its row
+# in a second write, and reap hands a cancelled item's row back on its next pass. Unset or unreadable is 0, the
+# strict count: an over-count, never a hidden orphan (ar-6517).
+orphan_grace() {
+  local g
+  g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0
+  echo "$g"
+}
+
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
 chain_links() {
   local t=$1 since active done board projects ci links reopens rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
@@ -214,7 +224,7 @@ chain_links() {
   reopens=$(row_reopens) || reopens='{}'
   ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
-  links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
+  links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson grace "$(orphan_grace)" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
      --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
@@ -236,7 +246,7 @@ chain_links() {
     | ($b // [] | kidsof) as $kidsof
     | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
       "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
-      "board_orphan_started=\(n(if $a == null or $b == null then null else ($a + $g) as $own
+      "board_orphan_started=\(n(if $a == null or $b == null then null else ($a + $g + (($d // []) | map(select(((.finished // "") | fromdateiso8601? // 0) > $t - $grace)))) as $own
         | $agent | map(select(.state == "doing" and (row_owned($own) | not))) | length end))",
       "merged_open_rows=\(n(if $a == null or $d == null or $b == null or ($parents | type) != "object" then null
         else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
@@ -328,13 +338,16 @@ chain_pipeline() {
 }
 
 # inbox_lines -> the lines that wait untriaged, one JSON array of their texts: the outbox plus every
-# project's `## Inbox`. pipeline_json counts them and ages each from the intake record.
+# project's `## Inbox`. pipeline_json counts them and ages each from the intake record. The outbox
+# goes to jq as a file, never --arg: one argument is capped at 128 KB (MAX_ARG_STRLEN), and a
+# 276 KB outbox made jq fail to start, so the inbox step read null (ar-7260). printf is a bash
+# builtin, so it takes the outbox with no exec and no cap; an external command there brings the cap back.
 inbox_lines() {
   local out p
   out=$($BENCH_NOTES_CMD outbox list) || return 1
   for p in $(bench_read $BENCH_PROJECTS_CMD | jq -r '.[].name'); do
     $BENCH_NOTES_CMD ptask "$p" inbox --json 2>/dev/null || :
-  done | jq -sc --arg out "$out" '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
+  done | jq -sc --rawfile out <(printf '%s' "$out") '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
 }
 
 # ingest_flow <now> -> {doors, out} over the 24h of the notes ingest record before <now>; fails when
@@ -381,7 +394,7 @@ ingest_flow() {
 #
 # Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 # near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
-# {reason, n}, counted from the step's own record) and clears (what ends a stop, in the words of the
+# {reason, n}, counted from the step's own record; always a list, [] when nothing is tallied or the record is unreadable, because hub-core reads it as a Vec and a null fails the whole snapshot) and clears (what ends a stop, in the words of the
 # gate that holds; dispatch only). The measure is the age p90 against step_age_p90_<step>_max in
 # kpi-thresholds (an empty step measures 0), for admission the items the queue cap held in 24h (agent-queue admission --json day)
 # against admission_held_24h_max, and for dispatch the minutes the runner's hold has stood
@@ -470,7 +483,7 @@ pipeline_json() {
           measure: $mb.m, measure_bound: $mb.b, score: $score,
           verdict: (if $s == "dispatch" and $stop != null then "stopped" elif $score == null then "-"
                     elif $score >= 1 then "over" elif $score >= 0.8 then "near" else "ok" end),
-          why: $w.why, clears: (if $s == "dispatch" then $stop.clears else null end),
+          why: ($w.why // []), clears: (if $s == "dispatch" then $stop.clears else null end),
           problems_n: $f.problems_n, problems: ($f.problems // []),
           blocked: (if $s == "queued" and $stop != null then $stop.line else null end)}
        + (if $s == "dispatch" then {held: ($stop.why // $hr.held), held_kind: $hr.held_kind} else {} end)] as $rows
@@ -493,7 +506,7 @@ pipeline_json() {
                                          else "held \(.measure | mdur)" end) + $of
             elif .step == "admission" then "\(.measure) rows held in 24h\($of)"
             else "age p90 \(.measure | mdur)\($of)" end) as $m
-         | ((if .step == "dispatch" then .held else null end) // (.why // [] | first | if . then "\(.reason) (\(.n))" else null end)) as $y
+         | ((if .step == "dispatch" then .held else null end) // (.why | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step, verdict, score, text: "\(.step), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
        steps: $rows}'
 }

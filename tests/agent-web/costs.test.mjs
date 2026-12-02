@@ -516,7 +516,7 @@ test("a row shows its wall time and the mean per timed call, and a row with none
   Object.assign(t.week.tools[1], { ms: 480, timed: 40 });
   const h = tail(t, "Bash");
   assert.match(h, /<th class="n">time<\/th><th class="n">avg<\/th>/);
-  assert.match(h, /Bash<\/td>.*?<td class="n">2\.5B<\/td><td class="n">2h 30m<\/td><td class="n">3\.0s<\/td><\/tr>/);
+  assert.match(h, /Bash<\/td>.*?<td class="n">2\.5B<\/td><td class="n">2h30m<\/td><td class="n">3\.0s<\/td><\/tr>/);
   assert.match(h, /Other \(22\)<\/td>.*?<td class="n">480ms<\/td><td class="n">12ms<\/td><\/tr>/, "under a second reads in ms, never 0s");
   assert.match(h, />sed -n<\/td>.*?<td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "a snapshot from before the timing");
 });

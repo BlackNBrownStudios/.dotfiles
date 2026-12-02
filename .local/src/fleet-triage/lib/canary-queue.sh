@@ -125,6 +125,22 @@ canary_known_load() {
 # canary_known <title> <slug> -> true when an item of that title or slug is held against queueing (canary_known_load)
 canary_known() { grep -qxF -e "$1" -e "$2" <<<"$CANARY_KNOWN"; }
 
+# canary_lane_tasks <tasks> <harness> <model> <effort> [all] -> the lane's tasks, in the order it queues them. A harvested
+# task (`harvested`, canary harvest) runs once a lane: it is left out on a lane that already has a scored run of it
+# (graded, ran; the baseline lane is canary_base, any other its harness, model and effort exactly), so the harvest
+# grows each lane's like-for-like set without growing every week's replay; [all] (a --task list) keeps every one. The baseline lane queues its positive
+# control tasks first, so each week's control runs before the scores it vouches for (canary_graded); the top-up
+# takes one task a lane a round, in this order.
+canary_lane_tasks() {
+  local k; k=$(kpi_canary)
+  [[ "$1" == *'"harvested":'* ]] || k=/dev/null   # no harvested task: no score to read, so no regrade a lane a round
+  jq -sc --slurpfile k "$k" --arg h "$2" --arg m "$3" --arg e "$4" --arg all "${5:-}" "$JQ_LIB"'
+    def mine: if $h == "" then canary_base else (.harness // "claude") == $h and (.model // "") == $m and (.effort // "") == $e end;
+    ([$k | canary_graded | .[] | select(canary_ran and mine) | .id] | unique) as $ran
+    | map(select($all != "" or .harvested == null or (.id | IN($ran[]) | not)))
+    | if $h == "" then sort_by(. as $t | {model: "opus"} | canary_control($t) | not) else . end | .[]' <<<"$1"
+}
+
 # canary_lane_queue <harness> <model> <effort> <max> -> queues the lane's missing tasks, at most <max> (0: all),
 # and leaves the count in CANARY_ADDED. Says its one summary line unless CANARY_QUIET is set (canary_queue_top_up
 # says its own).
@@ -140,9 +156,8 @@ canary_lane_queue() {
   [ -z "${only_pts:-}" ] || tasks=$(jq -c --arg p ",$only_pts," 'select(. as $t | $p | contains("," + ($t.pts | tostring) + ","))' <<<"$tasks")
   [ -z "${only_ids:-}${only_pts:-}" ] || [ -n "$tasks" ] || { say "canary queue: no task matches ${only_ids:+--task $only_ids }${only_pts:+--pts $only_pts}"; return 2; }
   [ -n "$tasks" ] || return 0   # no set yet: nothing to run, and nothing to say on every retro
-  # The baseline lane queues its positive control tasks first, so each week's control runs before the
-  # scores it vouches for (canary_graded); the top-up takes one task a lane a round, in this order.
-  [ -n "$harness" ] || tasks=$(jq -sc "$JQ_LIB"'sort_by(. as $t | {model: "opus"} | canary_control($t) | not) | .[]' <<<"$tasks")
+  tasks=$(canary_lane_tasks "$tasks" "$harness" "$model" "$effort" "${only_ids:-}") || { say "canary: the scores are unreadable, so nothing is queued${label:+ for $label}"; return 1; }
+  [ -n "$tasks" ] || return 0   # every harvested task already ran on this lane
   week=$(canary_week)
   canary_known_load || { say "canary: the queue is unreadable, so nothing is queued${label:+ for $label}"; return 1; }
   # A harness lane replays only the tasks its harness may run: with a project allowlist (ocfree:

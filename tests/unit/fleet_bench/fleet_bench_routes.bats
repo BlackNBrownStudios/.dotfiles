@@ -21,11 +21,11 @@ load 'common'
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 3 ]
   run grep -c 'watch): puck' "$PLOG" "$BOARD"
   assert_output --partial "$BOARD:0"
-  run grep -c 'check(watch): spend tripped since .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$BOARD"
+  run grep -c -- '--agent add check(watch): spend tripped since .* --detail .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$NLOG"
   assert_output 1
-  run grep -c 'check(watch): nightly tripped since .*; owned by ar-9: its plan owns it; get that work running' "$BOARD"
+  run grep -c -- '--agent add check(watch): nightly tripped since .* --detail .*; owned by ar-9: its plan owns it; get that work running' "$NLOG"
   assert_output 1
-  run grep -c 'tripped since .*; script: dotfiles-deploy' "$BOARD"
+  run grep -c -- 'tripped since .* --detail .*; script: dotfiles-deploy' "$NLOG"
   assert_output 1
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
