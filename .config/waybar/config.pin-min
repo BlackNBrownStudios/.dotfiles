@@ -1,7 +1,8 @@
 // -*- mode: jsonc -*-
 // Mini pin - MINIMAL glance view: the main bar's status cluster (group/status
-// in config.base, same dividers: the heart, Needs and the work chain), which the
-// main bar hides while this is up.
+// in config.base, same dividers: the heart, Needs and the work chain) and the fleet
+// dots, so a machine down still shows over a fullscreen app; the main bar hides them
+// while this is up.
 // A second waybar on the `overlay` layer so it floats OVER fullscreen windows
 // (RustDesk remote, games, etc). Toggle via pin.sh / Super+Shift+M.
 // Module DEFINITIONS come from config.base; overrides live here.
@@ -20,6 +21,7 @@
     "modules-left": [],
     "modules-center": [
         "group/status",
+        "custom/fleet",
         "custom/pin-size"
     ],
     "modules-right": [],

@@ -17,6 +17,7 @@
     "modules-center": [
         "custom/machines",
         "group/status",
+        "custom/fleet",
         "custom/timebox",
         "custom/load",
         "memory",

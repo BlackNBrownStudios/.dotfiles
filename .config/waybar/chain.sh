@@ -36,7 +36,7 @@ WAIT_SECS=1
 SHARE_SECS=10
 # A chip waits this long for another chip's read before it reads on its own.
 LOCK_SECS=5
-CACHE="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/waybar-chain.$UID}"
+CACHE="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/waybar-chain.$UID}"
 
 # The hover's caps: the comms-lint bar channel's max_lines and max_line (comms-standard rule 12),
 # the shipped numbers when channels.toml cannot be read.
@@ -93,7 +93,7 @@ not_read() {
   waybar_unknown "$w" "<b>$w</b>  not read:" "$1"
 }
 # On a failed read the line after the status is the why.
-[ "$status" = ok ] || not_read "$at"
+[ "${status:-}" = ok ] || not_read "${at:-cannot read the shared copy $CACHE}"
 ((now - at > LATE_SECS)) && not_read "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
 
 # The node and what is around it, a line each on the unit separator (it is not IFS whitespace, so
@@ -104,11 +104,11 @@ def fit($n): if length > $n then .[:([$n - 3, 0] | max)] + "..." else . end;
 def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
 (.chain.nodes // [] | map(select(.key == $k)) | first) as $n
 | (if $n then
-    (["node", $n.chip, $n.label, ($n.count // ""), ($n.sub // ""), $n.tone, ($n.why // "" | clean),
-      ($n.more | tostring)] | join("\u001f")),
+    (["node", $n.chip, $n.label, ($n.count // ""), ($n.sub // ""), $n.tone, ($n.why // "" | clean | fit($w - 1)),
+      ($n.more // 0 | tostring)] | join("\u001f")),
     ($n.rows[] | "row\u001f" + (clean | fit($w - 2) | esc))
   else empty end),
-  ((.chain.error // empty), .errors[]? | "err\u001f" + (clean | fit($w - 14) | esc))'
+  ((.chain.error // empty), .errors[]? | "err\u001f" + (clean | fit($w - 14)))'
 node='' rows=() errs=()
 while IFS=$'\x1f' read -r kind a b c d e f g; do
   case "$kind" in
@@ -130,7 +130,7 @@ shown="$(pango_esc "$n")"
 ((lv > 0)) && shown="$(paint "${LEVEL_COLOUR[$lv]}" "$shown")"
 text="$(paint "$(label_colour)" "$(pango_esc "$chip")") $shown"
 
-tip="<b>$(pango_esc "${label^}")</b>  ${count}${sub:+, $(pango_esc "$sub")}"
+tip="<b>$(pango_esc "${label^}")</b>  $(pango_esc "$count")${sub:+, $(pango_esc "$sub")}"
 ((lv > 0)) && [ -n "$why" ] && tip+=$'\n'"$(paint "${LEVEL_COLOUR[$lv]}" "$(pango_esc "${why^}.")")"
 # The rows, as many as the channel's line cap leaves: the hover is the head's lines, a blank, the
 # rows, +N more, the errors, a blank and the as-of line.
@@ -142,7 +142,7 @@ nrows=${#rows[@]}
 for r in "${rows[@]:0:room}"; do tip+=$'\n'"$r"; done
 more=$((${more:-0} + (nrows > room ? nrows - room : 0)))
 ((more > 0)) && tip+=$'\n'"+$more more: click for the hub"
-for e in "${errs[@]}"; do tip+=$'\n'"$(paint "$C_YEL" "Not all read: $e")"; done
+for e in "${errs[@]}"; do tip+=$'\n'"$(paint "$C_YEL" "Not all read: $(pango_esc "$e")")"; done
 tip+=$'\n\n'"$(paint "$C_DIM" "As of $(printf '%(%H:%M)T' "$at"), hub bar on the lease holder")"
 
 emit "$text" "$tip" "${LEVEL_CLASS[$lv]}"

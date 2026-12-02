@@ -84,13 +84,13 @@ send() {
 }
 
 @test "an unread count is a red -, never 0" {
-  send main 99940 '["gh pr list: rate limited"]' "$(mknode review CI null "" bad "gh could not be read" 0)"
+  send main 99940 '["gh pr list: <rate> limited & slow"]' "$(mknode review CI null "" bad "gh could not be read" 0)"
   run "$MODULE" review
   assert_equal "$(text)" "<span color='$D'>CI</span> <span color='$R'>-</span>"
   assert_equal "$(class)" critical
   run tip
   assert_line --index 0 "<b>Review</b>  -"
-  assert_output --partial "<span color='$Y'>Not all read: gh pr list: rate limited</span>"
+  assert_output --partial "<span color='$Y'>Not all read: gh pr list: &lt;rate&gt; limited &amp; slow</span>"
 }
 
 @test "no document, a stale one, or no node for the state reads the chip word and ? in amber" {
