@@ -103,7 +103,7 @@ queue item: the first with `--partial`, the last without, which closes the item 
 agent-land <public#> --item <slug>              # from the public worktree; add --plan/--phase when a plan has one
 ```
 
-Order: the PR that provides what the other reads lands first. A conf key, file or flag the code requires lands before the code that reads it (usually the private conf, then the public code), because a runner whose code is live without its key exits 78 on its next pass: public #4478 went live 5 minutes before private #139 set `DISPATCH_UNBRIEFED_UNCLEAR`, and the 01:31 fleet-dispatch pass failed (ar-7311). Adding an unread key is harmless; reading a missing one is not.
+Order: the PR that provides what the other reads lands first, and the second lands only after the first prints `live:` (or after the manual fast-forward below). A conf key, file or flag lands before the code that reads it; a removal or rename lands the code first and the conf last. Why: a runner whose live code reads a key its live conf lacks exits 78 on its next pass (ar-7311). The example above is the usual private-first case; when the public PR must go first, it takes `--partial` and the private one the closing flags.
 
 Each run prints `live:` once it fast-forwards that stowed checkout. When a run has no `live:` line (the checkout was dirty or off main), run `git fetch` THEN `git merge --ff-only origin/main` there on main (fetch first: the merge is server-side, so the local ref is stale).
 
