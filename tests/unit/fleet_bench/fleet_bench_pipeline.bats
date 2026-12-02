@@ -138,6 +138,32 @@ bats_require_minimum_version 1.5.0
   [ "$(jq '.drift' <<<"$output")" = null ]
 }
 
+@test "pipeline: inbox_lines counts an outbox past one argument's 128 KB cap plus each project's ## Inbox (ar-7260)" {
+  pipeline_fixture
+  # the real reader, over a notes stub: 2000 outbox lines of about 130 bytes (260 KB), and one ## Inbox line on game
+  export BENCH_INBOX_CMD=inbox_lines BENCH_NOTES_CMD=notes-stub BENCH_PROJECTS_CMD=names-stub
+  OUTBOX="$SANDBOX/outbox.txt"
+  seq 1 2000 | awk '{ printf "%d\t%0120d %d\n", $1, 0, $1 }' > "$OUTBOX"
+  [ "$(wc -c < "$OUTBOX")" -gt 131072 ]
+  printf '#!/usr/bin/env bash\ncase "$1 $3" in\n  "outbox ") cat "%s" ;;\n  "ptask inbox") [ "$2" = game ] && echo %q || echo [] ;;\n  *) exit 1 ;;\nesac\n' \
+    "$OUTBOX" '[{"text":"a project inbox line"}]' > "$SANDBOX/bin/notes-stub"
+  printf '#!/usr/bin/env bash\necho %q\n' '[{"name":"game"},{"name":"tools"}]' > "$SANDBOX/bin/names-stub"
+  chmod +x "$SANDBOX/bin/notes-stub" "$SANDBOX/bin/names-stub"
+  # the intake record saw the first outbox line 2h ago and the ## Inbox line 1h ago, so oldest is 120 minutes
+  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts} + $2"; }
+  { ev 7200 "{action: \"added\", stage: \"intake\", text: \"$(cut -f2 "$OUTBOX" | head -1)\"}"
+    ev 3600 '{action: "added", stage: "intake", text: "a project inbox line"}'; } > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  # before the fix the outbox went to jq as --arg, jq could not start, and wip and oldest read null
+  assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | [.wip, .oldest_min]' <<<"$output")" '[2001,120]'
+  # NEGATIVE CONTROL: an outbox that cannot be read is no count, never the ## Inbox lines alone
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/notes-stub"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | .wip' <<<"$output")" null
+}
+
 @test "pipeline: backlog counts the agent board rows of the profile with automation on that no live item holds, as room does (ar-4991)" {
   pipeline_fixture
   run "$SUBJECT" pipeline --json
