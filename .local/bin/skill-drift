@@ -73,6 +73,9 @@
 #              default. Needs the private conf, so it is environmental.
 #   LINEREF    a `path:N` whose file exists and has fewer than N lines. The file is
 #              often outside the checkout (~/.agent, another repo), so it is environmental.
+#   WORDS      --docs only. A word the Words section of ARCHITECTURE.md retires (its `not:`)
+#              used in a doc's prose, or an entry point its `code:` names that does not exist.
+#              The section is the one home, so a new word is a doc edit and needs no change here.
 #   UNDEPLOYED a skill dir exists in a repo but has no link in ~/.claude/skills,
 #              so it is documented and unreachable.
 #   GHOST      CLAUDE.md bullets a skill that is not on disk (retired but still
@@ -153,7 +156,7 @@
 #                                registry are listed apart. Report-only: exit 0 with gaps, 2 when no
 #                                registry, no skill or no route table was read. no_skill lists the systems with no
 #                                skill; its length is fleet-bench's systems_no_skill KPI.
-#   skill-drift --docs [--json]  DEADPATH, NOCMD, ADMIT, KNOB and LINEREF over the GLOBAL docs instead of
+#   skill-drift --docs [--json]  DEADPATH, NOCMD, ADMIT, KNOB, LINEREF and WORDS over the GLOBAL docs instead of
 #                                the skills: both CLAUDE.md layers, AGENTS.md,
 #                                ~/.local/src/docs, the agentctl runbooks, every
 #                                auto-memory file, anchor and lessons file. Each
@@ -337,6 +340,10 @@ sh zsh python python3 node npm pnpm yarn make docker kubectl helm gh stow "
 declare -A KNOB_CONF=() KNOB_DEF=()
 KNOBS_LOADED=0
 
+# The Words section of ARCHITECTURE.md, parsed on first use (load_words in lib/refs.sh).
+declare -A WORD_NOT=() WORD_CODE=() WORD_LINE=()
+WORDS_LOADED=0 WORDS_STATE=absent WORD_BAD=()
+
 # A knob named with a number right after it: "`NAME` (N)", "NAME (default N)", "NAME is N".
 # A unit after the number (`TRIAGE_WATCH_AFTER` (30m) for 1800 seconds) is a
 # conversion, not the value, so it is skipped. "(N; the conf sets M)" claims both the
@@ -417,6 +424,7 @@ fi
 
 if [ "$MODE" = docs ]; then
   ndocs=0
+  check_words_defs
   while IFS= read -r f; do
     ndocs=$((ndocs + 1))
     label="${f/#$HOME/\~}"
@@ -425,6 +433,7 @@ if [ "$MODE" = docs ]; then
     check_admit "$label" "$f"
     check_knob  "$label" "$f"
     check_lineref "$label" "$f"
+    check_words "$label" "$f"
   done < <(doc_set)
   # A run that scanned nothing is a failure, never a clean report.
   [ "$ndocs" -gt 0 ] || { echo "skill-drift --docs: no docs found - refusing to report success" >&2; exit 2; }
