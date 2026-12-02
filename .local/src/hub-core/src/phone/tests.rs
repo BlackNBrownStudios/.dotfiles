@@ -1061,7 +1061,11 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     // The queue answered and the day-log did not: the headline stands, the PRs are a dash.
     assert_eq!((c.big.as_str(), c.level), ("2", Level::Warn));
     assert_eq!(
-        c.parts.iter().find(|p| p.label == "PRs merged").unwrap().value,
+        c.parts
+            .iter()
+            .find(|p| p.label == "PRs merged")
+            .unwrap()
+            .value,
         crate::reading::NOT_READ
     );
     assert!(c.error.as_deref().is_some_and(|e| e.contains("day-log")));
