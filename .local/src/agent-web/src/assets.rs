@@ -55,6 +55,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("waiting.js", JS, include_bytes!("../static/waiting.js")),
     ("cards.js", JS, include_bytes!("../static/cards.js")),
     ("home.js", JS, include_bytes!("../static/home.js")),
+    ("overview.js", JS, include_bytes!("../static/overview.js")),
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
     ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
@@ -151,15 +152,17 @@ fn built() -> &'static Built {
     })
 }
 
-/// The sidebar's tabs under their group headings, from `hub_core::layout`. Four tabs carry a
-/// count that their own script fills in.
+/// The sidebar's tabs under their site headings, from `hub_core::layout`; a site of one tab (the
+/// Overview) has no heading above itself. Four tabs carry a count that their own script fills in.
 fn nav_html() -> String {
     let mut html = String::new();
-    let mut group = "";
+    let mut site = "";
     for t in &hub_core::layout::TABS {
-        if t.group != group {
-            group = t.group;
-            html += &format!("<div class=\"kb-group\">{group}</div>\n");
+        if t.site != site {
+            site = t.site;
+            if let Some(h) = site_heading(site) {
+                html += &format!("<div class=\"kb-group\">{h}</div>\n");
+            }
         }
         let badge = match t.id {
             "home" => "<span id=\"ask-badge\"></span>",
@@ -171,6 +174,13 @@ fn nav_html() -> String {
         html += &format!("<button id=\"tab-{}\">{}{badge}</button>\n", t.id, t.title);
     }
     html
+}
+
+/// The heading over a site's run of tabs, none for a site of one tab.
+fn site_heading(id: &str) -> Option<&'static str> {
+    (hub_core::layout::site_tabs(id).count() > 1)
+        .then(|| hub_core::layout::site(id).map(|s| s.title))
+        .flatten()
 }
 
 /// FNV-1a, 64-bit: stable across builds and Rust versions, unlike `DefaultHasher`, so the
@@ -528,18 +538,20 @@ mod tests {
 
     #[test]
     fn the_nav_is_the_layout() {
-        // docs/dashboards.md rule 8: every tab, in the layout's order, under its own heading.
+        // docs/dashboards.md rule 8: every tab, in the layout's order, under its site's heading.
         let page = index();
         assert!(!page.contains(NAV_MARK), "the nav mark was not filled");
         let mut at = 0;
-        let mut group = "";
+        let mut site = "";
         for t in &hub_core::layout::TABS {
-            if t.group != group {
-                group = t.group;
-                let head = format!(">{group}</div>");
-                at += page[at..]
-                    .find(&head)
-                    .unwrap_or_else(|| panic!("{head} missing or out of order"));
+            if t.site != site {
+                site = t.site;
+                if let Some(h) = site_heading(site) {
+                    let head = format!(">{h}</div>");
+                    at += page[at..]
+                        .find(&head)
+                        .unwrap_or_else(|| panic!("{head} missing or out of order"));
+                }
             }
             let id = format!("id=\"tab-{}\"", t.id);
             at += page[at..]
@@ -557,10 +569,10 @@ mod tests {
             .map(|t| format!("\"{}\"", t.id))
             .collect::<Vec<_>>()
             .join(", ");
-        // overview and forecast were only ever TUI tabs; the web never had them.
+        // forecast was only ever a TUI tab; the web never had it.
         let retired = hub_core::layout::RETIRED
             .iter()
-            .filter(|(old, _)| !["overview", "forecast"].contains(old))
+            .filter(|(old, _)| *old != "forecast")
             .map(|(old, new)| format!("\"{old}\": \"{new}\""))
             .collect::<Vec<_>>()
             .join(", ");

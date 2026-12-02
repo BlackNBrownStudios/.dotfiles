@@ -1284,3 +1284,26 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .iter()
         .all(|p| p.label != "Deploys"));
 }
+
+#[test]
+fn every_card_sits_in_exactly_one_overview_section() {
+    // One row per ORDER card, in ORDER, so a section filters the one order.
+    let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
+    assert_eq!(ids, ORDER);
+    for (card, site) in SECTION {
+        let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
+        assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
+        // A card named for a tab sits in the tab's site.
+        if let Some(t) = crate::layout::resolve(card) {
+            assert_eq!(t.site, *site, "{card} follows its tab");
+        }
+    }
+    assert_eq!(section("infra"), Some("ops"), "an old id finds its card");
+    assert_eq!(section("nope"), None);
+    let all: usize = ["work", "agents", "ops"]
+        .iter()
+        .map(|s| in_section(s).count())
+        .sum();
+    assert_eq!(all, ORDER.len());
+    assert_eq!(in_section("ops").next(), Some("red"));
+}

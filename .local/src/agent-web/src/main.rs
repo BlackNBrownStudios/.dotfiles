@@ -288,7 +288,7 @@ fn router(state: Shared) -> Router {
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
-        .merge(home_head_routes())
+        .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
         .route("/api/proposals/accept", post(proposals::accept))
         .route("/api/proposals/reject", post(proposals::reject))
@@ -1025,6 +1025,20 @@ async fn home_waiting(State(s): State<Shared>) -> ApiResult<Json<hub_core::home:
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
+/// The Overview's vitals: `hub_core::vitals` over the cached infra read, which Home used to carry
+/// as its own section; a Prometheus that did not answer is a 502 the page says, never a blank.
+async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
+    let infra = s.infra.infra().await;
+    if !infra.ok {
+        let why = infra.error.as_deref().unwrap_or("did not answer");
+        return Err(bad(StatusCode::BAD_GATEWAY, format!("Prometheus: {why}")));
+    }
+    Ok(Json(serde_json::json!({
+        "vitals": hub_core::vitals::read(&infra),
+        "grafana": hub_core::infra::grafana(),
+    })))
+}
+
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too.
 async fn home_read(s: &Shared) -> Result<Home, String> {
     let (home, _, _) = home_inputs(s.clone()).await?;
@@ -1163,9 +1177,10 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// The two reads that head Home: the chain strip and the card grid.
-fn home_head_routes() -> Router<Shared> {
+/// The reads that head the front pages: the Overview's vitals, then Home's chain strip and card grid.
+fn head_routes() -> Router<Shared> {
     Router::new()
+        .route("/api/vitals", get(vitals_board))
         .route("/api/home/chain", get(home_chain))
         .route("/api/home/cards", get(cards::get))
 }

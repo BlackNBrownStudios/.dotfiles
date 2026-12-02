@@ -378,25 +378,17 @@ function drawHome() {
   if (!h) { paint(el, hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', askst.open); return; }
   const errs = (hst.kept ? `<div class="cline muted">Showing Home as read ${keptAge(hst.kept.at)}${hst.err ? "" : ", reading it now"}.</div>` : "") +
     [hst.err, ...h.errors].filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
-  // Vitals: its tally (warn while any is off or unread) and the Grafana trend, then a row per
-  // question unless all are on target (dashboards rule 4).
-  const v = h.vitals;
-  const vitals = v ? secHead("vitals", "Vitals", null, v.all_ok ? null : "warn") +
-    `<div class="cline${v.all_ok ? "" : " warn"}">${esc(v.head)}${h.grafana ? ` <a class="glink" href="${esc(h.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : ""}</div>` +
-    (v.all_ok ? "" : v.rows.map((r) => { const c = levelClass(r.tone);
-      return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`; }).join("")) : "";
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
   const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red") : "";
   const needs = `<div data-tbl="${NEED_PRE}"><div id="home-need-head">${needsHead(t)}</div>${bar}<div id="home-need-body">${body}</div></div>`;
   // The cards lead at every width, so a long Needs list never buries them; a phone draws them two
-  // across and compact (app.css), and folds Vitals to its head line, its rows a tap away.
+  // across and compact (app.css).
   const grid = hst.cards ? cardsHtml(hst.cards) : `<div class="empty">${esc(hst.cardsErr || "Reading the tabs.")}</div>`;
-  const vfold = v ? pfold("home-vitals", `<span class="${v.all_ok ? "muted" : "warn"}">Vitals: ${esc(v.head)}</span>`, vitals) : "";
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, errs + chainHtml(hst.chain) + grid + vfold + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
   packCards(el);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search

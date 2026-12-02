@@ -543,7 +543,7 @@ const settings = {
   },
 };
 
-// Settings' Apps group: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
+// Releases' Flags: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
 const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
