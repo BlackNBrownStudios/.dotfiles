@@ -303,7 +303,6 @@ cmd_stats() {
     (map(select(.state == "done"))) as $done
     | (map(select(.state == "queued"))) as $queued
     # An item with no queued: stamp is named, never a bare "strptime/1 requires string inputs" (ar-1405).
-    # An item another red holds (outside_hold, ITEM_JQ) is held here too, so "can start" agrees with the queued age.
     | ($queued | map(select(.hold == null and (.outside_hold // "") == "") | {slug, project, minutes: (if (.queued | type) == "string" then .queued | age
         else error("queued item \(.slug // .file) has no queued: stamp") end)}) | sort_by(-.minutes)) as $runnable
     | {since: $since,
