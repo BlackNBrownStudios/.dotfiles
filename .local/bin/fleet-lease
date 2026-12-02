@@ -53,17 +53,13 @@ TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_s
 # product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
 TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom}"
 # The fleet holder hands `fleet` to a ready peer that has published PREFER_MARGIN more cores of headroom
-# (fleet-node headroom: cores less the 15-minute load) than this machine has now, for PREFER_WINDOW_S
+# (fleet-node headroom: cores less the 15-minute load) than this machine has now (fleet-node lead), for PREFER_WINDOW_S
 # straight, so the portable lanes run where the room is. Both are the hysteresis: the margin is over twice
 # the singletons' own load (Sentinel and agent-web, about 4 cores between them on 2026-11-30), so the move
 # cannot turn the lead around, and the window outlasts a load spike. A margin of 0 turns it off. `tools`
 # never moves this way: it stays where the tools are.
 PREFER_MARGIN="${FLEET_LEASE_PREFER_MARGIN:-8}"
 PREFER_WINDOW_S="${FLEET_LEASE_PREFER_WINDOW_S:-1800}"
-# A peer's record older than this is not read: fleet-node publish rewrites one at least every 30 minutes,
-# on a 10-minute timer.
-PREFER_FRESH_S="${FLEET_LEASE_PREFER_FRESH_S:-2400}"
-READY_DIR="$STORE/lease-ready"
 SYNC_DIR="$STORE/.sync"
 PEER="$SYNC_DIR/peer"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
@@ -252,21 +248,6 @@ busy() {
   return 0
 }
 
-# lead <mine> -> "<host> <headroom>" of the fresh, ready candidate peer that published the most headroom,
-# when it is PREFER_MARGIN cores or more over <mine>; nothing when none is. A record that does not parse
-# is skipped.
-lead() {
-  local f
-  for f in "$READY_DIR"/*; do
-    [ -f "$f" ] || continue
-    jq -c 'select(type == "object")' "$f" 2>/dev/null || :
-  done | jq -rs --arg me "$ME" --argjson mine "$1" --argjson m "$PREFER_MARGIN" --argjson now "$(now)" --argjson fresh "$PREFER_FRESH_S" '
-    map(select(.host != $me and (.host | type) == "string" and (.host | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$"))
-      and .candidate == true and .ready == true and (.headroom | type) == "number"
-      and $now - (.at // 0) <= $fresh and .headroom >= $mine + $m))
-    | max_by(.headroom) // empty | "\(.host) \(.headroom)"' 2>/dev/null
-}
-
 # hand_over <peer>: name <peer> the holder for a TTL on the remote that decides (origin, then backup over
 # it), so its next renew or gate renews the lease as its own; rc 1, the lease left as it was, when a lane
 # started meanwhile or the remote did not take it. This machine's record names <peer> first, so a gate
@@ -293,23 +274,22 @@ hand_over() {
 }
 
 # prefer -> rc 0 when this holder handed the current lease to a peer with more headroom (PREFER_*), and
-# says so; rc 1 when it keeps it. prefer-<lease> ("<since> <last seen>") times the lead; one seen again
-# after a gap over the TTL (the renewer stopped) starts its window over.
+# says so; rc 1 when it keeps it. fleet-node lead reads the peers' records; prefer-<lease> ("<since>
+# <last seen>") times the lead, and one seen again after a gap over the TTL (the renewer stopped) starts
+# its window over.
 prefer() {
-  local st="$SYNC_DIR/prefer-$NAME" mine best since='' last='' t
+  local st="$SYNC_DIR/prefer-$NAME" to theirs mine since='' last='' t
   [ "$NAME" = fleet ] && [ "$PREFER_MARGIN" != 0 ] || return 1
-  if ! mine=$("$NODE" headroom 2>/dev/null) || ! [[ "$mine" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] ||
-    ! best=$(lead "$mine") || [ -z "$best" ]; then
-    rm -f "$st"; return 1
-  fi
+  read -r to theirs mine < <("$NODE" lead "$PREFER_MARGIN" 2>/dev/null) || :
+  [[ "${to:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { rm -f "$st"; return 1; }
   t=$(now)
   read -r since last 2>/dev/null < "$st" || :
   [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] || since=$t
   printf '%s %s\n' "$since" "$t" > "$st"
   [ $(( t - since )) -ge "$PREFER_WINDOW_S" ] && [ -z "$(busy)" ] || return 1
-  hand_over "${best%% *}" || return 1
+  hand_over "$to" || return 1
   rm -f "$st"
-  echo "fleet-lease: handed the $NAME lease to ${best%% *}: it published ${best#* } cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
+  echo "fleet-lease: handed the $NAME lease to $to: it published $theirs cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
 }
 
 # lock: this machine's lease lock, held to exit, so the timer and a gate never race each other.

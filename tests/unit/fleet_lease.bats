@@ -25,11 +25,15 @@ setup() {
   printf 'KIND=persistent\nSCOPE=every-node\n' > "$AGENTCTL_CONF_DIR/local-watch.conf"
   T0=1800000000
   export FLEET_LEASE_NOW=$T0
-  # fleet-node, as a stub: `headroom` prints the machine's headroom file (none, exit 1); `tools` exits 0
-  # on a machine with a tools-ok file in its store, else one lack.
+  # fleet-node, as a stub: `lead <cores>` keeps its margin in lead-margin and prints the machine's lead
+  # file (none, no lead); `tools` exits 0 on a machine with a tools-ok file in its store, else one lack.
   cat > "$SANDBOX/node-stub" <<'EOS'
 #!/bin/sh
-[ "$1" != headroom ] || exec cat "$AGENT_STORE_DIR/headroom"
+if [ "$1" = lead ]; then
+  echo "$2" > "$AGENT_STORE_DIR/lead-margin"
+  [ ! -f "$AGENT_STORE_DIR/lead" ] || cat "$AGENT_STORE_DIR/lead"
+  exit 0
+fi
 [ -e "$AGENT_STORE_DIR/tools-ok" ] || { echo "rbw is locked: rbw unlock"; exit 1; }
 EOS
   chmod +x "$SANDBOX/node-stub"
@@ -440,13 +444,8 @@ EOS
   assert_line "fleet-lease: removed fleet_bench.prom: b does not hold the fleet lease"
 }
 
-# ready_record <reader> <host> <headroom> [ready] [at]: <host>'s lease-ready record as <reader>'s store has it
-# (fleet-node publish), fresh at T0 unless <at> says otherwise.
-ready_record() {
-  mkdir -p "$SANDBOX/$1/lease-ready"
-  jq -cn --arg h "$2" --argjson hr "$3" --argjson r "${4:-true}" --argjson at "${5:-$T0}" \
-    '{host: $h, at: $at, candidate: true, ready: $r, needs: [], headroom: $hr}' > "$SANDBOX/$1/lease-ready/$2"
-}
+# lead <machine> [<host> <its headroom> <machine's>]: what fleet-node lead prints there; no line, no lead.
+lead() { if [ $# -gt 1 ]; then echo "$2" > "$SANDBOX/$1/lead"; else rm -f "$SANDBOX/$1/lead"; fi; }
 
 # renew_until <machine> <from> <to>: that machine's renew every 4 minutes from <from> seconds past T0, and once
 # at <to>, as its timer would run it, leaving FLEET_LEASE_NOW at <to> and the last run's output in $output.
@@ -463,9 +462,9 @@ renew_until() {
 @test "the fleet holder hands the lease to a peer that led on headroom for the whole window, and the peer runs it" {
   systemctl_stub
   touch "$SANDBOX/a/tools-ok" "$SANDBOX/b/tools-ok" "$SANDBOX/active.a.agentctl@sentinel.service"
-  echo 2.0 > "$SANDBOX/a/headroom"; echo 9.0 > "$SANDBOX/b/headroom"
-  ready_record a b 12.5
+  lead a "b 12.5 2.0"
   on a renew >/dev/null
+  assert_equal "$(cat "$SANDBOX/a/lead-margin")" 8
   run -1 on b fleet-dispatch
   # 26 minutes into a 30-minute window a still holds it.
   renew_until a 0 1560
@@ -492,29 +491,20 @@ renew_until() {
   assert_success
 }
 
-@test "a lead under the margin, a stale or unready record, or a running pass keeps the fleet lease where it is" {
+@test "no lead, or a running pass, keeps the fleet lease where it is" {
   systemctl_stub
-  echo 2.0 > "$SANDBOX/a/headroom"
-  # 9.5 is 7.5 over 2.0, under the 8-core margin.
-  ready_record a b 9.5
   renew_until a 0 2000
   refute_output --partial handed
-  # Not ready, or published more than 40 minutes ago: not read.
-  ready_record a b 30 false $((T0 + 2000))
-  renew_until a 2000 4000
-  ready_record a b 30 true $((T0 + 4000 - 2500))
-  renew_until a 4000 6000
-  assert_equal "$(holder "$ORIGIN")" a
-  # A dispatch pass running here holds the handover until it ends.
-  ready_record a b 30 true $((T0 + 6000))
+  # A dispatch pass running here holds the handover until it ends, past the window.
+  lead a "b 30 2.0"
   touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  renew_until a 6000 8000
+  renew_until a 2000 4400
   refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" a
   run on a held
   assert_success
   rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 8100))
+  export FLEET_LEASE_NOW=$((T0 + 4500))
   run on a renew
   assert_line --partial "handed the fleet lease to b"
   assert_equal "$(holder "$ORIGIN")" b
@@ -522,14 +512,12 @@ renew_until() {
 
 @test "a lead that lapses starts the window over, and a margin of 0 turns the preference off" {
   systemctl_stub
-  echo 2.0 > "$SANDBOX/a/headroom"
-  ready_record a b 20
+  lead a "b 20 2.0"
   renew_until a 0 1200
-  # The lead goes for one renew 21 minutes in (15 + 8 is over 20): the next 30 minutes count from its return.
-  echo 15.0 > "$SANDBOX/a/headroom"
+  # The lead goes for one renew 21 minutes in: the next 30 minutes count from its return.
+  lead a
   export FLEET_LEASE_NOW=$((T0 + 1260)); on a renew >/dev/null
-  echo 2.0 > "$SANDBOX/a/headroom"
-  ready_record a b 20 true $((T0 + 1320))
+  lead a "b 20 2.0"
   renew_until a 1320 3000
   refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" a

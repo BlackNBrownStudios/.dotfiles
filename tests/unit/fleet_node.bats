@@ -309,6 +309,12 @@ peer_record() {
     {host: $h, at: $at, candidate: $c, ready: $r, needs: $n}' --args "$@" >"$HOME/.agent/lease-ready/$host"
 }
 
+# with_headroom <host> <cores>: that peer_record publishes <cores> of headroom.
+with_headroom() {
+  local f="$HOME/.agent/lease-ready/$1"
+  jq -c --argjson hr "$2" '.headroom = $hr' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
 # a store-sync that logs its calls
 stub_store_sync() {
   printf '#!/bin/sh\necho "$*" >>"%s/store-sync.log"\n' "$SANDBOX" >"$SANDBOX/bin/store-sync"
@@ -539,4 +545,42 @@ tools_all() {
   FLEET_LOADAVG="$SANDBOX/none" "$FLEET_NODE" publish
   assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" null
   assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 3
+}
+
+@test "lead names the fresh, ready candidate with the most headroom over this machine's by the margin" {
+  peer_record razer true true 100 && with_headroom razer 20.5
+  peer_record asus true true 100 && with_headroom asus 25
+  run "$FLEET_NODE" lead 8
+  assert_success
+  assert_output 'asus 25 12.0'
+  # Not ready, so razer leads; 20.5 is under 12 + 9.
+  peer_record asus true false 100 && with_headroom asus 25
+  run "$FLEET_NODE" lead 8
+  assert_output 'razer 20.5 12.0'
+  run "$FLEET_NODE" lead 9
+  assert_success
+  assert_output ''
+  # Never a lease holder, published over 40 minutes ago, no headroom, this machine, a record that does not parse.
+  peer_record razer false true 100 && with_headroom razer 30
+  run "$FLEET_NODE" lead 8
+  assert_output ''
+  peer_record razer true true 2500 && with_headroom razer 30
+  run "$FLEET_NODE" lead 8
+  assert_output ''
+  peer_record razer true true 100
+  peer_record node1 true true 100 && with_headroom node1 40
+  echo 'not json' >"$HOME/.agent/lease-ready/bad"
+  run "$FLEET_NODE" lead 8
+  assert_success
+  assert_output ''
+  # The negative control: razer fresh and ready again leads, the rest as they are.
+  with_headroom razer 30
+  run "$FLEET_NODE" lead 8
+  assert_output 'razer 30 12.0'
+  FLEET_LOADAVG="$SANDBOX/none" run "$FLEET_NODE" lead 8
+  assert_failure 1
+  run "$FLEET_NODE" lead x
+  assert_failure 1
+  run "$FLEET_NODE" lead
+  assert_failure 2
 }
