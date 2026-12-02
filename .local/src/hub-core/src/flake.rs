@@ -432,20 +432,34 @@ pub struct Score {
 }
 
 /// A gate run as the false-red count reads it: its tested commit, its start and id (the order),
-/// when its failed cases began running (`seen`; no later run started before then re-ran them), and
-/// the classes it ran and those that went red, each interned as `tier/class` (a bats report's as
-/// `tier/report/<file>`).
+/// and the classes it ran and those that went red, each interned as `tier/class` (a bats report's
+/// as `tier/report/<file>`), with when each red class's failed cases began (`seen`, one per `red`:
+/// no run started before then re-ran them).
 struct GateRun {
     sha: u32,
     at: i64,
-    seen: i64,
     run: (u64, u32),
     ran: Vec<u32>,
     red: Vec<u32>,
+    seen: Vec<i64>,
+}
+
+/// Each `tier/class` that failed in `gate` and the earliest run folder it failed in began. A report
+/// or bundle row has no stamp, so its class is not in it and falls back to the run's start.
+fn failed_began(gate: &[Row]) -> HashMap<String, i64> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for r in gate.iter().filter(|r| r.result == "failed") {
+        if let Some(t) = folder_began(&r.dir) {
+            let e = out.entry(format!("{}/{}", r.tier, r.class)).or_insert(t);
+            *e = (*e).min(t);
+        }
+    }
+    out
 }
 
 /// When a run folder (`Logs/test-runs/<UTC stamp>-<tier>`, a row's `dir`) began, unix seconds;
-/// None for a row with no stamp.
+/// None for a row with no stamp. The stamp is the runner's clock, named UTC; a runner is
+/// NTP-synced, and a stamp before the run's start is clamped to it where it is read.
 fn folder_began(dir: &str) -> Option<i64> {
     let stamp = dir.get(..16)?;
     chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ")
@@ -489,6 +503,43 @@ impl Scorer {
         i
     }
 
+    /// A run's gate rows as the false-red count reads them; None when it has none.
+    fn gate_run(&mut self, gate: &[Row]) -> Option<GateRun> {
+        let first = gate.first()?;
+        // a bats report has no classes: each file is one, red when any of its cases failed
+        let mut classes: BTreeMap<String, bool> = cases::class_reds(gate)
+            .into_iter()
+            .map(|((tier, class), red)| (format!("{tier}/{class}"), red))
+            .collect();
+        for r in gate.iter().filter(|r| r.source == "report") {
+            *classes
+                .entry(format!("{}/report/{}", r.tier, r.class))
+                .or_default() |= r.result == "failed";
+        }
+        let began = failed_began(gate);
+        let (mut ran, mut red, mut seen) = (vec![], vec![], vec![]);
+        for (class, failed) in classes {
+            let i = self.intern(&class);
+            ran.push(i);
+            if failed {
+                red.push(i);
+                seen.push(
+                    began
+                        .get(&class)
+                        .map_or(first.started, |t| (*t).max(first.started)),
+                );
+            }
+        }
+        Some(GateRun {
+            sha: self.intern(&first.sha),
+            at: first.started,
+            run: (first.run, first.attempt),
+            ran,
+            red,
+            seen,
+        })
+    }
+
     /// One ledger file's rows: a run attempt.
     pub fn add_run(&mut self, rows: Vec<Row>) {
         let in_window = |r: &Row| {
@@ -505,40 +556,7 @@ impl Scorer {
             .filter(|r| r.lane == GATE_LANE)
             .cloned()
             .collect();
-        if let Some(first) = gate.first() {
-            // a bats report has no classes: each file is one, red when any of its cases failed
-            let mut classes: BTreeMap<String, bool> = cases::class_reds(&gate)
-                .into_iter()
-                .map(|((tier, class), red)| (format!("{tier}/{class}"), red))
-                .collect();
-            for r in gate.iter().filter(|r| r.source == "report") {
-                *classes
-                    .entry(format!("{}/report/{}", r.tier, r.class))
-                    .or_default() |= r.result == "failed";
-            }
-            let (mut ran, mut red) = (vec![], vec![]);
-            for (class, failed) in classes {
-                let i = self.intern(&class);
-                ran.push(i);
-                if failed {
-                    red.push(i);
-                }
-            }
-            // the earliest run folder a case failed in; a report or bundle row has no stamp
-            let seen = gate
-                .iter()
-                .filter(|r| r.result != "passed")
-                .filter_map(|r| folder_began(&r.dir))
-                .min()
-                .map_or(first.started, |t| t.max(first.started));
-            let run = GateRun {
-                sha: self.intern(&first.sha),
-                at: first.started,
-                seen,
-                run: (first.run, first.attempt),
-                ran,
-                red,
-            };
+        if let Some(run) = self.gate_run(&gate) {
             self.gate.push(run);
         }
         for r in rows {
@@ -593,11 +611,9 @@ impl Scorer {
                 .enumerate()
                 .filter(|(i, g)| {
                     !g.red.is_empty()
-                        && g.red.iter().all(|c| {
+                        && g.red.iter().zip(&g.seen).all(|(c, seen)| {
                             runs[i + 1..].iter().any(|later| {
-                                later.at >= g.seen
-                                    && later.ran.contains(c)
-                                    && !later.red.contains(c)
+                                later.at >= *seen && later.ran.contains(c) && !later.red.contains(c)
                             })
                         })
                 })
@@ -1253,6 +1269,41 @@ mod tests {
         // a red with no run folder stamp falls back to its start, as before
         let s = score(vec![ran_at(100, "", false), ran_at(105, "", true)]);
         assert_eq!(s.false_red.false_red, 1);
+        // each red class has its own cut: C began at 120, D at 600, so a green of both started at
+        // 300 re-ran C and not D, and the run is not cleared
+        let in_class = |class: &str, at: i64, dir: &str, pass: bool| Row {
+            class: class.into(),
+            ..ran_at(at, dir, pass)
+        };
+        let mut sc = Scorer::new(Opts::default());
+        sc.add_run(vec![
+            in_class("C", 100, "19700101T000200Z-PlayMode", false),
+            in_class("D", 100, "19700101T001000Z-PlayMode", false),
+        ]);
+        sc.add_run(vec![
+            in_class("C", 300, "", true),
+            in_class("D", 300, "", true),
+        ]);
+        assert_eq!(sc.finish("o/r", None, 0).false_red.false_red, 0);
+        // a stamp before the run's start is clamped to it: a green started after the start clears
+        let s = score(vec![
+            ran_at(100, "19700101T000010Z-PlayMode", false),
+            ran_at(105, "", true),
+        ]);
+        assert_eq!(s.false_red.false_red, 1);
+        // a bats report's dir names its folder, not a stamp: the run's start is the cut
+        let report = |at: i64, pass: bool| Row {
+            source: "report".into(),
+            role: String::new(),
+            class: "a.bats".into(),
+            ..ran_at(at, "files", pass)
+        };
+        assert_eq!(
+            score(vec![report(100, false), report(105, true)])
+                .false_red
+                .false_red,
+            1
+        );
         assert_eq!(
             folder_began("20261202T010041Z-PlayMode"),
             Some(1_796_173_241)
