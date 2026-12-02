@@ -434,6 +434,7 @@ agent-ask	audit_answer	.local/src/agent-ask/lib/answer.sh
 agent-ask	cmd_answer_names	.local/src/agent-ask/lib/answer.sh
 agent-ask	not_an_answer	.local/src/agent-ask/lib/answer.sh
 agent-ask	bare_yes	.local/src/agent-ask/lib/answer.sh
+agent-ask	agrees	.local/src/agent-ask/lib/answer.sh
 agent-ask	cmd_settle_session	.local/src/agent-ask/lib/answer.sh
 agent-ask	review_judge_answer	.local/src/agent-ask/lib/answer.sh
 agent-ask	cmd_cancel	.local/src/agent-ask/lib/answer.sh
