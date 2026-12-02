@@ -12,6 +12,7 @@ setup() {
   sandbox_init basic
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
   dir="$HOME/.notes/lab/projects/current/game"

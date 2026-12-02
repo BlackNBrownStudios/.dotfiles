@@ -587,6 +587,26 @@ mod tests {
     }
 
     #[test]
+    fn check_headings_warns_on_a_dated_note_without_focus_and_skips_non_dates() {
+        let root = vault("headings");
+        let p = profile(&root);
+        fs::create_dir_all(&p.daily).unwrap();
+
+        fs::write(p.daily.join("2026-12-01.md"), "## Focus\n\n- [ ] ship\n").unwrap();
+        // A non-date file is skipped even without Focus.
+        fs::write(p.daily.join("scratch.md"), "## Notes\n").unwrap();
+        let mut report = Report::new();
+        check_headings(&mut report, &p);
+        assert_eq!((report.fails, report.warns), (0, 0));
+
+        fs::write(p.daily.join("2026-11-30.md"), "## Notes\n\n- no focus\n").unwrap();
+        let mut report = Report::new();
+        check_headings(&mut report, &p);
+        assert_eq!((report.fails, report.warns), (0, 1));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn checks_accumulate_only_warnings_and_failures() {
         let root = vault("counts");
         fs::create_dir(&root).unwrap();

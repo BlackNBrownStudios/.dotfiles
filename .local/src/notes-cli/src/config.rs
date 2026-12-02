@@ -200,30 +200,6 @@ fn settings_cli_int(key: &str) -> Result<u32> {
         .with_context(|| format!("`settings get {key}` printed {text:?}, not a whole number"))
 }
 
-/// `intake.open`: whether any board takes a new agent row. `paused` closes them all at once (the
-/// fleet-wide form of `#intake/paused`, `gate.rs`); the Settings tab's Intake group flips it. Read
-/// once a process, as the cap is. A value that cannot be read is an error, never a default.
-pub fn intake_open() -> Result<bool> {
-    static OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    const KEY: &str = "intake.open";
-    if let Some(open) = OPEN.get() {
-        return Ok(*open);
-    }
-    #[cfg(test)]
-    let word = settings_fixture_default(KEY)
-        .as_str()
-        .expect("a word default")
-        .to_string();
-    #[cfg(not(test))]
-    let word = settings_cli_get(KEY)?;
-    let open = match word.as_str() {
-        "open" => true,
-        "paused" => false,
-        other => bail!("`settings get {KEY}` printed {other:?}, not open or paused"),
-    };
-    Ok(*OPEN.get_or_init(|| open))
-}
-
 /// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
 /// than this and urgent says nothing about what starts first) and `kpi.stale_urgent_d_max` (an urgent
 /// row open longer is not being treated as urgent), each the `kpi-thresholds` line under any live

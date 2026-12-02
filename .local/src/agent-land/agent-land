@@ -120,6 +120,8 @@ ROLE_TARGETS_TIMEOUT="${AGENT_LAND_ROLE_TARGETS_TIMEOUT:-120}" # mechanism: a gu
 # Only the last attempt's stderr is passed on, so a failed attempt's lock line never reaches a caller.
 # shellcheck source=../lib/exit-codes.sh
 . "$LAND_BIN/../lib/exit-codes.sh"
+# shellcheck source=../lib/stage-hold.sh
+. "$LAND_BIN/../lib/stage-hold.sh"   # stage_held land: the land stage's switch (hold_gate)
 QUEUE_BUSY=$EX_TEMPFAIL
 QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}" # mechanism: retries of a lock wait that wrote nothing
 

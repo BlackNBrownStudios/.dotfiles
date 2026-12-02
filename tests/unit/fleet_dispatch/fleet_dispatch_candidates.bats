@@ -443,15 +443,23 @@ load 'main'
   assert_output 0
   run grep -c 'ptask game --agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  # Negative controls: no id is usage, and under the dispatch hold nothing is pulled.
+  # Negative controls: no id is usage; under the dispatch hold (it stops starts only) a high row is queued
+  # and not started; under the promote hold nothing is pulled.
   run cmd_pull_after
   assert_failure 2
-  row game agent ga-6 "- [ ] feat(game): the roof $T #after/ga-1 <!-- id:ga-6 -->"
-  stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
+  row game agent ga-6 "- [ ] feat(game): the roof $T #high #after/ga-1 <!-- id:ga-6 -->"
+  : > "$NOTES_FIXTURE/started"
+  stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run cmd_pull_after ga-1
   assert_success
-  assert_output --partial "dispatch is held"
-  [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-6") | .slug')" ]
+  assert_equal "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-6") | .slug')" ga-6
+  assert_equal "$(cat "$NOTES_FIXTURE/started")" ''
+  row game agent ga-8 "- [ ] feat(game): the porch $T #high #after/ga-1 <!-- id:ga-8 -->"
+  stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
+  run cmd_pull_after ga-1
+  assert_success
+  assert_output --partial "pull-after ga-1: promote is held, so the rows after it stay on the board (promote since 2026-12-01T09:00 by human: audit)"
+  [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-8") | .slug')" ]
 }
 
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {

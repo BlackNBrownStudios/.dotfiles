@@ -101,7 +101,11 @@ fn typing_a_queue_query_keeps_every_key_for_the_query_and_the_footer_says_so() {
 fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let mut a = app(Tab::Queue);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
-    // Nine steps draw the arrow form from about 150 columns; narrower pages get one step a line.
+    a.handle(Msg::Stages(Box::new(hub_core::stage_switch::Stages::of(
+        Ok(agent_core::stages::fixture()),
+        &Default::default(),
+    ))));
+    // Eleven steps draw the arrow form from about 150 columns; narrower pages get one step a line.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()
@@ -112,7 +116,7 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let t = top(&mut a);
     assert!(t[0].starts_with("PIPELINE  reading"), "{t:?}");
     assert!(
-        t[1].starts_with("INBOX -> agent backlog -> promote -> up next"),
+        t[1].starts_with("INBOX -> intake -> agent backlog -> promote -> up next"),
         "{t:?}"
     );
     a.handle(Msg::Pipeline(Ok(None)));
@@ -120,7 +124,10 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     assert!(t[1].contains("no snapshot"), "{t:?}");
     press(&mut a, KeyCode::Char(']'));
     let t = top(&mut a);
-    assert!(t[2].starts_with("inbox -> AGENT BACKLOG"), "{t:?}");
+    assert!(
+        t[2].starts_with("inbox -> INTAKE -> agent backlog"),
+        "{t:?}"
+    );
 }
 
 #[test]
