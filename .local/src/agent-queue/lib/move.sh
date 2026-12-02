@@ -211,8 +211,9 @@ close_done_rows() { close_row_on_item "$@"; close_plan_rows_on_item "$@"; }
 # active item works (its row or takes) closes with that item. Prints "<slug>: board row <id> closed" a row, as
 # close_row_on_item does, which reclose reads.
 close_plan_rows_on_item() {
-  local slug=$1 plan pr proof ids feed active id hit prof proj lane flag=()
+  local slug=$1 plan pr proof ids feed active id hit prof proj lane rc flag=()
   IFS=$'\x1f' read -r plan pr < <(item_json "$2" | jq -r '[.plan // "", (.pr // "" | tostring | split(" ")[0])] | join("\u001f")')
+  [ -z "$plan" ] || plan=$(plan_canon "$plan")
   [ -n "$plan" ] && ids=$(plan_rows_due "$plan") || return 0
   proof="item:$slug"; [ -z "$pr" ] || proof="pr:$pr"
   if ! feed=$(notes board --json 2>/dev/null) || ! active=$(collect_rows $ACTIVE); then
@@ -223,8 +224,13 @@ close_plan_rows_on_item() {
     hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project, .lane] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null)
     [ -n "$hit" ] || continue
     IFS=$'\x1f' read -r prof proj lane <<<"$hit"
-    jq -e --arg r "$proj:$id" --arg k "$id" 'any(.[]; ((.row // "") | ascii_downcase) == $r
-      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k))' <<<"$active" >/dev/null && continue
+    # Left open when another active item works it, or the queue reads wrong (rc 1 is the only "nobody").
+    rc=0; jq -e --arg r "$proj:$id" --arg k "$id" 'any(.[]; ((.row // "") | ascii_downcase) == $r
+      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k))' <<<"$active" >/dev/null || rc=$?
+    [ "$rc" = 1 ] || continue
+    # A row reopened since the plan's last tick (the plan file's mtime) is new work, not this plan's (row_reopened).
+    rc=0; row_reopened "$proj:$id" "$(date -Iseconds -r "$plan")" "$prof" || rc=$?
+    [ "$rc" = 1 ] || continue
     flag=(); [ "$lane" = agent ] && flag=(--agent)
     if notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" done "$id" --proof "$proof" >/dev/null 2>&1; then
       echo "$slug: board row $id closed"

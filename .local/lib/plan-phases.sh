@@ -63,9 +63,8 @@ _plan_sup() { if plan_superseded "$1"; then echo 1; else echo 0; fi; }
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (plan_pointer).
 plan_open() {
-  local f="$1" canon p
-  IFS=$'\t' read -r canon _ < <(plan_pointer "$f") || true
-  f="${canon:-$f}"
+  local f p
+  f=$(plan_canon "$1")
   [ -f "$f" ] && ! plan_superseded "$f" || return 1
   p=$(plan_phases "$f")
   case "$p" in
@@ -158,6 +157,13 @@ plan_pointer() {
   path="${path/#\~/$HOME}"
   [ -f "$path" ] || return 0
   printf '%s\t%s\n' "$(realpath -q -- "$path" || printf '%s' "$path")" "$((10#$n))"
+}
+
+# plan_canon <plan file> -> the plan a pointer stub names (plan_pointer), else the file itself.
+plan_canon() {
+  local canon
+  IFS=$'\t' read -r canon _ < <(plan_pointer "$1") || true
+  printf '%s\n' "${canon:-$1}"
 }
 
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the

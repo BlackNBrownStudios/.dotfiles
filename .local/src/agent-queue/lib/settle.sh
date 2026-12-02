@@ -135,18 +135,16 @@ cmd_reclose() {
   local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close_row_on_item
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
   f="$(row_last_done "$row")"
-  if [ -z "$f" ]; then
+  if [ -z "$f" ] || [ "$(fm_get "$f" status)" != ok ] || [ -n "$(fm_get "$f" pr)" ]; then
     f="$(plan_row_last_done "${row#*:}")" close=close_plan_rows_on_item
     [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
-  else
-    [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
   fi
   row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
   [ "$rc" != 0 ] || return 1
   [ "$rc" = 1 ] || return 2
   out="$("$close" "$(fm_get "$f" slug)" "$f")"
   [ -z "$out" ] || printf '%s\n' "$out"
-  [[ "$out" == *": board row ${row#*:} closed" || "$out" == *": board row ${row#*:} un-started, "* ]]
+  grep -qE -- ": board row ${row#*:} (closed\$|un-started, )" <<<"$out"
 }
 
 # plan_row_last_done <key> -> the newest done item on a plan whose `rows:` line names row <key>: a plan row is
@@ -155,7 +153,7 @@ plan_row_last_done() {
   local l f p
   local -A has=()
   grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
-    f=${l%%:plan: *} p=${l#*:plan: }
+    f=${l%%:plan: *} p=$(plan_canon "${l#*:plan: }")
     [ -n "${has[$p]+x}" ] || { has[$p]=0; plan_rows "$p" | grep -qxF -- "$1" && has[$p]=1; }
     [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
   done | newest_done
