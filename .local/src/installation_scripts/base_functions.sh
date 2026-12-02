@@ -533,16 +533,18 @@ install_agent_harnesses() {
 }
 
 # pnpm and uv, what the standard fleet_repos build with (personal-sites is a pnpm workspace, trader's
-# checks install their pins with uv). Arch's catalog carries both (PACKAGES_FLEET_ARCH); apt carries
-# neither, so on Debian and the fleet-agent image pnpm comes from npm into ~/.local and uv from its
-# standalone installer into ~/.local/bin, told to leave the shell rc files alone (home-config hc-746).
-# Unpinned, like codex and opencode: the image tag pins what a node runs. Last in fleet_steps, so a
-# failed download fails the install only after the session tools are built.
+# checks install their pins with uv), and kubectl, which the lease holder's lanes read home-k3s with.
+# Arch's catalog carries all three (PACKAGES_FLEET_ARCH); apt carries none, so on Debian and the
+# fleet-agent image pnpm comes from npm into ~/.local, uv from its standalone installer into
+# ~/.local/bin, told to leave the shell rc files alone (home-config hc-746), and kubectl from
+# dl.k8s.io, checked against its published sha256. Unpinned, like codex and opencode: the image tag
+# pins what a node runs. Last in fleet_steps, so a failed download fails the install only after the
+# session tools are built.
 install_fleet_build_tools() {
-    log_section "Installing fleet build tools (pnpm, uv)"
+    log_section "Installing fleet build tools (pnpm, uv, kubectl)"
     mkdir -p "$HOME/.local/bin"
-    local bin try out failed=0
-    for bin in pnpm uv; do
+    local bin try out vargs failed=0
+    for bin in pnpm uv kubectl; do
         if command -v "$bin" &>/dev/null; then
             log_info "$bin already installed"
             continue
@@ -557,17 +559,39 @@ install_fleet_build_tools() {
                 pnpm) out=$(npm install -g --prefix "$HOME/.local" pnpm 2>&1) ;;
                 uv) out=$( (set -o pipefail; curl -LsSf https://astral.sh/uv/install.sh |
                     UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh) 2>&1) ;;
+                kubectl) out=$(install_kubectl_release 2>&1) ;;
             esac && [[ -x "$HOME/.local/bin/$bin" ]] && break
             [[ $try -eq 3 ]] || { log_warn "$bin install failed, try $try of 3"; sleep $((try * ${HARNESS_NPM_BACKOFF_S:-15})); }
         done
         if [[ -x "$HOME/.local/bin/$bin" ]]; then
-            log_info "$bin installed ($("$HOME/.local/bin/$bin" --version 2>/dev/null))"
+            [[ $bin == kubectl ]] && vargs='version --client' || vargs=--version
+            # shellcheck disable=SC2086 # vargs is a word list
+            log_info "$bin installed ($("$HOME/.local/bin/$bin" $vargs 2>/dev/null | sed -n 1p))"
         else
             log_error "$bin install failed: $(tail -n 3 <<<"$out")"
             failed=1
         fi
     done
     return "$failed"
+}
+
+# The current stable kubectl from dl.k8s.io into ~/.local/bin, moved into place only once its sha256 matches.
+install_kubectl_release() {
+    local arch ver url sum part="$HOME/.local/bin/.kubectl.part"
+    case $(uname -m) in
+        x86_64) arch=amd64 ;;
+        aarch64 | arm64) arch=arm64 ;;
+        *) echo "no kubectl build for $(uname -m)"; return 1 ;;
+    esac
+    ver=$(curl -fsSL https://dl.k8s.io/release/stable.txt) || return 1
+    url="https://dl.k8s.io/release/$ver/bin/linux/$arch/kubectl"
+    sum=$(curl -fsSL "$url.sha256") && [ -n "$sum" ] || { echo "could not fetch $url.sha256"; return 1; }
+    if curl -fsSL -o "$part" "$url" && echo "$sum  $part" | sha256sum --check --quiet; then
+        chmod 755 "$part" && mv "$part" "$HOME/.local/bin/kubectl"
+    else
+        rm -f "$part"
+        return 1
+    fi
 }
 
 # What a session's host reads its sessions and serves its pages with; hub for fleet-state's
@@ -610,21 +634,39 @@ apply_dotfiles() {
     [[ -f ~/.bashrc ]] && rm -f ~/.bashrc
     [[ -f ~/.zshrc ]] && rm -f ~/.zshrc
 
-    # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
-    # can contribute siblings into shared dirs (.claude/skills, .config, …) without
-    # stow tree-folding a whole dir into one symlink and blocking the overlay.
-    stow --no-folding .
-
     # A tree with no git (the fleet-agent image copies one commit's files, not a clone) has no
     # submodules to check out and no hooks to run; the rest applies as it does to a clone.
     if [ -e .git ]; then
-        # Check out git submodules (.local/src/android-suite, gungan) so their symlinks
-        # don't dangle. Force HTTPS + gh credential to survive networks that block SSH:22
-        # (the submodule .gitmodules URLs are git@github.com:), cap the time, fail-soft.
+        # Check out git submodules (.local/src/android-suite, gungan, muxpoon). Force HTTPS +
+        # gh credential to survive networks that block SSH:22 (the submodule .gitmodules URLs
+        # are git@github.com:), cap the time, fail-soft.
         timeout 120 git -c url."https://github.com/".insteadOf="git@github.com:" \
             submodule update --init --recursive 2>/dev/null \
             || log_warn "submodule update failed/skipped; run 'git submodule update --init' manually"
 
+        # A submodule deploys as ONE directory link. stow lays it out file by file, its .git
+        # link then reads the gitfile from the wrong place, and dotfiles-deploy reports MIRROR
+        # (ar-6981). Link each before stow runs: stow leaves a directory link it owns alone.
+        # One whose $HOME parent is reached through a link is skipped: --only also repairs the
+        # fold above a path, and an unfold moves files, which is a hand step, never this one.
+        local sub up home only=()
+        home="$(cd -P -- "$HOME" && pwd -P)"
+        while read -r _ sub; do
+            up="${sub%/*}"
+            if [ ! -e "$HOME/$up" ] || [ "$(cd -P -- "$HOME/$up" && pwd -P)" = "$home/$up" ]; then
+                only+=(--only "$sub")
+            fi
+        done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
+        [ "${#only[@]}" -eq 0 ] || ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+            || log_warn "a submodule is not one directory link (see the SKIP line above)"
+    fi
+
+    # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
+    # can contribute siblings into shared dirs (.claude/skills, .config, ...) without
+    # stow tree-folding a whole dir into one symlink and blocking the overlay.
+    stow --no-folding .
+
+    if [ -e .git ]; then
         # Configure git to use custom hooks directory (for auto-commit of claude history, etc.)
         git config core.hooksPath .githooks
         log_info "Git hooks configured"
@@ -675,11 +717,14 @@ setup_dotfiles_private() {
 
     local PRV="$HOME/.dotfiles-private"
     if [ ! -d "$PRV" ]; then
-        # gh clones with its own auth and git protocol: a fleet worker signed in to gh
-        # over https has no github.com host key, so an ssh clone failed there.
+        # Signed in to gh: clone over https with gh as the credential helper. Not `gh repo clone`,
+        # which follows the login's git_protocol: a worker whose login chose ssh has no github.com
+        # host key or key, and its clone failed (hp-victus, hc-1365).
         if gh auth status &>/dev/null; then
             log_info "Cloning private overlay -> $PRV"
-            gh repo clone Kblack0610/.dotfiles-private "$PRV" \
+            git -c credential.https://github.com.helper= \
+                -c 'credential.https://github.com.helper=!gh auth git-credential' \
+                clone https://github.com/Kblack0610/.dotfiles-private.git "$PRV" \
                 || { log_warn "Private overlay clone failed; continuing public-only"; return 0; }
         elif ssh -T -o BatchMode=yes -o ConnectTimeout=5 git@github.com 2>&1 | grep -qiE 'success|authenticat'; then
             log_info "Cloning private overlay -> $PRV"
@@ -975,7 +1020,7 @@ export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
 export -f install_zsh install_oh_my_zsh install_starship
 export -f install_nvim install_tmux install_kitty install_lazygit install_rust build_local_rust_tools
-export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools build_fleet_tools
+export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools install_kubectl_release build_fleet_tools
 export -f install_kubernetes setup_kubernetes setup_printing setup_sunshine
 export -f install_fonts setup_ssh_key apply_dotfiles setup_dotfiles_private deploy_skills install_npm_packages setup_ai_memory
 export -f setup_keyd setup_theme install_music post_install_notes

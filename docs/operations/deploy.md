@@ -31,6 +31,7 @@ Revert the PR on `main` (a new revert PR, never a rewrite of pushed history), pu
 | Symptom | Cause | Fix |
 |---|---|---|
 | A `~/.local/bin` command vanished (`command not found: agent-queue`) | A script run with the real `$HOME` removed the link. On 2026-11-18 a mis-edited test ran an `rm "$HOME/.local/bin/agent-queue"` above its `export HOME=<scratch>` line (ar-3037). `dotfiles-deploy` did not do it. Separately, it prunes a dangling link into a checkout only while that checkout is settled on its default branch; mid-rebase, mid-merge, detached or on another branch it holds the link (HELD). | `dotfiles-deploy --apply --missing` relinks every tracked path. A test sets its scratch `HOME` before it touches any `$HOME` path. |
+| `dotfiles-deploy --check` lists MIRROR for a submodule (`.local/src/gungan`, `muxpoon`, `android-suite`), and `git -C ~/.local/src/<name>` says the gitfile is not a valid repository | `stow --no-folding .` lays a submodule out as a real directory of per-file links, whose `.git` link reads the gitfile from the wrong place. On 2026-12-01 the installer's `apply_dotfiles`, run by fleet-node's ansible apply, did it to all three (ar-6981). | `dotfiles-deploy --apply --only .local/src/<name>` turns a directory holding only those links into one directory link; one holding a file of its own is refused. `apply_dotfiles` now links each submodule this way before stow runs. |
 
 ## Not yet in place
 
