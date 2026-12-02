@@ -500,9 +500,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
         assert!(s.contains(want), "{want} missing from\n{s}");
     }
     // The rail above the table has a step called waiting too: read the timeline from the detail.
-    let s = &s[s
-        .find("\nqueued ")
-        .unwrap_or_else(|| panic!("no timeline\n{s}"))..];
+    let s = &s[s.find("\nqueued ").expect("a timeline")..];
     let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h}\n{s}"));
     let order = [
         "queued ",

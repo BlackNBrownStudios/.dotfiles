@@ -159,7 +159,7 @@ impl Line {
             act: String::new(),
             to: String::new(),
             run: "",
-            node: node(""),
+            node: "",
         }
     }
 
@@ -362,19 +362,12 @@ impl Verdict {
         ready: impl FnOnce() -> R,
     ) -> Vec<Line> {
         if let Some(e) = &self.error {
-            return vec![Line {
-                node: "",
-                ..Line::plain(Level::Warn, format!("No flow verdict: {e}"))
-            }];
+            return vec![Line::plain(Level::Warn, format!("No flow verdict: {e}"))];
         }
         let head = self.head();
-        let mut out = vec![head.map_or(
-            Line {
-                node: "",
-                ..Line::plain(Level::Ok, "Flowing".into())
-            },
-            |i| self.exceptions[i].clone(),
-        )];
+        let mut out = vec![head.map_or(Line::plain(Level::Ok, "Flowing".into()), |i| {
+            self.exceptions[i].clone()
+        })];
         // A hold, a starve or a BLOCKED pass: something keeps ready work from starting.
         let starved = self.starved();
         if self.get("dispatch.runnable").is_some() && (self.held() > 0 || starved || self.blocked())
@@ -382,6 +375,7 @@ impl Verdict {
             let level = if starved { Level::Red } else { Level::Warn };
             out.extend(self.waiting(ready().borrow(), starved).map(|text| Line {
                 to: "#flow/next".into(),
+                node: "dispatch",
                 ..Line::plain(level, text)
             }));
         }
@@ -397,6 +391,7 @@ impl Verdict {
             if self.held() == 0 && !self.blocked() {
                 out.push(Line {
                     to: "#flow/next".into(),
+                    node: "dispatch",
                     ..Line::plain(Level::Warn, format!("Paused: {p}"))
                 });
             }
@@ -404,6 +399,7 @@ impl Verdict {
         // An account name stays as it is written.
         out.extend(self.accounts.iter().map(|(a, why)| Line {
             to: "#costs/limits".into(),
+            node: "dispatch",
             ..Line::plain(Level::Nodata, format!("{a}: no room, {why}"))
         }));
         out

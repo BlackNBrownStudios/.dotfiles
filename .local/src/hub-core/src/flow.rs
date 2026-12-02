@@ -623,6 +623,44 @@ fn move_lanes(p: Option<&Pipeline>, stages: &Stages) -> (Vec<Node>, Vec<Node>) {
     )
 }
 
+/// The live queue's facts on the nodes: why each waiting or review item waits, queued's ready part,
+/// running's stuck part. The count is every item in the state; ready and stuck are its parts.
+fn queue_facts(nodes: &mut [Node], q: &Queue, now: i64) {
+    let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
+    for n in nodes.iter_mut() {
+        match n.key.as_str() {
+            "waiting" => n.facts.extend(why(q, State::Waiting, "Why waiting")),
+            "review" => n.facts.extend(why(q, State::Review, "Why on a PR")),
+            "queued" => part(n, q.queued_counts().ready, "ready"),
+            "running" => part(n, Some(q.stuck_running(at) as u64), "stuck"),
+            _ => {}
+        }
+    }
+}
+
+/// Seat each verdict line under the node it names; a wrong one that names none is returned, for the
+/// rail to say about itself. A line that is fine and names no node says nothing.
+fn seat_verdict(nodes: &mut [Node], q: &Queue, now: i64) -> Vec<Said> {
+    let mut unplaced = vec![];
+    let Some(v) = q.verdict.as_ref() else {
+        return unplaced;
+    };
+    for l in v.lines(|| crate::bar::ready(q, now)) {
+        let said = Said {
+            line: l.said(),
+            tone: crate::vocab::Level::from(l.level),
+            to: l.to,
+            run: l.run,
+        };
+        match nodes.iter_mut().find(|n| n.key == l.node) {
+            Some(n) => n.said.push(said),
+            None if l.level != crate::home::Level::Ok => unplaced.push(said),
+            None => {}
+        }
+    }
+    unplaced
+}
+
 impl Rail {
     /// Every entry the line can open: the steps, then the loops, then the exits.
     pub fn all(&self) -> impl Iterator<Item = &Node> {
@@ -653,36 +691,9 @@ impl Rail {
             .map(|c| node(c, step_of(p, &c.key), drain))
             .collect();
         if let Some(q) = queue.filter(|q| q.list_read()) {
-            let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
-            for n in nodes.iter_mut() {
-                match n.key.as_str() {
-                    "waiting" => n.facts.extend(why(q, State::Waiting, "Why waiting")),
-                    "review" => n.facts.extend(why(q, State::Review, "Why on a PR")),
-                    // The count is every item in the state; ready and stuck are its parts.
-                    "queued" => part(n, q.queued_counts().ready, "ready"),
-                    "running" => part(n, Some(q.stuck_running(at) as u64), "stuck"),
-                    _ => {}
-                }
-            }
+            queue_facts(&mut nodes, q, now);
         }
-        let mut unplaced = vec![];
-        if let Some(v) = queue.and_then(|q| q.verdict.as_ref()) {
-            let lines =
-                v.lines(|| crate::bar::ready(queue.expect("a verdict came from the queue"), now));
-            for l in lines {
-                let said = Said {
-                    line: l.said(),
-                    tone: crate::vocab::Level::from(l.level),
-                    to: l.to,
-                    run: l.run,
-                };
-                match nodes.iter_mut().find(|n| n.key == l.node) {
-                    Some(n) => n.said.push(said),
-                    None if l.level != crate::home::Level::Ok => unplaced.push(said),
-                    None => {}
-                }
-            }
-        }
+        let unplaced = queue.map_or(vec![], |q| seat_verdict(&mut nodes, q, now));
         for n in nodes.iter_mut().filter(|n| n.kind == "arrow") {
             arrow_moves(n, step_of(p, &n.key).and_then(|s| s.moves_24h), stages);
         }

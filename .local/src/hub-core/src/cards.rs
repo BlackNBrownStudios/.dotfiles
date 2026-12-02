@@ -409,10 +409,6 @@ pub fn queue(
             ),
             said(next.take(SHOWN_FIRST).collect(), "Nothing ready"),
         );
-    let mut flow = vec![];
-    // The one verdict is the snapshot's headline; the verdict's own lines are drawn under the rail
-    // node each names (`flow::Rail`), so here they only set the card's level and its Room parts.
-    let exceptions = q.verdict.as_ref().map_or(0, |v| v.exceptions.len());
     if let Some(v) = &q.verdict {
         c = room(c, v);
         let verdict = v.level();
@@ -422,38 +418,7 @@ pub fn queue(
         }
     }
     let read = pipeline.map(Result::as_ref);
-    let mut headline = false;
-    if let Some(Ok(Some(p))) = read {
-        // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
-        if let Some(text) = p.headline_line(crate::flow::step_label) {
-            let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
-            let level = if stopped { Level::Red } else { Level::Warn };
-            flow.push(row(text, String::new(), level, None));
-            headline = true;
-        }
-    }
-    // No headline: flowing, unless the verdict holds exceptions the Flow tab draws under their nodes.
-    if !headline {
-        if let Some(v) = &q.verdict {
-            flow.push(match exceptions {
-                0 if v.error.is_none() => row("Flowing", String::new(), Level::Ok, None),
-                0 => row(
-                    v.error
-                        .clone()
-                        .map_or(String::new(), |e| format!("No flow verdict: {e}")),
-                    String::new(),
-                    Level::Warn,
-                    None,
-                ),
-                n => row(
-                    format!("{n} exception(s), drawn on the Flow tab"),
-                    String::new(),
-                    v.level(),
-                    None,
-                ),
-            });
-        }
-    }
+    let flow = flow_rows(q.verdict.as_ref(), &ready, read);
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
@@ -465,6 +430,50 @@ pub fn queue(
         c.error = Some(errors.join("; "));
     }
     c
+}
+
+/// The card's Flow rows: the snapshot's headline when it names one, and how many of the verdict's
+/// lines are not fine. The lines themselves are drawn under the rail node each names
+/// (`flow::Rail`), so a card says only that they exist and where; a verdict with none and no
+/// headline reads Flowing, and one that could not be read says so.
+fn flow_rows(
+    verdict: Option<&crate::queue_verdict::Verdict>,
+    ready: &crate::bar::Ready,
+    read: Option<Result<&Option<crate::pipeline::Pipeline>, &String>>,
+) -> Vec<First> {
+    let mut flow = vec![];
+    if let Some(Ok(Some(p))) = read {
+        // The snapshot's headline, its step in the rail's words; its text carries the age and cause.
+        if let Some(text) = p.headline_line(crate::flow::step_label) {
+            let stopped = p.headline.as_ref().is_some_and(|h| h.verdict == "stopped");
+            let level = if stopped { Level::Red } else { Level::Warn };
+            flow.push(row(text, String::new(), level, None));
+        }
+    }
+    let Some(v) = verdict else {
+        return flow;
+    };
+    let rank = crate::queue_verdict::rank;
+    let lines = v.lines(|| ready);
+    let wrong: Vec<_> = lines.iter().filter(|l| l.level != Level::Ok).collect();
+    let worst = wrong.iter().map(|l| l.level).max_by_key(|l| rank(*l));
+    match (worst, &v.error) {
+        (Some(level), None) => flow.push(row(
+            format!("{} exception(s), drawn on the Flow tab", wrong.len()),
+            String::new(),
+            level,
+            None,
+        )),
+        (Some(level), Some(e)) => flow.push(row(
+            format!("No flow verdict: {e}"),
+            String::new(),
+            level,
+            None,
+        )),
+        (None, _) if flow.is_empty() => flow.push(row("Flowing", String::new(), Level::Ok, None)),
+        (None, _) => {}
+    }
+    flow
 }
 
 /// The room the last dispatch pass had, as parts: sessions against the target (amber once the run
