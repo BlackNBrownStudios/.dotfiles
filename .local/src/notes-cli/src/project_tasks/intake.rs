@@ -73,36 +73,80 @@ pub(crate) fn file(
         }
         return Ok(3);
     }
-    let texts = [text.to_string()];
-    let mut block = new_rows(p, name, &proj_dir, &texts, to, cur, &[], &row_details)?;
-    if want.is_some() && lane == Lane::Agent {
+    let d = Draft {
+        name,
+        text,
+        details: row_details,
+        to_arg,
+        want_arg,
+        want,
+        lane,
+        proj_dir,
+        to,
+        cur,
+        path,
+        content,
+    };
+    propose(p, log, &d, writer, systems, inbox)
+}
+
+/// A row [`file`] has read and found no twin for: what each later step reads.
+struct Draft<'a> {
+    name: &'a str,
+    text: &'a str,
+    details: Vec<String>,
+    to_arg: Option<&'a str>,
+    want_arg: Option<&'a str>,
+    want: Option<&'static str>,
+    lane: Lane,
+    proj_dir: PathBuf,
+    to: Option<V>,
+    cur: Option<V>,
+    path: PathBuf,
+    content: String,
+}
+
+/// `d`'s row, built and held to the board's grammar: an inboxing writer's goes to the outbox, and
+/// any other meets the system list, the gate and a session's own checks before it is written.
+fn propose(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    writer: &Writer,
+    systems: Option<&str>,
+    inbox: bool,
+) -> Result<i32> {
+    let texts = [d.text.to_string()];
+    let mut block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    if d.want.is_some() && d.lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
     }
     // A session's own row is held to the board's grammar (type, title length, id), as triage's is.
-    let grammar = writer.held_to_grammar() && lane == Lane::Agent;
+    let grammar = writer.held_to_grammar() && d.lane == Lane::Agent;
     if let Some(why) = projects::row_findings(&block.join("\n"), grammar).first() {
         bail!("{why}, so nothing was added");
     }
     note_refused(writer, inbox);
-    if let Some(rc) = keyed_earlier(p, writer, name, text)? {
+    if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);
     }
     // A session's row is no row yet: the outbox holds it for inbox-triage, which checks it
     // against the board. Only the writers `Writer` lets through file now; a `--want` rides on
     // the outbox line and lets no automated writer past.
     if inbox {
-        if to.is_some() {
+        if d.to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
         }
-        return inbox_followup(p, log, writer, name, lane, text, want, &row_details);
+        return inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details);
     }
-    let canon = proj_dir
+    let canon = d
+        .proj_dir
         .file_name()
-        .map_or(name.into(), |n| n.to_string_lossy());
+        .map_or(d.name.into(), |n| n.to_string_lossy());
     if writer.checks_epic_system() {
-        refuse_unknown_system(text, &canon, systems)?;
+        refuse_unknown_system(d.text, &canon, systems)?;
     }
-    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, lane, want)? {
+    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want)? {
         return Ok(rc);
     }
     // On either lane: a session's epic goes to the human sheet and still meets the epic checks.
@@ -110,30 +154,36 @@ pub(crate) fn file(
         session_grammar(&block[0])?;
     }
     if let Some(bin) = systems {
-        if let Some(linked) = link_standing(p, log, name, &proj_dir, &[text.to_string()], bin)? {
+        if let Some(linked) = link_standing(p, log, d.name, &d.proj_dir, &texts, bin)? {
+            let (to, want) = (d.to_arg, d.want_arg);
             return file(
-                p,
-                log,
-                name,
-                &linked[0],
-                &row_details,
-                to_arg,
-                want_arg,
-                lane,
-                writer,
-                None,
+                p, log, d.name, &linked[0], &d.details, to, want, d.lane, writer, None,
             );
         }
     }
-    // Checked once the row is final: a standing row's linked add above reports it itself.
-    let overlaps = super::overlap::overlap(p, name, text, writer);
+    write_row(p, log, d, writer, block)
+}
+
+/// Write `d`'s checked `block` on its sheet, print it and record its `added` event.
+fn write_row(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    writer: &Writer,
+    block: Vec<String>,
+) -> Result<i32> {
+    // Checked once the row is final: a standing row's linked add reports it itself.
+    let overlaps = super::overlap::overlap(p, d.name, d.text, writer);
     // A frozen release window takes a new row only through its interrupt lane (window::route).
-    let block = crate::window::admit(&proj_dir, cur, block);
-    let new = md::insert_under_heading(&content, sheet::TASKS, &block);
-    write_sheet(&path, &new)?;
-    note_ids(&proj_dir, &block)?;
-    log.info("ptask", &format!("added to {} ({name})", path.display()));
-    let mut ev = added_event(writer, name, lane, &block[0], want);
+    let block = crate::window::admit(&d.proj_dir, d.cur, block);
+    let new = md::insert_under_heading(&d.content, sheet::TASKS, &block);
+    write_sheet(&d.path, &new)?;
+    note_ids(&d.proj_dir, &block)?;
+    log.info(
+        "ptask",
+        &format!("added to {} ({})", d.path.display(), d.name),
+    );
+    let mut ev = added_event(writer, d.name, d.lane, &block[0], d.want);
     ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
     for l in &block {

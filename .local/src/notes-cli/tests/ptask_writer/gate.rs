@@ -26,7 +26,7 @@ impl Home {
 }
 
 #[test]
-fn with_triage_off_a_gated_board_takes_a_sessions_row_only_as_a_fault_or_the_persons_ask() {
+fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() {
     let h = Home::new("gate-hand");
     let polish = "chore(ui): tidy the menu colours #low #size/s";
     // NEGATIVE CONTROL: with no gate the same add files.
