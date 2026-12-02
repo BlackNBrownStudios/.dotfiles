@@ -72,6 +72,15 @@ impl Writer {
             person: false,
             session: false,
             triage: Triage::Off,
+            queue: None,
+        }
+    }
+
+    /// This writer, asking `queue` whether a live item holds a row like its own ([`overlap`]).
+    pub(crate) fn asking(self, queue: Option<&str>) -> Writer {
+        Writer {
+            queue: queue.map(str::to_string),
+            ..self
         }
     }
 
@@ -117,5 +126,20 @@ impl Writer {
         self.name
             .as_deref()
             .is_some_and(|n| CARRIED_ORIGINS.contains(&n))
+    }
+
+    /// The `added` event of a row this writer files on `lane`.
+    pub(super) fn added_event(
+        &self,
+        name: &str,
+        lane: Lane,
+        row: &str,
+        want: Option<&str>,
+    ) -> crate::ingest::Event {
+        let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), row);
+        ev.want = want.map(str::to_string);
+        ev.origin = self.name.clone().filter(|_| lane == Lane::Agent);
+        ev.why = self.added_why();
+        ev
     }
 }

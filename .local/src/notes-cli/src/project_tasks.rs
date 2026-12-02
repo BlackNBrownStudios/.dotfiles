@@ -36,6 +36,9 @@ use proposed::*;
 mod similar;
 pub use similar::*;
 
+mod overlap;
+pub(crate) use overlap::*;
+
 mod closing;
 pub use closing::*;
 
@@ -578,17 +581,17 @@ pub(crate) fn add_via(
             );
         }
     }
+    // Checked once the row is final: a standing row's linked add above reports it itself.
+    let overlaps = overlap::overlap(p, name, text, writer);
     // A frozen release window takes a new row only through its interrupt lane (window::route).
     let block = crate::window::admit(&proj_dir, cur, block);
     let new = md::insert_under_heading(&content, sheet::TASKS, &block);
     write_sheet(&path, &new)?;
     note_ids(&proj_dir, &block)?;
     log.info("ptask", &format!("added to {} ({name})", path.display()));
-    let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), &block[0]);
-    ev.want = want.map(str::to_string);
-    ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
-    ev.why = writer.added_why();
+    let mut ev = writer.added_event(name, lane, &block[0], want);
     ev.checked = checked;
+    ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
     for l in &block {
         println!("{l}");

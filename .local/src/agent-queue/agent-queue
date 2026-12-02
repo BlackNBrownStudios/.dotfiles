@@ -19,7 +19,7 @@
 #       The human's own add that links a row (--running --row, the title's row) with an explicit --priority retags that row.
 #       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (landing_after).
-#       A plan phase or validate item (stack_dependent) after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
+#       A plan phase (after an item of its own plan) or validate item (stack_dependent) after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
 #       (hold_for HOLD_STACK, `stacked_on` in list --json; gate after/<row-id> clears with stack: <slug>), fleet-dispatch starts it in a worktree cut from that PR's
 #       head, and agent-land refuses it (exit 4) until that slug closed ok. A phase's PR in another project's repo is no base (its checkout lacks the commit): that after: holds until the close (stack_same_checkout); a validate item still stacks, and dispatch cuts it in the PR's repo, since it lands that PR. A dependency closed unmerged stays a dead hold. Any other --after holds until that slug closed ok, open PR or not.
 #       One owner per piece of work (live_owner): an add is refused, naming the live item, when it names a cause: tag, a --row, a --pr
@@ -33,6 +33,8 @@
 #       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door); the --running link
 #       writes the promote ledger's step `promoted` with why door=self (self_door). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
+#       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) holds a queued add after: that item, and a --running add
+#       records overlaps: <slug>, holds that item after it when it is queued, or tells its session when it runs (add_overlap, overlap_settle; ar-7421).
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
 #       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): start one with fleet-dispatch promote --row <id>, or
 #       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
@@ -100,6 +102,9 @@
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
+#   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
+#       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
+#       row like the one it files (ar-7421), and add holds or flags the overlap it reports (add_overlap)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
 #   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to queued, held on that agent-hold
 #       or ask (hold:<res>, ask:<id>), row or no row: dispatch starts it once that clears
@@ -689,6 +694,7 @@ case "${1:-}" in
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
+  overlaps) shift; cmd_overlaps "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;

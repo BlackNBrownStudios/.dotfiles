@@ -63,6 +63,10 @@ pub struct Event {
     /// which `notes log --steps` leaves out of the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// For an `added` row: the live agent-queue item whose row it overlaps (`project_tasks::overlap`),
+    /// which the add holds a queued item after or flags on a running one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlaps: Option<String>,
     /// The agent-queue item the write belongs to or names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
