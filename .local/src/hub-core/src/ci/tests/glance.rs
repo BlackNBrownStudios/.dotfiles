@@ -725,8 +725,8 @@ fn the_1h_and_5h_pass_rates_are_weighed_by_each_kinds_count() {
     );
 }
 
-/// Unity job pods for `unity_pool`: `placed` test pods on `node`, one test pod and one light pod
-/// with no node; each test pod requests a test tree.
+/// Unity job pods for `unity_pool`: `placed` test pods on `node`, a CI node, one test pod and
+/// one light pod with no node; each test pod requests a test tree.
 fn unity_pods(i: &mut Infra, placed: usize, node: &str) {
     let (mut pods, mut req) = (vec![], vec![]);
     let mut add = |name: String, node: &str, phase: &str, cpu: &str, mem: &str, tree: bool| {
@@ -761,6 +761,8 @@ fn unity_pods(i: &mut Infra, placed: usize, node: &str) {
     );
     i.instant.insert("job_pods", pods);
     i.instant.insert("job_requests", req);
+    let alloc = crate::jobpods::tests::alloc(node, "32", "98768805888");
+    i.instant.insert("ci_alloc", alloc);
     i.derive();
 }
 
@@ -781,11 +783,22 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
         .iter()
         .find(|p| p.kind == "arc-unity-test")
         .unwrap();
-    assert_eq!(t.trees.as_deref(), Some("10/10 trees"));
+    assert_eq!(t.trees.as_deref(), Some("10/10 trees taken"));
+
+    // No node offering a tree is a wait for a tree too, never `0/0`.
+    let mut i = unity_pool();
+    let trees = vec![tree("unity_tree", "0"), tree("unity_build_tree", "4")];
+    i.instant.insert("unity_trees", series(trees));
+    unity_pods(&mut i, 0, "ms-a2");
+    assert_eq!(
+        i.ci.glance.pending_line.as_deref(),
+        Some("waiting for a tree: arc-unity-test (no trees offered); waiting for room: arc-org-light (1.69 cpu 1.2G)")
+    );
 }
 
-/// With a tree free, unread trees, or a taken tree on a node that offers none (cordoned), the
-/// trees are not shown full, so the pod waits for room as before.
+/// With a tree free, unread trees, or the taken trees on a node that offers none (ms-a2
+/// cordoned while another node offers the 10 the fixture reads), the trees are not shown full,
+/// so the pod waits for room as before.
 #[test]
 fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
     let room =

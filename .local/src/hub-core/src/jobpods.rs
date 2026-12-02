@@ -403,8 +403,8 @@ pub struct Pending {
     /// What each one requests.
     pub cpu: f64,
     pub mem: f64,
-    /// `10/10 trees` while every tree of the resource its pods request is taken: they wait for
-    /// a tree, not for room. None for a pod that requests no tree, while a tree is free, or
+    /// `10/10 trees taken` (or `no trees offered`) while no tree of the resource its pods
+    /// request is free: they wait for a tree, not for room. None for a pod that requests no tree, while a tree is free, or
     /// while the trees are unread.
     pub trees: Option<String>,
 }
@@ -419,7 +419,7 @@ impl Pending {
             String::new()
         };
         if let Some(t) = &self.trees {
-            return format!("{}{n} ({t} taken)", self.kind);
+            return format!("{}{n} ({t})", self.kind);
         }
         let each = if self.n > 1 { " each" } else { "" };
         format!(
@@ -524,6 +524,7 @@ pub fn read(infra: &Infra) -> Vec<JobPod> {
             let w = by.remove(name).unwrap_or_default();
             if let Some(r) = by.get_mut(runner) {
                 (r.cpu, r.mem) = (r.cpu + w.cpu, r.mem + w.mem);
+                r.tree = r.tree.or(w.tree);
             }
         }
     }
@@ -590,7 +591,7 @@ pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
 }
 
 /// The job pods no node has taken, grouped by kind, size and tree, the most first. A pod whose
-/// tree resource has no tree free (`taken`, by the resource's end: `10/10 trees`, else None)
+/// tree resource has no tree free (`taken`, by the resource's end: `10/10 trees taken`, else None)
 /// waits for a tree, whatever room the nodes have. A reservation pod with no node (its node is
 /// down) waits on that node, not for room.
 pub fn pending(pods: &[JobPod], taken: impl Fn(&'static str) -> Option<String>) -> Vec<Pending> {

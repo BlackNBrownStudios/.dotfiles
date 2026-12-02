@@ -463,22 +463,40 @@ pub(crate) fn tree_end(resource: &str) -> Option<&'static str> {
         .find(|end| resource.ends_with(end))
 }
 
-/// `10/10 trees` while every tree of the resource ending `end` is taken: as many job pods
-/// request one on the nodes that offer trees (`unity_trees`, none of `jobpods::node_states`) as
-/// those nodes offer. None while a tree is free or the trees are unread, so a pending pod
-/// reads as waiting for a tree only when no tree could take it.
-fn trees_taken(infra: &Infra, states: &BTreeMap<String, String>, end: &str) -> Option<String> {
-    let of = unity_trees(infra, end)?;
-    let taken = infra
-        .pods
+/// The job pods no node has taken (`jobpods::pending`), each told whether every tree it
+/// requests is taken (`trees_taken`). The nodes that offer trees are the ones `unity_trees`
+/// sums: the CI nodes (`ci_alloc`) in none of `jobpods::node_states`.
+fn waiting_pods(infra: &Infra) -> Vec<Pending> {
+    let alias = infra.aliases();
+    let states = crate::jobpods::node_states(infra);
+    let offering: HashSet<String> = infra
+        .get("ci_alloc")
         .iter()
-        .filter(|p| p.tree == Some(end) && !p.node.is_empty() && !states.contains_key(&p.node))
-        .count() as u32;
+        .map(|s| crate::infra::host(&alias, s.label("node")))
+        .filter(|h| !states.contains_key(h))
+        .collect();
+    crate::jobpods::pending(&infra.pods, |end| trees_taken(infra, &offering, end))
+}
+
+/// `10/10 trees taken` while every tree of the resource ending `end` is taken: as many job pods
+/// placed on the `offering` nodes request one as those nodes offer; `no trees offered` while no
+/// node offers one. None while a tree is free or the trees are unread, so a pending pod reads
+/// as waiting for a tree only when no tree could take it.
+fn trees_taken(infra: &Infra, offering: &HashSet<String>, end: &str) -> Option<String> {
+    let of = unity_trees(infra, end)?;
     let word = UNITY_TREES
         .iter()
         .find(|t| t.1 == end)
         .map_or("trees", |t| t.2);
-    (taken >= of).then(|| format!("{taken}/{of} {word}"))
+    if of == 0 {
+        return Some(format!("no {word} offered"));
+    }
+    let taken = infra
+        .pods
+        .iter()
+        .filter(|p| p.tree == Some(end) && offering.contains(&p.node))
+        .count() as u32;
+    (taken >= of).then(|| format!("{taken}/{of} {word} taken"))
 }
 
 /// The Unity pool now: each Unity scale set's jobs running, and what it can really run. A set
@@ -946,8 +964,7 @@ pub fn glance(infra: &Infra) -> Glance {
     g.pass = pass_in(|p| p.done, |p| p.pass);
     g.pass_1h = pass_in(|p| p.done_1h, |p| p.pass_1h);
     g.pass_5h = pass_in(|p| p.done_5h, |p| p.pass_5h);
-    let states = crate::jobpods::node_states(infra);
-    g.pending = crate::jobpods::pending(&infra.pods, |end| trees_taken(infra, &states, end));
+    g.pending = waiting_pods(infra);
     let alias = infra.aliases();
     let mut work = work_by_host(infra.ci.rows.iter().chain(&starting(infra)));
     let mut ci_nodes: BTreeMap<String, Booked> = BTreeMap::new();
