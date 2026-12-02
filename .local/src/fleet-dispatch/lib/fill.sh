@@ -570,7 +570,7 @@ cmd_promote() {
     raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
     [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
   else
-    board=$(rows "$prof" "$project" "$lane")
+    board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read
     key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
     [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
   fi

@@ -516,6 +516,23 @@ load 'main'
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
 }
 
+@test "promote --raw finds a row aimed past the open release, as triage's every-release board read does (ar-7282)" {
+  # store-sync-fresh's red row carried #v0.3.1 past the open v0.3.0: triage read it on every release, promote
+  # only on the open one, so each pass refused it as changed and the trip sat 7h paged with no item (2026-12-01).
+  project game beta "$SANDBOX/repos/game"
+  echo v2.0.0 > "$NOTES_FIXTURE/later.version"
+  row game agent ga-1 "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  # NEGATIVE CONTROL: the open-release listing (what candidates read) leaves the later row out.
+  run rows bnb game agent
+  assert_output ''
+  run row_line bnb game agent ga-1
+  assert_output "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  run cmd_promote --project game --agent --raw "- [ ] fix(game): the watch is red $T #v2.0.0 <!-- id:ga-1 -->"
+  assert_success
+  refute_output --partial 'not on the game agent board as given'
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
+}
+
 @test "pull-after --queue-only queues the rows gated on the closed row and starts none" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
