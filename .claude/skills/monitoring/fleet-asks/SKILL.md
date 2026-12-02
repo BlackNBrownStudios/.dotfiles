@@ -47,7 +47,7 @@ Whether to ask at all, and what the human's reply in chat does to the ask: `~/.c
 
 ## Review the backlog
 
-When the human says "go over my asks", follow the `answer-pass` skill in its `--review` mode (read `~/.claude/skills/answer-pass/SKILL.md`; it is human-invoked, so it is not listed). It fetches the facts each pending ask defers on, scores it by `policy.md`, writes the Close, Answer, Park and Only the human tables, and acts on go.
+When the human says "go over my asks", follow the `answer-pass` skill (read `~/.claude/skills/answer-pass/SKILL.md`; it is human-invoked, so it is not listed). A go in the same message ("go over my asks, do it") means no `--review`; the go is the kind "Relay the human's answer" names.
 
 ## Review proposals
 
