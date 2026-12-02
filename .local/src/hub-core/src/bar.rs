@@ -342,33 +342,48 @@ pub fn build(
     bar.errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
-    // The agent backlog the chain counts: the snapshot's agent rows, unread while it is stale.
-    let backlog = candidates.as_ref().ok().and_then(|c| c.backlog_at(now));
-    match candidates {
-        Ok(c) if stale(c.written_epoch(), now) => bar.errors.push(format!(
-            "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
-            agent_core::fmt::age(now - c.written_epoch().unwrap_or(0))
-        )),
-        Ok(c) => {
-            bar.candidates = c
-                .rows
-                .iter()
-                .filter(|r| r.blocked.is_empty())
-                .take(CANDIDATES_SENT)
-                .map(|r| BarCandidate {
-                    project: r.project.clone(),
-                    key: r.key.clone(),
-                    priority: r.priority.clone(),
-                    title: crate::display::Shown::name(&r.title()),
-                })
-                .collect()
-        }
-        Err(e) => bar.errors.push(format!("dispatch candidates: {e}")),
-    }
+    let (sent, backlog) = candidates_of(candidates, now, &mut bar.errors);
+    bar.candidates = sent;
     let slots = slots_of(workers, now, &mut bar.errors);
     bar.hosts = hosts(&bar.sessions, &slots, now);
     bar.chain = chain_of(&bar, &queue, reads, backlog, now);
     bar
+}
+
+/// The cleared candidates the bar sends and the agent backlog the chain counts (the snapshot's
+/// agent rows, unread while it is stale), or none and why in `errors`.
+fn candidates_of(
+    candidates: Result<Candidates, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> (Vec<BarCandidate>, Option<usize>) {
+    let backlog = candidates.as_ref().ok().and_then(|c| c.backlog_at(now));
+    let sent = match candidates {
+        Ok(c) if stale(c.written_epoch(), now) => {
+            errors.push(format!(
+                "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
+                agent_core::fmt::age(now - c.written_epoch().unwrap_or(0))
+            ));
+            vec![]
+        }
+        Ok(c) => c
+            .rows
+            .iter()
+            .filter(|r| r.blocked.is_empty())
+            .take(CANDIDATES_SENT)
+            .map(|r| BarCandidate {
+                project: r.project.clone(),
+                key: r.key.clone(),
+                priority: r.priority.clone(),
+                title: crate::display::Shown::name(&r.title()),
+            })
+            .collect(),
+        Err(e) => {
+            errors.push(format!("dispatch candidates: {e}"));
+            vec![]
+        }
+    };
+    (sent, backlog)
 }
 
 /// The workers' slots, or none and why in `errors` when the snapshot is stale or unreadable.
