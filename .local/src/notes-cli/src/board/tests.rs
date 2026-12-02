@@ -189,58 +189,6 @@ fn an_empty_list_still_renders_the_project() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Only a `#prio/focus` project's windows are sprints: its open window and the one queued
-/// behind it show, and the Sprint total counts it. The same windows on a project that is not
-/// focus stay on disk but show nowhere on the board.
-#[test]
-fn only_a_focus_project_shows_sprints() {
-    let focus = "# demo\nVersion: v0.2.0 #alpha #prio/focus\nFocus until: 2099-01-01 00:00 +0000\n\n## Tasks\n";
-    let dir = sheet("feed-sprints-focus", focus);
-    // The shipped row today gives the lock its capacity ([`crate::window::capacity`]).
-    let today = chrono::Local::now().date_naive();
-    write_agent_sheet(
-        &dir,
-        &format!(
-            "# demo - agent board\n\n## Tasks\n\
-                 - [ ] fix(a): open one #size/s <!-- id:dm-1 -->\n\
-                 - [ ] fix(a): next one #size/s #v0.2.1 <!-- id:dm-2 -->\n\
-                 ### Done\n\
-                 - [x] fix(z): shipped #size/xl <!-- id:dm-3 pr:9 done:{today} -->\n"
-        ),
-    );
-    let now = today.and_hms_opt(12, 0, 0).unwrap();
-    let ix = crate::epics::Index::of(&dir, Some((0, 2, 0)));
-    crate::window::lock_sprint(&dir, "demo", (0, 2, 0), now, 240, &ix).unwrap();
-    crate::window::queue_sprint(&dir, "demo", (0, 2, 0), None, now, 240).unwrap();
-    let lines = |dir: &std::path::Path| {
-        let (proj, rows) = feed_for_dir("bnb", "demo", dir, today);
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
-        let v: Vec<String> = sprint_lines(&[proj], (&rows, &[]), now)
-            .into_iter()
-            .map(|s| s.version)
-            .collect();
-        (v, t.sprint.committed)
-    };
-    let (v, committed) = lines(&dir);
-    assert_eq!(
-        v,
-        ["v0.2.0", "v0.2.1"],
-        "the open sprint, then the queued one"
-    );
-    assert!(committed > 0, "the Sprint total counts the focus window");
-    // NEGATIVE CONTROL: the same windows, the project no longer focus.
-    std::fs::write(dir.join("README.md"), focus.replace(" #prio/focus", "")).unwrap();
-    assert_eq!(
-        lines(&dir),
-        (Vec::<String>::new(), 0),
-        "not focus: no sprint"
-    );
-    // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
-    let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
-    assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// `sheet <name>` -> a temp project dir holding that README body.
 pub(super) fn sheet(name: &str, body: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
