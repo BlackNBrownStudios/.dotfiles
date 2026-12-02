@@ -102,7 +102,7 @@ const queue = {
   sections: QUEUE_SECTIONS.map(([id, title, pre, n, state, extra]) => {
     const all = rows(n, (i) => qItem(i, state, extra(i)));
     const t = { ...table(n, QUEUE_COLS), states: [] };
-    const p = paged({ rows: all, table: t }, `queue/${id}`);
+    const p = paged({ rows: all, table: t }, `flow/${id}`);
     return { id, title, pre, items: p.rows, table: p.table };
   }),
 };

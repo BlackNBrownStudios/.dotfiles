@@ -230,9 +230,9 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(over, /data-k="pg:need:plan"><summary><b>2 plans with no epic<\/b><\/summary><div>plan with no epic: a<\/div><div>plan with no epic: &lt;b&gt;<\/div>/);
   assert.match(over, /data-k="pg:need:stage"><summary><b>1 beta check failing, 1 for a human<\/b> <a href="#" data-pgo="stage">open Stage<\/a><\/summary><div>HUMAN sign off<\/div><div>FAIL a soak test<\/div>/);
   assert.doesNotMatch(over, /<details[^>]* open/, "a group's items are per-row detail and start shut");
-  // In flight is a served count linking to Queue filtered to the project, then the card's counts:
+  // In flight is a served count linking to Flow filtered to the project, then the card's counts:
   // the table lives on Queue Running only, so no table and no item rows here.
-  assert.match(over, /id="sec-p-flight">In flight <span class="n">1<\/span><\/h2><div class="card"><div class="cline"><a href="#flow\?q=project:demo">In flight: 1 running -&gt; Queue \(project:demo\)<\/a><\/div><div class="cline muted">1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox<\/div>/);
+  assert.match(over, /id="sec-p-flight">In flight <span class="n">1<\/span><\/h2><div class="card"><div class="cline"><a href="#flow\?q=project:demo">In flight: 1 running -&gt; Flow \(project:demo\)<\/a><\/div><div class="cline muted">1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox<\/div>/);
   const flightSec = (over.match(/id="sec-p-flight".*?(?=id="sec-p-systems")/s) || [""])[0];
   assert.doesNotMatch(flightSec, /<table|wire the bar/, "the running items are Queue's table, never drawn here");
   // Systems: one row each, the head's numbers as columns; a system opens Deliverables.
