@@ -295,7 +295,7 @@ An open agent row a session may take carries a brief in its detail lines: one `g
 
 Keep it short: a brief is a few lines. A session does not rewrite its own row's `check:`; a check it finds wrong is an ask. The brief keys are apart from the `#why/` priority reason.
 
-`notes doctor --projects` counts each agent board's open rows with no `goal:` and `check:` line as `no brief`, with the first line. A write is never refused for it. Exempt: an epic, a red row triage filed (`check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)`, `fix(unit)`, or a `<name> flipped red <day>, expected: ...` title), an ask row (an `ask:<id>` marker) and an item's own story row, which ends in an `item: <slug>` detail line and whose brief is the plan file. The count is `shape::unbriefed_finding`, and the same test (`shape::needs_brief`) is each `notes board --json` row's `unbriefed` (true only on an open agent row), which `agentctl-inbox-plan --backfill` selects on.
+`notes doctor --projects` counts each agent board's open rows with no `goal:` and `check:` line as `no brief`, with the first line. A write is never refused for it. Exempt: an epic, a red row triage filed (`check(watch)`, `check(alert)`, `fix(hold)`, `fix(logs)`, `fix(unit)`, or a `<name> flipped red <day>, expected: ...` title), an ask row (an `ask:<id>` marker) and an item's own story row, which ends in an `item: <slug>` detail line and whose brief is the plan file. The count is `shape::unbriefed_finding`, and the same test (`shape::needs_brief`) is each `notes board --json` row's `unbriefed` (true only on an open agent row), which `agentctl-inbox-plan --backfill` selects on, skipping a doing row because its session owns the brief.
 
 ### The task feed
 

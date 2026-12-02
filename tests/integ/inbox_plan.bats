@@ -571,7 +571,7 @@ hold_stubs() {
 # --backfill (README "The brief"): the feed's unbriefed agent rows get only their missing brief keys.
 @test "--backfill briefs only the unbriefed agent rows, writes only the missing keys, and keeps the words" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
-  agent_sheet '- [ ] fix(ui): the menu flickers #low <!-- id:sc-1 -->\n- [ ] fix(ui): half a brief #low <!-- id:sc-2 -->\n  goal: the menu stays put\n- [ ] fix(ui): briefed #low <!-- id:sc-3 -->\n  goal: g\n  check: c\n- [ ] epic(ui): the ui pass <!-- id:sc-4 -->\n- [ ] feat(ui): a #plan row #low #plan <!-- id:sc-5 -->\n'
+  agent_sheet '- [ ] fix(ui): the menu flickers #low <!-- id:sc-1 -->\n- [ ] fix(ui): half a brief #low <!-- id:sc-2 -->\n  goal: the menu stays put\n  ctx: MenuStack.push\n- [ ] fix(ui): briefed #low <!-- id:sc-3 -->\n  goal: g\n  check: c\n- [ ] epic(ui): the ui pass <!-- id:sc-4 -->\n- [ ] feat(ui): a #plan row #low #plan <!-- id:sc-5 -->\n'
   answer '{"goal": "the menu draws once a frame", "checks": ["one", "two", "three", "four"], "ctx": ["MenuView.redraw"], "out": ["no new menu"], "approach": [], "size": "l", "split": ["fix(ui): never written #size/s"], "epic": "sc-4", "refuse": ""}'
   run "$PLAN" --backfill
   assert_success
@@ -594,10 +594,16 @@ hold_stubs() {
   assert_output --partial '  goal: the menu stays put'
   refute_output --partial 'once a frame'
   assert_output --partial '  check: one'
+  # ... and its own ctx, never a second.
+  assert_output --partial '  ctx: MenuStack.push'
+  refute_output --partial 'MenuView.redraw'
   run grep -c 'never written' "$PROJ/scratch/agent/README.md"
   assert_output 0
   run record
   assert_output --regexp '"action":"planned".*"id":"sc-1".*backfill: '
+  # A hand backfill writes no outcome for the runner.
+  log="$HOME/.local/state/agentctl/inbox-plan/activity.log"
+  [ ! -e "$log" ] || ! grep -q 'outcome=' "$log" || fail "a backfill reported the runner's outcome"
 }
 
 @test "--backfill: a row the model cannot brief is refused as needs info and not asked again" {
@@ -606,18 +612,23 @@ hold_stubs() {
   before="$(cat "$PROJ/scratch/agent/README.md")"
   answer '{"goal": "", "checks": [], "refuse": "which thing is broken"}'
   run "$PLAN" --backfill
-  assert_failure
+  # A refusal is a row to drop or ask about, not a failed pass.
+  assert_success
   assert_output --partial 'briefed 0, refused 1'
   [ "$(cat "$PROJ/scratch/agent/README.md")" = "$before" ] || fail "a refused row was written"
   run record
   assert_output --regexp '"action":"refused".*needs info: which thing is broken'
   run "$PLAN" --backfill
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
+  # A row given more detail lines is asked again.
+  agent_sheet '- [ ] fix(ui): the thing #low <!-- id:sc-1 -->\n  ctx: the login menu\n'
+  run "$PLAN" --backfill
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
   # A brief with no check is refused too: a goal alone is half a brief.
   agent_sheet '- [ ] fix(ui): another thing #low <!-- id:sc-2 -->\n'
   answer '{"goal": "it is fixed", "checks": []}'
   run "$PLAN" --backfill
-  assert_failure
+  assert_success
   run record
   assert_output --partial 'the plan had no check'
 }
@@ -631,6 +642,7 @@ hold_stubs() {
   assert_output --partial 'would brief [scratch] sc-1:'
   assert_output --partial 'would brief [scratch] sc-2:'
   refute_output --partial 'sc-3'
+  assert_output --partial 'would brief 2, refused 0'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
   [ "$(cat "$PROJ/scratch/agent/README.md")" = "$before" ] || fail "a dry run wrote the sheet"
   [ -z "$(record)" ] || fail "a dry run wrote the record"
@@ -641,5 +653,7 @@ hold_stubs() {
   run "$PLAN" --backfill --max two
   assert_failure 2
   run "$PLAN" --backfill --max
+  assert_failure 2
+  run "$PLAN" --backfill --project
   assert_failure 2
 }
