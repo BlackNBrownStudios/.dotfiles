@@ -506,7 +506,7 @@ pub struct FocusOpen {
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
 /// counts for itself. `epic_open` and `epic_backlog` are every project's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Totals {
     pub open: usize,
@@ -524,6 +524,17 @@ pub struct Totals {
     pub epic_open: usize,
     pub epic_backlog: usize,
     pub sprint: Sprint,
+    /// `agent` and `human` per profile (org), in feed order. Empty from a notes that predates it.
+    pub profiles: Vec<ProfileTotal>,
+}
+
+/// One profile's share of [`Totals`]' `agent` and `human` (notes-cli `board::ProfileTotal`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileTotal {
+    pub profile: String,
+    pub agent: usize,
+    pub human: usize,
 }
 
 /// The release windows, the agent board's rows and the human sheet's feature epics: the

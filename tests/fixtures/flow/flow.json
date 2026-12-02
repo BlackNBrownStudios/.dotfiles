@@ -2,13 +2,13 @@
   "version": 1,
   "about": "The one list of the work flow (plans lib-caller-sh-69-caller-hand-breezy-prism, ar-7244, and expressive-conjuring-twilight, ar-7261): its states, the arrows between them, the loops back and the exits out. A state is where work sits: its store holds the items, its `chip` is the short word the bar shows (a state with one is a node of the work chain, hub-core chain.rs; waiting is Needs', so it has none), its bound is the kpi-thresholds key for the p90 age of its items. An arrow is a fleet-owned forward move with its owner, its switch (one agent-hold resource) and its ledger stage, actions and `forward` (the events that count its 24h moves: a capture that only reached the inbox, a held promote, a reap and a failed land are no forward move; `distinct` names the field it counts once, dispatch by item); each arrow's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every arrow (docs/settings.md, Stage switches). A loop is a move back up the line, an exit a way out of it; each is counted by its ledger event: stage and action, and when `where` is set, every field it names starts with one of its prefixes; when `has` is set, every field it names is set; when `unless` is set, no field it names starts with one of its prefixes. The ledger fields are what notes ingest record accepts. The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/flow_registry.bats pins this file against its public fixture tests/fixtures/flow/flow.json.",
   "states": [
-    {"id": "inbox", "label": "inbox", "chip": "In", "store": "the outbox and each project's sheet ## Inbox (notes inbox)", "bound": "step_age_p90_inbox_max"},
+    {"id": "inbox", "label": "inbox", "chip": "󰇮", "store": "the outbox and each project's sheet ## Inbox (notes inbox)", "bound": "step_age_p90_inbox_max"},
     {"id": "backlog", "label": "agent backlog", "chip": "Board", "store": "the agent board (notes ptask --agent)", "bound": "step_age_p90_backlog_max"},
-    {"id": "queued", "label": "up next", "chip": "Q", "store": "~/.agent/queue/queued/", "bound": "step_age_p90_queued_max"},
+    {"id": "queued", "label": "up next", "chip": "󰉻", "store": "~/.agent/queue/queued/", "bound": "step_age_p90_queued_max"},
     {"id": "running", "label": "running", "chip": "\udb81\udea9", "store": "~/.agent/queue/running/", "bound": "step_age_p90_running_max"},
-    {"id": "review", "label": "on a PR", "chip": "CI", "store": "~/.agent/queue/review/", "bound": "step_age_p90_review_max"},
+    {"id": "review", "label": "on a PR", "chip": "󰒋", "store": "~/.agent/queue/review/", "bound": "step_age_p90_review_max"},
     {"id": "waiting", "label": "waiting", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max"},
-    {"id": "done", "label": "done today", "chip": "Done", "store": "~/.agent/queue/done/", "bound": null}
+    {"id": "done", "label": "done today", "chip": "󰗠", "store": "~/.agent/queue/done/", "bound": null}
   ],
   "points": ["want"],
   "arrows": [
