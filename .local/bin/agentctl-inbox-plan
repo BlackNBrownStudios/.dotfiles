@@ -83,12 +83,14 @@ DETAILS_SIG='def sig: "\((.details // []) | length)/\((.details // []) | join("\
 # not doing, a session owns that one) the record has not refused with these details, and no #plan
 # row (the planner's own), board by board, oldest first. The feed's `later` rows too (read_board
 # --later): doctor counts a row aimed at a later release, and it is dispatched once that opens.
+# Each board's open-version rows come first, so --max spends its calls on the rows dispatch can
+# take now.
 # shellcheck disable=SC2016 # jq source, not shell
-BACKFILL_JQ="$DETAILS_SIG"'[(.rows[], .later[]?) | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
+BACKFILL_JQ="$DETAILS_SIG"'[((.rows[] | .aimed_later = false), (.later[]? | .aimed_later = true)) | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
   | select(.text | test("(^| )#plan( |$)"; "i") | not)
   | select($only == "" or .project == $only)
   | select($seen[.project + "\t" + .text + "\t" + sig] | not)
-  | .hold = false] | sort_by(.project, .since // "") | .[]'
+  | .hold = false] | sort_by(.project, .aimed_later, .since // "") | .[]'
 
 # The open plan items of requested rows, each a session that waits on the person or is building
 # what they approved: what INBOX_PLAN_REVIEW_MAX counts.
