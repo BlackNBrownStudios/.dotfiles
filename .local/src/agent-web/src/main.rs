@@ -28,6 +28,7 @@ mod epics;
 mod feed;
 mod fleet;
 mod focus;
+mod hosts;
 mod infra;
 mod intake;
 mod jobs;
@@ -49,6 +50,7 @@ mod settings;
 mod setup;
 mod shepherd;
 mod signin;
+mod sites;
 mod sprints;
 mod stack;
 mod stages;
@@ -111,6 +113,8 @@ const MAX_ANSWER: usize = 8 * 1024;
 struct AppState {
     oauth: auth::OAuth,
     sessions: auth::Sessions,
+    /// The kblab sites and which host serves each (`sites`); none means every tab on every host.
+    sites: Arc<sites::Sites>,
     events: broadcast::Sender<String>,
     /// True once the server is stopping: each live-update stream ends, so the drain finishes.
     stopping: watch::Receiver<bool>,
@@ -174,6 +178,7 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
 fn new_state(
     oauth: auth::OAuth,
     sessions: auth::Sessions,
+    sites: Arc<sites::Sites>,
     phone: phone::Config,
     events: broadcast::Sender<String>,
     stopping: watch::Receiver<bool>,
@@ -183,6 +188,7 @@ fn new_state(
         stopping,
         oauth,
         sessions,
+        sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
@@ -213,6 +219,10 @@ fn new_state(
 async fn main() -> Result<()> {
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
+    // Read before it serves, so the Host allowlist is in force from the first request.
+    let sites = Arc::new(sites::Sites::from_env(oauth.scheme()));
+    sites.read().await;
+    tokio::spawn(sites.clone().run());
     // Transcripts alone write about four events a second; a cache read less often than the
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
@@ -223,6 +233,7 @@ async fn main() -> Result<()> {
     let state = Arc::new(new_state(
         oauth,
         sessions,
+        sites,
         phone::Config::load(),
         events,
         stopping,
@@ -374,7 +385,7 @@ fn router(state: Shared) -> Router {
         .route("/widget/setup", get(setup::page))
         .route("/widget/setup/new-key", post(setup::new_key))
         .merge(api.merge(phone_routes(&state)));
-    guard_writes(app, state.oauth.base())
+    hosts::mount(guard_writes(app, state.oauth.base()), &state)
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
         .layer(middleware::map_response(assets::headers))
         .layer(middleware::from_fn(reqlog::log))
@@ -465,38 +476,9 @@ async fn require_auth(
 fn guard_writes<S: Clone + Send + Sync + 'static>(app: Router<S>, base: &str) -> Router<S> {
     app.layer(middleware::from_fn_with_state(
         Arc::<str>::from(base),
-        same_origin,
+        hosts::same_origin,
     ))
     .layer(DefaultBodyLimit::max(audit::BODY_MAX))
-}
-
-/// Every write a browser makes comes from this server's own pages. A write naming another
-/// `Origin` is refused, and so is one that carries the session cookie with no `Origin` at all
-/// (browsers send it on every POST, PUT and DELETE). A write with neither, the Tilecast app's
-/// push register or agent-mqtt-publish's poke, carries no cookie to ride on and passes to the
-/// route's own key check. SameSite=Lax already keeps the cookie off another site's POST; this
-/// holds without it, and covers the sign-in form, which has no cookie yet.
-async fn same_origin(State(base): State<Arc<str>>, req: Request, next: Next) -> Response {
-    let m = req.method();
-    if m == axum::http::Method::GET || m == axum::http::Method::HEAD {
-        return next.run(req).await;
-    }
-    let h = req.headers();
-    let ok = match h.get(header::ORIGIN).map(|v| v.to_str()) {
-        Some(o) => o.is_ok_and(|o| o == &*base),
-        None => auth::cookie(cookie_header(h), auth::SESSION_COOKIE).is_none(),
-    };
-    if ok {
-        next.run(req).await
-    } else {
-        eprintln!(
-            "agent-web: {} {} refused: origin {:?} is not {base:?}",
-            m,
-            req.uri().path(),
-            h.get(header::ORIGIN)
-        );
-        (StatusCode::FORBIDDEN, "cross-origin request refused").into_response()
-    }
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first
@@ -1159,17 +1141,20 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The pipeline line (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot and the stage
-/// registry with its holds.
+/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
+/// registry with its holds and the Candidates snapshot.
 async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
+    // The agent backlog is the Candidates snapshot's agent rows, the count its heading shows too.
+    let (mut queue, verdict, cands) =
+        tokio::join!(s.queue.queue(), queue::verdict(), queue::read_candidates());
     queue.verdict = Some(verdict);
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
+        let backlog = cands.ok().and_then(|c| c.backlog_at(now));
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, backlog, now);
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
     })
     .await
@@ -1189,9 +1174,11 @@ fn head_routes() -> Router<Shared> {
 /// Home's head strip: the work chain (`hub_core::chain::Chain`, the document `hub bar --json` publishes as
 /// `.chain`) over the live queue and the pipeline read, built without the bar's session feeds.
 async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::Chain>> {
-    let queue = s.queue.queue().await;
+    let (queue, cands) = tokio::join!(s.queue.queue(), queue::read_candidates());
     tokio::task::spawn_blocking(move || {
-        hub_core::chain::Chain::live(&queue, chrono::Utc::now().timestamp())
+        let now = chrono::Utc::now().timestamp();
+        let backlog = cands.ok().and_then(|c| c.backlog_at(now));
+        hub_core::chain::Chain::live(&queue, backlog, now)
     })
     .await
     .map(Json)

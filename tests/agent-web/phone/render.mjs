@@ -104,7 +104,7 @@ const wide = args.includes("--wide");
 const dark = args.includes("--dark");
 const apiAt = args.indexOf("--api");
 const api = apiAt >= 0 ? args[apiAt + 1].replace(/\/$/, "") : null;
-if (api && !process.env.AGENT_WEB_SESSION) throw new Error("--api needs AGENT_WEB_SESSION, the agent_web cookie of that instance");
+if (api && !process.env.AGENT_WEB_SESSION) throw new Error("--api needs AGENT_WEB_SESSION, the __Host-agent_web cookie of that instance");
 const outAt = args.indexOf("--out");
 const out = outAt >= 0 ? args[outAt + 1] : join(SCRATCH, (control ? "control" : noKit ? "no-kit" : wide ? "wide" : "out") + (dark ? "-dark" : ""));
 
@@ -192,7 +192,7 @@ async function wire(context, page, { index, csp, roles }, seen) {
     if (url.origin !== ORIGIN) return route.abort();
     const path = url.pathname;
     if (api && path.startsWith("/api/")) {
-      const headers = { cookie: `agent_web=${process.env.AGENT_WEB_SESSION}` };
+      const headers = { cookie: `__Host-agent_web=${process.env.AGENT_WEB_SESSION}` };
       return route.fulfill({ response: await route.fetch({ url: api + path + url.search, headers }) });
     }
     if (path === "/") return route.fulfill({ status: 200, contentType: TYPES[".html"], body: index, headers: { ...NOSNIFF, "content-security-policy": csp } });

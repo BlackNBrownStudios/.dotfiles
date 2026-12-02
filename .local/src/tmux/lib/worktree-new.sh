@@ -176,7 +176,7 @@ wt_prepare() {
     panel_warn "reusing idle $(basename "$path"), reset onto $base"
   else
     mkdir -p "$WT_ROOT" || panel_fail "cannot create $WT_ROOT" || return 1
-    git -C "$main" worktree add "$path" -b "$(wt_branch_name "$main" "$n")" "$base" >&2 ||
+    wt_host_creds git -C "$main" worktree add "$path" -b "$(wt_branch_name "$main" "$n")" "$base" >&2 ||
       panel_fail "git worktree add failed: $path" || return 1
     # A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
     wt_heal_submodule_urls "$path"

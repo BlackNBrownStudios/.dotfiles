@@ -123,8 +123,9 @@ EOS
   assert_line "deploy: added $s2: systemctl --user restart notes-web"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 chore(deploy): notes projects --migrate game (left by o/r#42)"
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 chore(deploy): systemctl --user restart notes-web (left by o/r#42)"
+  # ar-7354: hc-1300, an untagged after-deploy apply, ran on razer-laptop, which has no ansible, age key or fleet ssh
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster chore(deploy): notes projects --migrate game (left by o/r#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster chore(deploy): systemctl --user restart notes-web (left by o/r#42)"
   # it goes in as agent-land's own pull: a board-only add went to the outbox and never ran (ar-5865)
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2

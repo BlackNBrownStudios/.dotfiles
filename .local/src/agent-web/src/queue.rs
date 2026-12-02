@@ -356,11 +356,12 @@ fn candidates_view(
     })
 }
 
-/// The counts the shut Candidates heading shows, not the rows: how many the snapshot ranks, how
-/// many a worker takes, how many urgent ones something blocks (red while any are), and its time.
+/// The counts the shut Candidates heading shows, not the rows: the agent backlog
+/// (`Candidates::backlog`, the Flow rail's count too), how many a worker takes, how many urgent ones
+/// something blocks (red while any are), and its time.
 fn cand_counts(c: &Candidates, now: chrono::DateTime<chrono::Local>) -> serde_json::Value {
     serde_json::json!({
-        "total": c.rows.len(), "auto": c.auto, "urgent_blocked": c.urgent_blocked, "as_of": c.as_of(now),
+        "total": c.backlog(), "auto": c.auto, "urgent_blocked": c.urgent_blocked, "as_of": c.as_of(now),
     })
 }
 
@@ -374,7 +375,7 @@ static CANDIDATES: ReadCache<Candidates, CANDIDATES_SECS, Option<(SystemTime, u6
 /// fleet-dispatch's snapshot through hub-core, parsed once per write (it runs to megabytes) and
 /// shared by the counts and the rows. A file that cannot be read is a 400 with hub-core's words;
 /// a parse task that died is a 500.
-async fn read_candidates() -> ApiResult<Arc<Candidates>> {
+pub async fn read_candidates() -> ApiResult<Arc<Candidates>> {
     let path = hub_core::boards::candidates_file();
     let at = hub_queue::snapshot_key(&path);
     let read = async move {
@@ -910,14 +911,18 @@ mod tests {
 
     #[test]
     fn the_counts_read_carries_the_heading_and_no_row() {
-        let c = hub_queue::parse_candidates(
-            r##"{"key":"k-2","prio":0,"blocked":["judge: skip, vague"],"auto":true}"##,
-        );
+        let c = hub_queue::parse_candidates(concat!(
+            r##"{"key":"k-2","lane":"agent","prio":0,"blocked":["judge: skip, vague"],"auto":true}"##,
+            "\n",
+            r##"{"key":"h-1","lane":"human"}"##,
+        ));
         let v = cand_counts(&c, chrono::Local::now());
+        // The total is the agent backlog the Flow rail counts, never the human's rows with it.
         assert_eq!(
             (&v["total"], &v["auto"], &v["urgent_blocked"]),
-            (&1.into(), &1.into(), &1.into())
+            (&c.backlog().into(), &1.into(), &1.into())
         );
+        assert_eq!(v["total"], 1);
         assert!(v.get("rows").is_none() && v.get("blocked_rows").is_none());
     }
 

@@ -500,7 +500,10 @@ test("Space leads Machines with the cluster's split by class, laid out as hub_co
   const h = run(`spaceSection(${JSON.stringify(space)})`);
   assert.match(h, /^<h3 class="sec">Space<\/h3>/);
   assert.match(h, /cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
-  assert.match(h, /<th data-role="lead" data-label="class">class<\/th><th class="n" data-role="" data-label="cores used">cores used<\/th>/);
+  assert.match(h, /<th data-role="lead" data-label="class">class<\/th><th class="n" data-role="glance" data-named data-label="cores used">cores used<\/th><th class="n" data-label="reserved">/);
+  // A phone shows each class with the cores and memory it uses; the other columns wait for a tap.
+  assert.match(h, /<th class="n" data-role="glance" data-named data-label="mem used">/);
+  assert.equal((h.match(/data-role="glance"/g) || []).length, 2);
   assert.match(h, /<td>agents<\/td><td class="n">9\.1<\/td><td class="n">-<\/td>[\s\S]*<td class="muted wrap">run units 6\.4 of 16<\/td>/);
   // The negative control: an unread class says no data, never 0.
   assert.match(h, /<td>other<\/td><td class="n">no data<\/td>/);

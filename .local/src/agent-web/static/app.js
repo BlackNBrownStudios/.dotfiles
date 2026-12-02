@@ -320,6 +320,7 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
 const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "flow", "sessions", "log", "costs", "stack", "settings", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
@@ -416,7 +417,24 @@ function innerRoute(r) {
   if (bare) return { ...r, arg: pages[bare], page: bare + "/" + r.arg };
   return { ...r, arg: RECORD_ARGS.includes(r.tab) ? r.arg : "" };
 }
-const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || TAB_NAMES[0]);
+// The host's site (the page's `kb-site` meta, written by the server from the site list): its id and
+// every site's origin. None when there is no site list, and every tab then shows on this host.
+const SITE = (() => {
+  try { return JSON.parse(document.querySelector('meta[name="kb-site"]')?.content || "null"); } catch (e) { return null; }
+})();
+// The tab a bare address opens: the first of this site's tabs.
+const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.id)) || TAB_NAMES[0];
+const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
+// Another site's tab goes to the host that has it, the address as typed (that host's own router
+// resolves a retired name or a moved section). Returns false when this host serves the tab, or the
+// other site's origin is unknown, so a tab never has nowhere to open and two hosts never bounce.
+function leaveFor(tab, replace, hash = location.hash) {
+  const to = SITE && SITE.origins && SITE.origins[TAB_SITE[tab]];
+  if (!to || TAB_SITE[tab] === SITE.id) return false;
+  const url = to + "/" + hash;
+  if (replace) location.replace(url); else location.assign(url);
+  return true;
+}
 // The open tab's section anchors. Ids repeat across boards (Queue and Costs both have
 // sec-table) and a hidden board keeps its HTML, so a lookup stays on the board that shows.
 const tabAnchors = () => [...($(st.tab)?.querySelectorAll('[id^="sec-"]') || [])];
@@ -575,6 +593,8 @@ function setTab(t, arg, query, page) {
   // A record open on it (a session's id) brings back the inner tab holding it.
   if (INNER_TABS[t]) lastInner[t] = !st.arg || INNER_TABS[t].tabs.some((x) => x[0] === st.arg) ? st.arg : innerOf(t, st.arg)[0];
   st.views[t] = query ?? st.views[t] ?? "";
+  // A button or link that opens another site's tab without a hash change goes to that host.
+  if (leaveFor(t, false, urlFrag())) return;
   // The open tab carries aria-current; web-kit's <kb-shell> marks it and names it on the bar.
   for (const n of TAB_NAMES) {
     if (t === n) $("tab-" + n).setAttribute("aria-current", "page");
@@ -587,13 +607,16 @@ function setTab(t, arg, query, page) {
   drawnCheck();
   showUrl();
 }
-function showUrl() {
+function urlFrag() {
   const t = st.tab, q = st.views[t];
   // A page's id is one segment whatever it holds: `#infra/machines/<id>`.
   const at = st.page ? st.page.indexOf("/") : -1;
   const segs = st.page ? [st.page.slice(0, at), st.page.slice(at + 1)] : st.arg ? st.arg.split("/") : [];
-  const frag = (segs.length ? "#" + t + "/" + segs.map(encodeURIComponent).join("/") : "#" + t) + (q ? "?" + q : "");
-  try { history.replaceState(null, "", t === TAB_NAMES[0] && !st.arg && !q ? location.pathname : frag); } catch (e) { /* not fatal */ }
+  return (segs.length ? "#" + t + "/" + segs.map(encodeURIComponent).join("/") : "#" + t) + (q ? "?" + q : "");
+}
+function showUrl() {
+  const t = st.tab, q = st.views[t];
+  try { history.replaceState(null, "", t === HOME_TAB && !st.arg && !q ? location.pathname : urlFrag()); } catch (e) { /* not fatal */ }
 }
 // The open tab's view state changed: the URL follows it without a history entry.
 function setQuery(q) {
@@ -699,6 +722,7 @@ function connect() {
 // Back and Forward, and every in-app link, change the fragment; show what it names.
 window.addEventListener("hashchange", () => {
   const r = route(location.hash);
+  if (leaveFor(r.tab, false)) return;
   if (r.section) st.section = r.section;
   if (r.tab !== st.tab || r.arg !== st.arg || (r.page || "") !== st.page || r.query !== (st.views[r.tab] ?? "")) setTab(r.tab, r.arg, r.query, r.page);
 });
@@ -706,6 +730,7 @@ window.addEventListener("hashchange", () => {
 // Every script has run by now (they sit at the end of <body>), so every tab is registered.
 document.addEventListener("DOMContentLoaded", () => {
   const r = route(location.hash);
+  if (leaveFor(r.tab, true)) return;
   if (RETIRED_TABS[r.name]) st.section = r.name;
   if (r.section) st.section = r.section;
   setTab(r.tab, r.arg, r.query, r.page);

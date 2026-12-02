@@ -55,13 +55,17 @@ function kpis(list = []) {
 // The Space section (hub_core::workload::Space): the cluster's cores and memory by class, the
 // words and cells as Rust says them, so this only lays them out. `sp` is null before the first
 // read, said as no data, never an empty table.
+// The Space columns (hub_core::workload::COLUMNS) a phone shows without a tap.
+const SPACE_GLANCE = ["cores used", "mem used"];
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
   const done = sp.done > 0 ? ` <span class="muted">done </span>${tblLink(sp.done_link, `24h ${sp.done}`)}` : "";
   const head = `<div class="muted">${esc(sp.head)}${done}</div>`;
   const no = sp.no_split_note ? `<div class="muted">${esc(sp.no_split_note)}</div>` : "";
   if (!sp.classes.length) return `${secHead("", "Space", null, "", "h3")}${head}<div class="empty">${NO_DATA}</div>${no}`;
-  const th = sp.columns.map((c, i) => `<th${i ? ' class="n"' : ""} data-role="${i ? "" : "lead"}" data-label="${esc(c)}">${esc(c)}</th>`).join("");
+  // On a phone each class leads with the cores and memory it uses, named; the rest show on a tap.
+  const role = (c, i) => (i === 0 ? ' data-role="lead"' : SPACE_GLANCE.includes(c) ? ' data-role="glance" data-named' : "");
+  const th = sp.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(c, i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
   const rows = sp.classes.map((c) => `<tr>${c.cells.map((x, i) => td(i ? "n" : "", esc(x))).join("")}${c.note.text ? td("muted wrap", esc(shownFull(c.note))) : td("", "")}</tr>`).join("");
   return `${secHead("", "Space", null, "", "h3")}${head}<div class="panel scroll"><table class="tbl"><tr>${th}<th data-label="note"></th></tr>${rows}</table></div>${no}`;
 }
