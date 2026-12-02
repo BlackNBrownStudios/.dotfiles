@@ -884,8 +884,7 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
         .filter(|(i, l)| {
             l.starts_with("- [")
                 && md::is_open_task(l)
-                && !is_brief_exempt(l)
-                && !has_brief(&md::brief_details(&lines, *i))
+                && needs_brief(l, &md::brief_details(&lines, *i))
         })
         .map(|(i, _)| i + 1)
         .collect();
@@ -894,6 +893,14 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
         "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; README \"The brief\")",
         rows.len()
     ))
+}
+
+/// An agent-board row `line` with its own detail lines `details` needs a brief and carries
+/// none: not exempt (an epic, an ask row, a triage red) and no `goal:` plus `check:` or `item:`
+/// line. The one test behind doctor's `no brief` count and the board feed's `unbriefed`, which
+/// `agentctl-inbox-plan --backfill` selects on. The caller checks that the row is open.
+pub(crate) fn needs_brief(line: &str, details: &[String]) -> bool {
+    !is_brief_exempt(line) && !has_brief(details)
 }
 
 fn is_brief_exempt(line: &str) -> bool {
