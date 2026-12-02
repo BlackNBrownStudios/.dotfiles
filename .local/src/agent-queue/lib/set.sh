@@ -52,6 +52,8 @@ cmd_set() {
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is $PRIO_LIST, not ${kv#*=}"
     [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
+    # overlaps: the live item whose row this one's is like (add_overlap), which dispatch skips it behind; empty clears it.
+    [ "$k" != overlaps ] || [[ "${kv#*=}" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || die "overlaps is one item slug, or empty to clear it, not ${kv#*=}"
     # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
     [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
     # merged: the merge commit of each PR in pr:, in step; a PR ref here (fix-ci-ghw, 2026-11-13) failed merge proof every reap.

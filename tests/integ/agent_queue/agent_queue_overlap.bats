@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # agent-queue and the filer's overlap report (ar-7421): `overlaps` names the live item that works a row, and an add
-# whose row notes reports as like one (`overlaps <slug>`) waits after that item, or, run by hand, records it and tells
-# the other. How notes scores two rows is its own unit test (notes-cli project_tasks/overlap.rs); here the notes stub
+# whose row notes reports as like one (`overlaps <slug>`) records `overlaps: <slug>`, a fact and never an after: hold;
+# a --running one also marks or tells the other. fleet-dispatch's skip on it is fleet_dispatch_overlap.bats. How notes scores two rows is its own unit test (notes-cli project_tasks/overlap.rs); here the notes stub
 # reports an overlap from a fixture. Everything lives in the sandbox HOME; the setup is in common.bash beside it.
-# shard-seconds: 10 (measured locally, 5 cases)
+# shard-seconds: 9 (measured locally, 4 cases)
 
 load 'common'
 
@@ -55,7 +55,7 @@ STUB
   assert_failure
 }
 
-@test "a --running add like a queued plan phase's row records overlaps:, and the phase waits after it; unrelated text records nothing" {
+@test "a --running add like a queued plan phase's row records overlaps:, and so does the phase, with no after:; unrelated text records nothing" {
   overlap_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/my-plan.md" --project level >/dev/null
@@ -65,34 +65,33 @@ STUB
   assert_success
   assert_output --partial "hand overlaps my-plan-p2"
   [ "$(field "$(item running hand)" overlaps)" = my-plan-p2 ]
-  [ "$(field "$(item queued my-plan-p2)" after)" = hand ]
-  assert_equal "$("$AQ" show my-plan-p2 --json | jq -r .hold)" "after hand"
+  [ "$(field "$(item queued my-plan-p2)" overlaps)" = hand ]
+  [ -z "$(field "$(item queued my-plan-p2)" after)" ]
   # NEGATIVE CONTROL: a row like no live item's records no overlap and holds nothing.
   run "$AQ" add --project level --running --slug other "fix(ci): the nightly reads its timings"
   assert_success
   refute_output --partial overlaps
   [ -z "$(field "$(item running other)" overlaps)" ]
-  [ "$(field "$(item queued my-plan-p2)" after)" = hand ]
+  [ "$(field "$(item queued my-plan-p2)" overlaps)" = hand ]
+  # A wrong match clears at once; a value that is no slug is refused.
+  "$AQ" set my-plan-p2 overlaps= >/dev/null
+  [ -z "$(field "$(item queued my-plan-p2)" overlaps)" ]
+  run "$AQ" set my-plan-p2 "overlaps=two slugs"
+  assert_failure
 }
 
-@test "a queued add like a running item's row waits after it (an urgent one only records it), and the item's session is told of a --running one; unrelated text waits on nothing" {
+@test "a queued add like a running item's row records overlaps:, never after:, and the item's session is told of a --running one; unrelated text records nothing" {
   overlap_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   CLAUDE_CODE_SESSION_ID=s-live "$AQ" add --project level --running --slug live "feat(menu): live now" >/dev/null
   [ "$(field "$(item running live)" sessions)" = s-live ]
   echo "menu lv-1" > "$NOTES_FIXTURE/overlap.ids"
   AGENT_QUEUE_START=0 run "$AQ" add --project level --slug later "feat(menu): the menu again"
   assert_success
-  assert_output --partial "later waits after live"
+  assert_output --partial "later overlaps live"
   f="$(item queued later)"
-  [ "$(field "$f" after)" = live ]
-  [ -z "$(field "$f" overlaps)" ]
-  assert_equal "$("$AQ" show later --json | jq -r .hold)" "after live"
-  # An urgent add is never held behind other work: it records overlaps: and says so.
-  AGENT_QUEUE_START=0 run "$AQ" add --project level --slug rush --priority urgent "feat(menu): the menu right now"
-  assert_success
-  assert_output --partial "rush overlaps live"
-  [ -z "$(field "$(item queued rush)" after)" ]
-  [ "$(field "$(item queued rush)" overlaps)" = live ]
+  [ "$(field "$f" overlaps)" = live ]
+  [ -z "$(field "$f" after)" ]
+  assert_equal "$("$AQ" show later --json | jq -r '.hold // ""')" ""
   # A --running add like it tells live's session, through its pane; a pane in a dialog is never sent to.
   printf '%s\n' '{"session_id":"s-live","pane":"%7","status":"idle"}' > "$NOTES_FIXTURE/agent-panel.list.json"
   : > "$NOTES_FIXTURE/calls.log"
@@ -106,13 +105,13 @@ STUB
   "$AQ" add --project level --running --slug twin2 "feat(menu): the menu once more" >/dev/null
   [ "$(field "$(item running twin2)" overlaps)" = live ]
   ! grep -q 'agent-panel send' "$NOTES_FIXTURE/calls.log"
-  # NEGATIVE CONTROL: unrelated text queues with no after:.
+  # NEGATIVE CONTROL: unrelated text records no overlaps:.
   AGENT_QUEUE_START=0 run "$AQ" add --project level --slug calm "fix(ci): the nightly reads its timings"
   assert_success
-  [ -z "$(field "$(item queued calm)" after)" ]
+  [ -z "$(field "$(item queued calm)" overlaps)" ]
 }
 
-@test "the phases of one plan, all alike, wait only on their chain: a plan's own items are never an overlap" {
+@test "the phases of one plan, all alike, never record each other: a plan's own items are never an overlap" {
   overlap_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   # Every phase's row says "thing", so each one filed is like every row filed before it.
@@ -120,28 +119,11 @@ STUB
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_success
   refute_output --partial overlaps
-  [ -z "$(field "$(item queued my-plan-p2)" after)" ]
+  local p
+  for p in my-plan-p2 my-plan-p4 my-plan-p6; do [ -z "$(field "$(item queued "$p")" overlaps)" ] || fail "$p records an overlap with its own plan"; done
   [ "$(field "$(item queued my-plan-p4)" after)" = my-plan-p2 ]
-  [ "$(field "$(item queued my-plan-p6)" after)" = my-plan-p4 ]
-  # NEGATIVE CONTROL: an add of no plan, like the same rows, does wait after the first held.
+  # NEGATIVE CONTROL: an add of no plan, like the same rows, records the first held.
   AGENT_QUEUE_START=0 run "$AQ" add --project level --slug loose "chore: one more thing"
   assert_success
-  [ "$(field "$(item queued loose)" after)" = my-plan-p2 ]
-}
-
-@test "a plan phase after an item of another plan or of no plan, with an open PR, waits for its merge; after its own plan's item it stacks (ar-7421)" {
-  stack_gh
-  printf '# P\n' > "$SANDBOX/p.md"
-  printf '# Q\n' > "$SANDBOX/q.md"
-  "$AQ" add --project game --slug base --running "Phase 1 of the plan $SANDBOX/p.md: a" >/dev/null
-  "$AQ" add --project game --slug plain --running "a, by hand" >/dev/null
-  "$AQ" set base open_pr=Org/game#7 >/dev/null
-  "$AQ" set plain open_pr=Org/game#7 >/dev/null
-  legacy own "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
-  legacy cross "after: base" --project game "Phase 2 of the plan $SANDBOX/q.md: b"
-  legacy loose "after: plain" --project game "Phase 3 of the plan $SANDBOX/p.md: c"
-  st() { "$AQ" list --json | jq -r --arg s "$1" 'select(.slug == $s) | "[\(.hold // "")] \(.stacked_on // "none")"'; }
-  assert_equal "$(st own)" "[] base=Org/game#7"
-  assert_equal "$(st cross)" "[after base] none"
-  assert_equal "$(st loose)" "[after plain] none"
+  [ "$(field "$(item queued loose)" overlaps)" = my-plan-p2 ]
 }

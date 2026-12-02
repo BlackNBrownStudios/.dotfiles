@@ -93,43 +93,23 @@ stack_same_checkout() {
   [ -z "$pdir" ] || [ -z "$odir" ] || [ "$pdir" = "$odir" ]
 }
 
-# stack_dependent [<item file>] [<after slug>] -- the item waiting may stack on its after: item's open PR
-# (hold_for, cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate`
-# item, which reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item
-# file: its `validate` tag, else its plan (phase_plan). No file: the add under way (AQ_ADD_STACKS, which
-# cmd_add sets). Given <after slug>, a phase stacks only on an item of its own plan: an after: on other
-# work (an overlap the filer reported, ar-7421) waits for that work's merge. Any other after: means
-# "once it lands" and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`,
-# running with open PR #3076, started its dependent at once on #3076's head, three hours before #3076
-# merged (ar-4537).
+# stack_dependent [<item file>] -- the item waiting may stack on its after: item's open PR (hold_for,
+# cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate` item, which
+# reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item file: its
+# `plan:` line, its `validate` tag, else its brief (plan_phase_task: a phase promoted from its row). No
+# file: the add under way (AQ_ADD_STACKS, which cmd_add sets). Any other after: means "once it lands"
+# and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
+# PR #3076, started its dependent at once on #3076's head, three hours before #3076 merged (ar-4537).
 stack_dependent() {
-  local own af
   if [ -n "${1-}" ]; then
-    [[ " $(fm_get "$1" tags) " != *" validate "* ]] || return 0
-    own="$(phase_plan "$1")"
-  else own="${AQ_ADD_STACKS-}"; fi
-  [ -n "$own" ] || return 1
-  [ "$own" != validate ] && [ -n "${2-}" ] || return 0
-  af="$(find_item "$2")" && [ -n "$af" ] || return 1
-  [ "$(phase_plan "$af")" = "${own##*/}" ]
+    plan_phase_item "$1" || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
+  else [ -n "${AQ_ADD_STACKS-}" ]; fi
 }
 
-# phase_plan <item file> -> the base name of the plan the item is a phase of: its plan: line (add_plan),
-# else its brief (plan_phase_task: a phase promoted from its row); nothing for any other item.
-phase_plan() {
-  local p
-  p="$(fm_get "$1" plan)"
-  [ -n "$p" ] || ! plan_phase_task "$(fm_body "$1")" || p="${BASH_REMATCH[3]}"
-  [ -z "$p" ] || printf '%s\n' "${p##*/}"
-}
-
-# add_stacks <text> <tags> -- what the add under way may stack on its after: item's open PR as
-# (stack_dependent's no-file case): `validate` for a validate item, the plan of a --plan phase
-# (AQ_ITEM_PLAN) or a phase brief, nothing for any other add.
+# add_stacks <text> <tags> -- prints 1 when the add under way may stack on its after: item's open PR
+# (stack_dependent's no-file case): a --plan phase (AQ_ITEM_PLAN), a validate item, or a phase brief.
 add_stacks() {
-  if [[ " $2 " == *" validate "* ]]; then echo validate
-  elif [ -n "${AQ_ITEM_PLAN:-}" ]; then echo "$AQ_ITEM_PLAN"
-  elif plan_phase_task "$1"; then echo "${BASH_REMATCH[3]}"; fi
+  if [ -n "${AQ_ITEM_PLAN:-}" ] || [[ " $2 " == *" validate "* ]] || plan_phase_task "$1"; then echo 1; fi
 }
 
 # hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to hold_reason's answer for these
@@ -150,7 +130,7 @@ hold_for() {
     case "$AST" in
       ok) ;;
       "") stack_pr "$s"
-        [ -z "$STK" ] || stack_dependent "$dep" "$s" || STK=""
+        [ -z "$STK" ] || stack_dependent "$dep" || STK=""
         [ -z "$STK" ] || [[ " $tags " == *" validate "* ]] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
         if [ -n "$STK" ]; then HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$STK"; else live="$live${live:+ }$s"; fi ;;
       # Any other close releases only if that slug is queued again and closes ok: say so, so the
