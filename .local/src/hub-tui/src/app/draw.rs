@@ -513,7 +513,10 @@ impl App {
             fixes: &self.fixes,
         };
         let grid = self.home_cards(i);
-        let l = hometab::page(&home, &grid, &self.hv, &night, self.p, now, w);
+        let chain = self.queue.as_ref().map(|q| {
+            hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now)
+        });
+        let l = hometab::page(&home, chain.as_ref(), &grid, &self.hv, &night, self.p, now, w);
         (l, vec![])
     }
 

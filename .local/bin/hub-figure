@@ -15,6 +15,8 @@
 # figure absent from the answer is a card whose reader failed.
 # Prints "?" and exits 1 when the count cannot be read, and for a Needs you 0 counted while a read
 # failed (`errors` in `hub needs --json`): never a made-up 0 (dashboards.md rule 6).
+# chain_line is not a number: the work chain as one line (`In 1.4k Board 13 Q 49 <icon> 27 CI 18
+# Done 10`, hub-core chain.rs), read from `hub bar --json` `.chain.line` for the tmux status line.
 #
 # `hub needs --json` reads the whole fleet (about 4s, 11s under load) and `hub cards` about 10s, so
 # a caller that ticks, the tmux status bar every few seconds, would start a hub per tick. This keeps
@@ -48,6 +50,7 @@ name="${1:-needs_headline}"
 # the figures), every other card comes out of the cards export.
 case "$name" in
   needs_*) kind=needs ;;
+  chain_line) kind=bar; CACHE="$CACHE.bar" ;;
   *) kind=cards; CACHE="$CACHE.cards" ;;
 esac
 FAIL="$CACHE.fail"
@@ -60,6 +63,14 @@ failed_lately() { local m; m="$(stat -c %Y "$FAIL" 2>/dev/null)" || return 1; [ 
 fetch() {
   local tmp out
   tmp="$(mktemp "$CACHE.XXXXXX")" || return 1
+  if [ "$kind" = bar ]; then
+    out="$("$HUB" bar --json 2>/dev/null)"
+    if jq -e '.chain.line | strings | length > 0' >/dev/null 2>&1 <<<"$out"; then
+      printf '%s' "$out" | jq -c '{line: .chain.line}' >"$tmp" && mv "$tmp" "$CACHE" && { rm -f "$FAIL"; return 0; }
+    fi
+    rm -f "$tmp"; touch "$FAIL"
+    return 1
+  fi
   if [ "$kind" = needs ]; then out="$("$HUB" needs --json 2>/dev/null)"; else out="$("$HUB" cards --json --figures 2>/dev/null)"; fi
   if jq -e '.figures | objects' >/dev/null 2>&1 <<<"$out"; then
     printf '%s' "$out" | jq -c '{figures, errors}' >"$tmp" && mv "$tmp" "$CACHE" && { rm -f "$FAIL"; return 0; }
@@ -69,6 +80,10 @@ fetch() {
 }
 
 serve() {
+  if [ "$kind" = bar ]; then
+    jq -r '.line | strings | select(length > 0)' "$CACHE" 2>/dev/null
+    return
+  fi
   if [ "$kind" = cards ]; then
     jq -r --arg n "$name" '(.figures // {})[$n] | if type == "number" then . else "?" end' "$CACHE" 2>/dev/null
     return

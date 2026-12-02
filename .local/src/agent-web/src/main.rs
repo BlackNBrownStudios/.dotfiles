@@ -289,6 +289,7 @@ fn router(state: Shared) -> Router {
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
         .route("/api/home/cards", get(cards::get))
+        .route("/api/home/chain", get(home_chain))
         .route("/api/briefing", get(briefing_night))
         .route("/api/proposals/accept", post(proposals::accept))
         .route("/api/proposals/reject", post(proposals::reject))
@@ -1157,6 +1158,18 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
         let now = chrono::Utc::now().timestamp();
         let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// Home's head strip: the work chain (`hub_core::chain::Chain`, the document `hub bar --json` publishes as
+/// `.chain`) over the live queue and the pipeline read, built without the bar's session feeds.
+async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::Chain>> {
+    let queue = s.queue.queue().await;
+    tokio::task::spawn_blocking(move || {
+        hub_core::chain::Chain::live(&queue, chrono::Utc::now().timestamp())
     })
     .await
     .map(Json)

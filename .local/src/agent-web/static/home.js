@@ -15,7 +15,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, "busy", or what Queue a fix answered ({ ok, text }). `kept`: when the Home answer
 // on screen was read and which parts ("home", "cards", "night") are still what this browser
 // kept (`seedHome`); while it is set, Home says so and takes no clicks.
-const hst = { kept: null, data: null, err: null, cards: null, cardsErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, gone: null, scroll: null };
+const hst = { kept: null, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, gone: null, scroll: null };
 
 // A kept part's read answered: it is no longer kept. A kept part whose read failed goes, so the
 // error stands alone rather than over an answer from another visit.
@@ -91,6 +91,7 @@ const refreshHome = coalesce(async () => {
   // The briefing read is the slower one: Home draws without it and again when it answers.
   const night = refreshNight().then(() => { if (st.tab === "home") renderHome(); });
   const cards = refreshCards().then(() => { if (st.tab === "home") renderHome(); });
+  const chain = refreshChain().then(() => { if (st.tab === "home") renderHome(); });
   try {
     const d = await apiKept(path);
     if (seq !== homeSeq && hst.data) for (const k of PROP_KEYS) d[k] = hst.data[k];
@@ -102,7 +103,7 @@ const refreshHome = coalesce(async () => {
   } catch (e) { hst.err = e.message; }
   if (st.tab === "home") renderHome();
   if (hst.scroll) { document.querySelector(`#home tr[data-need="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
-  await Promise.all([night, cards]);
+  await Promise.all([night, cards, chain]);
 });
 
 // The status grid (/api/home/cards, hub_core::cards) reads nine tabs, so it is its own read:
@@ -110,6 +111,28 @@ const refreshHome = coalesce(async () => {
 const refreshCards = async () => {
   try { hst.cards = await apiKept("/api/home/cards"); hst.cardsErr = null; landed("cards", true); } catch (e) { hst.cardsErr = e.message; landed("cards", false); }
 };
+
+// The work chain (/api/home/chain, hub_core::chain) heads Home; like the cards it is its own read, and the
+// last good strip stays up under a failed one.
+const refreshChain = async () => {
+  try { hst.chain = await api("/api/home/chain"); hst.chainErr = null; } catch (e) { hst.chainErr = e.message; }
+};
+
+// One node of the strip: its count and word, a part of the count in brackets, and a link to the view
+// the node names. An unread count reads `-` and wears the node's tone (dashboards rule: never 0).
+function chainNode(n) {
+  const c = toneClass(n.tone), body = `<b>${esc(n.count ?? "-")}</b> ${esc(n.label)}${n.sub ? ` <span class="csub">(${esc(n.sub)})</span>` : ""}`;
+  return `<${n.to ? `a href="${esc(flowHref(n.to))}"` : "span"} class="cnode${c ? ` ${c}` : ""}" data-chain="${esc(n.key)}">${body}</${n.to ? "a" : "span"}>`;
+}
+
+// The strip, then a line for the worst node that is not ok: what is wrong and its first row.
+function chainHtml(c) {
+  if (!c || !Array.isArray(c.nodes)) return hst.chainErr ? `<div class="cline warn">${esc(hst.chainErr)}</div>` : "";
+  const bad = c.nodes.filter((n) => n.tone !== "ok").sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1))[0];
+  const why = bad ? `<div class="cline ${toneClass(bad.tone)}">${esc(bad.label)}: ${esc(bad.why ?? "")}${bad.rows[0] ? ` ${esc(bad.rows[0])}` : ""}</div>` : "";
+  return `<div class="chain">${c.nodes.map(chainNode).join('<span class="carrow" aria-hidden="true">&gt;</span>')}</div>${why}` +
+    (c.stale ? `<div class="cline muted">Chain as of ${esc(c.as_of ?? "an earlier read")}.</div>` : "") + (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "");
+}
 
 // A search keystroke or a sort changes only the Proposals section, so it asks for that alone:
 // /api/home also reads the queue, its stats, the board and Prometheus (about 1.6s at load 20).
@@ -372,7 +395,7 @@ function drawHome() {
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, errs + grid + vfold + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, errs + chainHtml(hst.chain) + grid + vfold + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
   packCards(el);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
