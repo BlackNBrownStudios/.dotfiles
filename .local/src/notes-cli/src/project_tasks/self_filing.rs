@@ -72,6 +72,15 @@ impl Writer {
             person: false,
             session: false,
             triage: Triage::Off,
+            queue: None,
+        }
+    }
+
+    /// This writer, asking `queue` whether a live item holds a row like its own ([`overlap`]).
+    pub(crate) fn asking(self, queue: Option<&str>) -> Writer {
+        Writer {
+            queue: queue.map(str::to_string),
+            ..self
         }
     }
 

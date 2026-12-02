@@ -114,13 +114,19 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
     ] {
         crate::outbox::add(&v.p, &v.log, line).unwrap();
     }
-    assert_eq!(crate::outbox::file_lines(&v.p, &v.log, true).unwrap(), 0);
+    assert_eq!(
+        crate::outbox::file_lines(&v.p, &v.log, true, None).unwrap(),
+        0
+    );
     assert_eq!(
         crate::outbox::lines(&v.p).unwrap().len(),
         6,
         "a dry run writes nothing"
     );
-    assert_eq!(crate::outbox::file_lines(&v.p, &v.log, false).unwrap(), 0);
+    assert_eq!(
+        crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
+        0
+    );
     let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
     assert_eq!(
         board

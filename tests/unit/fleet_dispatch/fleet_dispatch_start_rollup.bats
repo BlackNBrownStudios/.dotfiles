@@ -13,10 +13,10 @@ stacked_pair() {
   # gh: `pr view 7 -R Org/game --json headRefOid -q .headRefOid` and the state read answer from the fixtures.
   gh_script 'case "$*" in *headRefOid*) cat "$NOTES_FIXTURE/pr7.head" ;; *state*) echo OPEN ;; esac'
   echo 0123456789abcdef0123456789abcdef01234567 > "$NOTES_FIXTURE/pr7.head"
-  agent-queue add --project game --slug base --running "first phase"
-  agent-queue set base open_pr=Org/game#7
-  # Only a plan phase stacks (ar-4537): second's brief names its plan.
+  # Only a plan phase stacks, on an item of its own plan (ar-4537, ar-7421): both briefs name the plan.
   printf '# P\n' > "$SANDBOX/p.md"
+  agent-queue add --project game --slug base --running "Phase 1 of the plan $SANDBOX/p.md: first phase"
+  agent-queue set base open_pr=Org/game#7
   legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: second phase"
 }
 

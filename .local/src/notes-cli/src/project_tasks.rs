@@ -36,6 +36,9 @@ use proposed::*;
 mod similar;
 pub use similar::*;
 
+mod overlap;
+pub(crate) use overlap::*;
+
 mod closing;
 pub use closing::*;
 
@@ -544,6 +547,7 @@ pub(crate) fn add_via(
         if to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
         }
+        overlap::overlap(p, name, text, writer);
         return inbox_followup(p, log, writer, name, lane, text, want, &row_details);
     }
     let canon = proj_dir
@@ -578,6 +582,8 @@ pub(crate) fn add_via(
             );
         }
     }
+    // Checked once the row is final: a standing row's linked add above reports it itself.
+    let overlaps = overlap::overlap(p, name, text, writer);
     // A frozen release window takes a new row only through its interrupt lane (window::route).
     let block = crate::window::admit(&proj_dir, cur, block);
     let new = md::insert_under_heading(&content, sheet::TASKS, &block);
@@ -589,6 +595,7 @@ pub(crate) fn add_via(
     ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
     ev.why = writer.added_why();
     ev.checked = checked;
+    ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
     for l in &block {
         println!("{l}");

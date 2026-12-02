@@ -471,11 +471,12 @@ pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
     if !crate::stages::triage_off() {
         bail!("inbox-triage is on, so the outbox is its to file: `notes outbox file` runs only while `agentctl enabled inbox-triage` exits 1");
     }
-    file_lines(p, log, dry)
+    file_lines(p, log, dry, Some(project_tasks::QUEUE_BIN))
 }
 
-/// [`file_waiting`] once triage reads off: a test calls it directly.
-pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
+/// [`file_waiting`] once triage reads off, `queue` the agent-queue its rows ask for overlapping
+/// live work (`project_tasks::overlap`): a test calls it directly, with none.
+pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&str>) -> Result<i32> {
     let (mut filed, mut joined, mut left) = (0, 0, 0);
     for l in lines(p)? {
         let Some(w) = waiting(&l) else {
@@ -497,7 +498,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
             None,
             w.want.as_deref(),
             w.lane,
-            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()),
+            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue),
             Some(crate::standing::SYSTEMS_BIN),
         );
         let why = match rc {

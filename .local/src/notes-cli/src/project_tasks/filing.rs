@@ -186,6 +186,9 @@ pub struct Writer {
     pub(super) session: bool,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
+    /// The agent-queue binary asked whether a live item holds a row like this one ([`overlap`]);
+    /// none skips the check (a test, a person's own add).
+    pub(crate) queue: Option<String>,
 }
 
 impl Writer {
@@ -208,6 +211,7 @@ impl Writer {
             checked,
             ingest: Self::ingest_unit(&caller),
             triage: Triage::Probe,
+            queue: Some(QUEUE_BIN.to_string()),
             ..Writer::of(item, session, runner, origin, &parent, plan)
         }
     }
@@ -287,6 +291,7 @@ impl Writer {
             person: !automated && origin.is_none(),
             session: session.is_some(),
             triage: Triage::On,
+            queue: None,
             from: item.clone(),
             name,
             refused,
@@ -318,6 +323,7 @@ impl Writer {
             name: None,
             refused: None,
             from: None,
+            queue: None,
         }
     }
 
