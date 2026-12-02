@@ -104,7 +104,7 @@ start_items() {
       elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
       # A full project share or sprint's slots hold by design: cmd_run goes on to the board for another project's
       # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-      elif [ "${PICK_WHY#project share full}" != "$PICK_WHY" ] || [ "${PICK_WHY#sprint slots full}" != "$PICK_WHY" ]; then
+      elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* ]]; then
         if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
       # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
       elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ] && [ "${FIRING+set}" = set ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"

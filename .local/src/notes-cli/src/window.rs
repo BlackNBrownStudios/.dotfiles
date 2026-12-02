@@ -636,23 +636,32 @@ pub(crate) fn set_slots(dir: &Path, v: V, n: u32) -> Result<()> {
         "{} has no window to give slots to",
         projects::fmt_version(v)
     );
+    rewrite_head(dir, v, |h| {
+        let inner = h
+            .trim_start()
+            .strip_prefix(HEAD)
+            .and_then(|r| r.trim_end().strip_suffix("-->"))
+            .unwrap_or_default();
+        let kept: Vec<&str> = inner
+            .split_whitespace()
+            .filter(|t| !t.starts_with("slots="))
+            .collect();
+        format!("{HEAD} {} slots={n} -->", kept.join(" "))
+    })
+}
+
+/// Rewrite version `v`'s sprint head line with `f`, every other line of its note as it is.
+fn rewrite_head(dir: &Path, v: V, f: impl Fn(&str) -> String) -> Result<()> {
     let path = sprint_path(dir, v);
     let note = fs::read_to_string(&path)?;
     let lines: Vec<String> = note
         .lines()
         .map(|l| {
-            let Some(inner) = l
-                .trim_start()
-                .strip_prefix(HEAD)
-                .and_then(|r| r.trim_end().strip_suffix("-->"))
-            else {
-                return l.to_string();
-            };
-            let kept: Vec<&str> = inner
-                .split_whitespace()
-                .filter(|t| !t.starts_with("slots="))
-                .collect();
-            format!("{HEAD} {} slots={n} -->", kept.join(" "))
+            if l.trim_start().starts_with(HEAD) {
+                f(l)
+            } else {
+                l.to_string()
+            }
         })
         .collect();
     let mut text = lines.join("\n");
@@ -813,29 +822,17 @@ fn move_start(
         return Ok(cut);
     }
     let new_cut = cut + (to - start);
-    let path = sprint_path(dir, v);
-    let note = fs::read_to_string(&path)?;
     let (old_s, old_c) = (start.format(CUT_FORMAT), cut.format(CUT_FORMAT));
     let (new_s, new_c) = (to.format(CUT_FORMAT), new_cut.format(CUT_FORMAT));
-    let mut out: Vec<String> = Vec::new();
-    for l in note.lines() {
-        if l.trim_start().starts_with(HEAD) {
-            let mut h = l
-                .replace(&format!("start={old_s}"), &format!("start={new_s}"))
-                .replace(&format!("cut={old_c}"), &format!("cut={new_c}"));
-            if let Some(d) = snap.due {
-                h = h.replace(&format!("due={d}"), &format!("due={}", new_cut.date()));
-            }
-            out.push(h);
-        } else {
-            out.push(l.to_string());
+    rewrite_head(dir, v, |l| {
+        let h = l
+            .replace(&format!("start={old_s}"), &format!("start={new_s}"))
+            .replace(&format!("cut={old_c}"), &format!("cut={new_c}"));
+        match snap.due {
+            Some(d) => h.replace(&format!("due={d}"), &format!("due={}", new_cut.date())),
+            None => h,
         }
-    }
-    let mut text = out.join("\n");
-    if note.ends_with('\n') {
-        text.push('\n');
-    }
-    fs::write(&path, text)?;
+    })?;
     Ok(new_cut)
 }
 

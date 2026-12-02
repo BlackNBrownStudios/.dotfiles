@@ -998,7 +998,8 @@ pub fn commit_window(
                 anyhow::anyhow!("--queue takes a version like v0.5.6, not {v:?}")
             })?),
         };
-        slots_room(&dir, slots, queue.map_or(Some(cur), |_| target), now)?;
+        let relock = if queue.is_some() { target } else { Some(cur) };
+        slots_room(&dir, slots, relock, now)?;
         let l = if queue.is_some() {
             if let Some(t) = target {
                 crate::window::refuse_relock(&dir, t, writer)?;

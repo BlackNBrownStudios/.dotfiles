@@ -524,7 +524,8 @@ declare -gA REAP_HOST=()
 # (plan swhow-me-asll-data-modular-otter P3). A canary pinned to a harness with its own source ($s.sourced,
 # harnesses.json `source`) is `canary` and passes, as a trainee start does: it spends no Claude session,
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
-# counts in n and total. `share_passes` (share_exempt names a door) is the test held_return also applies
+# counts in n and total. A `sprint` item of a project whose open sprint has slots ($s.slotted, SPRINT_SLOTS)
+# is `sprint slots` and passes: its slots hold it instead (sprint_slots_why). `share_passes` (share_exempt names a door) is the test held_return also applies
 # to an item a finding holds.
 # The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
@@ -542,9 +543,12 @@ SHARE_JQ="$HUMAN_ASK_JQ$CANARY_JQ$CHAIN_JQ"'def share_exempt:
 def share_passes: share_exempt != null;
 def share_canary($s): (.agent // "claude") as $a | canary_item
   and any(($s.sourced // [])[]; . == $a);
+def share_slotted($s): (.project // "") as $p | ((" " + (.tags // "") + " ") | contains(" sprint "))
+  and any(($s.slotted // [])[]; . == $p);
 def share_held($s): (.project // "") as $p | ($s.projects[$p].full // false)
-  and (share_passes | not) and (share_canary($s) | not);
-def share_door_at($s): share_exempt // (if share_canary($s) then "canary" elif share_held($s) then "let-go" else "gated" end);
+  and (share_passes | not) and (share_canary($s) | not) and (share_slotted($s) | not);
+def share_door_at($s): share_exempt // (if share_canary($s) then "canary" elif share_slotted($s) then "sprint slots"
+  elif share_held($s) then "let-go" else "gated" end);
 def share_tally: group_by(.) | map({key: .[0], value: length}) | from_entries;
 def share_doors: map((.share_door // "") as $d
     | if (.by // "") != "dispatch" then {g: "outside", d: (if (.by // "") == "" then "running add" else .by end)}
