@@ -224,7 +224,8 @@ load 'fleet_dispatch_run_harness'
 # a start here whenever this machine had room and a worker's free share did not beat it. Workers fill first.
 @test "workers first: with room here and on the worker, the worker takes the start, whoever has more free room" {
   game_ready
-  WORKER_MAX_LIVE=4 worker '0.5 16 1 90'
+  # The worker's share is 37 (memory 50% free, 30 of the 80 above the floor), under this machine's 100: it still takes the start.
+  WORKER_MAX_LIVE=4 worker '0.5 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -233,7 +234,7 @@ load 'fleet_dispatch_run_harness'
   # NEGATIVE CONTROL: the worker full (its one fleet_max_live unit held), the same item starts here.
   rm "$(qitem running fix-menu)"
   agent-queue add --project game --slug fix-menu2 --priority high "Fix the menu sides again" >/dev/null
-  WORKER_MAX_LIVE=1 worker '0.5 16 1 90'
+  WORKER_MAX_LIVE=1 worker '0.5 16 1 50'
   remote_item busy
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
