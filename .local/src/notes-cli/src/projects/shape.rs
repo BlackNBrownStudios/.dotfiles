@@ -453,10 +453,7 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         }
         let today = chrono::Local::now().date_naive();
         out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
-        out.extend(unreasoned_finding(&content).map(|f| format!("{label} {f}")));
-        if label == "agent board" {
-            out.extend(unbriefed_finding(&content).map(|f| format!("{label} {f}")));
-        }
+        out.extend(row_count_findings(label, &content));
         let unlinked = if label == "agent board" {
             tree.stories_without_feature(&content)
         } else {
@@ -861,6 +858,17 @@ pub(crate) fn unreasoned_finding(content: &str) -> Option<String> {
         "{} open row(s) with a priority and no #why/<reason> (first: line {first}; `notes ptask <p> tag --why <slug> <row>` gives one, the slugs are in priority-reasons.tsv)",
         rows.len()
     ))
+}
+
+/// The per-sheet row counts doctor prints: priorities with no reason on either sheet, and on the
+/// agent board the rows with no brief.
+fn row_count_findings(label: &str, content: &str) -> Vec<String> {
+    let brief = (label == "agent board").then(|| unbriefed_finding(content));
+    [unreasoned_finding(content), brief.flatten()]
+        .into_iter()
+        .flatten()
+        .map(|f| format!("{label} {f}"))
+        .collect()
 }
 
 /// The agent board's open rows a session may take that carry no brief (README "The task row",
