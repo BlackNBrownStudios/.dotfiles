@@ -1156,7 +1156,9 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
         \x20 - [ ] fix(a): a child row <!-- id:t-10 -->\n";
     let f = unbriefed_finding(sheet).unwrap();
     assert!(
-        f.starts_with("3 open row(s) with no brief (a `goal:` and a `check:` detail line; first: line 5;"),
+        f.starts_with(
+            "3 open row(s) with no brief (a `goal:` and a `check:` detail line; first: line 5;"
+        ),
         "{f}"
     );
     let ok = "- [ ] fix(a): fine <!-- id:t-1 -->\n  goal: g\n  check: c\n";
