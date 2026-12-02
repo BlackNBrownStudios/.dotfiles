@@ -194,7 +194,8 @@ chain_counts() {
 }
 
 # row_reopens -> {"<project>:<id>": <epoch of its newest reopened event>} from the ingest record; {} when
-# it cannot be read, so merged_open_rows then counts every reopened row too (an over-count, never a hidden lost close)
+# it cannot be read, so merged_open_rows then counts every reopened row too (an over-count, never a hidden lost close).
+# The record is this host's only: a reopen another host wrote is read from the row's reopened: marker token instead.
 row_reopens() {
   [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
   { grep -h '"action":"reopened"' "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
@@ -230,6 +231,8 @@ chain_links() {
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
+    # a row'"'"'s reopened:<UTC second> marker token, which notes ptask reopen stamps in the shared store; 0 if none
+    def reopened_at: ((.marker // "") | capture("reopened:(?<t>[^ ]+)") | .t | strptime("%Y-%m-%dT%H:%M:%SZ") | mktime)? // 0;
     ($b[0].open_of? // null) as $parents | $r[0] as $reopens
     # a parent id -> the newest day a child of it was done in the window (the feed'"'"'s done rows; a dup close took no work)
     | (reduce (($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
@@ -253,7 +256,7 @@ chain_links() {
           | $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
             | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
-                and ($f == null or (($reopens[.] // 0) <= $f
+                and ($f == null or (([$reopens[.] // 0, ($open[.] | reopened_at)] | max) <= $f
                   and ($open[.].requested != true
                     or ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F")))))))) | length end))",
       "ownerless_running=\(n(if $a == null then null

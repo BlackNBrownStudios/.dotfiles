@@ -577,6 +577,14 @@ LIB
   open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
   check 'merged_open_rows 1 (max 0)'
   rm -f "$BENCH_INGEST"
+  # a reopen another host wrote is not in this host's record: the row's reopened: marker token says it (ar-6521:
+  # the workstation reopened ar-4272, razer-laptop's count read a lost close); one stamped before the finish counts
+  stamped() { jq -c --arg m "id:g-2 reopened:$1" '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], marker: $m}]' "$BJSON.ok" > "$BJSON"; }
+  stamped 2026-11-04T12:00:30Z; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  stamped 2026-11-04T11:59:59Z; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  check 'merged_open_rows 1 (max 0)'
   open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
