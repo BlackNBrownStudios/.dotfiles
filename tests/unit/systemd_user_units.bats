@@ -3,7 +3,8 @@
 # (LoadState=not-found), so After= or Wants= on either in a user unit is a no-op that reads like a
 # network wait. A unit whose boot run would leave a wrong result standing waits with
 # ExecStartPre=-/usr/bin/nm-online, as session-snapshot-up.service does; one its timer or Restart=
-# retries within minutes needs no wait.
+# retries within minutes needs no wait. A unit that discards stdout keeps stderr in the journal, and
+# environment.d gives every unit ~/.local/bin on PATH.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -28,4 +29,21 @@ setup() {
 @test "the fleet-pulse enroller writes no system network target into its unit" {
   run grep -nE "$DEAD" "$ROOT/.local/src/fleet-pulse/enroll.sh"
   assert_output ""
+}
+
+@test "a user unit that sends stdout to null sends stderr to the journal" {
+  run bash -c 'for f in "$1"/.config/systemd/user/*.service; do
+    [ -f "$f" ] && grep -q "^StandardOutput=null" "$f" && ! grep -q "^StandardError=" "$f" && echo "${f##*/}"; done; true' _ "$ROOT"
+  assert_output ""
+}
+
+@test "environment.d puts ~/.local/bin first on the user manager PATH" {
+  run grep -E '^PATH=' "$ROOT/.config/environment.d/10-path.conf"
+  assert_output 'PATH=${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}'
+  gen=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
+  [ -x "$gen" ] || skip "no systemd environment generator on this host"
+  d="$BATS_TEST_TMPDIR/cfg"; mkdir -p "$d/environment.d"
+  cp "$ROOT/.config/environment.d/10-path.conf" "$d/environment.d/"
+  run env -i HOME=/home/u PATH=/usr/local/bin:/usr/bin XDG_CONFIG_HOME="$d" "$gen"
+  assert_line 'PATH=/home/u/.local/bin:/home/u/.cargo/bin:/usr/local/bin:/usr/bin'
 }
