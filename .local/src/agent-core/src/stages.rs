@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 pub struct StateDef {
     pub id: String,
     pub label: String,
+    /// The short word a bar chip shows for the state (`Q`, `Done`). A state with none is not on the
+    /// chain: `waiting` is Needs', so it has no chip.
+    #[serde(default)]
+    pub chip: String,
 }
 
 /// One fleet-owned arrow: from a state (or a point, `want`) to a state, switched by its `hold`.

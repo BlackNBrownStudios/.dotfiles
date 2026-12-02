@@ -109,7 +109,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   bar     what the queue and sessions chip hovers lay out as {as_of, sessions, ready,
-          candidates, drain, errors} (hub_core::bar): live sessions worst first, the items ready
+          candidates, drain, hosts, chain, errors} (hub_core::bar); chain is one node per stage
+          (In, Board, Q, sessions, CI, Done) with its count, tone and dropdown rows. Also: live
+          sessions worst first, the items ready
           to start in start order, the top cleared board candidates; agent-mqtt-publish sends it
           retained as summary/bar. A source it could not read is in errors and the exit is still 0
   briefing the human overview (what needs you, what landed, a line per project, builds and
