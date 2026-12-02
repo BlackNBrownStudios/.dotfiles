@@ -30,13 +30,16 @@ let settingsToastTimer = 0;
 
 // A hold and its release are rows of the typed action table (hub_core::action_table), not routes of
 // their own: `/api/action/<LIVE_ACTIONS[kind]>`.
-const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release" };
+const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release", "stage-hold": "hold-set", "stage-release": "hold-release" };
 const LIVE_ROUTES = { pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
 // What stops work or silences a check asks twice.
-const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
+const LIVE_ASKS = new Set(["pause", "release", "stage-hold", "stage-release", "watch-pause"]);
 const liveReq = (kind, arg) => ({
   hold: () => ({ target: (slive.draft.holdResource || "").trim() || "dispatch", hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
   release: () => ({ target: arg }),
+  // A stage's Hold takes the hours and reason from the Hold form under Holds.
+  "stage-hold": () => ({ ...liveReq("hold"), target: arg }),
+  "stage-release": () => ({ target: arg }),
   pause: () => ({ reason: slive.draft.pauseReason.trim() }),
   resume: () => ({}),
   mode: () => ({ mode: arg }),
@@ -46,7 +49,7 @@ const liveReq = (kind, arg) => ({
   unquarantine: () => ({ name: arg }),
 })[kind]();
 // The section a write's refusal shows under.
-const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
+const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind.startsWith("stage") ? "stage" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
 
 // A button, or for a dangerous one its second click: "Sure?" with a way out.
 function liveButton(kind, arg, label, cls = "btn") {
@@ -67,6 +70,7 @@ const LIVE_TOAST = {
     return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
   hold: (w, arg, req) => (w?.holds?.error ? null : { text: `${req.target === "dispatch" ? "Dispatch" : req.target} held for ${req.hours} hours (was ${req.target === "dispatch" ? "running" : "free"}).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } }),
+  "stage-hold": (w, arg, req) => (w?.stages?.error ? null : { text: `Stage ${arg} held for ${req.hours} hours (was running).`, undo: { kind: "stage-release", arg, body: { target: arg } } }),
   resume: (w) => {
     const p = w?.pause;
     if (!p || p.error || !p.paused) return null;
@@ -108,9 +112,8 @@ function settingsMode(m) {
   const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${slive.busy === `mode:${name}` ? " disabled" : ""}>${esc(label)}</button>`;
   const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
   const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
-  const held = m.dispatch_held_by ? `<div class="warn">Dispatch is held by ${esc(m.dispatch_held_by)}.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
-    `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${held}${liveMsg("mode")}` +
+    `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${liveMsg("mode")}` +
     `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div></div>`;
 }
 
@@ -124,12 +127,26 @@ function settingsHolds(h) {
   const table = h.rows.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">Nothing is held.</div>`;
-  const note = h.dispatch_held
-    ? `<div class="muted">${h.rows.some((r) => r.resource === "dispatch" && r.can_release) ? "Dispatch is held: release it above to start sessions again." : "Dispatch is held by a session's claim: its holder releases it."}</div>`
-    : "";
-  const form = note + `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="dispatch" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
+  const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="dispatch" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
+}
+
+// Each pipeline stage's switch (hub_core::stage_switch): one row per stage of the registry, held or
+// running. Hold and Release write the stage's agent-hold resource, the one `stage_held` reads.
+function settingsStages(s) {
+  if (!s.rows.length) return liveRead("the stage registry", s.error || "it lists no stage");
+  const rows = s.rows.map((r) => {
+    const h = r.held;
+    const state = s.error ? `<span class="bad">unknown</span>` : h ? `<span class="warn">held</span>` : "running";
+    const act = s.error ? "" : !h ? liveButton("stage-hold", r.hold, "Hold") : h.can_release ? liveButton("stage-release", r.hold, "Release") : `<span class="muted">its holder releases it</span>`;
+    return `<tr>${labelCell("stage", esc(r.stage), "n")}${labelCell("from -> to", esc(r.path), "muted")}${labelCell("state", state)}` +
+      `${labelCell("by", esc(h?.by || "-"), "muted")}${labelCell("since", esc(h?.since || "-"), "n")}${labelCell("until", esc(h?.until || "-"), "n")}` +
+      `${labelCell("why", esc(h ? shownFull(h.reason) : ""), "wrap")}${labelCell("", act)}</tr>`;
+  }).join("");
+  return (s.error ? `<div class="panel down">${esc(s.error)}: every stage reads as stopped.</div>` : "") +
+    `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">stage</th><th>from -&gt; to</th><th data-role="glance">state</th><th>by</th><th data-role="glance">since</th><th>until</th><th>why</th><th></th></tr>${rows}</table></div>` +
+    liveMsg("stage") + `<div class="muted fold">A stage's Hold lasts the hours, with the reason, set in the Hold form under Holds; the same resource as <code>agent-hold set &lt;stage&gt;</code>.</div>`;
 }
 
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
@@ -155,10 +172,12 @@ async function settingsRenew() {
 }
 
 function settingsSwitches(d) {
-  const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
-  const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
+  const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn") || d.stages.rows.some((r) => r.held);
+  const bad = [d.pause.error, d.mode.error, d.holds.error, d.stages.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() +
+    secHead("settings-stages", "Stages", d.stages.rows.length || null, d.stages.error ? "bad" : d.stages.rows.some((r) => r.held) ? "warn" : "", "h3") + settingsStages(d.stages) +
+    secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
 // A red watch's quarantine, held by its owner until a time, or the form to take one: how long, and what the red waits on (the CLI refuses one with no reason).
