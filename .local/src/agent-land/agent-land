@@ -54,7 +54,8 @@
 # item and the next run makes that final landing; one whose item holds a pending ask waits on it
 # instead, and the answer requeues it (fleet-dispatch settle_partial).
 # A full landing is refused, before anything is touched, while another open PR on GitHub or Forgejo (searched from a landing on either) names the item
-# on its first "Item:" line, recorded on the item or not: that PR's landing closes it (split_gate).
+# on its first "Item:" line, recorded on the item or not: that PR's landing closes it (split_gate); so is one
+# the item's own plan (_live/<item>.md, or a --plan pointer stub) names as <owner>/<repo>#N, <repo>#N or a URL (plan_pr_gate).
 # A PR on Forgejo (a checkout that commits the mirror marker, forge_canonical, or whose origin is on a
 # host SO_FORGEJO_HOSTS lists: home-config, bnb-game-servers) runs the same steps through that host's
 # API instead of gh (lib/forge.sh, the one forge adapter: pr_view, pr_edit_body, pr_wait_checks,
@@ -444,7 +445,7 @@ if [ "$dry" -eq 1 ]; then
     echo "item: agent-queue set $item partial=yes once #$pr is merged; record pr=$pr merged=<sha> beside earlier PRs, leave the item open"
     echo "board: left open until the final landing"
   else
-    echo "split: gh search prs --owner <owner> --state open --match body -- \"Item: $item\" (a GitHub PR), and Forgejo repos/issues/search?type=pulls&state=open&owner=<owner> when SO_FORGEJO_HOSTS lists a host  (before anything is touched: another open PR whose first Item: line names $item refuses this full landing; land #$pr --partial)"
+    echo "split: gh search prs --owner <owner> --state open --match body -- \"Item: $item\" (a GitHub PR; and every open PR, --limit $OPEN_PRS_MAX, when the plan names one), and Forgejo repos/issues/search?type=pulls&state=open&owner=<owner> when SO_FORGEJO_HOSTS lists a host  (before anything is touched: another open PR whose first Item: line names $item, or that $PLAN_STORE/_live/$item.md or a --plan stub names as <repo>#N, refuses this full landing; land #$pr --partial)"
     dry_watch=$(json_watch "$it")
     [ -z "$dry_watch" ] || echo "watch: watch-companion-loop resolve $dry_watch --pr <owner>/<repo>#$pr  (a red item closes ok only once its probe passes)"
     echo "item: agent-queue set $item pr=$pr merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/$pr/files | agent-queue attribute $item && agent-queue move $item done --status ok"

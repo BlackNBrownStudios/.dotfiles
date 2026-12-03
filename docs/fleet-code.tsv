@@ -270,6 +270,8 @@ agent-land	pr_statuses	.local/src/agent-land/lib/forge.sh
 agent-land	pr_post_status	.local/src/agent-land/lib/forge.sh
 agent-land	pr_open_naming	.local/src/agent-land/lib/forge.sh
 agent-land	fj_open_prs	.local/src/agent-land/lib/forge.sh
+agent-land	gh_open_prs	.local/src/agent-land/lib/forge.sh
+agent-land	pr_open_listed	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs	.local/src/agent-land/lib/forge.sh
 agent-land	pr_checks_read	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs_read	.local/src/agent-land/lib/forge.sh
@@ -316,6 +318,10 @@ agent-land	json_watch	.local/src/agent-land/lib/gates.sh
 agent-land	watch_gate	.local/src/agent-land/lib/gates.sh
 agent-land	unlisted_repo	.local/src/agent-land/lib/gates.sh
 agent-land	split_gate	.local/src/agent-land/lib/gates.sh
+agent-land	split_refuse	.local/src/agent-land/lib/gates.sh
+agent-land	pr_forge	.local/src/agent-land/lib/gates.sh
+agent-land	plan_pr_gate	.local/src/agent-land/lib/gates.sh
+agent-land	plan_pr_refs	.local/src/agent-land/lib/gates.sh
 agent-land	once_done	.local/src/agent-land/lib/item.sh
 agent-land	item_pr_gate	.local/src/agent-land/lib/item.sh
 agent-land	set_row	.local/src/agent-land/lib/item.sh
