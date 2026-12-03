@@ -233,7 +233,7 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
 /// first: their sessions are in no row, so with no live row at all it has no count to show, never
 /// a 0 (dashboards.md rule 6). A list and not `error`, which would drop the count of every machine
 /// that did answer from the figures (`widget_doc::figures`) while one laptop sleeps.
-fn unread(mut c: Card, silent: &[String]) -> Card {
+fn with_unread(mut c: Card, silent: &[String]) -> Card {
     if silent.is_empty() {
         return c;
     }
@@ -1438,7 +1438,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
-            unread(sessions(s), r.silent)
+            with_unread(sessions(s), r.silent)
         }),
         one(r.infra, "ci", "CI", ci),
         done_today,
