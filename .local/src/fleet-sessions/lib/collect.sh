@@ -101,18 +101,21 @@ collect_fields() {
   # The separator is a unit separator, not a tab: read collapses an empty tab-separated field and
   # shifts every later one left, so a park ledger with no cwd put plan_file's "-" in ctx and
   # json_rows died on it (ar-1500). A number a source left empty or null is 0.
-  IFS=$'\x1f' read -r target pane status plan sid cwd since ctx planf started cpid host cwin shown mman < <(jq -r '
+  IFS=$'\x1f' read -r target pane status plan sid cwd since ctx planf started cpid host cwin shown mman wwait < <(jq -r '
     def s: (. // "") | tostring | gsub("[\n\u001f]"; " ");
     def n: tonumber? // 0;
     [(.target | s), ((.pane // "") | sub(".*/"; "") | s), (.status | s),
     (if .plan_mode then 1 else 0 end), (.session_id | s), (.cwd | s), (.idle_since | n), (.context_tokens | n),
     (.plan_file | s | if . == "" then "-" else . end), (.started_at | s | if . == "" then "-" else . end), (.pid | n),
     (.host | s | if . == "" then "-" else . end),
-    (.context_window | n), (if .attached then 1 else 0 end), (if .manual_mode then 1 else 0 end)] | join("\u001f")' <<<"$line")
+    (.context_window | n), (if .attached then 1 else 0 end), (if .manual_mode then 1 else 0 end),
+    (if (.host | s) != "" and (.wait | type) == "object" then .wait | tojson else "" end)] | join("\u001f")' <<<"$line")
   # A worker's session: its cwd, pid, plan file and panes are paths and ids on that machine, so
   # nothing here reads them (a worktree of the same name here is another session's). Its row says
   # what its agent-panel says; its PR is its queue item's.
   [ "$host" = - ] || planf=-
+  # wwait, the last field: a worker row's live processes, read on the worker (wp_wait); empty for a local row, which
+  # reads /proc here.
   edited="$(jq -r '.edited_files // [] | .[]' <<<"$line")"
   # read splits on tabs and collapses an empty field, so every text field here is - when empty.
   IFS=$'\t' read -r transcript work jobs human parked compactions topic doing said gate test ojob acct mdl harn < <(jq -r '
@@ -132,10 +135,11 @@ collect_waits() {
   # The mode itself still keeps the session open (the close verdict's in_plan_mode, ask 4RSfMg).
   inplan="$plan"
   if [ "$plan" = 1 ] && { [ "$status" != waiting ] || [[ "$doing" != ExitPlanMode* ]]; }; then plan=0; fi
-  # A gate or test running in the worktree is a wait whatever the transcript's open job says.
+  # A gate or test running in the worktree is a wait whatever the transcript's open job says. A worker's row reads the
+  # processes its worker listed (wwait); watched_gate and self_wait read a transcript and a process tree only this machine has.
   live=""
-  if [ "$host" = - ] && [ "$status" = shell ] && { [ "$ojob" = jobs ] || [ "$ojob" = none ] || [ "$ojob" = gate ]; }; then
-    live="$(live_wait "$cwd" "$cpid")"; [ -n "$live" ] || [ "$ojob" = gate ] || live="$(watched_gate "$transcript" "$cwd")"
+  if { [ "$host" = - ] || [ -n "$wwait" ]; } && [ "$status" = shell ] && { [ "$ojob" = jobs ] || [ "$ojob" = none ] || [ "$ojob" = gate ]; }; then
+    live="$(live_wait "$cwd" "$cpid" "$wwait")"; [ -n "$live" ] || [ "$ojob" = gate ] || [ "$host" != - ] || live="$(watched_gate "$transcript" "$cwd")"
     # watched_gate: a pgrep loop on a gate outside the claude's tree is its wait (ar-2121); a transcript job that already reads gate keeps its class: the probes only add the queue case
     [ "$ojob" != gate ] || [ "$live" = queue ] || live=""
     ojob="${live:-$ojob}"
@@ -152,8 +156,8 @@ collect_waits() {
   landed="$(jq -r 'if any(.state == "MERGED") and all(.state != null and .state != "OPEN")
     then map(select(.state == "MERGED") | "#\(.number)") | join(",") else "-" end' <<<"$prs")"
   tsess="${target#*/}"; tsess="${tsess%:*}"
-  idle=$(( (now - since) / 60 )); dlive="$(detached_gate "$host" "$status" "$idle" "$ojob" "$cwd" "$cpid" "$target" "$panel")"; detached="${dlive:+none}"; ojob="${dlive:-$ojob}"
-  bidle="$(gate_log_idle "$host" "$([ -n "$dlive" ] && echo detached || echo "$status")" "$ojob" "$cwd" "$idle" "$transcript")"; age=-; [[ "$started" =~ ^[0-9]+$ ]] && age=$(( (now - started) / 60 ))
+  idle=$(( (now - since) / 60 )); dlive="$(detached_gate "$host" "$status" "$idle" "$ojob" "$cwd" "$cpid" "$target" "$panel" "$wwait")"; detached="${dlive:+none}"; ojob="${dlive:-$ojob}"
+  bidle="$(gate_log_idle "$host" "$([ -n "$dlive" ] && echo detached || echo "$status")" "$ojob" "$cwd" "$idle" "$transcript" "$wwait")"; age=-; [[ "$started" =~ ^[0-9]+$ ]] && age=$(( (now - started) / 60 ))
 }
 
 # collect_asks: the session's queue item, its own asks, and a handed-off doc ask (locals solo item are the caller's).
@@ -349,7 +353,7 @@ collect_activity() {
 # collect_wait: what an open PR waits on, and the landing queue's wait and depth.
 collect_wait() {
   { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qrow" "$islugs" "$mh")
-  if [ "$host" = - ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr < <(queue_wait_of "$cwd" "$cpid" "$gd"); fi
+  if { [ "$host" = - ] || [ -n "$wwait" ]; } && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr < <(queue_wait_of "$cwd" "$cpid" "$gd" "$wwait"); fi
   if [ "$g" = 1 ] && [ "$gd" != - ] && [ -n "$FLEET_QUEUE_LABEL" ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then
     qdepth="$(pr_queue_depth "$gd")"; qdepth="${qdepth:--}"
   fi
@@ -432,7 +436,7 @@ collect() {
     rm -f "$CACHE/blind_row"
     local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv bucket fact edited \
           pdone ptotal pnext phases fin started age oid askids blk transcript prs \
-          work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached
+          work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait
     collect_fields
     collect_waits
     local solo item
