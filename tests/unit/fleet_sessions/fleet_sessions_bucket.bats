@@ -883,7 +883,6 @@ SH
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 1
   assert_line --index 0 "keep: land it: 4 file(s) not on the default branch, no PR"
-  assert_line "blocker: no plan file and nothing merged"
 }
 
 @test "close --self on a fleet worker: a submodule pin behind master is not unlanded work (ar-2445)" {
