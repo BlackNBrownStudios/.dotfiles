@@ -235,7 +235,14 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # never is) it is merged up and re-checked until a run proves the merged tree, FJ_CATCHUP_MAX runs at
 # most (AGENT_LAND_FJ_CATCHUP_MAX); a base still moving after them exits 3 with nothing merged, the
 # safe side of a busy base: a re-run starts the count again, and master stays green.
+# On GitHub, landers on one base take turns (landing_turn, ar-7346), since each merge-up's run was
+# outrun by another landing in turn (#3511, 13 merge-ups): on a strict base no merge-up is pushed while
+# another PR up to date with it has checks pending; on any other, a merge-up after green checks for a base that changed
+# lines near the head's own carries LANDING_TRAILER, and no other lander lands or merges up while such
+# a head that shares a file with it is in its checks. Auto-merge cannot stand in: GitHub never updates
+# a branch a strict base outran, and unity-core-playground, the strict base, does not allow it.
 CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0 FJ_CATCHUP_MAX=${AGENT_LAND_FJ_CATCHUP_MAX:-3}
+LANDING_TRAILER='Landing: agent-land'
 
 LAND_ARGV=("$@") LAND_T0=$SECONDS
 stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" dry=0 partial=0 method=--squash admin=() ran_checks='' verdict='' vnote=''
@@ -424,7 +431,7 @@ if [ "$dry" -eq 1 ]; then
   [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read, and one that changes gate-guard.yml, has a changed line naming one of WORKFLOW_HUMAN's words (secrets, permissions, a write grant, the token, a privileged trigger), or a file with no patch stops here, before the checks, exit $HUMAN_MERGE: agent-queue set $item pr=<it> pr_owner=human, agent-queue move $item review, unless the landing is --partial or the item is done or records another PR; the human merges it; any other waits on a second agent at validate; files or patches it cannot read refuse)"
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Dup: <row id> <name>...\" line (a copy only) names an open or started row that names each one)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES)"
-  echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them a GitHub base without strict checks lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head)"
+  echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them a GitHub base without strict checks lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head; first, while another PR's landing is in flight on that base (gh pr list --base <base> --json number,isDraft,headRefOid,statusCheckRollup), it waits for that one: on a strict base before a merge-up, on any other before landing or merging up beside a merged-up head carrying $LANDING_TRAILER that shares a file)"
   [ -z "$verdict" ] || echo "verdict: gh api repos/<owner>/<repo>/statuses/\$(git rev-parse HEAD) -X POST -f state=<success|failure> -f context=$REVIEW_CONTEXT -f description=\"<validate item>: <note>\"  (only from the session of $item's validate item, at the head it names; a fail sends $item back to the queue and stops)"
   [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time, landed behind only when moved_misses_pick clears it; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge_work_level, gh pr view $pr --json labels, the tier-3 sample  (critical, gate-change or one tier-3 item in $REVIEW_SHARE: merges only on a success $REVIEW_CONTEXT status from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"

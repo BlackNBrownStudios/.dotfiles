@@ -497,6 +497,86 @@ base_touches_head() {
   echo "it changes files the head changes ($(paste -sd, - <<<"${near%$'\n'}" | sed 's/,/, /g'))"
 }
 
+# own_files <rev>: the files <rev> changes since it last had <base>.
+own_files() {
+  local mb
+  mb=$(git merge-base "$1" "$remote/$base" 2>/dev/null) || return 1
+  git diff --name-only --no-renames "$mb" "$1" 2>/dev/null
+}
+
+# landing_marked <rev>: <rev> is a merge-up catch_up pushed for a base that changed lines near the head's own (LANDING_TRAILER).
+landing_marked() { git log -1 --format=%B "$1" 2>/dev/null | grep -qxF "$LANDING_TRAILER"; }
+
+# landing_blocker <merge-up|land> <strict yes|no>: prints the landing in flight on <base> that this
+# step would make stale ("#<n>, <why>"), or fails when there is none. Strict: an open PR up to date
+# with <base> whose checks are pending lands first, and a merge-up beside it would be outrun. Not
+# strict: a marked head (landing_marked) in its checks that shares a file with this head's own
+# changes; a marked head of this PR lands without waiting, since it already lost one race and is green.
+landing_blocker() {
+  local n oid own='' shared list
+  if [ "$2" = no ]; then
+    [ "$1" = merge-up ] || ! landing_marked HEAD || return 1
+    own=$(own_files HEAD) && [ -n "$own" ] || return 1
+  fi
+  list=$(pr_open_pending) && [ -n "$list" ] || return 1
+  while read -r n oid; do
+    git cat-file -e "$oid^{commit}" 2>/dev/null || git fetch -q "$remote" "$oid" 2>/dev/null || continue
+    if [ "$2" = yes ]; then
+      git merge-base --is-ancestor "$remote/$base" "$oid" 2>/dev/null || continue
+      echo "#$n, up to date with $remote/$base with its checks pending,"
+      return 0
+    fi
+    landing_marked "$oid" || continue
+    shared=$(grep -xFf <(own_files "$oid") <<<"$own" | awk 'NR <= 3' | paste -sd, - | sed 's/,/, /g') || true
+    [ -n "$shared" ] || continue
+    echo "#$n, a merged-up head in its checks that changes files this head changes ($shared),"
+    return 0
+  done <<<"$list"
+  return 1
+}
+
+# landing_turn <merge-up|land>: landers on one GitHub base take turns (ar-7346). While landing_blocker
+# names a landing in flight, this one waits for it: a merge-up or a landing now would make that
+# head's run stale, and on a busy base each lander then outran the other's run in turn (#3511 merged
+# main up 13 times). GitHub sends no event when another PR's checks finish, so it polls every
+# CHECKS_POLL, up to CHECKS_WAIT_TIMEOUT over all of this run's turn waits (turn_t0, from the first),
+# then goes on as if nothing was in flight and waits no more (turn_spent); a dispatched session hands
+# off at HANDOFF_AFTER (wait_handoff). Status 0 when it waited, since the base may have moved.
+landing_turn() {
+  [ -z "$fj" ] && [ -z "${turn_spent:-}" ] || return 1
+  local s=no who seen=''
+  ! strict_checks || s=yes
+  [ "$s" = no ] || [ "$1" = merge-up ] || return 1
+  while who=$(landing_blocker "$1" "$s"); do
+    [ "$who" = "$seen" ] || echo "fetch: $who lands first; waiting for it before this $1"
+    seen=$who
+    : "${turn_t0:=$SECONDS}"
+    if [ $((SECONDS - turn_t0)) -ge "$CHECKS_WAIT_TIMEOUT" ]; then
+      echo "fetch: still in flight after ${CHECKS_WAIT_TIMEOUT}s of waits for a turn; going on without it"
+      turn_spent=1
+      break
+    fi
+    wait_handoff
+    sleep "$CHECKS_POLL"
+  done
+  [ -n "$seen" ]
+}
+
+# pr_await_mergeable: GitHub works out whether a pushed head merges after the push and refuses the
+# merge until then ("not mergeable"). No event says when, so the PR is polled at the checks cadence
+# until it reads this head with a known answer; the merge step reports what it ends up refusing.
+pr_await_mergeable() {
+  local head try
+  head=$(git rev-parse HEAD)
+  for ((try = 1; try <= CHECKS_TRIES; try++)); do
+    case "$(pr_view headRefOid,mergeable '.headRefOid + " " + .mergeable' 2>/dev/null)" in
+    "$head UNKNOWN" | "") ;;
+    "$head "*) break ;;
+    esac
+    sleep "$CHECKS_POLL"
+  done
+}
+
 # head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
 # the side that merges up as before).
 head_checks_red() {
@@ -564,11 +644,13 @@ catch_up() {
   local out behind
   out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
   behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
+  # A landing or merge-up that would outrun another PR's in-flight run waits its turn, then reads the base again.
+  [ "${1:-}" != after ] || ! landing_turn land || { catch_up "$@"; return; }
   if [ "$behind" -eq 0 ]; then
     [ "${1:-}" = before ] || echo "fetch: current with $remote/$base"
     return 0
   fi
-  local why=''
+  local why='' mark=()
   if [ "${1:-}" = after ]; then
     if [ -z "$fj" ] && [ "${2:-0}" -ge "$CATCHUP_WAITS" ]; then
       why='during the checks on the merged-up head'
@@ -606,12 +688,14 @@ catch_up() {
       exit 3
     fi
     echo "fetch: $remote/$base moved on by $behind $why, but $shared; merging it up and re-checking"
+    mark=(-m "Merge $remote/$base into $head_ref" -m "$LANDING_TRAILER")
   fi
+  ! landing_turn merge-up || { catch_up "$@"; return; }
   # Before the merge, so a refusal leaves the checkout as it was. A fork head is not origin's branch.
   [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
   local pre
   pre=$(git rev-parse HEAD)
-  if ! out=$(git merge -q --no-edit "$remote/$base" 2>&1); then
+  if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
     git merge --abort >/dev/null 2>&1 || true
     printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
     land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
@@ -628,18 +712,7 @@ catch_up() {
   out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || fail push "$(lastline "$out")"
   echo "fetch: merged $remote/$base ($behind behind) into the head and pushed it"
   [ -z "$subs" ] || printf '%s\n' "$subs"
-  # GitHub works out whether a pushed head merges after the push and refuses the merge until then
-  # ("not mergeable"). No event says when, so the PR is polled at the checks cadence until it
-  # reads this head with a known answer; the merge step reports what it ends up refusing.
-  local head try
-  head=$(git rev-parse HEAD)
-  for ((try = 1; try <= CHECKS_TRIES; try++)); do
-    case "$(pr_view headRefOid,mergeable '.headRefOid + " " + .mergeable' 2>/dev/null)" in
-    "$head UNKNOWN" | "") ;;
-    "$head "*) break ;;
-    esac
-    sleep "$CHECKS_POLL"
-  done
+  pr_await_mergeable
   [ "${1:-}" = before ] || echo "checks: waiting on them for the pushed head"
   return 1
 }

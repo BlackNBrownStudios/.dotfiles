@@ -76,6 +76,20 @@ pr_merge() {
   fj_send POST "pulls/$pr/merge" "$(jq -nc --arg do "${method#--}" --arg h "$1" '{Do: $do, head_commit_id: $h}')"
 }
 
+# pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a
+# check run not completed, a status posted pending, or no check on the head yet (a push seconds old
+# registers its runs after it). EXPECTED, a required status nobody has posted, may wait on a person,
+# so it is not in flight. One "<number> <head oid>" a line (landing_turn). GitHub only.
+pr_open_pending() {
+  [ -z "$fj" ] || return 0
+  local out
+  out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
+    | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
+        (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
+    | "\(.number) \(.headRefOid)"' <<<"$out"
+}
+
 # pr_files: the PR's changed paths, one a line, a rename's old path too (moving a file out of a
 # Judge authority name is critical, validate_gate).
 pr_files() {
