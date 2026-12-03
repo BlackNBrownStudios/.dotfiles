@@ -42,17 +42,19 @@ admission_held() {
   echo '[]'
 }
 
-# room_victims <rank> [<n>] -> the runnable items a return may take to make room, last-ranked first, one slug a line, at
-# most <n>: none ranked above <rank> (prio_rank, 0 takes any). Never chosen: a held item (it takes no room), urgent or red
+# room_victims <rank> [<n>] [pulls] -> the runnable items a return may take to make room, last-ranked first, one slug a line,
+# at most <n> (empty: all): none ranked above <rank> (prio_rank, 0 takes any); with `pulls`, only the board's own pulls
+# (from board:), so a trim never undoes an add the cap exempts (trainee, canary, auto:*, a land step's item:). Never chosen: a held item (it takes no room), urgent or red
 # work, the human's (human_work), an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:,
 # salvage:, handoff:; the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item): its phases go in
 # past the cap (a --plan, a phase pull), and a returned one waits on its row behind dispatch's fill, which stops at the
 # cap, so its chain stops there; nor a slug in AQ_ROOM_KEEP. make_room and cmd_trim choose by it.
 room_victims() {
   local cands c f k=0
-  cands="$(collect queued | jq -r --argjson pr "$1" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " '
+  cands="$(collect queued | jq -r --argjson pr "$1" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " --arg pulls "${3:-}" '
     ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
     | [.[] | select(.hold == null and .priority != "urgent" and (.row // "") != "")
+        | select($pulls == "" or ((.from // "") | startswith("board:")))
         | select((" " + (.tags // "") + " ") | test(" (red|requested|#requested) ") | not)
         | select(.from != "human")
         | select(((.open_pr // "") + (.pr // "") + (.salvage // "") + (.handoff // "")) == "")
@@ -109,7 +111,7 @@ make_room() {
 cmd_trim() {
   local cap now r l n v f p k=0 vs=()
   [ $# -eq 0 ] || die "usage: agent-queue trim"
-  cap=$(aq_cap) || die "the queue cap could not be read"
+  cap=$(aq_cap) || return 0   # aq_cap names the fault; admit lets adds in unchecked, so there is no cap to trim to
   [ "$cap" != 0 ] || return 0
   # No more queued files than the cap: nothing can be over it, and no hold is derived (each pass, and every test pass).
   local qf=("$AQ_DIR"/queued/*.md); [ -e "${qf[0]}" ] && [ "${#qf[@]}" -gt "$cap" ] || return 0
@@ -117,18 +119,18 @@ cmd_trim() {
   read -r r l <<<"$now"
   [ "$r" -gt "$l" ] || return 0
   n=$((r - l))
-  mapfile -t vs < <(room_victims 0)
+  mapfile -t vs < <(room_victims 0 "" pulls)
   for v in "${vs[@]}"; do
     [ "$k" -lt "$n" ] || break
     f="$(find_item "$v")"; [ -n "$f" ] || continue
     p="$(fm_get "$f" project)"
     ( AQ_RETURN_QUEUED=1 cmd_return "$v" --why "trimmed to the cap: $r items can start now against a cap of $l" ) >&2 || continue
     [ -z "$(find_item "$v")" ] || continue
-    lock; admission_log "agent-queue:trim" "$p" "$v" "trimmed to the cap" "$r" "$l" returned; unlock
-    k=$((k + 1))
+    k=$((k + 1))   # returned: a lock miss on its log line stops neither the count nor the next return
+    ( lock; admission_log "agent-queue:trim" "$p" "$v" "trimmed to the cap" "$r" "$l" trimmed; unlock ) || true
   done
   [ "$k" -eq 0 ] || echo "trim: returned $k of the $n runnable items over the cap of $l to their board rows"
-  [ "$k" -eq "$n" ] || echo "trim: $((n - k)) stay over the cap of $l: no other runnable item may go back (urgent, red, the human's, a PR, a plan phase or no row)"
+  [ "$k" -eq "$n" ] || echo "trim: $((n - k)) stay over the cap of $l: no other runnable item may go back (only a board pull goes, never urgent, red, the human's, a PR, a plan phase or no row)"
 }
 
 # aq_held_days -> the days the admission log and the held count keep: AGENT_QUEUE_HELD_DAYS (a test's), else the
@@ -218,12 +220,13 @@ admission_exemptions() {
 }
 
 # admission [--json|--exemptions] -> admission_now, the items the cap held and the adds sent to the board (the
-# board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and
-# the items an urgent or red add returned to the board (make_room), so urgent inflation shows.
+# board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, the
+# items an urgent or red add returned to the board (make_room), so urgent inflation shows, and the ones trim
+# returned (trimmed_7d), so an over-cap queue shows apart from it.
 # --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
-  local json='' now r l since held=0 boarded=0 returned=0 day='' cap days
+  local json='' now r l since held=0 boarded=0 returned=0 trimmed=0 day='' cap days
   case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
   cap=$(aq_cap) || die "the queue cap could not be read"
   now="$(admission_now "$cap")" || die "the queue could not be read"
@@ -231,23 +234,24 @@ cmd_admission() {
   days="$(aq_held_days)" || die "the held-days window could not be read"
   since="$(admission_since "$days")"
   if [ -s "$AQ_ADMISSION_LOG" ]; then
-    read -r held boarded returned day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
+    read -r held boarded returned trimmed day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
       def items: map([.project, .slug]) | unique | length;
-      def held: map(select(.why | IN("board-only", "gated", "returned") | not));
+      def held: map(select(.why | IN("board-only", "gated", "returned", "trimmed") | not));
       [.[] | select(.at >= $s)] as $w | [$w[] | select(.at >= $d)] as $x
       | ($w | held | items)
       , ([$w[] | select(.why | IN("board-only", "gated")) | [.project, .slug, .title]] | unique | length)
       , ([$w[] | select(.why == "returned")] | length)
+      , ([$w[] | select(.why == "trimmed")] | length)
       , ({held: ($x | held | items), why: ($x | held | group_by(.why // "cap") | map({key: (.[0].why // "cap"), value: items}) | from_entries)} | tojson)' \
       "$AQ_ADMISSION_LOG" 2>/dev/null | paste -sd' ')
   fi
   if [ -n "$json" ]; then
-    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
+    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson t "${trimmed:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
       --argjson day "${day:-null}" \
-      '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
+      '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, trimmed_7d: $t, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
   else
-    printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work in %s days\n' \
-      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$days"
+    printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work and %s trimmed to the cap in %s days\n' \
+      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "${trimmed:-0}" "$days"
   fi
 }
 

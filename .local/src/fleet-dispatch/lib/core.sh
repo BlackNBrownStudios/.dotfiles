@@ -457,9 +457,10 @@ queue_headroom() {
 # (agent-queue cmd_trim, ar-5767). A failed trim is a line and never stops the pass: admission still holds each add.
 trim_to_cap() {
   local out rc
-  out=$(agent-queue trim 2>/dev/null); rc=$?
-  [ -z "$out" ] || say "$out"
-  [ "$rc" = 0 ] || say "trim: agent-queue trim exited $rc, so the queue may stay over its cap this pass"
+  out=$(agent-queue trim 2>&1); rc=$?   # stderr is each return's lines, and on a failure its reason
+  if [ "$rc" = 0 ]; then
+    out=$(grep '^trim: ' <<<"$out"); [ -z "$out" ] || say "$out"
+  else say "trim: agent-queue trim exited $rc (${out##*$'\n'}), so the queue may stay over its cap this pass"; fi
 }
 
 # low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
