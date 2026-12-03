@@ -723,3 +723,42 @@ routes() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/routes"; export TRIAGE_ROUTES
   run "$SM" standing --strict demo
   assert_failure 2
 }
+
+# A command watch whose probe runs rbw, codex or sops reads what only the tools lease holder has.
+# Without lease: tools it ran on razer-laptop, the fleet holder, and codex-auth paged "login refused"
+# for a login that machine never had (ar-7446).
+command_watch() {
+  cat > "$M" <<EOF2
+name: w
+description: probe
+probe: command
+expect_cmd: $1
+interval: 6h
+expiry: null
+severity: high
+created: 2026-12-03T00:00:00-08:00
+source: agent
+EOF2
+}
+
+@test "a probe that runs codex, rbw or sops needs lease: tools in plain validate" {
+  for cmd in "timeout 60 /usr/bin/codex exec 'OK'" 'K=\$(rbw get mem0-key) && test -n "\$K"' 'sops -d x.secret.yaml | grep -q KEY'; do
+    command_watch "$cmd"
+    run "$SM" validate "$M"
+    assert_failure
+    assert_output --partial "add 'lease: tools'"
+  done
+}
+
+@test "the same probes validate with lease: tools" {
+  command_watch "timeout 60 /usr/bin/codex exec 'OK'"
+  echo 'lease: tools' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+}
+
+@test "a tool name inside another word is not a tools call" {
+  command_watch 'test -x ./rbw-sync && codex-lint --help && my-sops-check run'
+  run "$SM" validate "$M"
+  assert_success
+}
