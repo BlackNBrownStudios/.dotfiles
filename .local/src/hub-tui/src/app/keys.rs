@@ -661,6 +661,7 @@ impl App {
         let merged = hub_core::phone::merged_today();
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
+            silent: &self.controls.silent,
             board: self
                 .tasks
                 .as_ref()

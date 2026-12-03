@@ -43,6 +43,8 @@ pub(crate) struct Read {
     state: Vec<Value>,
     buckets: Vec<String>,
     errors: Vec<String>,
+    /// The machines that did not answer the pass (`session_table::silent`), also in `errors`.
+    pub(crate) silent: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -123,7 +125,8 @@ impl Cache {
                     rows,
                     state,
                     buckets: vocab.buckets().to_vec(),
-                    errors: feed.errors.into_iter().chain(silent).collect(),
+                    errors: feed.errors.into_iter().chain(silent.clone()).collect(),
+                    silent,
                 }
             })
             .await

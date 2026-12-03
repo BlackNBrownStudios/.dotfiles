@@ -10,7 +10,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init
   FLEET_NODE="$REPO_ROOT/.local/bin/fleet-node"
-  unset GH_CONFIG_DIR KUBECONFIG CODEX_HOME RBW_PROFILE
+  unset GH_CONFIG_DIR KUBECONFIG CODEX_HOME RBW_PROFILE SOPS_AGE_KEY_FILE
   export CLAUDE_ACCT_CONFIG="$REPO_ROOT/.config/claude-acct/accounts"
   export CLAUDE_ACCT_TOKEN_DIR="$SANDBOX/tokens"
   # rbw is locked here, so claude-acct reads the copy `token push` leaves in the token dir.
@@ -307,6 +307,32 @@ dot_origin() {
   assert_output --partial 'agent-web is not installed'
   assert_output --partial 'oauth.json'
   assert_output --partial "agent-web's unit and env file are not stowed"
+}
+
+# roster_with_peer <ssh stderr> -> a roster of this node and node2, and an ssh that fails with that line.
+roster_with_peer() {
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n          fleet_harnesses: [codex]\n        node2:\n          ansible_host: 192.0.2.6\n' >"$FLEET_INVENTORY"
+  printf '#!/bin/sh\necho "$*" >>"%s/ssh.log"\necho "%s" >&2\nexit 255\n' "$SANDBOX" "$1" >"$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+}
+
+@test "a roster machine that refuses this node's ssh login is named, and only that one" {
+  lease_ready_all
+  roster_with_peer 'kblack0610@192.0.2.6: Permission denied (publickey,password).'
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "node2 refuses this machine's ssh login"
+  refute_output --partial "node1 refuses"
+}
+
+@test "a roster machine that is down is no need of this node's (the negative control)" {
+  lease_ready_all
+  roster_with_peer 'ssh: connect to host 192.0.2.6 port 22: Connection timed out'
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+  run grep -c '192.0.2.6' "$SANDBOX/ssh.log"
+  assert_output 1
 }
 
 @test "ready with an unknown argument is a usage error, not a full check" {
