@@ -283,10 +283,12 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                 |f: fn(&hub_core::jobpods::Booked) -> String| b.as_ref().map_or("-".into(), f);
             vec![
                 m.host.clone().into(),
-                match &m.rebooted {
-                    Some(r) => cell(format!("{}, {r}", m.state), state),
-                    None => cell(&m.state, state),
-                },
+                cell(
+                    m.rebooted
+                        .as_ref()
+                        .map_or(m.state.clone(), |r| format!("{}, {r}", m.state)),
+                    state,
+                ),
                 b.map_or("-".into(), |b| format!("{:.0}", b.cpu_alloc))
                     .into(),
                 or_dash(|b| b.taken_cell()).into(),

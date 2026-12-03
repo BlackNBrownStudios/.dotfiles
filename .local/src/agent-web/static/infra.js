@@ -135,7 +135,7 @@ const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
   // hub_core::machines::Machine::rebooted: a CI machine's recent boot, amber beside its state.
-  state: (m) => td(m.rebooted || (m.state !== "up" && m.state !== NO_DATA) ? "warn" : m.state === NO_DATA ? "muted" : "",
+  state: (m) => td(m.rebooted ? "warn" : m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn",
     esc(m.rebooted ? `${m.state}, ${m.rebooted}` : m.state)),
   booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
   cpu: (m) => td("m", `${m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)")} ${pct(m.cpu)}`),

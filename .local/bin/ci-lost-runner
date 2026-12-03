@@ -17,8 +17,11 @@
 set -uo pipefail
 
 [ $# -eq 2 ] || { sed -n '/^#   ci-lost-runner/p' "$0" | sed 's/^#   /usage: /' >&2; exit 2; }
+LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
 # shellcheck source=../lib/prom.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/prom.sh"
+. "$LIB/prom.sh"
+# shellcheck source=../lib/pr-ci.sh
+. "$LIB/pr-ci.sh"
 LOST_RUNNER_RE="${LOST_RUNNER_RE-lost communication with the server|runner has received a shutdown signal}"
 repo=$1
 
@@ -40,18 +43,16 @@ machine() {
   printf '%s' "$m"
 }
 
-# boot_epoch <machine> -> its boot epoch, empty when not read. A k8s node is named by its nodename, a
-# runner's host by cc:host_instance's host, so either label matches.
+# boot_epoch <machine> -> its boot epoch from $boots, empty when not read. A k8s node is named by its
+# nodename, a runner's host by cc:host_instance's host, so either label matches.
 boot_epoch() {
-  prom_q 'max by (host, nodename) (node_boot_time_seconds * on (instance) group_left (host) cc:host_instance * on (instance) group_left (nodename) node_uname_info)' |
-    jq -r --arg m "$1" '[.data.result[] | select(.metric.host == $m or .metric.nodename == $m) | .value[1] | tonumber | floor] | max // empty' 2>/dev/null
+  jq -r --arg m "$1" '[.data.result[] | select(.metric.host == $m or .metric.nodename == $m) | .value[1] | tonumber | floor] | max // empty' <<<"$boots" 2>/dev/null
 }
 
-now=$(date +%s)
+now=$(date +%s) boots=''
 for id in ${2//,/ }; do
   [[ $id =~ ^[0-9]+$ ]] || continue
-  lost=$(gh api "repos/$repo/check-runs/$id/annotations?per_page=100" --paginate 2>/dev/null |
-    jq -rs --arg re "$LOST_RUNNER_RE" '[add // [] | .[] | select(.annotation_level == "failure") | .message | select(test($re))] | length > 0' 2>/dev/null)
+  lost=$(pr_ci_failures "$repo" "$id" | jq -r --arg re "$LOST_RUNNER_RE" 'any(test($re))' 2>/dev/null)
   [ "$lost" = true ] || continue
   job=$(gh api "repos/$repo/actions/jobs/$id" --jq '[.name, (.runner_name // ""), (.started_at // ""), (.completed_at // "")] | join("\u001f")' 2>/dev/null) || job=''
   # A unit separator, not a tab: read collapses adjacent tabs, so an empty runner would shift the rest.
@@ -62,6 +63,8 @@ for id in ${2//,/ }; do
     echo "$line; its machine is not known (no kube_pod_info or github_runner_state names it)"
     continue
   fi
+  # Every machine's boot in one read, once: a reboot cuts every job on its machine.
+  [ -n "$boots" ] || boots=$(prom_q 'max by (host, nodename) (node_boot_time_seconds * on (instance) group_left (host) cc:host_instance * on (instance) group_left (nodename) node_uname_info)') || boots=''
   boot=$(boot_epoch "$m")
   if [ -z "$boot" ]; then
     echo "$line on $m, whose boot time was not read"
@@ -69,8 +72,8 @@ for id in ${2//,/ }; do
   fi
   # date -d '' is today's midnight, so an empty time stays empty.
   start='' end=''
-  [ -z "$started" ] || start=$(date -d "$started" +%s 2>/dev/null) || start=''
-  [ -z "$ended" ] || end=$(date -d "$ended" +%s 2>/dev/null) || end=''
+  [ -z "$started" ] || start=$(date -d "$started" +%s 2>/dev/null)
+  [ -z "$ended" ] || end=$(date -d "$ended" +%s 2>/dev/null)
   when="$(date -d "@$boot" '+%b %-d %H:%M') ($(prom_dur $((now - boot))) ago)"
   if [ -z "$start" ]; then
     echo "$line on $m, which booted at $when"
