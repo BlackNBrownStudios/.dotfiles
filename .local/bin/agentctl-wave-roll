@@ -76,22 +76,27 @@ log() {
 # invisible to `git tag` until someone fetches here, and the pass would never roll for it.
 # Tags only (no branches, no working tree), once per repo per pass. A failed fetch still
 # compares against the local tags: that answer is stale, never wrong about what it has seen.
+# From the remote the repo lands on (so_forge_remote, else origin) with the worker's Forgejo bot
+# token when it holds one (so_forgejo_git_env): on razer-laptop, the lease holder, home-config has
+# no origin (its forge remote is `forgejo`; the workstation's origin is a lagging GitHub mirror) and
+# tilecast asked for a username, 2 of 7 fetches failed every pass (ar-7456, 2026-12-03).
 declare -A FETCHED=()
 fetched=0 fetch_failed=0
 fetch_tags() { # $1=project
-  local repo err rc
+  local repo err rc remote
   repo="$(project_repo_path "$1")"
   [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -z "${FETCHED[$repo]:-}" ] || return 0
   FETCHED[$repo]=1
   fetched=$((fetched + 1))
-  err="$(GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$repo" fetch -q --no-write-fetch-head origin \
-    'refs/tags/*:refs/tags/*' 2>&1)" && return 0
+  remote="$(so_forge_remote "$repo" 2>/dev/null)" && remote="${remote%% *}" || remote=origin
+  err="$(so_forgejo_git_env; GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$repo" fetch -q --no-write-fetch-head \
+    "$remote" 'refs/tags/*:refs/tags/*' 2>&1)" && return 0
   rc=$?
   # git's own first line is the cause; dropping it left 2026-11-19's all-9 failure unexplained (ar-3609).
   [ "$rc" != 124 ] || err="timed out after 60s"
   err="${err%%$'\n'*}"
   fetch_failed=$((fetch_failed + 1))
-  log "fetch failed for $repo (${err:-git exit $rc}): comparing against local tags"
+  log "fetch failed for $repo from $remote (${err:-git exit $rc}): comparing against local tags"
 }
 
 # roll PROFILE NAME LEVEL NEXT WHY [TAG]: one roll of the open version $ver through notes-roll
