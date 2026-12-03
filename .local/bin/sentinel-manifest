@@ -37,7 +37,10 @@ Verbs
                  endpoint in expect_cmd, and an aggregation on a Prometheus
                  query it reads by `.result[0]`, and for a standing watch
                  its own triage-routes line (the `fleet-triage triage
-                 --coverage` answer; skipped on a host with no routes file).
+                 --coverage` answer; skipped on a host with no routes file),
+                 and `lease: tools` on a command watch whose kubectl
+                 names an admin context the fleet lanes lack (skipped on
+                 a host with no tools-contexts file).
                  This is a LINT, deliberately not part of plain
                  `validate`: the loop runs `validate` on every pass and sends a
                  manifest that fails it to ERROR *and notifies*, so promoting a
@@ -71,7 +74,8 @@ skills of that system in a tripped watch's red item.
 
 `lease: tools` runs a command probe on the `tools` fleet-lease holder over the fleet ssh path. Plain
 `validate` requires it of an expect_cmd that runs rbw, codex or sops, since the `fleet` holder Sentinel
-runs on may have none of them (ar-7446).
+runs on may have none of them (ar-7446). `validate --strict` also requires it of a kubectl call that
+names an admin context other than home-k3s, read from `~/.config/fleet/tools-contexts` (ar-7447).
 
 `row: <type>(<area>)` is optional: `fleet-triage triage` then files the watch's red as a
 `<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
@@ -730,6 +734,45 @@ def tools_lease_errors(doc):
     ] if tools else []
 
 
+# A literal context: kubectl/k9s --context, helm --kube-context, kubectl config use-context. A name read
+# from a variable or inside a helper is not seen; such a watch writes `lease: tools` by hand.
+KUBE_CONTEXT = re.compile(r"(?:--(?:kube-)?context[\s=]+|\buse-context\s+)['\"]?([A-Za-z0-9._-]+)")
+# The context the fleet lanes' scoped kubeconfig carries on every peer (lib/fleet-kubeconfig.sh). Its
+# read-only grants still cannot exec or read secrets, which this lint does not judge.
+FLEET_CONTEXTS = tuple(os.environ.get("SENTINEL_FLEET_CONTEXTS", "home-k3s").split())
+
+
+def lease_errors(doc):
+    """--strict only: a probe that names an admin context the fleet lanes lack runs on the tools holder.
+
+    Sentinel is a `fleet` lane, and its units read only the scoped home-k3s kubeconfig, so a probe of
+    another context in tools-contexts (the admin ones only the `tools` lease holder has) reads blind
+    wherever the fleet lease sits. pmp-user-type-invariant read TRIP for 13 days on razer-laptop with
+    prod clean (ar-7447). A host with no tools-contexts file (a CI box) cannot tell, so it is skipped.
+    """
+    listed = os.environ.get("FLEET_TOOLS_CONTEXTS_FILE") or os.path.expanduser("~/.config/fleet/tools-contexts")
+    try:
+        with open(listed) as fh:
+            admin = {ln.strip() for ln in fh if ln.strip() and not ln.lstrip().startswith("#")}
+    except OSError:
+        return []
+    admin -= set(FLEET_CONTEXTS)
+    probe = scalar(doc.get("probe"))
+    if probe == "kubectl":
+        ctx = scalar(doc.get("target")).split("/", 1)[0]
+        if ctx in admin:
+            return [f"a kubectl probe of the context {ctx!r} runs where the fleet lease sits, which lacks it; "
+                    "write it as a command probe with `lease: tools` (rollout: `kubectl --context <ctx> -n <ns> rollout status <deploy> --timeout=60s`)"]
+        return []
+    if probe != "command" or scalar(doc.get("lease")) == "tools":
+        return []
+    return [
+        f"expect_cmd names the kubectl context {ctx!r}, which only the tools lease holder has ({listed}); "
+        "add `lease: tools`, or the probe reads blind wherever the fleet lease sits"
+        for ctx in sorted({m.group(1) for m in KUBE_CONTEXT.finditer(scalar(doc.get("expect_cmd")))} & admin)
+    ]
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -741,7 +784,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
+        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))
