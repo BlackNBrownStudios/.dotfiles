@@ -578,6 +578,14 @@ LIB
   refute_output --partial 'board_orphan_started 1'
   BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain
   assert_line 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
+  # a probe that cannot say (only unreadable, or it did not run) is no proof of a sync behind: the row still counts
+  printf '#!/usr/bin/env bash\necho "unreadable: /x/sync.log is missing"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
+  for probe in sync-stub no-such-probe; do
+    BENCH_SYNC_CMD=$probe run "$SUBJECT" chain --check
+    assert_failure 1
+    assert_line 'board_orphan_started 1 (max 0)'
+    assert_line --partial "board_orphan_started: counted, the store sync probe could not say ($probe exit"
+  done
   # current again, the same row counts
   check 'board_orphan_started 1 (max 0)'
   # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
