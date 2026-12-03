@@ -22,8 +22,10 @@
 #       `ready`, and each need of the tools lease as well (`tools` below).
 #   fleet-node tools
 #       whether this machine may take the tools lease, which runs the singleton lanes that need what a
-#       worker lacks: rbw unlocked, a codex login, the sops age key, ansible-playbook (lfs-store) and the admin cluster contexts
-#       (each context in FLEET_TOOLS_CONTEXTS_FILE, default home-k3s, named by the default kubeconfig); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
+#       worker lacks: rbw unlocked, a codex login, the sops age key, ansible-playbook (lfs-store), the admin cluster contexts
+#       (each context in FLEET_TOOLS_CONTEXTS_FILE, default home-k3s, named by the default kubeconfig) and
+#       the mounts a `lease: tools` watch reads (each in FLEET_TOOLS_MOUNTS_FILE, default /mnt/nas/private,
+#       in the mount table); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
@@ -268,6 +270,15 @@ web_needs() {
 # tools_contexts -> the contexts the default kubeconfig must name.
 tools_contexts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_CONTEXTS_FILE" 2>/dev/null || echo home-k3s; }
 
+# The mounts a `lease: tools` Sentinel watch reads, one a line in a file the private overlay may stow; with
+# none, the private NAS share, which holds the off-box backups vaultwarden-backup-fresh checks. No fleet
+# worker mounts it, so razer-laptop, holding `fleet`, read that watch as TRIP for 13 days with every
+# nightly archive on the share (ar-7448).
+: "${FLEET_TOOLS_MOUNTS_FILE:=${XDG_CONFIG_HOME:-$HOME/.config}/fleet/tools-mounts}"
+
+# tools_mounts -> the paths the mount table must name.
+tools_mounts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_MOUNTS_FILE" 2>/dev/null || echo /mnt/nas/private; }
+
 # tools_needs -> one line per thing this machine lacks to take the tools lease. Local reads only: the
 # renewer asks it each minute (fleet-lease), so nothing here may touch the network.
 tools_needs() {
@@ -284,6 +295,16 @@ tools_needs() {
   while read -r ctx; do
     grep -qxF "$ctx" <<<"$have" || echo "no admin kubeconfig context $ctx in ${KUBECONFIG:-$HOME/.kube/config}: home-config docs/host-access.md, Cluster admin from another machine"
   done < <(tools_contexts)
+  # findmnt reads the mount table only, so an autofs mount counts without being woken over the network.
+  local m
+  if ! command -v findmnt >/dev/null 2>&1; then
+    echo "findmnt is not installed, so the tools mounts in $FLEET_TOOLS_MOUNTS_FILE cannot be checked"
+  else
+    while read -r m; do
+      findmnt -rn --mountpoint "$m" >/dev/null 2>&1 ||
+        echo "$m is not mounted (a lease: tools watch reads it): on the workstation it is the $(systemd-escape -p --suffix=automount "$m" 2>/dev/null || echo "$m") unit"
+    done < <(tools_mounts)
+  fi
   return 0
 }
 
