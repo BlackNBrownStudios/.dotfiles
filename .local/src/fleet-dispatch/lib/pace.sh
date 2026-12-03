@@ -195,15 +195,16 @@ held_return() {
 # count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The landing mark (landing_held) names no
 # depth, so it does not change each pass the depth moves: the queue drains at the repo's merge rate, which its
 # own train watch reads (unity-core-playground: playground-train-stuck). The item keeps no hold, so the pass
-# weighs it as before. Unread findings change no mark, nor does an unread landing depth (LANDING_UNREAD) a landing mark.
+# weighs it as before. Unread findings change no mark, nor does an unread landing depth (landing_unread) a landing mark.
 # Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
 # a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
 # made the p90 436m against its 420m bound, while each outage had its own watch. On 2026-12-03 the tail was
 # apo-240, db-623 and ucp-4161 (560m to 573m), each held only by unity-core-playground's 24-PR landing queue,
 # whose playground-train-stuck watch had read red for 21h.
 outside_mark() {
-  local it slug why was now cwords='' cread=0
+  local it slug why was now cwords='' cread=0 lunread=0
   load_findings || return 0
+  ! landing_unread || lunread=1
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -216,7 +217,7 @@ outside_mark() {
     [ -n "$why" ] || { why=$(landing_held "$it"); why=${why:+landing queue ${why% *} over $DISPATCH_LANDING_QUEUE_MAX}; }
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
-    [ -n "$why" ] || [ "${LANDING_UNREAD:-0}" != 1 ] || [[ "$was" != "landing queue "* ]] || continue
+    [ -n "$why" ] || [ "$lunread" = 0 ] || [[ "$was" != "landing queue "* ]] || continue
     slug=$(jq -r .slug <<<"$it")
     if [ -n "$why" ]; then
       agent-queue set "$slug" outside_hold="$why" >/dev/null 2>&1 || say "queue item $slug: could not record its outside hold ($why)"
@@ -706,17 +707,15 @@ load_findings() {
 # landing_queue a session row of that repo carries (fleet-sessions counts the PRs labeled
 # FLEET_QUEUE_LABEL in the PR store, on each row waiting its landing turn, so a queue no live session
 # waits in reads as none). A missing or stale document names none, as freed_item reads it, since
-# pace_target already holds every start on one; it sets LANDING_UNREAD=1, so outside_mark keeps the landing marks it cannot check.
+# pace_target already holds every start on one (landing_unread tells outside_mark it could not check).
 # Why: on 2026-11-24 30 to 45 unity-core-playground PRs waited in the queue, waits passed 3h, and
 # dispatch kept starting the repo's items; the human's answer (ask xxrlO7, ar-5306) was to hold new
 # starts for a repo while its queue is over 15 PRs and resume below it.
 landing_deep() {
   [ "${DEEP_LANDING+set}" = set ] && return 0
-  DEEP_LANDING='' LANDING_UNREAD=0
+  DEEP_LANDING=''
   [[ "${DISPATCH_LANDING_QUEUE_MAX:-}" =~ ^[0-9]+$ ]] && [ "$DISPATCH_LANDING_QUEUE_MAX" -gt 0 ] || return 0
   local p d r
-  jq -e --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" '$now - (.generated_epoch // 0) <= $fresh' \
-    "$FLEET_STATE_FILE" >/dev/null 2>&1 || LANDING_UNREAD=1
   while IFS=$'\t' read -r p d; do
     r=$(item_repo "$p"); [ -n "$r" ] && DEEP_LANDING+="$r $d"$'\n'
   done < <(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
@@ -747,6 +746,14 @@ held_by() {
   l=$(landing_held "$1")
   [ -z "$l" ] || out+=("landing queue ${l% *} ${l##* } PRs over $DISPATCH_LANDING_QUEUE_MAX")
   [ ${#out[@]} -eq 0 ] || (IFS=,; echo "${out[*]}")
+}
+
+# landing_unread -- the landing gate is on, but the fleet state document is missing or stale, so
+# landing_deep could read no depth.
+landing_unread() {
+  [[ "${DISPATCH_LANDING_QUEUE_MAX:-}" =~ ^[0-9]+$ ]] && [ "$DISPATCH_LANDING_QUEUE_MAX" -gt 0 ] || return 1
+  ! jq -e --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" '$now - (.generated_epoch // 0) <= $fresh' \
+    "$FLEET_STATE_FILE" >/dev/null 2>&1
 }
 
 # landing_held <item json> -> "<repo> <depth>" when a landing queue deeper than DISPATCH_LANDING_QUEUE_MAX
