@@ -5,7 +5,7 @@
 #   fleet-lease renew            renew each lease when held, take it when free, and start or stop the
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
 #                                a machine another holds a lease from removes that lease's textfiles; the
-#                                fleet holder hands `fleet` to the first ready machine in HOMES_FILE ahead of it
+#                                fleet holder hands `fleet` to the first ready machine in HOMES_FILE
 #   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
@@ -170,12 +170,13 @@ push() {
 
 # take_on <remote> <expires> [over] [holder] -> rc 0 this machine (or <holder>, a handover) holds it there
 # until <expires>, 1 another holds it (HOLDER, HELD_TO), 3 the remote did not answer, 4 it refused both
-# writes. With `over` it writes whatever is there.
+# writes. With `over` it writes whatever is there. PREV is the holder the last fetch read (- for none).
 take_on() {
   local r="$1" exp="$2" tip h e
   for _ in 1 2; do
     fetch "$r" || return 3
     read -r tip h e < <(read_lease "$r")
+    PREV=$h
     if [ "${3:-}" != over ] && [ "$tip" != - ] && [ "$h" != "$ME" ] && [ "$e" -gt "$(now)" ]; then
       HOLDER=$h HELD_TO=$e
       return 1
@@ -209,25 +210,26 @@ observe() {
   done
 }
 
-# tenure <holder> <held before>: a new tenure of this machine's starts now.
-tenure() { [ "$1" != "$ME" ] || [ "$2" = 1 ] || now > "$SINCE"; }
+# tenure <holder> <mine> <prev>: a take by this machine starts a new tenure (since-<lease>, read by rehome)
+# unless both its own record (<mine> 1) and the remote (<prev>) already named it: a renewal, or a retake of its
+# own lapsed lease after a stalled renewer. A lease taken from another, or handed over, starts one.
+tenure() { [ "$1" != "$ME" ] || { [ "$2" = 1 ] && [ "$3" = "$ME" ]; } || printf '%s\n' "$(now)" > "$SINCE"; }
 
 # take [holder] -> rc 0 this machine (or <holder>, a handover) holds the lease (on SOURCE), 1 another
 # does (HOLDER, HELD_TO), 2 no remote answered. origin decides while it answers, and its holder's lease
 # goes over backup's.
 take() {
-  local exp rc who="${1:-$ME}" was=0
+  local exp rc who="${1:-$ME}" mine=0 h prev
   exp=$(( $(now) + TTL_S ))
-  # A take by this machine that it did not already hold starts its tenure (since-<lease>, read by rehome).
-  [ "$who" != "$ME" ] || ! held || was=1
+  read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" = "$ME" ] && mine=1
   load_conf
   HOLDER='' HELD_TO=0 SOURCE=''
   if url_of origin >/dev/null; then
-    take_on origin "$exp" '' "$who"; rc=$?
+    take_on origin "$exp" '' "$who"; rc=$? prev=${PREV:-}
     case "$rc" in
       0) SOURCE=origin
          ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
-         save "$who" "$exp" origin; tenure "$who" "$was"; return 0 ;;
+         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"; return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; return 1 ;;
       4) return 2 ;;
     esac
@@ -235,7 +237,7 @@ take() {
   url_of backup >/dev/null || return 2
   take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
-    0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$was"; return 0 ;;
+    0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$mine" "${PREV:-}"; return 0 ;;
     1) save "$HOLDER" "$HELD_TO" backup; return 1 ;;
   esac
   return 2
@@ -275,17 +277,18 @@ hand_over() {
 # homes -> HOMES_FILE's machine names, one a line, comments and blanks left out.
 homes() { grep -oE '^[[:space:]]*[A-Za-z0-9][A-Za-z0-9_.-]*' "$HOMES_FILE" 2>/dev/null | tr -d '[:blank:]'; }
 
-# rehome -> rc 0 when this machine no longer holds the fleet lease: it handed it to the first ready home
-# ahead of it (fleet-node home), or found a third holder while it tried; rc 1 when it keeps it. A home counts
-# only once its record is newer than this tenure, so a home that died with a fresh record is not handed the
-# lease it lost, and the order never flaps between two ready homes: the first keeps it.
+# rehome -> rc 0 when this machine no longer holds the fleet lease: it handed it to the first lease-ready home
+# that is not itself (fleet-node home; itself counts unless its own fresh record says it is not ready), or found
+# a third holder while it tried; rc 1 when it keeps it. Another home counts only once its record is newer than
+# this tenure, so a home that died with a fresh record is not handed the lease it lost, and the order never
+# flaps between two ready homes: the first keeps it.
 rehome() {
   local to since order
   [ "$NAME" = fleet ] || return 1
   order=$(homes)
   [ -n "$order" ] || return 1
   # A tenure from before since-<lease> existed starts its count now, once.
-  read -r since 2>/dev/null < "$SINCE" && [[ "$since" =~ ^[0-9]+$ ]] || { since=$(now); echo "$since" > "$SINCE"; }
+  read -r since 2>/dev/null < "$SINCE" && [[ "$since" =~ ^[0-9]+$ ]] || { since=$(now); printf '%s\n' "$since" > "$SINCE"; }
   # shellcheck disable=SC2086 # a word list
   to=$("$NODE" home "$since" $order 2>/dev/null) || return 1
   [ -n "$to" ] && [ "$to" != "$ME" ] && [ -z "$(busy)" ] || return 1
@@ -294,7 +297,7 @@ rehome() {
     1) echo "fleet-lease: $HOLDER holds the $NAME lease until $(hm "$HELD_TO"), so $ME handed it to no one"; return 0 ;;
     2) return 1 ;;
   esac
-  echo "fleet-lease: handed the $NAME lease to $to: it comes before $ME in $HOMES_FILE and is lease-ready"
+  echo "fleet-lease: handed the $NAME lease to $to: it is the first lease-ready machine in $HOMES_FILE"
 }
 
 # lock: this machine's lease lock, held to exit, so the timer and a gate never race each other.

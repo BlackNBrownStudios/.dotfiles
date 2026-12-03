@@ -492,7 +492,7 @@ renew_until() {
   record a b true 90
   export FLEET_LEASE_NOW=$((T0 + 120))
   run on a renew
-  assert_line "fleet-lease: handed the fleet lease to b: it comes before a in $FLEET_LEASE_HOMES_FILE and is lease-ready"
+  assert_line "fleet-lease: handed the fleet lease to b: it is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE"
   assert_line "fleet-lease: stopped agentctl@sentinel.service: a does not hold the fleet lease"
   assert_equal "$(holder "$ORIGIN")" b
   assert_equal "$(holder "$BACKUP")" b
@@ -549,6 +549,7 @@ renew_until() {
   renew_until a 301 1500
   refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" a
+  assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" $((T0 + 301))
   # b comes back and publishes: a hands it home, and b keeps it.
   record a b true 1500
   export FLEET_LEASE_NOW=$((T0 + 1560))
@@ -583,4 +584,21 @@ renew_until() {
   run on a renew
   assert_line --partial "handed the fleet lease to b"
   assert_equal "$(holder "$ORIGIN")" b
+}
+
+@test "a holder that retakes its own lapsed lease keeps its tenure; a lease taken from another, or handed over, starts one" {
+  systemctl_stub
+  homes a
+  on a renew >/dev/null
+  assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" "$T0"
+  # The renewer stalled past the TTL and no one took it: the same tenure goes on.
+  export FLEET_LEASE_NOW=$((T0 + 400))
+  on a renew >/dev/null
+  assert_equal "$(holder "$ORIGIN")" a
+  assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" "$T0"
+  # The negative control: b takes the lease a let lapse, so its tenure starts at the take.
+  export FLEET_LEASE_NOW=$((T0 + 800))
+  on b renew >/dev/null
+  assert_equal "$(holder "$ORIGIN")" b
+  assert_equal "$(cat "$SANDBOX/b/.sync/since-fleet")" $((T0 + 800))
 }

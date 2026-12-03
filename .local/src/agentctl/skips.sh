@@ -35,9 +35,10 @@ _skip_kvs() {
 # _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine
 # held the lane's lease (lease_skip, written by the stop hook within LIVENESS_LEASE_SKIP_S of the fire; any
 # other skip and any start remove it). That fire was the
-# holder's run, judged by the holder's own liveness. The fleet lease moves between machines (a lapse, or the
-# holder handing it to its first ready home), so the new holder's own record of a lane can be days older than the lane's last run,
-# or missing: it paged "never reported an outcome" for each lane the old holder ran (ar-2940). Systemd's
+# holder's run, judged by the holder's own liveness. The fleet lease moves between machines (a lapse, or
+# the holder handing it to its first ready home), so the new holder's own record of a lane can be days
+# older than the lane's last run, or missing: it paged "never reported an outcome" for each lane the old
+# holder ran (ar-2940). Systemd's
 # Result=exec-condition cannot say this: a restart of the user manager resets it to success.
 _lease_skipped() {
     local t fired timer="agentctl-$1.timer"
