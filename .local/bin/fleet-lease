@@ -5,7 +5,7 @@
 #   fleet-lease renew            renew each lease when held, take it when free, and start or stop the
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
 #                                a machine another holds a lease from removes that lease's textfiles; the
-#                                fleet holder hands `fleet` to a peer with more headroom (PREFER_* below)
+#                                fleet holder hands `fleet` to the first ready machine in HOMES_FILE
 #   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
@@ -21,8 +21,8 @@
 # or every-node and LEASE=fleet|tools; no conf, no SCOPE or no LEASE is a singleton on `fleet`. A
 # lease is the branch lease/<name> on the store's remotes, taken by a push without force, so exactly
 # one of two takers lands. <lane> exits 0 run, 1 another machine holds its lease, 2 cannot tell;
-# systemd skips on 1 and 2. `fleet` goes where the room is: its holder hands it over to the ready peer
-# that has published the most headroom (fleet-node headroom), once that lead held a margin for a window.
+# systemd skips on 1 and 2. `fleet` has a home order (HOMES_FILE): its holder hands it to the first
+# machine in that order that is ready to hold it, and a lapsed lease is still taken by any candidate.
 # Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
 set -uo pipefail
 
@@ -54,16 +54,11 @@ UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
 TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
 # product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
 TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom}"
-# The fleet holder hands `fleet` to a ready peer that has published PREFER_MARGIN more cores of headroom
-# (fleet-node headroom: cores less the 15-minute load) than this machine has now (fleet-node lead), for PREFER_WINDOW_S
-# straight, so the portable lanes run where the room is. Both are the hysteresis: the margin is over twice
-# the singletons' own load (agent-web, and Sentinel until it moved to `tools` on 2026-12-02: about 4 cores
-# between them on 2026-11-30), so the move cannot turn the lead around, and the window outlasts a load
-# spike. `tools` never moves this way: it stays where the tools are.
-# mechanism: the hysteresis against flapping, sized by the singletons' load above, no operator choice
-PREFER_MARGIN="${FLEET_LEASE_PREFER_MARGIN:-8}"
-# mechanism: the hysteresis window, longer than a load spike lasts
-PREFER_WINDOW_S="${FLEET_LEASE_PREFER_WINDOW_S:-1800}"
+# The machines `fleet` lives on, first choice first, one a line (content: the private overlay's
+# agentctl/lease-homes). A holder hands `fleet` to the first of them that is ready (fleet-node home) when
+# that is not itself; with no file, or none ready, it keeps it. `tools` has no order: it stays where the
+# tools are.
+HOMES_FILE="${FLEET_LEASE_HOMES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/lease-homes}"
 SYNC_DIR="$STORE/.sync"
 PEER="$SYNC_DIR/peer"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
@@ -71,6 +66,7 @@ PEER="$SYNC_DIR/peer"
 NOLEASE="$SYNC_DIR/no-lease"
 # Its own bare repo, so a lease fetch never touches the store's refs or races store-sync's fetch.
 LDIR="$SYNC_DIR/lease.git"
+# use_lease points SINCE at since-<lease>: the epoch this machine's current tenure of that lease began.
 
 # use_lease <name>: the lease the functions below act on. LOCAL is "<holder> <expires> <remote>" of
 # the last lease of that name this machine wrote or read.
@@ -78,6 +74,7 @@ use_lease() {
   NAME=$1
   REF="refs/heads/lease/$NAME"
   LOCAL="$SYNC_DIR/lease-$NAME"
+  SINCE="$SYNC_DIR/since-$NAME"
 }
 use_lease fleet
 
@@ -174,12 +171,13 @@ push() {
 
 # take_on <remote> <expires> [over] [holder] -> rc 0 this machine (or <holder>, a handover) holds it there
 # until <expires>, 1 another holds it (HOLDER, HELD_TO), 3 the remote did not answer, 4 it refused both
-# writes. With `over` it writes whatever is there.
+# writes. With `over` it writes whatever is there. PREV is the holder the last fetch read (- for none).
 take_on() {
   local r="$1" exp="$2" tip h e
   for _ in 1 2; do
     fetch "$r" || return 3
     read -r tip h e < <(read_lease "$r")
+    PREV=$h
     if [ "${3:-}" != over ] && [ "$tip" != - ] && [ "$h" != "$ME" ] && [ "$e" -gt "$(now)" ]; then
       HOLDER=$h HELD_TO=$e
       return 1
@@ -213,20 +211,26 @@ observe() {
   done
 }
 
+# tenure <holder> <mine> <prev>: a take by this machine starts a new tenure (since-<lease>, read by rehome)
+# unless both its own record (<mine> 1) and the remote (<prev>) already named it: a renewal, or a retake of its
+# own lapsed lease after a stalled renewer. A lease taken from another, or handed over, starts one.
+tenure() { [ "$1" != "$ME" ] || { [ "$2" = 1 ] && [ "$3" = "$ME" ]; } || printf '%s\n' "$(now)" > "$SINCE"; }
+
 # take [holder] -> rc 0 this machine (or <holder>, a handover) holds the lease (on SOURCE), 1 another
 # does (HOLDER, HELD_TO), 2 no remote answered. origin decides while it answers, and its holder's lease
 # goes over backup's.
 take() {
-  local exp rc who="${1:-$ME}"
+  local exp rc who="${1:-$ME}" mine=0 h prev
   exp=$(( $(now) + TTL_S ))
+  read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" = "$ME" ] && mine=1
   load_conf
   HOLDER='' HELD_TO=0 SOURCE=''
   if url_of origin >/dev/null; then
-    take_on origin "$exp" '' "$who"; rc=$?
+    take_on origin "$exp" '' "$who"; rc=$? prev=${PREV:-}
     case "$rc" in
       0) SOURCE=origin
          ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
-         save "$who" "$exp" origin; return 0 ;;
+         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"; return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; return 1 ;;
       4) return 2 ;;
     esac
@@ -234,7 +238,7 @@ take() {
   url_of backup >/dev/null || return 2
   take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
-    0) SOURCE=backup; save "$who" "$exp" backup; return 0 ;;
+    0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$mine" "${PREV:-}"; return 0 ;;
     1) save "$HOLDER" "$HELD_TO" backup; return 1 ;;
   esac
   return 2
@@ -271,26 +275,30 @@ hand_over() {
   return 2
 }
 
-# prefer -> rc 0 when this machine no longer holds the current lease: it handed it to a peer with more
-# headroom (PREFER_*), or found a third holder while it tried; rc 1 when it keeps it. fleet-node lead reads
-# the peers' records; prefer-<lease> ("<since> <last seen> <peer>") times one peer's lead, and a lead seen
-# again after a gap over the TTL (the renewer stopped), or by another peer, starts its window over.
-prefer() {
-  local st="$SYNC_DIR/prefer-$NAME" to theirs mine since='' last='' was='' t
-  [ "$NAME" = fleet ] && [[ "$PREFER_MARGIN" =~ ^[1-9][0-9]*$ ]] || return 1
-  read -r to theirs mine < <("$NODE" lead "$PREFER_MARGIN" 2>/dev/null) || :
-  [ -n "${to:-}" ] || { rm -f "$st"; return 1; }
-  t=$(now)
-  read -r since last was 2>/dev/null < "$st" || :
-  [[ "$since" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ $(( t - last )) -le "$TTL_S" ] && [ "$was" = "$to" ] || since=$t
-  printf '%s %s %s\n' "$since" "$t" "$to" > "$st"
-  [ $(( t - since )) -ge "$PREFER_WINDOW_S" ] && [ -z "$(busy)" ] || return 1
+# homes -> HOMES_FILE's machine names, one a line, comments and blanks left out.
+homes() { grep -oE '^[[:space:]]*[A-Za-z0-9][A-Za-z0-9_.-]*' "$HOMES_FILE" 2>/dev/null | tr -d '[:blank:]'; }
+
+# rehome -> rc 0 when this machine no longer holds the fleet lease: it handed it to the first lease-ready home
+# that is not itself (fleet-node home; itself counts unless its own fresh record says it is not ready), or found
+# a third holder while it tried; rc 1 when it keeps it. Another home counts only once its record is newer than
+# this tenure, so a home that died with a fresh record is not handed the lease it lost, and the order never
+# flaps between two ready homes: the first keeps it.
+rehome() {
+  local to since order
+  [ "$NAME" = fleet ] || return 1
+  order=$(homes)
+  [ -n "$order" ] || return 1
+  # A tenure from before since-<lease> existed starts its count now, once.
+  read -r since 2>/dev/null < "$SINCE" && [[ "$since" =~ ^[0-9]+$ ]] || { since=$(now); printf '%s\n' "$since" > "$SINCE"; }
+  # shellcheck disable=SC2086 # a word list
+  to=$("$NODE" home "$since" $order 2>/dev/null) || return 1
+  [ -n "$to" ] && [ "$to" != "$ME" ] && [ -z "$(busy)" ] || return 1
   hand_over "$to"
   case $? in
     1) echo "fleet-lease: $HOLDER holds the $NAME lease until $(hm "$HELD_TO"), so $ME handed it to no one"; return 0 ;;
     2) return 1 ;;
   esac
-  echo "fleet-lease: handed the $NAME lease to $to: it published $theirs cores of headroom to $mine here for $(( (t - since) / 60 )) minutes"
+  echo "fleet-lease: handed the $NAME lease to $to: it is the first lease-ready machine in $HOMES_FILE"
 }
 
 # lock: this machine's lease lock, held to exit, so the timer and a gate never race each other.
@@ -388,9 +396,7 @@ renew_one() {
       *) held && h=1 ;;
     esac
   fi
-  if [ "$h" = 1 ] && prefer; then h=0; unpublish; fi
-  # A lead's window counts only while this machine holds the lease.
-  [ "$h" = 1 ] || rm -f "$SYNC_DIR/prefer-$NAME"
+  if [ "$h" = 1 ] && rehome; then h=0; unpublish; fi
   follow "$h"
 }
 
