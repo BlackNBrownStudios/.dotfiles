@@ -356,69 +356,80 @@ unlisted_repo() {
   esac
 }
 
+# FIRST_ITEM_JQ: a jq def, first_item, the slug on a PR body's first "Item:" line ("" with none), as own_item reads it.
+FIRST_ITEM_JQ='def first_item: ([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) // "";'
+
 # split_gate: settle_prior sees only the PRs an item records, and a full landing closes the item, which frees
 # every item held after: it. So before it, an open PR in any repo of this PR's owner whose body names the item
 # (its first "Item:" line, as own_item reads it) refuses the landing as a recorded one does: the item is split,
 # so this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since
 # recording it in full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949,
-# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). pr_open_owner
+# naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). pr_open_naming
 # reads GitHub's search (a PR opened under a minute ago may not be indexed yet; on a spent GraphQL budget the
 # gh wrapper waits for its reset, ar-6683) and lists the owner's open Forgejo PRs, which GitHub cannot see.
-# The same list then goes to plan_pr_gate, for an open PR the item's plan names with no "Item:" line.
+# Then plan_pr_gate, for an open PR the item's plan names with no "Item:" line.
 split_gate() {
   [ "$partial" -eq 0 ] && [[ "$pr_ref" == */*#* ]] || return 0
-  local hits open ref
+  local hits open
   # gate: al-split-gate
-  hits=$(pr_open_owner) ||
+  hits=$(pr_open_naming "$item") ||
     die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
-  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" '.[]
-    | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
+  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' .[]
+    | select(first_item == $s)
     | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
     | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$hits" 2>&1) ||
     die "split: reading the open-PR search for $item: $(lastline "$open")"
-  if [ -n "$open" ]; then
-    ref=${open%%$'\n'*}
-    # gate: al-split-gate
-    die "$(tr '\n' ' ' <<<"$open")is open and names $item, which a full landing would close: land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial), then $ref with the full flags (agent-land ${ref##*#} --repo ${ref%#*} --item $item); if $ref is not $item's work, drop its \"Item: $item\" line"
-  fi
+  # gate: al-split-gate
+  [ -z "$open" ] || split_refuse "$open" "names $item"
   plan_pr_gate "$hits"
 }
 
-# pr_forge: the forge this landing is on, as pr_open_owner tags its PRs (gh or fj).
+# split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way
+# out: this PR --partial, then the others, the last with the full flags.
+split_refuse() {
+  local ref=${1%%$'\n'*}
+  # gate: al-split-gate
+  die "$(tr '\n' ' ' <<<"$1")is open and $2, which a full landing would close: land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial), then $ref with the full flags (agent-land ${ref##*#} --repo ${ref%#*} --item $item), any other listed first with --partial; if $ref is not $item's work, drop its \"Item: $item\" line or its mention in the plan"
+}
+
+# pr_forge: the forge this landing is on, as pr_open_naming tags its PRs (gh or fj).
 pr_forge() { if [ -n "$fj" ]; then echo fj; else echo gh; fi; }
 
 # plan_pr_gate HITS: the item's own plan (the session plan one-shot writes, $PLAN_STORE/_live/<item>.md, and a
-# --plan pointer stub) names the PRs its work spans, and one still open on either forge (HITS, pr_open_owner's
-# list) refuses a full landing as an "Item:" line does. Only a ref naming its repo counts (plan_pr_refs): a
-# bare #N is ambiguous across the repos one item spans, and the phase tick writes one from any repo. The
-# multi-phase plan an item's plan: names is not read, since its other phases' PRs are other items'. Why:
-# hc-730 closed on public #3979, landed without --partial, while Forgejo .dotfiles-private#1, which its plan
-# named and whose body had no "Item:" line, was still open (2026-11-30, ar-7466).
+# --plan pointer stub) names the PRs its work spans, and one still open on either forge (pr_open_listed, read
+# only when the plan names one) refuses a full landing as an "Item:" line does, unless its body's first
+# "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
+# naming its repo counts (plan_pr_refs): a bare #N is ambiguous across the repos one item spans, and the
+# phase tick writes one from any repo. The multi-phase plan an item's plan: names is not read, since its
+# other phases' PRs are other items'. Why: hc-730 closed on public #3979, landed without --partial, while
+# Forgejo .dotfiles-private#1, which its plan named and whose body had no "Item:" line, was still open
+# (2026-11-30, ar-7466).
 plan_pr_gate() {
-  local own="$PLAN_STORE/_live/$item.md" files=() refs open ref
+  local own="$PLAN_STORE/_live/$item.md" files=() refs all open
   [ ! -f "$own" ] || files+=("$own")
   [ -z "${stub:-}" ] || [ "$(readlink -f "$stub")" = "$(readlink -f "$own")" ] || files+=("$stub")
   [ "${#files[@]}" -gt 0 ] || return 0
   refs=$(plan_pr_refs "${files[@]}")
   [ -n "$refs" ] || return 0
-  open=$(jq -r --arg refs "$refs" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" '($refs | split("\n")) as $r | .[]
+  all=$(pr_open_listed "$1") ||
+    die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"
+  open=$(jq -r --arg refs "$refs" --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' ($refs | split("\n")) as $r | .[]
     | (.repository.nameWithOwner | ascii_downcase) as $n | ($n + "#" + (.number | tostring)) as $full
     | ($full | sub("^[^/]*/"; "")) as $short
     | select(.forge != $f or $full != $me)
+    | select(first_item | . == "" or . == $s)
     | select(any($r[]; . == $full or . == $short or "." + . == $short))
-    | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$1" 2>&1) ||
-    die "split: reading the open-PR search for the PRs ${files[0]} names: $(lastline "$open")"
-  [ -n "$open" ] || return 0
-  ref=$(tail -n 1 <<<"$open")
+    | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$all" 2>&1) ||
+    die "split: reading the open PRs ${files[*]} names: $(lastline "$open")"
   # gate: al-split-gate
-  die "$(tr '\n' ' ' <<<"$open")is open and named by the plan ${files[*]}, so $item's work is not all landed and a full landing would close it: land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial), then $ref with the full flags (agent-land ${ref##*#} --repo ${ref%#*} --item $item); if one is not $item's work, take it out of the plan"
+  [ -z "$open" ] || split_refuse "$open" "named by the plan ${files[*]}, so $item's work is not all landed"
 }
 
 # plan_pr_refs FILE...: the PR refs the files name, lower case, one a line: owner/repo#N, repo#N
 # (also written "repo #N", which "home-config #1665" is) and a PR URL as owner/repo#N. A word before
 # " #N" that is no repo of the owner matches no open PR, so prose ("landed as #12") costs nothing.
 plan_pr_refs() {
-  sed -E 's#https?://[^/[:space:]]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls?/([0-9]+)#\1\#\2#g' "$@" |
+  sed -E 's|https?://[^/[:space:]]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls?/([0-9]+)|\1#\2|g' "$@" |
     grep -oE '(^|[^A-Za-z0-9_./-])([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+ ?#[0-9]+' |
     sed -E 's/^[^A-Za-z0-9_.-]//; s/ #/#/' | tr '[:upper:]' '[:lower:]' | sort -u || true
 }

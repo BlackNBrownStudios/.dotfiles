@@ -447,7 +447,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   printf '%s\n' '# ship' '' '- Blocked on the label for Forgejo `.P#1` (ask x).' '' '## Phases' '' '- [ ] land it' >"$HOME/.agent/plans/_live/ship.md"
   run "$LAND" 42 --item ship
   assert_failure 2
-  assert_output --partial "o/.p#1 is open and named by the plan $HOME/.agent/plans/_live/ship.md, so ship's work is not all landed and a full landing would close it: land #42 --partial (agent-land 42 --item ship --partial), then o/.p#1 with the full flags (agent-land 1 --repo o/.p --item ship)"
+  assert_output --partial "o/.p#1 is open and named by the plan $HOME/.agent/plans/_live/ship.md, so ship's work is not all landed, which a full landing would close: land #42 --partial (agent-land 42 --item ship --partial), then o/.p#1 with the full flags (agent-land 1 --repo o/.p --item ship)"
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
   assert_failure
   run "$LAND" 42 --item ship --partial
@@ -458,6 +458,15 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   run "$LAND" 42 --item ship
   assert_success
   assert_line --partial 'item: ship done with pr:o/r#42'
+}
+
+@test "the plan gate passes an open PR it names whose Item: line names another item: that is the other item's work" {
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf 'Waits on o/p#43.\n' >"$HOME/.agent/plans/_live/ship.md"
+  printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"Item: other"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
 }
 
 @test "the plan gate reads repo-named refs and URLs, never a bare #N, another owner or this PR itself" {
