@@ -272,11 +272,12 @@ load 'main'
 
 @test "unreadable findings hold nothing: the pass starts" {
   game_ready
-  stub fleet-bench 'exit 2'
+  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; exit 2'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1'
   refute_output --partial 'findings unreadable'
+  assert_not_called 'fleet-bench findings'
 }
 
 @test "run starts nothing while the GitHub budget is low or unreadable" {
