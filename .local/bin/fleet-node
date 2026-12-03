@@ -342,6 +342,25 @@ lease_needs() {
   store_unreachable
   kube_needs
   web_needs
+  peers_refused
+}
+
+# peers_refused -> one line per roster peer that refuses this machine's ssh login. The holder's
+# fleet-sessions reads every worker over ssh, so a holder a peer refuses serves a site that leaves
+# that peer's sessions out (2026-12-02: a holder no peer let in drew a Sessions card of 0). A peer
+# that is down or times out is no need: one sleeping machine must not make every other one unready.
+peers_refused() {
+  # shellcheck source=../lib/fleet-hosts.sh
+  . "$here/../lib/fleet-hosts.sh"
+  fleet_hosts >/dev/null
+  local p err
+  while read -r p; do
+    [ -n "$p" ] || continue
+    err=$(fleet_host_run "$p" true 2>&1 >/dev/null) && continue
+    [[ "$err" != *"Permission denied"* ]] ||
+      echo "$p refuses this machine's ssh login: authorize this machine's key there (home-config authorized-keys role)"
+  done < <(fleet_peers)
+  return 0
 }
 
 # mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it

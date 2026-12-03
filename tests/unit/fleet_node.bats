@@ -309,6 +309,24 @@ dot_origin() {
   assert_output --partial "agent-web's unit and env file are not stowed"
 }
 
+@test "a peer that refuses this machine's ssh login is not ready, and is named" {
+  lease_ready_all
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        peer2:\n          ansible_host: 192.0.2.6\n' >"$FLEET_INVENTORY"
+  printf '#!/bin/sh\necho "kblack@192.0.2.6: Permission denied (publickey)." >&2\nexit 255\n' >"$SANDBOX/bin/ssh" && chmod +x "$SANDBOX/bin/ssh"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "peer2 refuses this machine's ssh login"
+}
+
+@test "a peer that is down is no need, so one sleeping machine leaves the rest ready (negative control)" {
+  lease_ready_all
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        peer2:\n          ansible_host: 192.0.2.6\n' >"$FLEET_INVENTORY"
+  printf '#!/bin/sh\necho "ssh: connect to host 192.0.2.6 port 22: Connection timed out" >&2\nexit 255\n' >"$SANDBOX/bin/ssh" && chmod +x "$SANDBOX/bin/ssh"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+}
+
 @test "ready with an unknown argument is a usage error, not a full check" {
   run "$FLEET_NODE" ready bogus
   assert_failure 2

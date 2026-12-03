@@ -585,6 +585,32 @@ fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part(
 }
 
 #[test]
+fn sessions_with_a_worker_unread_and_nothing_live_show_a_dash_and_name_it_never_0() {
+    let unread = ["not read: hp-victus did not answer, so its sessions are not shown".to_string()];
+    let c = sessions(&[]).unread(&unread);
+    assert_eq!(c.big, "-");
+    assert_eq!(c.level, Level::Warn);
+    assert!(c.error.as_deref().unwrap().contains("hp-victus"));
+}
+
+#[test]
+fn sessions_with_a_worker_unread_keep_their_count_but_are_never_green() {
+    let unread = ["not read: hp-victus did not answer".to_string()];
+    let c = sessions(&[live("WORKING", "a")]).unread(&unread);
+    assert_eq!(c.big, "1");
+    assert_eq!(c.level, Level::Warn);
+    assert!(c.error.is_some());
+    // Negative control: every worker read leaves the card as it was.
+    let c = sessions(&[live("WORKING", "a")]).unread(&[]);
+    assert_eq!((c.level, c.error), (Level::Ok, None));
+    // A card still reading stays reading, never amber with nothing read.
+    assert_eq!(
+        Card::reading("sessions", "Sessions").unread(&unread).level,
+        Level::Nodata
+    );
+}
+
+#[test]
 fn a_card_with_nothing_counted_is_no_data_never_green() {
     // Negative control: an empty read must not paint a green card.
     assert_eq!(sessions(&[]).level, Level::Nodata);

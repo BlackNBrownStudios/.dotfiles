@@ -43,6 +43,8 @@ pub(crate) struct Read {
     state: Vec<Value>,
     buckets: Vec<String>,
     errors: Vec<String>,
+    /// One line per fleet worker the pass could not read, also in `errors`; Home's card names them.
+    pub(crate) silent: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -123,7 +125,12 @@ impl Cache {
                     rows,
                     state,
                     buckets: vocab.buckets().to_vec(),
-                    errors: feed.errors.into_iter().chain(silent).collect(),
+                    errors: feed
+                        .errors
+                        .into_iter()
+                        .chain(silent.iter().cloned())
+                        .collect(),
+                    silent,
                 }
             })
             .await

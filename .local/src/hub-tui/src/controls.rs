@@ -146,6 +146,11 @@ impl Controls {
             .collect()
     }
 
+    /// One line per fleet worker the state says did not answer.
+    pub fn silent(&self) -> &[String] {
+        &self.silent
+    }
+
     /// Every row before the view, as Home's Sessions card counts them; None until the first
     /// snapshot, so the card reads as reading and never as no sessions.
     pub fn all(&self) -> Option<&[SessionRow]> {

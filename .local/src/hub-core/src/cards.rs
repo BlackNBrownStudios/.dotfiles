@@ -111,6 +111,24 @@ impl Card {
         self
     }
 
+    /// The card with the sources its reader could not reach (for Sessions, the workers of the
+    /// state's `silent`): what they hold is not counted, so the card names them and is never green,
+    /// and with nothing else counted it shows a dash, never a bare 0 (dashboards.md rule 6). A card
+    /// still reading or already failed is left as it is.
+    pub fn unread(mut self, unread: &[String]) -> Card {
+        if unread.is_empty() || self.error.is_some() || self.unit == "reading" {
+            return self;
+        }
+        self.error = Some(unread.join("; "));
+        if matches!(self.level, Level::Ok | Level::Nodata) {
+            self.level = Level::Warn;
+        }
+        if self.big == "0" {
+            self.big = "-".into();
+        }
+        self
+    }
+
     /// The card of a reader that did not answer.
     pub fn failed(
         tab: &'static str,
@@ -1209,6 +1227,8 @@ pub type Got<'a, T> = Option<Result<&'a T, &'a str>>;
 #[derive(Default)]
 pub struct Reads<'a> {
     pub sessions: Got<'a, [crate::session_table::SessionRow]>,
+    /// One line per fleet worker the session read could not reach (`session_table::silent`).
+    pub unread: &'a [String],
     pub board: Got<'a, crate::tasks::Feed>,
     pub queue: Got<'a, crate::queue::Queue>,
     /// The project of each PR merged today (`phone::merged_today`); None with no day-log record.
@@ -1413,7 +1433,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.infra, "health", "Health", health),
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
-        one(r.sessions, "sessions", "Sessions", sessions),
+        one(r.sessions, "sessions", "Sessions", sessions).unread(r.unread),
         one(r.infra, "ci", "CI", ci),
         done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
