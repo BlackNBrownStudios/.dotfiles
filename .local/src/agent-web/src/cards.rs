@@ -117,6 +117,7 @@ async fn grid(s: &Shared) -> Vec<Card> {
                 .map(|r| r.rows.as_slice())
                 .map_err(String::as_str),
         ),
+        silent: sessions.as_ref().map_or(&[], |r| r.silent.as_slice()),
         board: Some(board),
         queue: Some(Ok(&queue)),
         merged: merged.as_deref(),
