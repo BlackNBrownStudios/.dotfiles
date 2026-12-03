@@ -410,7 +410,13 @@ impl App {
         if self.pipes.as_ref().is_some_and(|p| p.red > 0) {
             out.push("pipelines");
         }
-        if self.providers.as_ref().is_some_and(|p| !p.level().calm()) {
+        if self
+            .polls
+            .providers
+            .data
+            .as_ref()
+            .is_some_and(|p| !p.level().calm())
+        {
             out.push("providers");
         }
         if self
@@ -810,7 +816,7 @@ impl App {
         if shown.contains(&"providers") {
             secs.push((
                 "providers",
-                board::providers(self.providers.as_ref(), self.p, w),
+                board::providers(self.polls.providers.data.as_ref(), self.p, w),
             ));
         }
         if shown.contains(&"tests") {

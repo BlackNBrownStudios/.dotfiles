@@ -155,6 +155,24 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           actor and the escalations, trips and failed runs, or {actions, counts, errors} with
           --json. Exits 1 when a ledger could not be read.";
 
+/// A verb's command: its arguments after the verb in, its exit code out.
+type Verb = fn(Vec<String>) -> i32;
+
+/// The verbs that take their own arguments and exit with their own code.
+const VERBS: [(&str, Verb); 11] = [
+    ("actions", actions),
+    ("cards", cards),
+    ("phone", phone),
+    ("vitals", vitals),
+    ("briefing", briefing),
+    ("ci", ci),
+    ("needs", needs),
+    ("ui-text", ui_text),
+    ("providers", providers),
+    ("releases", releases_cmd),
+    ("quarantine", quarantine_cmd),
+];
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut once = false;
@@ -174,9 +192,9 @@ fn main() {
         }
         return;
     }
-    if it.peek().map(|a| a.as_str()) == Some("actions") {
+    if let Some((_, run)) = it.peek().and_then(|a| VERBS.iter().find(|(v, _)| v == a)) {
         it.next();
-        std::process::exit(actions(it.cloned().collect()));
+        std::process::exit(run(it.cloned().collect()));
     }
     if it.peek().map(|a| a.as_str()) == Some("tabs") {
         for t in &hub_core::layout::TABS {
@@ -217,34 +235,6 @@ fn main() {
         println!("{}", hub_core::sheet_view::gather());
         return;
     }
-    if it.peek().map(|a| a.as_str()) == Some("cards") {
-        it.next();
-        std::process::exit(cards(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("phone") {
-        it.next();
-        std::process::exit(phone(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("vitals") {
-        it.next();
-        std::process::exit(vitals(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("briefing") {
-        it.next();
-        std::process::exit(briefing(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("ci") {
-        it.next();
-        std::process::exit(ci(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("needs") {
-        it.next();
-        std::process::exit(needs(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("ui-text") {
-        it.next();
-        std::process::exit(ui_text(it.cloned().collect()));
-    }
     if it.peek().map(|a| a.as_str()) == Some("alerts") {
         it.next();
         if it.cloned().collect::<Vec<String>>() != ["--reasons", "--json"] {
@@ -258,14 +248,6 @@ fn main() {
         }
         return;
     }
-    if it.peek().map(|a| a.as_str()) == Some("providers") {
-        it.next();
-        if it.cloned().collect::<Vec<String>>() != ["--json"] {
-            die(USAGE);
-        }
-        println!("{}", hub_core::providers::read().doc());
-        return;
-    }
     if it.peek().map(|a| a.as_str()) == Some("bar") {
         it.next();
         if it.cloned().collect::<Vec<String>>() != ["--json"] {
@@ -276,14 +258,6 @@ fn main() {
             serde_json::to_string(&hub_core::bar::gather()).unwrap_or_default()
         );
         return;
-    }
-    if it.peek().map(|a| a.as_str()) == Some("releases") {
-        it.next();
-        std::process::exit(releases_cmd(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("quarantine") {
-        it.next();
-        std::process::exit(quarantine_cmd(it.cloned().collect()));
     }
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -347,6 +321,15 @@ fn actions(args: Vec<String>) -> i32 {
         print!("{}", hub_core::actions::digest(&g));
     }
     i32::from(!g.errors.is_empty())
+}
+
+/// `hub providers --json`: `hub_core::providers`' answer, which the waybar providers chip reads.
+fn providers(args: Vec<String>) -> i32 {
+    if args != ["--json"] {
+        die(USAGE);
+    }
+    println!("{}", hub_core::providers::read().doc());
+    0
 }
 
 /// `hub ui-text --json`: every text the pages agent-web and the TUI draw send, one JSON object per

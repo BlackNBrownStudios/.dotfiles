@@ -5,7 +5,7 @@
 //! `provider-status --json` is the one reader of the roster (`~/.config/provider-status/providers.tsv`)
 //! and of each provider's feed; this module only keeps its answer. The sentinel watch runs it on
 //! the lease holder alone, so the machine that renders a surface runs it here, at most once per
-//! `CACHE_SECS` for every surface on that machine (a file under `~/.cache/hub`). A failed run is
+//! `KEEP_SECS` for every surface on that machine (a file under `~/.cache/hub`). A failed run is
 //! never kept, and is never shown as all clear: no rows reads as an error, and a feed that could
 //! not be read is an `unreachable` row (dashboards.md rule 6).
 
@@ -19,7 +19,7 @@ use crate::table::{Row, Val};
 use crate::vocab::Level;
 
 /// How long one answer serves every reader on this machine: the watch's own cadence.
-pub const CACHE_SECS: i64 = 300;
+pub const KEEP_SECS: i64 = 300;
 
 /// One open incident on a component we use, as provider-status names it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -218,13 +218,13 @@ pub fn cache_path() -> PathBuf {
         .join("hub/providers.json")
 }
 
-/// The answer kept at `path` while it is younger than `CACHE_SECS`, else a fresh run of
+/// The answer kept at `path` while it is younger than `KEEP_SECS`, else a fresh run of
 /// provider-status, kept there when it answered.
 pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Providers {
     let kept = std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str::<Providers>(&s).ok())
-        .filter(|p| p.error.is_none() && (0..CACHE_SECS).contains(&(now - p.at)));
+        .filter(|p| p.error.is_none() && (0..KEEP_SECS).contains(&(now - p.at)));
     if let Some(p) = kept {
         return p;
     }
@@ -350,11 +350,11 @@ mod tests {
 
         let ok = fake(Ok((1, OUT)));
         assert_eq!(read_with(&ok, &path, 1000).rows.len(), 3);
-        assert_eq!(read_with(&ok, &path, 1000 + CACHE_SECS - 1).at, 1000);
+        assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS - 1).at, 1000);
         assert_eq!(*ok.calls.borrow(), 1, "a kept answer is not asked again");
         assert_eq!(
-            read_with(&ok, &path, 1000 + CACHE_SECS).at,
-            1000 + CACHE_SECS
+            read_with(&ok, &path, 1000 + KEEP_SECS).at,
+            1000 + KEEP_SECS
         );
         assert_eq!(*ok.calls.borrow(), 2, "a stale answer is asked again");
         let _ = std::fs::remove_dir_all(&dir);

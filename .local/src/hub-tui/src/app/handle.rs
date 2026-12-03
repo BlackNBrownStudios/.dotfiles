@@ -223,8 +223,8 @@ impl App {
                 }
             }
             Msg::Providers(p) => {
-                self.providers = Some(*p);
-                self.providers_read.done();
+                self.polls.providers.got(*p);
+                self.polls.providers.read.done();
             }
             Msg::Infra(i) => {
                 self.infra = Some(*i);

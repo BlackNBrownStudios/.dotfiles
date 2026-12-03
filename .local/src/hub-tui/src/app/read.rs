@@ -1466,8 +1466,8 @@ impl App {
             });
         }
         // Apart from the gather, so a slow status feed never holds the Prometheus numbers; the
-        // answer is kept for `providers::CACHE_SECS`, so most of these reads are a file read.
-        if self.providers_read.want() {
+        // answer is kept for `providers::KEEP_SECS`, so most of these reads are a file read.
+        if self.polls.providers.read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));

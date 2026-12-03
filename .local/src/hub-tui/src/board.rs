@@ -254,23 +254,20 @@ pub fn providers(
         n => format!("PROVIDERS  {n}"),
     };
     let mut out = vec![Line::styled(head, p.hue(pr.level()).patch(p.head()))];
-    // No rows: its `says` line is the whole answer, never an empty table.
-    if pr.rows.is_empty() {
-        out.extend(
-            pr.says()
-                .into_iter()
-                .map(|l| clip_line(Line::styled(format!("! {l}"), p.hue(pr.level())), w)),
-        );
-        return out;
-    }
     for l in wrap(&pr.says(), "; ", w.saturating_sub(2)) {
-        out.push(clip_line(
-            Line::styled(format!("! {l}"), p.hue(pr.level())),
-            w,
-        ));
+        out.push(Line::styled(format!("! {l}"), p.hue(pr.level())));
     }
-    let rows: Vec<[String; 3]> = pr
-        .rows
+    // No rows: its `says` line is the whole answer, never an empty table.
+    if !pr.rows.is_empty() {
+        out.extend(provider_rows(&pr.rows, p));
+    }
+    out.into_iter().map(|l| clip_line(l, w)).collect()
+}
+
+/// The providers as a table of words, every column left-aligned (`aligned` right-aligns its
+/// numbers): a dim header, then each row in its level's hue, `-` for no incident.
+fn provider_rows(rows: &[hub_core::providers::Provider], p: Palette) -> Vec<Line<'static>> {
+    let cells: Vec<[String; 3]> = rows
         .iter()
         .map(|r| {
             let incident = match hub_core::table::Row::val(r, "incident") {
@@ -280,27 +277,22 @@ pub fn providers(
             [r.name.clone(), r.state.clone(), incident]
         })
         .collect();
-    // Words, so every column is left-aligned (`aligned` right-aligns its numbers).
     let head = ["provider".to_string(), "state".into(), "incident".into()];
     let wid = |c: usize| {
-        rows.iter()
+        cells
+            .iter()
             .chain([&head])
             .map(|r| r[c].len())
             .max()
             .unwrap_or(0)
     };
     let (a, b) = (wid(0), wid(1));
-    let lines = std::iter::once(&head)
-        .chain(&rows)
-        .map(|r| format!("  {:<a$}  {:<b$}  {}", r[0], r[1], r[2]));
-    for (i, l) in lines.enumerate() {
-        let style = match i {
-            0 => p.dim(),
-            n => p.hue(pr.rows[n - 1].level()),
-        };
-        out.push(clip_line(Line::styled(l, style), w));
-    }
-    out
+    let styles = std::iter::once(p.dim()).chain(rows.iter().map(|r| p.hue(r.level())));
+    std::iter::once(&head)
+        .chain(&cells)
+        .zip(styles)
+        .map(|(r, st)| Line::styled(format!("  {:<a$}  {:<b$}  {}", r[0], r[1], r[2]), st))
+        .collect()
 }
 
 /// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose

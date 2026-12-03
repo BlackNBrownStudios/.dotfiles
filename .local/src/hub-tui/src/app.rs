@@ -546,12 +546,13 @@ impl Read {
 }
 
 /// The polled reads: the Stack tab's (`STACK_REFRESH`), the Settings tab's (`SETTINGS_REFRESH`)
-/// and the Overview's Money (`MONEY_REFRESH`).
+/// and the Overview's Money (`MONEY_REFRESH`); and Infra's Providers, read beside each Infra read.
 #[derive(Default)]
 pub struct Polls {
     pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub money: Polled<hub_core::money::Read>,
+    pub providers: Polled<hub_core::providers::Providers>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
@@ -599,7 +600,6 @@ pub struct App {
     pub itab: crate::infratables::InfraTables,
     pub paths: Paths,
     pub infra: Option<Infra>,
-    pub providers: Option<hub_core::providers::Providers>,
     pub jobs: Option<Jobs>,
     pub jv: JobsView,
     /// The view over Home's Needs you table.
@@ -759,7 +759,6 @@ pub struct App {
     pub popup: bool,
     tx: Sender<Msg>,
     infra_read: Read,
-    providers_read: Read,
     jobs_read: Read,
     feed_read: Read,
     boards_read: Read,
@@ -859,7 +858,6 @@ impl App {
             itab: Default::default(),
             paths: Paths::from_env(),
             infra: None,
-            providers: None,
             jobs: None,
             jv: JobsView::default(),
             hv: hometab::HomeView::default(),
@@ -945,7 +943,6 @@ impl App {
             popup: false,
             tx,
             infra_read: Read::default(),
-            providers_read: Read::default(),
             jobs_read: Read::default(),
             feed_read: Read::default(),
             boards_read: Read::default(),
