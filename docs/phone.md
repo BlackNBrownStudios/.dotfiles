@@ -26,7 +26,7 @@ pkg upgrade
 
 ## The extra-keys row
 
-The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (for SES, `NXT`) shows only while sliding. Volume-Up + Q hides the row when a hardware keyboard is attached.
+The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (`NXT` on SES, `C-u` on UP, `C-d` on DOWN) shows only while sliding. CPY opens tmux copy mode, where those two swipes scroll half a page. There is no `-` or `/` key; type them on the soft keyboard. Volume-Up + Q hides the row when a hardware keyboard is attached.
 
 ## Reach the phone from the workstation
 
@@ -38,6 +38,6 @@ The keys and what each sends are in `.termux/termux.properties`, with a comment 
 |---|---|---|
 | `termux-style: command not found`, `pkg` cannot find it | It is a script in this repo that stow never puts on the phone PATH | Clone the repo, then run `~/.dotfiles/.local/bin/termux-style` |
 | The row still shows HOME, END, PGUP, PGDN | Stock Termux keys: `termux-style` never ran on this install | Run the update steps above |
-| No SES key, nothing on swipe up | Same: the repo row is not loaded | Run the update steps above |
+| No SES or CPY key, nothing on swipe up | Same: the repo row is not loaded | Run the update steps above |
 | ssh to port 8022 refused | `sshd` not running (Termux killed, or Termux:Boot missing) | `sshd` on the phone; install Termux:Boot from the same source as Termux |
 | ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |
