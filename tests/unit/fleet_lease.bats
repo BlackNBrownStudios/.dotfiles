@@ -405,12 +405,6 @@ EOS
   assert_output --partial "b holds the tools lease"
   run on b held --lease tools
   assert_success
-  # --lane reads the lease the lane's conf names: comms is on tools, fleet-dispatch on fleet.
-  run on b held --lane comms
-  assert_success
-  run -1 on a held --lane comms
-  run on a held --lane fleet-dispatch
-  assert_success
   run on b status --lease tools
   assert_line "this machine (b) holds the tools lease"
   run on b status --json --lease tools

@@ -6,7 +6,7 @@
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
 #                                a machine another holds a lease from removes that lease's textfiles; the
 #                                fleet holder hands `fleet` to a peer with more headroom (PREFER_* below)
-#   fleet-lease held [--lease L | --lane N]  what this machine last read, no network: exit 0 it holds the lease,
+#   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
@@ -100,8 +100,8 @@ lease_of() {
   [[ " $LEASES " == *" $l "* ]] && echo "$l" || echo fleet
 }
 
-# pick_lease <args...>: take `--lease <name>` (or `--lane <lane>`, the lease its conf names) out of the
-# arguments, point at that lease, and leave the rest in ARGS.
+# pick_lease <args...>: take `--lease <name>` out of the arguments, point at that lease, and leave the
+# rest in ARGS.
 pick_lease() {
   ARGS=()
   while [ $# -gt 0 ]; do
@@ -109,9 +109,6 @@ pick_lease() {
       --lease)
         [[ " $LEASES " == *" ${2:-} "* ]] || die "usage: --lease <${LEASES// /|}>"
         use_lease "$2"; shift 2 ;;
-      --lane)
-        [[ "${2:-}" =~ ^[A-Za-z0-9@._-]+$ ]] || die "usage: --lane <lane>"
-        use_lease "$(lease_of "$2")"; shift 2 ;;
       *) ARGS+=("$1"); shift ;;
     esac
   done
@@ -486,6 +483,6 @@ case "${1:-}" in
   status) shift; pick_lease "$@"; cmd_status "${ARGS[@]}" ;;
   check) shift; pick_lease "$@"; cmd_check ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;
-  "") die "usage: fleet-lease <lane> | renew | held | status [--json] | check (held, status and check take --lease <${LEASES// /|}> or --lane <lane>)" ;;
+  "") die "usage: fleet-lease <lane> | renew | held | status [--json] | check (held, status and check take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac
