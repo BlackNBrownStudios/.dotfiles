@@ -255,6 +255,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 . "$ASK_BIN/../lib/settings.sh"   # settings_runner_enabled: ask_runner_off; settings_require: runner.ask-judge.PRECEDENTS and PROMOTE_BAR_<LEVEL>
 # shellcheck source=../lib/judge.sh
 . "$ASK_BIN/../lib/judge.sh"
+# shellcheck source=../lib/capabilities.sh
+. "$ASK_BIN/../lib/capabilities.sh"   # capability_keys: `capability-keys`
 # shellcheck source=../lib/fmt.sh
 . "$ASK_BIN/../lib/fmt.sh"
 # shellcheck source=../lib/frontmatter.sh
@@ -448,7 +450,7 @@ case "$sub" in
   card)   cmd_card "$@" ;;
   decision) cmd_decision "$@" ;;
   answer-names) cmd_answer_names "$@" ;;
-  capability-keys) human_only_keys ;;   # fleet-bench triage reads them; the parser is judge.sh's
+  capability-keys) capability_keys "$AGENT_ASK_CAPABILITIES_DOC" ;;   # fleet-bench triage reads them
   target) cmd_target "$@" ;;
   reopen-on-answer) cmd_reopen_on_answer "$@" ;;
   reopen) cmd_reopen "$@" ;;

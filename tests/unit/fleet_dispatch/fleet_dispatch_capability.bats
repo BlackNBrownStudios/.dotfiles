@@ -1,0 +1,106 @@
+#!/usr/bin/env bats
+# fleet-dispatch, the refill (plan id-like-to-go-fluffy-pelican P1, ar-7496): a human-rule skip reaches the human
+# only when its verdict names the person's part (`capability`), and an answered human row comes back as agent work.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
+# the fixtures and setup they share are in main.bash beside it.
+# shard-seconds: 10 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+
+load 'main'
+
+# cap_fixture -- three game agent rows a needs-person skip covers: the judge named no person (gc-1), named the
+# physical step (gc-2), and named it but marked the row agent_only (gc-3)
+cap_fixture() {
+  printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  local k
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gc-1 gc-2 gc-3; do row game agent "$k" "- [ ] check(game): run it $k $T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'; done
+  SKIPV_CAP='' skipv gc-1 needs-person
+  skipv gc-2 needs-person
+  SKIPV_AO=true skipv gc-3 needs-person
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+}
+
+@test "skip_exits: a needs-person skip naming no capability takes the plan exit; one naming physical takes the sheet" {
+  cap_fixture
+  run skip_exits --dry-run
+  assert_success
+  assert_output 'plan	game	gc-1	needs-person
+sheet	game	gc-2	needs-person
+plan	game	gc-3	needs-person
+exits: plan 2 sheet 1'
+  # negative control: the same verdict with its key removed is agent work, so it goes to plan
+  jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
+  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run skip_exits --dry-run
+  assert_line 'plan	game	gc-2	needs-person'
+  # the sheet row says which step is the person's
+  mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  skip_exits
+  grep -qxF 'notes --profile bnb ptask game add check(game): run it gc-2 #tier/1 (agent row gc-2) --detail capability: physical --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log" ||
+    fail "$(grep 'ptask game add' "$NOTES_FIXTURE/calls.log")"
+}
+
+@test "judge: capability is one of the capabilities.md keys, the decision classes or empty; anything else is recorded empty" {
+  DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
+  printf '%s\n' '# caps' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' '| `pay` | money |' \
+    '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
+  v() { printf '{"project":"game","lane":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
+  printf '{"verdicts":[%s,%s,%s]}\n' "$(v a physical)" "$(v b wizard)" "$(v c ssh)" > "$NOTES_FIXTURE/reply"
+  stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; cat "$NOTES_FIXTURE/reply"'
+  c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
+  run judge "$(c a; c b; c c)"
+  assert_success
+  assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
+  assert_equal "$(jq -c '.properties.verdicts.items.properties.capability.enum' "$NOTES_FIXTURE/schema.json")" \
+    '["","external","knowledge","pay","physical","taste"]'
+  # a doc that cannot be read leaves the classes, so the judge can still name a person
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  assert_equal "$(capability_names)" '["","external","knowledge","taste"]'
+}
+
+# approved_fixture -- open human rows of game, each gated on an ask: answered with the option it names (gh-1),
+# a bare ask answered (gh-2), the option's ask still pending (gh-3), answered the other way (gh-4), and an
+# answered row naming a human-merge word (gh-5)
+approved_fixture() {
+  project game beta "$SANDBOX/repos/game"
+  local d="$HOME/.agent/asks/game"
+  mkdir -p "$d"
+  ask() { printf 'id: %s\nstatus: %s\nanswered_by: human\nkind: question\nanswer: %s\nquestion: q?\noptions: a|b\n' "$@" > "$d/$1.md"; }
+  ask ok1 answered 'a: take it'; ask bare1 answered 'a: take it'; ask wait1 pending ''; ask no1 answered 'b: not yet'
+  row game human gh-1 "- [ ] feat(game): the porch #ask/ok1/a <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] feat(game): the roof #ask/bare1 <!-- id:gh-2 -->"
+  row game human gh-3 "- [ ] feat(game): the door #ask/wait1/a <!-- id:gh-3 -->"
+  row game human gh-4 "- [ ] feat(game): the shed #ask/no1/a <!-- id:gh-4 -->"
+  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a <!-- id:gh-5 -->"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+}
+
+@test "take_approved_rows: a human row whose #ask/<id>/<option> the human answered that way is queued as agent work" {
+  approved_fixture
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  assert_success
+  grep -q 'take_approved_rows: human row gh-1 is answered, queued as gh-1' "$LOG" || fail "no log line: $(cat "$LOG")"
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" 'gh-1'
+  [[ " $(item_tags gh-1) " == *" ask:ok1=a "* ]] || fail "the answer is not on the item: $(item_tags gh-1)"
+  # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row stays
+  refute_output --partial 'gh-2'
+  refute_output --partial 'gh-3'
+  refute_output --partial 'gh-4'
+  refute_output --partial 'gh-5'
+}
+
+@test "take_approved_rows: takes no more rows than the queue has room for, and none while promote is held" {
+  approved_fixture
+  stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-03T09:00 by human: audit"; exit 1; }; exit 0'
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  [ -z "$(agent-queue list --state queued --json)" ] || fail "a held promote queued a row"
+  stub agent-hold 'exit 0'
+  queue_headroom() { echo 0; }
+  run take_approved_rows
+  [ -z "$(agent-queue list --state queued --json)" ] || fail "a full queue took a row"
+}
