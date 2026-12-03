@@ -646,6 +646,67 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: running'
 }
 
+@test "fresh pulls an item origin moved before a transition, and costs a fetch when origin left it alone (ar-3439)" {
+  # The dispatcher started an item on one host; a worker still holding the queued copy claimed it 12s
+  # after origin had the start, and that second start went to lost/ (2026-12-03).
+  peer a
+  peer b
+  mkdir -p "$SANDBOX/a/queue/queued"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261203-103536-x.md"
+  printf 'slug: p1-x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261203-103536-p1-x.md"
+  on a
+  on b
+  mkdir -p "$SANDBOX/a/queue/running"
+  mv "$SANDBOX/a/queue/queued/20261203-103536-x.md" "$SANDBOX/a/queue/running/"
+  on a
+  # Negative control: another item (its slug ending in this one's) leaves b's copy as it was, merging nothing.
+  local head; head=$(git -C "$SANDBOX/b" rev-parse HEAD)
+  run on b fresh p1-x
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/b" rev-parse HEAD)" "$head"
+  assert [ -f "$SANDBOX/b/queue/queued/20261203-103536-x.md" ]
+  run on b fresh x
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/running/20261203-103536-x.md" ]
+  assert [ ! -e "$SANDBOX/b/queue/queued/20261203-103536-x.md" ]
+  # Already current: nothing to merge, so no sync runs.
+  local n; n=$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")
+  run on b fresh x
+  assert_success
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" "$n"
+  # A second finish on one day is named <stamp>-<slug>-2.md: its slug: header, not its name, says whose it is.
+  mkdir -p "$SANDBOX/a/queue/done/2026-12-03"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/done/2026-12-03/20261203-103536-x-2.md"
+  on a
+  run on b fresh x
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
+}
+
+@test "agent-queue reads origin before a transition of the store's own items, never before a read (ar-3439)" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/store-sync"
+  export AGENT_STORE_DIR="$HOME/.agent"
+  mkdir -p "$HOME/.agent/queue"
+  local v
+  for v in claim cancel return move requeue handoff start reopen; do
+    PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" "$v" some-item >/dev/null 2>&1 || true
+    run grep -cx "fresh some-item" "$SANDBOX/hook.log"
+    assert_output 1
+    : > "$SANDBOX/hook.log"
+  done
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" show some-item >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move --help >/dev/null 2>&1 || true
+  run grep -c fresh "$SANDBOX/hook.log"
+  assert_output 0
+  mkdir -p "$SANDBOX/elsewhere/queue"
+  AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move some-item running >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move some-item running >/dev/null 2>&1 || true
+  run grep -c fresh "$SANDBOX/hook.log"
+  assert_output 0
+}
+
 @test "the deploy key goes to ssh as one word, even from a path with a space" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"

@@ -288,18 +288,6 @@ load 'run'
   [ -n "$(qitem queued gm-1)" ] || fail "under the floor the cleanup row was not promoted"
 }
 
-# 2026-12-01: a finding kept rows on the board while the fleet ran under its pace target (the human: block none).
-@test "a held queue item whose board row a finding holds too: the row is queued, nothing starts, and the pass is BLOCKED" {
-  held_game_app_row
-  findings "$(finding starved host)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  refute_output --partial 'every board row it holds waits'
-  assert_output --partial 'queued app: '
-  assert_not_called 'wt new'
-  assert_equal "$(outcome)" BLOCKED
-}
-
 @test "run starts up to DISPATCH_PER_PASS queue items a pass, past the held ones" {
   two_items
   agent-queue add --project app --slug fix-app-2 "fix the app again"
