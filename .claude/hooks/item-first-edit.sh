@@ -46,10 +46,9 @@ command -v agent-queue >/dev/null 2>&1 || exit 0
 take_mark() { mkdir -p "$state" 2>/dev/null && (set -o noclobber; : >"$mark") 2>/dev/null; }
 if caller_headless || [ -n "$(caller_item)" ]; then take_mark; exit 0; fi
 # mine --sid: 0 or 2 is an item (2: several), 1 with nothing said is none, anything else could not read the queue.
-err=$(agent-queue mine --sid "$sid" 2>&1 >/dev/null); rc=$?
+# Bounded under the hook's own timeout: a stalled queue read (124) could not answer, so it claims nothing.
+err=$(timeout 3 agent-queue mine --sid "$sid" 2>&1 >/dev/null); rc=$?
 case "$rc" in 0 | 2) take_mark; exit 0 ;; 1) [ -z "$err" ] || exit 0 ;; *) exit 0 ;; esac
-take_mark || exit 0
-find "$state" -type f -mtime +7 -delete 2>/dev/null
 
 project='<project>'
 if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
@@ -61,4 +60,8 @@ if [ -r "$HOME/.config/shared-hooks/project-name.sh" ]; then
 fi
 
 msg="item-first-edit: this session has no queue item. Record the work before this edit, so intake matches it against live work and dispatch does not start a second session on it: agent-queue add --running --project $project \"<task>\" (with --row <id> when it is a board row). Told once; nothing is denied."
-jq -nc --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $m}}'
+# The message is built before the telling is claimed, so a lookup that fails above spends nothing.
+out=$(jq -nc --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $m}}') || exit 0
+take_mark || exit 0
+find "$state" -type f -mtime +7 -delete 2>/dev/null
+printf '%s\n' "$out"
