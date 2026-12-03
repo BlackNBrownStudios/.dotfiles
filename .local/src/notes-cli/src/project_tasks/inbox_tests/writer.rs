@@ -1,5 +1,6 @@
-//! Who files directly (the person, a hand session, the ingest runners, an ingest-bypass red) and
-//! who waits in the outbox (every other automated writer), and the keyed outbox dedupe.
+//! Who files directly (the person, the ingest runners, an ingest-bypass red) and who waits in the
+//! outbox (every other automated writer, the human's own claude session included), and the keyed
+//! outbox dedupe.
 
 use super::*;
 use agent_core::caller::{Caller, Kind};
@@ -43,7 +44,7 @@ fn every_runner_but_the_ingest_units_sends_its_row_to_the_outbox() {
     ] {
         let unit = format!("agentctl@{name}.service");
         let w = derived(&caller(Kind::Machine, "", "", &unit), Some(name));
-        assert!(w.inboxes() && !w.hand && !w.ingest, "{name}");
+        assert!(w.inboxes() && !w.ingest, "{name}");
         assert_eq!(w.name.as_deref(), Some(name));
     }
     for name in ["inbox-triage", "inbox-plan"] {
@@ -94,7 +95,7 @@ fn a_dispatched_or_headless_claude_with_no_item_is_a_runner_and_inboxes() {
             "{kind:?}"
         );
         let w = derived(&c, None);
-        assert!(w.inboxes() && !w.hand && !w.self_checks(), "{kind:?}");
+        assert!(w.inboxes() && !w.held_to_grammar(), "{kind:?}");
     }
     // A queue item names the writer, not a runner; it inboxes too.
     let item = caller(Kind::Dispatch, "q1", "s1", "");
@@ -103,33 +104,44 @@ fn a_dispatched_or_headless_claude_with_no_item_is_a_runner_and_inboxes() {
         (Some("q1".into()), Some("s1".into()), None)
     );
     assert!(derived(&item, None).inboxes());
-    // NEGATIVE CONTROL: the human's claude is a hand session and their shell a person, even on an
-    // item they started.
-    let hand = derived(&caller(Kind::Human, "ar-1", "s1", ""), Some("fleet-bench"));
-    assert!(hand.hand && !hand.inboxes() && hand.self_checks());
+    // The human's claude, even on an item they started, takes the same path (ar-7422); only their
+    // shell is a person, who files now.
+    let own = derived(&caller(Kind::Human, "ar-1", "s1", ""), Some("fleet-bench"));
+    assert!(own.inboxes() && !own.person);
+    assert!(own.triage(Triage::Off).held_to_grammar());
     let person = derived(&caller(Kind::Human, "", "", ""), Some("fleet-bench"));
     assert!(person.person && !person.inboxes() && !person.capped());
 }
 
 #[test]
-fn a_hand_sessions_plan_phase_files_past_the_gate_and_a_queue_items_waits() {
+fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origin() {
     let s = |v: &str| Some(v.to_string());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let plan =
         |item: Option<String>| Writer::of(item, s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
-    // `intake_refusal` reaches `gate::refusal` only for a writer that self-checks.
-    let hand = plan(None);
-    assert!(!hand.self_checks() && !hand.inboxes() && !hand.capped());
-    assert!(plan(s("q1")).inboxes());
-    // A hand session's story row files too, but another script it runs is that script's row.
+    // The human's session and a queue item's file a phase the same way: the outbox while triage
+    // reads it, and at once while it is off, past the gate and the cap by the `plan` origin
+    // (`notes-gate-hand-tool`, `notes-cap-plan`), so `agent-queue add --plan` never gets exit 6.
+    for item in [None, s("q1")] {
+        let w = plan(item.clone());
+        assert!(w.inboxes() && !w.capped(), "{item:?}");
+        let off = plan(item.clone()).triage(Triage::Off);
+        assert!(
+            off.self_files() && !off.gated() && !off.capped(),
+            "{item:?}"
+        );
+        assert!(!off.held_to_grammar(), "{item:?}");
+    }
+    // A story row passes the same way; another script a session runs is that script's row, gated.
     let script = |name: &str| {
         let parent = ["bash".to_string(), format!("/x/{name}")];
-        Writer::of(None, s("c1"), None, Some(name), &parent, false)
+        Writer::of(None, s("c1"), None, Some(name), &parent, false).triage(Triage::Off)
     };
     let story = script(crate::ingest::ORIGIN_STORY);
-    assert!(story.hand && !story.inboxes() && !story.capped());
+    assert!(story.self_files() && !story.gated() && !story.capped());
+    // NEGATIVE CONTROL: the same session's other script is gated and capped.
     let other = script("research-pick");
-    assert!(other.hand && other.name.as_deref() == Some("research-pick") && other.inboxes());
+    assert!(other.name.as_deref() == Some("research-pick") && other.gated() && other.capped());
 }
 
 #[test]
@@ -192,7 +204,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     let add = |text: &str, key: Option<&str>| {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(key.map(str::to_string));
-        add_via(
+        intake::file(
             &v.p,
             &v.log,
             "scratch",
@@ -292,7 +304,7 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_t
     let s = |x: &str| Some(x.to_string());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let add = |w: &Writer, text: &str, lane| {
-        add_via(
+        intake::file(
             &v.p,
             &v.log,
             "scratch",

@@ -394,10 +394,7 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
     assert_eq!(s.to_pr_minutes_median, Some(95));
     assert_eq!(s.run_minutes_median, None);
     assert_eq!(s.by_project["game"].prs, 2);
-    assert_eq!(
-        s.line(),
-        "3 done since 2026-10-27, wait median 12m, to PR median 1h35m"
-    );
+    assert_eq!(s.wait_minutes_median, Some(12));
 
     let q = Queue::read(&Fake::default());
     assert!(q.items.is_empty() && q.stats.is_none());

@@ -127,6 +127,8 @@ fn ok(o: &Output) {
 /// The ingest runner: the one automated writer whose row reaches the board, so the pause is what holds it.
 const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "inbox-triage")];
 const ROW: &str = "fix(a1): the export stalls #size/s";
+/// The agentctl stub reads inbox-triage off, so a session files its own row (ar-7422).
+const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 
 #[test]
 fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
@@ -144,9 +146,9 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
         "{err}"
     );
     assert!(!h.board().contains("export stalls"), "{}", h.board());
-    // The person's own words still pass.
+    // The person's own words still pass, from a session filing its own row while triage is off.
     ok(&h.add(
-        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789")],
+        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"), TRIAGE_OFF],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
@@ -184,9 +186,9 @@ fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
         "{err}"
     );
     assert!(!h.board().contains("export stalls"), "{}", h.board());
-    // The person's own words still pass.
+    // The person's own words still pass, from a session filing its own row while triage is off.
     ok(&h.add(
-        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789")],
+        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"), TRIAGE_OFF],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));

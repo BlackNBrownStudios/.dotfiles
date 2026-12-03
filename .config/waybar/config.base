@@ -147,7 +147,7 @@
             "custom/health",
             "custom/needs",
             "custom/chain-inbox",
-            "custom/chain-backlog",
+            "custom/projects",
             "custom/chain-queued",
             "custom/chain-running",
             "custom/chain-review",
@@ -239,12 +239,13 @@
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
         "tooltip": true
     },
-    // Board: open agent rows, next to promote, whether promote is held. Click opens Projects, right-click Flow.
-    "custom/chain-backlog": {
+    // Projects: A: the agent board's rows and H: the human sheets' rows, every org summed; the hover has the running sprints,
+    // each project in flight, the rows per org and per project (projects.sh, from `hub projects --json`). Click opens Projects, right-click Flow.
+    "custom/projects": {
         "format": "{}",
         "return-type": "json",
-        "interval": 30,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-backlog $HOME/.config/waybar/chain.sh backlog",
+        "interval": 60,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/projects $HOME/.config/waybar/projects.sh",
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",

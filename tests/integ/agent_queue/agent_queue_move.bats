@@ -164,7 +164,7 @@ load 'common'
 @test "requeue --hold of a hand-queued item with no board row files no row and waits in queued/ (ar-4237)" {
   story_notes
   export AGENT_HOLD_DIR="$SANDBOX/holds"
-  # The row write is refused at add (a shortlist, a failed notes), so the item starts with none.
+  # The row write is refused at add (a failed notes), so the item starts with none.
   echo 1 > "$NOTES_FIXTURE/story.rc"; echo "notes failed" > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --running --slug hand "feat(menu): fill the store forms" >/dev/null 2>&1
   rm "$NOTES_FIXTURE/story.rc"

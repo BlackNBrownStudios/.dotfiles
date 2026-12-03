@@ -44,6 +44,8 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
         board_queued: p.board_queued,
         board_waiting: p.board_waiting,
         board_epics: p.board_epics,
+        board_human: p.board_human,
+        board_profiles: p.board_profiles.clone(),
         board_7d: p.board_7d,
     });
     out["table"] = json!(table);
@@ -133,6 +135,7 @@ mod tests {
             board_waiting: Some(4),
             board_epics: Some(3),
             board_7d: None,
+            ..Default::default()
         }
     }
 

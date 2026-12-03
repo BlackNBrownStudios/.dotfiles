@@ -23,7 +23,7 @@ validate_self_why() {
 
 worker_store_pull() {
   local st
-  timeout "$WORKER_PULL_SECS" store-sync --now >/dev/null 2>&1
+  timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1
   fleet_host_run "$1" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
     { say "start: $1 could not run its store sync, so its store may not hold $2 as running; a close there before its next sync conflicts"; return 0; }
   st=$(fleet_host_run "$1" agent-queue show "$2" 2>/dev/null | sed -n '1s/^state: //p')

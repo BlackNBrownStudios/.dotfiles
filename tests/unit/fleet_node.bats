@@ -19,9 +19,15 @@ setup() {
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
-  # A fixed load (4.00 over 15 minutes) on 16 cores, so a record's headroom is 12.0 on every run.
-  echo '1.00 2.00 4.00 1/100 100' >"$SANDBOX/loadavg"
-  export FLEET_LOADAVG="$SANDBOX/loadavg" FLEET_NODE_CORES=16
+  # fleet-lease held exits $SANDBOX/held-rc (2, no holder known, unless a test writes one).
+  export FLEET_NODE_LEASE="$SANDBOX/lease-stub"
+  printf '#!/bin/sh\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" >"$FLEET_NODE_LEASE"
+  chmod +x "$FLEET_NODE_LEASE"
+}
+
+# notes_board_unreadable -> a notes that lists no board, as on a machine with no notes config.toml.
+notes_board_unreadable() {
+  printf '#!/bin/sh\necho "Error: no current project named '"'"'agent-runtime'"'"' in any org" >&2\nexit 1\n' >"$SANDBOX/bin/notes"
 }
 
 # sign_in_all -> a token for every account, gh, the overlay and codex present.
@@ -328,12 +334,6 @@ peer_record() {
     {host: $h, at: $at, candidate: $c, ready: $r, needs: $n}' --args "$@" >"$HOME/.agent/lease-ready/$host"
 }
 
-# with_headroom <host> <cores>: that peer_record publishes <cores> of headroom.
-with_headroom() {
-  local f="$HOME/.agent/lease-ready/$1"
-  jq -c --argjson hr "$2" '.headroom = $hr' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
-}
-
 # a store-sync that logs its calls
 stub_store_sync() {
   printf '#!/bin/sh\necho "$*" >>"%s/store-sync.log"\n' "$SANDBOX" >"$SANDBOX/bin/store-sync"
@@ -346,8 +346,8 @@ stub_store_sync() {
   mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
   run "$FLEET_NODE" publish
   assert_success
-  run jq -c '[.host, .candidate, .ready, .needs]' "$HOME/.agent/lease-ready/node1"
-  assert_output '["node1",true,true,[]]'
+  run jq -c '[.host, .candidate, .ready, .needs, has("headroom")]' "$HOME/.agent/lease-ready/node1"
+  assert_output '["node1",true,true,[],false]'
   run cat "$SANDBOX/store-sync.log"
   assert_output '--now --bg'
 }
@@ -393,6 +393,63 @@ stub_store_sync() {
   assert_success
   run jq -r .candidate "$HOME/.agent/lease-ready/node1"
   assert_output false
+}
+
+@test "a peer whose notes cannot read the board is not ready, and stays off the lease until it can" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  notes_board_unreadable
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output "notes cannot read the agent-runtime board here (Error: no current project named 'agent-runtime' in any org): a missing ~/.config/notes/config.toml is the usual cause, copy it from the lease holder"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[false,false]'
+  run head -n 1 "$HOME/.agent/.sync/no-lease"
+  assert_output 'fleet-node: no board read'
+  # The board reads again: publish removes its own marker and the record is a ready candidate.
+  cp "$TESTS_DIR/helpers/stubs/notes" "$SANDBOX/bin/notes"
+  run "$FLEET_NODE" publish
+  assert_success
+  assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,true]'
+}
+
+@test "the holder that cannot read the board writes no marker, and a marker publish did not write stays" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  notes_board_unreadable
+  echo 0 >"$SANDBOX/held-rc"
+  run "$FLEET_NODE" publish
+  assert_success
+  assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  # Not ready, so fleet-lease rehome hands the lease to the next ready home.
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,false]'
+  # The play's marker (or the drill's) is not fleet-node's to remove.
+  cp "$TESTS_DIR/helpers/stubs/notes" "$SANDBOX/bin/notes"
+  echo 2 >"$SANDBOX/held-rc"
+  echo 'fleet_lease: false' >"$HOME/.agent/.sync/no-lease"
+  run "$FLEET_NODE" publish
+  assert_success
+  run cat "$HOME/.agent/.sync/no-lease"
+  assert_output 'fleet_lease: false'
+}
+
+@test "a board read that times out is a need, but steps no machine out of the lease" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  printf '#!/bin/sh\nexit 124\n' >"$SANDBOX/bin/notes"
+  run "$FLEET_NODE" publish
+  assert_success
+  assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  run jq -c '[.candidate, .ready, .needs]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,false,["notes took over 30s to list the agent-runtime board: dispatch reads it each pass"]]'
 }
 
 @test "publish on a machine with no store says so and writes nothing" {
@@ -531,75 +588,46 @@ tools_all() {
   assert_output node1
 }
 
-@test "headroom is the cores less the 15-minute load, and an unreadable load is an error, not a number" {
-  run "$FLEET_NODE" headroom
-  assert_success
-  assert_output 12.0
-  echo '30.5 29.0 27.30 1/100 100' >"$SANDBOX/loadavg"
-  run "$FLEET_NODE" headroom
-  assert_output -- -11.3
-  FLEET_LOADAVG="$SANDBOX/none" run "$FLEET_NODE" headroom
-  assert_failure 1
-  assert_output --partial 'cannot read the load'
-}
-
-@test "publish records the headroom, and rewrites a record for a move of 2 cores, not a smaller one" {
-  lease_ready_all
-  stub_store_sync
-  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
-  "$FLEET_NODE" publish
-  # Compared as numbers: jq 1.7 keeps the literal 12.0, older ones print 12.
-  jq -e '.headroom == 12' "$HOME/.agent/lease-ready/node1"
-  # 1.5 cores less: inside the step, so the record and its reading stay as they were.
-  echo '1.00 2.00 5.50 1/100 100' >"$SANDBOX/loadavg"
-  "$FLEET_NODE" publish
-  jq -e '.headroom == 12' "$HOME/.agent/lease-ready/node1"
-  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 1
-  # 2 cores from the published 12: rewritten at once.
-  echo '1.00 2.00 6.00 1/100 100' >"$SANDBOX/loadavg"
-  "$FLEET_NODE" publish
-  jq -e '.headroom == 10' "$HOME/.agent/lease-ready/node1"
-  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 2
-  # A load it cannot read is recorded as null, and is a change too.
-  FLEET_LOADAVG="$SANDBOX/none" "$FLEET_NODE" publish
-  assert_equal "$(jq -r .headroom "$HOME/.agent/lease-ready/node1")" null
-  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 3
-}
-
-@test "lead names the fresh, ready candidate with the most headroom over this machine's by the margin" {
-  peer_record razer true true 100 && with_headroom razer 20.5
-  peer_record asus true true 100 && with_headroom asus 25
-  run "$FLEET_NODE" lead 8
-  assert_success
-  assert_output 'asus 25 12.0'
-  # Not ready, so razer leads; 20.5 is under 12 + 9.
-  peer_record asus true false 100 && with_headroom asus 25
-  run "$FLEET_NODE" lead 8
-  assert_output 'razer 20.5 12.0'
-  run "$FLEET_NODE" lead 9
-  assert_success
-  assert_output ''
-  # Never a lease holder, published over 40 minutes ago, no headroom, this machine, a record that does not parse.
-  peer_record razer false true 100 && with_headroom razer 30
-  run "$FLEET_NODE" lead 8
-  assert_output ''
-  peer_record razer true true 2500 && with_headroom razer 30
-  run "$FLEET_NODE" lead 8
-  assert_output ''
+@test "home names the first host in the order that may hold the lease, and this machine unless its own record says not" {
+  local now
+  now=$(date +%s)
   peer_record razer true true 100
-  peer_record node1 true true 100 && with_headroom node1 40
+  peer_record asus true true 100
+  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
+  assert_success
+  assert_output razer
+  # Not ready, never a holder, stale (over 40 minutes), or a file whose record names another host: asus is next.
+  peer_record razer true false 100
+  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
+  assert_output asus
+  peer_record razer false true 100
+  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
+  assert_output asus
+  peer_record razer true true 2500
+  run "$FLEET_NODE" home $((now - 3000)) razer asus node1
+  assert_output asus
+  peer_record asus true true 100 && cp "$HOME/.agent/lease-ready/asus" "$HOME/.agent/lease-ready/razer"
+  run "$FLEET_NODE" home $((now - 1000)) razer node1 asus
+  assert_output node1
+  # Written before the caller's tenure began (a home that died with a fresh record): passed over too.
+  peer_record razer true true 100
+  run "$FLEET_NODE" home $((now - 50)) razer asus node1
+  assert_output node1
+  # This machine counts with no record, and with a stale one; only its own fresh record saying not passes it over.
+  run "$FLEET_NODE" home $((now - 1000)) node1 razer
+  assert_output node1
+  peer_record node1 true false 2500
+  run "$FLEET_NODE" home $((now - 1000)) node1 razer
+  assert_output node1
+  peer_record node1 true false 100
+  run "$FLEET_NODE" home $((now - 1000)) node1 razer
+  assert_output razer
   echo 'not json' >"$HOME/.agent/lease-ready/bad"
-  run "$FLEET_NODE" lead 8
+  run "$FLEET_NODE" home $((now - 1000)) node1 bad
   assert_success
   assert_output ''
-  # The negative control: razer fresh and ready again leads, the rest as they are.
-  with_headroom razer 30
-  run "$FLEET_NODE" lead 8
-  assert_output 'razer 30 12.0'
-  FLEET_LOADAVG="$SANDBOX/none" run "$FLEET_NODE" lead 8
-  assert_failure 1
-  run "$FLEET_NODE" lead x
-  assert_failure 1
-  run "$FLEET_NODE" lead
+  run "$FLEET_NODE" home x razer
+  assert_failure 2
+  run "$FLEET_NODE" home
   assert_failure 2
 }

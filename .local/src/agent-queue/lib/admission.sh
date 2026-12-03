@@ -42,25 +42,47 @@ admission_held() {
   echo '[]'
 }
 
+# room_victims <rank> [<n>] [pulls] -> the runnable items a return may take to make room, last-ranked first, one slug a line,
+# at most <n> (empty: all): none ranked above <rank> (prio_rank, 0 takes any); with `pulls`, only the board's own pulls
+# (from board:), so a trim never undoes an add the cap exempts (trainee, canary, auto:*, a land step's item:). Never chosen: a held item (it takes no room), urgent or red
+# work, the human's (human_work), an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:,
+# salvage:, handoff:; the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item): its phases go in
+# past the cap (a --plan, a phase pull), and a returned one waits on its row behind dispatch's fill, which stops at the
+# cap, so its chain stops there; nor a slug in AQ_ROOM_KEEP. make_room and cmd_trim choose by it.
+room_victims() {
+  local cands c f k=0
+  cands="$(collect queued | jq -r --argjson pr "$1" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " --arg pulls "${3:-}" '
+    ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
+    | [.[] | select(.hold == null and .priority != "urgent" and (.row // "") != "")
+        | select($pulls == "" or ((.from // "") | startswith("board:")))
+        | select((" " + (.tags // "") + " ") | test(" (red|requested|#requested) ") | not)
+        | select(.from != "human")
+        | select(((.open_pr // "") + (.pr // "") + (.salvage // "") + (.handoff // "")) == "")
+        | select(($rank[.priority] // 1) >= $pr)
+        | select(.slug as $s | $keep | contains(" \($s) ") | not)
+        | select(.slug as $s | $heads | index($s) | not)] | reverse[] | "\(.slug)\t\(.file)"')" || return 1
+  while IFS=$'\t' read -r c f; do
+    [ -n "$c" ] && ! plan_phase_item "$f" || continue
+    printf '%s\n' "$c"; k=$((k + 1))
+    [ -z "${2:-}" ] || [ "$k" -lt "$2" ] || break
+  done <<<"$cands"
+}
+
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
 # #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
 # waited for a pass, and a pass then never took the backlog tier, retired by ar-4626; 2026-11-20, chain-after-stuck), returns
-# the last-ranked runnable item to its board row (cmd_return: lossless, the row is un-started and dispatch promotes it
-# again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves the count
-# at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
-# runnable against a cap of 50, ar-4026). Never chosen: a held item (it takes no room), urgent or red work, the human's (human_work),
-# an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:, salvage:, handoff:;
-# the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item), whatever the add's
-# priority: its phases go in past the cap (a --plan, a phase pull), and a returned one waits on its row behind
-# dispatch's fill, which stops at the cap, so its chain stops there; a held urgent add's row ranks first and
-# goes in at the next free place (ar-5357). No such item: nothing moves, and admit holds the add
-# like any other. Runs before the add takes the lock, since the return takes it: an add the lock would
-# refuse (already queued, finished ok, its cause: owned) moves nothing, and a victim that starts
-# meanwhile is not returned. A pull-after's pull returns only an item it does not outrank, and never one
-# that the same pull-after already queued (AQ_ROOM_KEEP, its slugs), so rows behind one close do not
-# push each other out.
+# the last-ranked runnable item room_victims allows to its board row (cmd_return: lossless, the row is un-started and
+# dispatch promotes it again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves
+# the count at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
+# runnable against a cap of 50, ar-4026); dispatch's trim brings an over-cap queue back to it each pass (cmd_trim).
+# Whatever the add's priority, an urgent or red add may return any rank; any other add only one it does not outrank.
+# No such item: nothing moves, and admit holds the add like any other; a held urgent add's row ranks first and goes in
+# at the next free place (ar-5357). Runs before the add takes the lock, since the return takes it: an add the lock would
+# refuse (already queued, finished ok, its cause: owned) moves nothing, and a victim that starts meanwhile is not
+# returned. A pull-after's pull never returns an item that the same pull-after already queued (AQ_ROOM_KEEP, its
+# slugs), so rows behind one close do not push each other out.
 make_room() {
-  local now r l victim="" cands c f pr=0 top='' cap
+  local now r l victim="" pr=0 top='' cap
   cap=$(aq_cap) || return 0   # admit, next, says the add goes in unchecked
   [ "$cap" != 0 ] || return 0
   { [ "$1" = urgent ] && admission_exempt aq-room-urgent && top=1; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red && top=1; } ||
@@ -70,25 +92,45 @@ make_room() {
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0
   now="$(admission_now "$cap")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
-  cands="$(collect queued | jq -r --argjson pr "$pr" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " '
-    ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
-    | [.[] | select(.hold == null and .priority != "urgent" and (.row // "") != "")
-        | select((" " + (.tags // "") + " ") | test(" (red|requested|#requested) ") | not)
-        | select(.from != "human")
-        | select(((.open_pr // "") + (.pr // "") + (.salvage // "") + (.handoff // "")) == "")
-        | select(($rank[.priority] // 1) >= $pr)
-        | select(.slug as $s | $keep | contains(" \($s) ") | not)
-        | select(.slug as $s | $heads | index($s) | not)] | reverse[] | "\(.slug)\t\(.file)"')" || return 0
-  while IFS=$'\t' read -r c f; do
-    [ -n "$c" ] && ! plan_phase_item "$f" || continue
-    victim="$c"; break
-  done <<<"$cands"
+  victim="$(room_victims "$pr" 1)" || return 0
   [ -n "$victim" ] || return 0
   # Returned once it is no longer active, its row un-started or not (cmd_return says which).
   ( AQ_RETURN_QUEUED=1 cmd_return "$victim" --why "made room for $1 $3: the queue is at its cap of $l" ) >&2
   [ -z "$(find_item "$victim")" ] || return 0
   lock; admission_log "${from:-}" "${project:-}" "$victim" "returned for $3" "$r" "$l" returned; unlock
   echo "agent-queue: returned $victim to its board row to make room for $1 $3 under the cap of $l" >&2
+}
+
+# trim -> with the runnable items over the cap, returns the overflow to the board: the last-ranked items room_victims
+# allows, one per item over, each to its row (cmd_return, lossless; dispatch promotes it again once there is room).
+# Admission checks each add, but the count also climbs with no add checked: the adds admission.json exempts from the cap
+# (validate, merge-owed steps, epic verifies, plan phases), a hold that clears and an item requeued, so the queue sat
+# over its cap after each fix closed one filer (ar-3659, ar-5767 x3, 2026-11-25 to 12-02). Dispatch runs it once a
+# pass before triage queues reds, so a red finds the queue at the cap, where make_room takes it in. Prints one line when
+# it returned any, and the one line of why when it returned fewer than were over; silent at or under the cap.
+cmd_trim() {
+  local cap now r l n v f p k=0 vs=()
+  [ $# -eq 0 ] || die "usage: agent-queue trim"
+  cap=$(aq_cap) || return 0   # aq_cap names the fault; admit lets adds in unchecked, so there is no cap to trim to
+  [ "$cap" != 0 ] || return 0
+  # No more queued files than the cap: nothing can be over it, and no hold is derived (each pass, and every test pass).
+  local qf=("$AQ_DIR"/queued/*.md); [ -e "${qf[0]}" ] && [ "${#qf[@]}" -gt "$cap" ] || return 0
+  now="$(admission_now "$cap")" || die "the queue could not be read"
+  read -r r l <<<"$now"
+  [ "$r" -gt "$l" ] || return 0
+  n=$((r - l))
+  mapfile -t vs < <(room_victims 0 "" pulls)
+  for v in "${vs[@]}"; do
+    [ "$k" -lt "$n" ] || break
+    f="$(find_item "$v")"; [ -n "$f" ] || continue
+    p="$(fm_get "$f" project)"
+    ( AQ_RETURN_QUEUED=1 cmd_return "$v" --why "trimmed to the cap: $r items can start now against a cap of $l" ) >&2 || continue
+    [ -z "$(find_item "$v")" ] || continue
+    k=$((k + 1))   # returned: a lock miss on its log line stops neither the count nor the next return
+    ( lock; admission_log "agent-queue:trim" "$p" "$v" "trimmed to the cap" "$r" "$l" trimmed; unlock ) || true
+  done
+  [ "$k" -eq 0 ] || echo "trim: returned $k of the $n runnable items over the cap of $l to their board rows"
+  [ "$k" -eq "$n" ] || echo "trim: $((n - k)) stay over the cap of $l: no other runnable item may go back (only a board pull goes, never urgent, red, the human's, a PR, a plan phase or no row)"
 }
 
 # aq_held_days -> the days the admission log and the held count keep: AGENT_QUEUE_HELD_DAYS (a test's), else the
@@ -178,12 +220,13 @@ admission_exemptions() {
 }
 
 # admission [--json|--exemptions] -> admission_now, the items the cap held and the adds sent to the board (the
-# board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and
-# the items an urgent or red add returned to the board (make_room), so urgent inflation shows.
+# board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, the
+# items an urgent or red add returned to the board (make_room), so urgent inflation shows, and the ones trim
+# returned (trimmed_7d), so an over-cap queue shows apart from it.
 # --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
-  local json='' now r l since held=0 boarded=0 returned=0 day='' cap days
+  local json='' now r l since held=0 boarded=0 returned=0 trimmed=0 day='' cap days
   case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
   cap=$(aq_cap) || die "the queue cap could not be read"
   now="$(admission_now "$cap")" || die "the queue could not be read"
@@ -191,23 +234,24 @@ cmd_admission() {
   days="$(aq_held_days)" || die "the held-days window could not be read"
   since="$(admission_since "$days")"
   if [ -s "$AQ_ADMISSION_LOG" ]; then
-    read -r held boarded returned day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
+    read -r held boarded returned trimmed day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
       def items: map([.project, .slug]) | unique | length;
-      def held: map(select(.why | IN("board-only", "gated", "returned") | not));
+      def held: map(select(.why | IN("board-only", "gated", "returned", "trimmed") | not));
       [.[] | select(.at >= $s)] as $w | [$w[] | select(.at >= $d)] as $x
       | ($w | held | items)
       , ([$w[] | select(.why | IN("board-only", "gated")) | [.project, .slug, .title]] | unique | length)
       , ([$w[] | select(.why == "returned")] | length)
+      , ([$w[] | select(.why == "trimmed")] | length)
       , ({held: ($x | held | items), why: ($x | held | group_by(.why // "cap") | map({key: (.[0].why // "cap"), value: items}) | from_entries)} | tojson)' \
       "$AQ_ADMISSION_LOG" 2>/dev/null | paste -sd' ')
   fi
   if [ -n "$json" ]; then
-    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
+    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson t "${trimmed:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
       --argjson day "${day:-null}" \
-      '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
+      '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, trimmed_7d: $t, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
   else
-    printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work in %s days\n' \
-      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "$days"
+    printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work and %s trimmed to the cap in %s days\n' \
+      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "${trimmed:-0}" "$days"
   fi
 }
 
@@ -336,12 +380,10 @@ client_set_guard() {
 }
 
 # story_refused <story> <slug> <project>: an add whose own story row was refused queues nothing and exits:
-# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`), AQ_EX_SIMILAR for notes' similar-rows shortlist (`similar`).
+# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`).
 story_refused() {
   case "$1" in
     gated) echo "agent-queue: $2 is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2; exit "$AQ_EX_GATED" ;;
-    similar) echo "agent-queue: $2 is not queued: notes lists similar open rows on $3 (above). Start the one that is this work with $(promote_cmd "$3" "<id>") (a session working it now: add --running --row <id>), or rerun this add with --checked <the ids listed> when none is" >&2
-      exit "$AQ_EX_SIMILAR" ;;
   esac
 }
 

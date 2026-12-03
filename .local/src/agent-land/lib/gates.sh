@@ -335,8 +335,7 @@ watch_gate() {
 
 # unlisted_repo <store key>: the merged PR's repo is in no `schedules-sync repos` list (sync-prs exit
 # 3). Says so with the fix, and files it on the outbox (notes exits 3 while a like row is open, so a
-# second landing there files nothing new; 5, a hand session's shortlist to read, files nothing and
-# prints the add to run by hand). Never fails the landing: the merge stands.
+# second landing there files nothing new). Never fails the landing: the merge stands.
 unlisted_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
   # The agent store (`.agent`) is not on the Forgejo host the exporter reads (its repo API and git
@@ -353,7 +352,6 @@ unlisted_repo() {
   case "$rc" in
     0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
     3) echo "prs: a like row is already open on $board" >&2 ;;
-    5) echo "prs: not filed, notes wants its shortlist read first: notes ptask $board --agent add --why runtime-fault --checked <ids> '$row'" >&2 ;;
     *) echo "prs: could not file it on $board ($(lastline "$out"))" >&2 ;;
   esac
 }

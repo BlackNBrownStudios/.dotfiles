@@ -630,6 +630,9 @@ mod tests {
             rows: vec![],
             more: 0,
             to: None,
+            head: vec![],
+            table: vec![],
+            table_at: 0,
         }
     }
 

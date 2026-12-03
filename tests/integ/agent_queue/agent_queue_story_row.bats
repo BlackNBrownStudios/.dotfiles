@@ -1085,46 +1085,20 @@ OUT
   assert_output 0
 }
 
-# ar-3684: notes shows a hand session's add the similar open rows and exits 5. The item has no row
-# then, and the shortlist reaches the session so it can join one or file with --checked.
-@test "a held follow-up that notes answers with a shortlist (exit 5) has no row and prints the shortlist" {
+# ar-7422: a hand session's own story row takes notes' one intake path, so while inbox-triage reads the
+# outbox it waits there (exit 4) and the item is recorded with no row; no flag files it past intake.
+@test "a hand session's --running add whose story row notes sends to the outbox is recorded with no row; --checked is gone" {
   story_notes
   unset AGENT_CALLER_FAKE
-  echo 5 > "$NOTES_FIXTURE/story.rc"
-  printf 'dm-4\t62\tagent\tfix(menu): the follow-up already filed\n' > "$NOTES_FIXTURE/story.out"
-  : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up" 2>"$SANDBOX/err" || true
-  grep -qF "similar open rows" "$SANDBOX/err"
-  grep -qF "dm-4" "$SANDBOX/err"
-  # ar-7240: the start it names reaches the row: the board and its notes profile, as promote reads them
-  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
-  run grep -c ' ptask level --agent start ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-}
-
-# ar-4657: the item's own story row refused with a shortlist (exit 5) queues nothing: a rowless item lands a
-# PR no board row records (release-links). The session joins a row, or reruns with --checked, which notes takes.
-@test "an add whose own story row notes answers with a shortlist (exit 5) queues nothing; --checked files it" {
-  story_notes
-  unset AGENT_CALLER_FAKE
-  echo 5 > "$NOTES_FIXTURE/story.rc"
-  printf 'dm-4\t62\tagent\tfix(menu): the work already filed\n' > "$NOTES_FIXTURE/story.out"
-  rc=0; "$AQ" add --project level --running --want human --slug mine "fix(menu): the session's own work" 2>"$SANDBOX/err" || rc=$?
-  assert_equal "$rc" 7
-  grep -qF "dm-4" "$SANDBOX/err"
-  grep -qF "mine is not queued" "$SANDBOX/err"
-  grep -qF -- "--checked" "$SANDBOX/err"
-  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
-  run "$AQ" show mine
+  echo 4 > "$NOTES_FIXTURE/story.rc"
+  echo 'inboxed: - [ ] #p:level fix(menu): the session'"'"'s own work' > "$NOTES_FIXTURE/story.out"
+  run "$AQ" add --project level --running --slug mine "fix(menu): the session's own work"
+  assert_success
+  assert_output --partial "goes to the outbox for triage"
+  [ -z "$(field "$(item running mine)" row)" ] || fail "the item has a row"
+  run "$AQ" add --project level --running --checked dm-4 --slug other "fix(menu): more"
   assert_failure
-  rm "$NOTES_FIXTURE/story.rc"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --running --want human --checked dm-4 --slug mine "fix(menu): the session's own work"
-  assert_success
-  run grep -F -- "--agent add" "$NOTES_FIXTURE/calls.log"
-  assert_output --partial " --checked=dm-4 -- "
-  run grep -x 'row: level:lv-9' "$(item running mine)"
-  assert_success
+  assert_output --partial "unknown option: --checked"
 }
 
 @test "a story row for work already on the ledger and a plan's rows name their origin, new work and a want name none" {

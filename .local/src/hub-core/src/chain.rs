@@ -44,6 +44,11 @@ pub struct ChainNode {
     pub rows: Vec<String>,
     /// Rows past the cap: the `+N more`.
     pub more: usize,
+    /// The list rows among `rows` as table cells under `head`, for a dropdown that lines them up
+    /// in columns: `table[i]` is `rows[table_at + i]`. Empty when the node's list has no columns.
+    pub head: Vec<String>,
+    pub table: Vec<Vec<String>>,
+    pub table_at: usize,
     /// The Flow section or tab a click opens.
     pub to: Option<Target>,
 }
@@ -145,33 +150,45 @@ fn project_counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usiz
 #[derive(Default)]
 struct Rows {
     lead: Vec<String>,
-    list: Vec<String>,
+    /// Each list row as its one-line form and its cells under `head`.
+    list: Vec<(String, Vec<String>)>,
+    head: &'static [&'static str],
+    /// The Rail's own lines about the node, after the list.
+    facts: Vec<String>,
     omitted: usize,
+}
+
+/// A list row: its one-line form and its cells.
+fn cells(line: String, cells: &[&str]) -> (String, Vec<String>) {
+    (line, cells.iter().map(|c| c.to_string()).collect())
 }
 
 fn backlog_rows(f: &Feeds) -> Rows {
     let next = |c: &BarCandidate| {
-        format!(
-            "Next to promote: {} {} ({})",
-            c.project,
-            c.title.full(),
-            c.priority
-        )
+        let title = c.title.full();
+        let line = format!("Next to promote: {} {title} ({})", c.project, c.priority);
+        cells(line, &[&c.priority, &c.project, title])
     };
     Rows {
         list: f.candidates.iter().take(NEXT_SHOWN).map(next).collect(),
+        head: &["NEXT", "PROJECT", "TASK"],
         ..Rows::default()
     }
 }
 
 fn queued_rows(f: &Feeds) -> Rows {
     let held = f.queue.queued_counts().held.filter(|h| *h > 0);
-    let item =
-        |i: &crate::bar::BarItem| format!("{} {}: {}", i.priority, i.project, i.title.full());
+    let item = |i: &crate::bar::BarItem| {
+        let title = i.title.full();
+        let line = format!("{} {}: {title}", i.priority, i.project);
+        cells(line, &[&i.priority, &i.project, title])
+    };
     Rows {
         lead: held.map(|h| format!("{h} held")).into_iter().collect(),
         list: f.ready.items.iter().map(item).collect(),
+        head: &["PRI", "PROJECT", "TASK"],
         omitted: f.ready.total.saturating_sub(f.ready.items.len()),
+        ..Rows::default()
     }
 }
 
@@ -180,18 +197,33 @@ fn running_rows(f: &Feeds) -> Rows {
     let row = |s: &BarSession| {
         let idle = s
             .idle_min
-            .map(|m| format!(", idle {}", agent_core::fmt::age_min(m as f64)))
+            .map(|m| agent_core::fmt::age_min(m as f64))
             .unwrap_or_default();
-        format!("{} {}{idle}, {}", s.project, s.task, s.runs_on)
+        let said = if idle.is_empty() {
+            String::new()
+        } else {
+            format!(", idle {idle}")
+        };
+        let line = format!("{} {}{said}, {}", s.project, s.task, s.runs_on);
+        let state = if s.bucket == "STALLED" {
+            "stuck"
+        } else {
+            "working"
+        };
+        cells(line, &[&s.project, state, &idle, &s.runs_on, &s.task])
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
+    // Stuck first, as the old Agents dropdown led with them.
+    let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
+    live_rows.sort_by_key(|s| s.bucket != "STALLED");
     Rows {
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
             .collect(),
-        list: f.sessions.iter().filter(live).map(row).collect(),
-        omitted: 0,
+        list: live_rows.into_iter().map(row).collect(),
+        head: &["PROJECT", "STATE", "IDLE", "ON", "TASK"],
+        ..Rows::default()
     }
 }
 
@@ -214,10 +246,12 @@ fn review_rows(f: &Feeds) -> Rows {
             "no checks"
         };
         let pr = s.pr.as_deref().unwrap_or_default();
-        format!("PR #{pr} {ci}: {} {}", s.project, s.task)
+        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task);
+        cells(line, &[&format!("#{pr}"), ci, &s.project, &s.task])
     };
     Rows {
         list: prs.iter().map(row).collect(),
+        head: &["PR", "CI", "PROJECT", "TASK"],
         ..Rows::default()
     }
 }
@@ -239,9 +273,10 @@ fn done_rows(f: &Feeds) -> Rows {
             .collect(),
         list: project_counts(shipped)
             .iter()
-            .map(|(p, n)| format!("Shipped {p}: {n}"))
+            .map(|(p, n)| cells(format!("Shipped {p}: {n}"), &[p, &n.to_string()]))
             .collect(),
-        omitted: 0,
+        head: &["PROJECT", "SHIPPED"],
+        ..Rows::default()
     }
 }
 
@@ -256,7 +291,7 @@ fn rows_of(key: &str, rail: &Node, f: &Feeds) -> Rows {
         "done" => done_rows(f),
         _ => Rows::default(),
     };
-    r.list.extend(rail.facts.iter().cloned());
+    r.facts = rail.facts.clone();
     r
 }
 
@@ -344,28 +379,13 @@ impl Chain {
                 continue;
             };
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            // Only the inbox counts from the pipeline snapshot; the backlog's own staleness reads `-`.
-            let snapshot = st.id == "inbox";
-            let (tone, why) = if r.count.is_none() {
-                (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
-            } else if let Some(s) = r.stop.clone().or(held.clone()) {
-                (Level::Bad, Some(s))
-            } else if r.hot {
-                (Level::Warn, Some("past its age bound".to_string()))
-            } else if snapshot && rail.stale {
-                (Level::Warn, Some("the snapshot is stale".to_string()))
-            } else {
-                (Level::Ok, None)
-            };
+            let (tone, why) = tone_of(&st.id, r, held.clone(), rail.stale);
             let mut rows = rows_of(&st.id, r, f);
             // The hold leads the dropdown unless the node's own stop line already says it.
             if let Some(h) = held.filter(|h| Some(h) != r.stop.as_ref()) {
                 rows.lead.insert(0, h);
             }
-            let omitted = rows.omitted;
-            let all = [rows.lead, rows.list].concat();
-            let (rows, more) = capped(all);
-            let more = more + omitted;
+            let l = rows.laid();
             nodes.push(ChainNode {
                 key: st.id.clone(),
                 chip: st.chip.clone(),
@@ -374,8 +394,11 @@ impl Chain {
                 sub: sub_of(&st.id, f),
                 tone,
                 why,
-                rows,
-                more,
+                rows: l.rows,
+                more: l.more,
+                head: l.head,
+                table: l.table,
+                table_at: l.table_at,
                 to: r.to,
             });
         }
@@ -394,6 +417,54 @@ impl Chain {
         };
         c.line = c.joined(false);
         c
+    }
+}
+
+/// A node's tone and why: unread, stopped or held, past its age bound, a stale snapshot (inbox and
+/// backlog read one), else ok.
+// Only the inbox counts from the pipeline snapshot; the backlog's own staleness reads `-`.
+fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
+    if r.count.is_none() {
+        (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
+    } else if let Some(s) = r.stop.clone().or(held) {
+        (Level::Bad, Some(s))
+    } else if r.hot {
+        (Level::Warn, Some("past its age bound".to_string()))
+    } else if id == "inbox" && stale {
+        (Level::Warn, Some("the snapshot is stale".to_string()))
+    } else {
+        (Level::Ok, None)
+    }
+}
+
+/// A node's dropdown as drawn: the capped lines with what the cap and the feed left out, and the
+/// table cells of the list's lines kept, from `table_at`, under `head` (empty with no table).
+struct Laid {
+    rows: Vec<String>,
+    more: usize,
+    head: Vec<String>,
+    table: Vec<Vec<String>>,
+    table_at: usize,
+}
+
+impl Rows {
+    fn laid(self) -> Laid {
+        let table_at = self.lead.len();
+        let (lines, mut table): (Vec<String>, Vec<Vec<String>>) = self.list.into_iter().unzip();
+        let (rows, more) = capped([self.lead, lines, self.facts].concat());
+        table.truncate(rows.len().saturating_sub(table_at));
+        let head = if table.is_empty() {
+            vec![]
+        } else {
+            self.head.iter().map(|h| h.to_string()).collect()
+        };
+        Laid {
+            rows,
+            more: more + self.omitted,
+            head,
+            table,
+            table_at,
+        }
     }
 }
 

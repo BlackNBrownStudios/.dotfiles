@@ -525,7 +525,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
         ..rows[0].clone()
     });
     assert_eq!(
-        Totals::of(&with_focus, std::slice::from_ref(&proj)),
+        Totals::of(&with_focus, std::slice::from_ref(&proj)).without_profiles(),
         Totals {
             open: 4,
             doing: 1,

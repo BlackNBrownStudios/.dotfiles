@@ -649,9 +649,13 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # user unit: it gets the service manager's ssh agent, which an ssh exec lacks, and it waits on the
 # sync lock behind a run already under way, where `systemctl start` would join that run and its
 # older fetch. The check, not either exit code, is the verdict: store-sync exits 0 on a SKIP or a
-# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS
-# (the pull on the worker, ssh's own ConnectTimeout the link), so a slow remote holds a pass about
-# two minutes at most.
+# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS,
+# its wait on the sync lock included (the pull on the worker, ssh's own ConnectTimeout the link), so
+# a slow remote holds a pass about two minutes at most; a full sync took 8 to 16s on the busy fleet
+# home (2026-12-02).
+# The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
+# its write to that one and exits at once, so the worker pulled before the running move reached
+# origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------

@@ -91,32 +91,49 @@ impl Default for QueueView {
 }
 
 impl QueueView {
-    /// A request for the tab (`hub --tab "queue running"`): an old section id opens the table on
-    /// its state chip, `candidates` opens that fold, `flow` and `table` are the page as it is, and
-    /// any other word is the query, over every row (a slug names a done item as often as a live one).
-    /// The table starts from its own view.
+    /// A request for the tab (`hub --tab "queue running"`): an old section id (`next`, `pr`,
+    /// `stuck`) or a state chip (`ready`, `on a PR`) opens the table on that chip, `candidates`
+    /// opens that fold, `flow`, `state` and `table` are the page as it is, and any other word is
+    /// the query, over every row (a slug names a done item as often as a live one). The table
+    /// starts from its own view.
     pub fn open(&mut self, query: &str) {
         let q = query.trim();
         self.table.clear();
         self.detail = false;
-        match hub_core::queue::section_chip(q) {
+        let chip = hub_core::queue::section_chip(q).or_else(|| {
+            <QueueRow as hub_core::table::Row>::STATES
+                .iter()
+                .copied()
+                .find(|s| s.eq_ignore_ascii_case(q))
+        });
+        match chip {
             _ if q.is_empty() => {}
             Some(chip) => self.table.view.state = chip.into(),
             None if q.eq_ignore_ascii_case("candidates") => self.cands_open = true,
-            None if ["flow", "table"].iter().any(|s| q.eq_ignore_ascii_case(s)) => {}
-            // A section id of agent-web's Queue (`needs`, `stuck`, `pr`, `next`): its state chip,
-            // or the page as it is for Stuck, which the one table shows by the state word.
-            None => match hub_core::queue::Section::of_word(q) {
-                Some(sec) => {
-                    if let Some(chip) = sec.chip() {
-                        self.table.view.state = chip.into();
-                    }
-                }
-                None => {
-                    self.table.view.q = q.into();
-                    self.table.view.state = "all".into();
-                }
-            },
+            None if ["flow", "state", "table"]
+                .iter()
+                .any(|s| q.eq_ignore_ascii_case(s)) => {}
+            None => {
+                self.table.view.q = q.into();
+                self.table.view.state = "all".into();
+            }
+        }
+    }
+
+    /// The rail picked `e`, as a click on the web's rail does: a state the one table lists opens
+    /// the table on its chip, the backlog opens the candidates, any other entry leaves both.
+    pub fn follow(&mut self, e: hub_core::flow::Pick<'_>) {
+        let hub_core::flow::Pick::Node(n) = e else {
+            return;
+        };
+        match n.table.as_ref().filter(|t| t.tab == "flow") {
+            Some(t) if t.section == hub_core::flow::STATE_TABLE && !t.state.is_empty() => {
+                // A new chip is a new view: the selection goes to its top, as `f` puts it.
+                self.table.view.state = t.state.into();
+                (self.table.sel, self.table.top) = (0, 0);
+            }
+            Some(t) if t.section == "candidates" => self.cands_open = true,
+            _ => {}
         }
     }
 
@@ -541,11 +558,8 @@ pub fn page(
     for e in &q.errors {
         out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
     }
-    let rest = q
-        .stats
-        .as_ref()
-        .map_or(String::new(), |s| format!("  {}", s.line()));
-    out.push(clip_line(heading("AGENT QUEUE", rest, p), w));
+    // The window's medians are each on the rail state it measures (flow.rs `state_facts`).
+    out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));
     out.push(status_line(v, p, w));
     let all = q.rows(at(now));
     let rows = v.drawn(&all);
