@@ -279,16 +279,14 @@ load 'fleet_dispatch_run_trainee'
   run trainee_rows
   assert_success
   assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
-  # Negative control: with no route that queues it, the unit row is the trainee floor's to take.
-  TRIAGE_ROUTES="$SANDBOX/no-such-routes" run trainee_rows
-  assert_success
-  assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output" | sort | paste -sd,)" tr-ok,tr-unit
-  run trainee_rows
-  assert_success
-  assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
   assert_equal "$(jq -r 'select(.key == "t3-a") | "\(.worker) \(.area)"' <<<"$output")" 'tier3 wt'
   run row_task "$(jq -c 'select(.key == "t3-a")' <<<"$output")"
   assert_output 'wt done never reaps (worktree.sh:213) #tier/3 #high'
+  # Negative control: a route that matches but queues nothing (an alert route, the row no watch) leaves it to the floor.
+  printf '%s\talert\t-\tpage\t-\n' '^fix\(unit\): ([^ ]+) failed' > "$SANDBOX/alert-routes"
+  TRIAGE_ROUTES="$SANDBOX/alert-routes" run trainee_rows
+  assert_success
+  assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output" | sort | paste -sd,)" tr-ok,tr-unit
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success
   assert_equal "$(jq -r .eligible <<<"$output")" 1
