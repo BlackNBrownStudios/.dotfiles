@@ -1,6 +1,6 @@
 # phone: Termux on the Android phone
 
-The phone is a thin client: Termux, ssh over the tailnet into the workstation's tmux. Nothing from this repo reaches it by stow (`.stow-local-ignore` holds `.termux` back), so every script here runs on the phone by its full path, `~/.dotfiles/.local/bin/<name>`.
+The phone is a thin client: Termux, ssh over the tailnet into the workstation's tmux. Stow never runs on the phone, so the repo's scripts are not on its PATH: run them from the clone by full path, `~/.dotfiles/.local/bin/<name>`. Onboarding itself drops a few helpers (`notes-bootstrap`, `notes-termux-bootstrap`) in `~/.local/bin`, which is why some names resolve and `termux-style` does not.
 
 ## Set up a phone from nothing
 
@@ -12,28 +12,21 @@ git clone --depth 1 https://github.com/Kblack0610/.dotfiles ~/.dotfiles
 ~/.dotfiles/.local/bin/termux-fleet-onboard
 ```
 
-`termux-fleet-onboard` asks before each of its four parts: the fleet heartbeat, sshd on port 8022, notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), and the terminal profile (`termux-style`).
+`termux-fleet-onboard` first runs `pkg upgrade` and enrolls the fleet heartbeat, which is not optional: have the fleet board URL (or set `FLEET_GATUS`), a kebab-case phone name matching the gatus-fleet config, and the shared fleet token ready, or it stops. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), and the terminal profile (`termux-style`).
 
 ## Update the phone
 
 ```
 git -C ~/.dotfiles pull
 ~/.dotfiles/.local/bin/termux-style
-termux-reload-settings
 pkg upgrade
 ```
 
-`termux-style` links `.termux/termux.properties` and `colors.properties` into `~/.termux`, so after the first run a pull plus `termux-reload-settings` is enough.
+`termux-style` links `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. Once linked, `git pull` plus `termux-reload-settings` picks up a change; re-run `termux-style` only on a phone where it never ran.
 
 ## The extra-keys row
 
-Defined in `.termux/termux.properties`. A swipe up means: press the key, slide the finger up, let go; the second label shows only while sliding.
-
-| Key | Tap | Swipe up |
-|---|---|---|
-| SES | Ctrl-b g, the agent panel | Ctrl-b G, the next session that needs you |
-
-The rest are plain keys (ESC, CTRL, ALT, TAB, `-`, `/`, the arrows). Volume-Up + Q hides the row when a hardware keyboard is attached.
+The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (for SES, `NXT`) shows only while sliding. Volume-Up + Q hides the row when a hardware keyboard is attached.
 
 ## Reach the phone from the workstation
 
@@ -47,4 +40,4 @@ The rest are plain keys (ESC, CTRL, ALT, TAB, `-`, `/`, the arrows). Volume-Up +
 | The row still shows HOME, END, PGUP, PGDN | Stock Termux keys: `termux-style` never ran on this install | Run the update steps above |
 | No SES key, nothing on swipe up | Same: the repo row is not loaded | Run the update steps above |
 | ssh to port 8022 refused | `sshd` not running (Termux killed, or Termux:Boot missing) | `sshd` on the phone; install Termux:Boot from the same source as Termux |
-| ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone: `mkdir -p ~/.ssh && curl -fsSL https://github.com/Kblack0610.keys >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` |
+| ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |
