@@ -48,7 +48,7 @@ cmd_set() {
     k="${kv%%=*}"
     [ "$k" != "$kv" ] || die "not key=value: $kv"
     case "$SETTABLE" in *" $k "*) ;; *) die "not a settable field: $k" ;; esac
-    [ "$k" != tags ] || OWN_PR_SET="$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)" check_tags "${kv#*=}" "$slug"
+    [ "$k" != tags ] || OWN_PR_SET="$(pr_list "$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)")" check_tags "${kv#*=}" "$slug"
     # takes: the rows it names, resolved to <board>:<id> before the lock (notes reads the board); empty clears it.
     [ "$k" != takes ] || [ -z "${kv#*=}" ] || takes_set="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
@@ -85,7 +85,7 @@ cmd_set() {
   # Keys are matched per argument: a title= or note= value holding " merged=" names no merged:.
   local new_pr="" set_pr="" set_merged=""
   for kv in "$@"; do
-    case "${kv%%=*}" in pr) set_pr=1 new_pr="$(word_list "${kv#*=}")" ;; merged) set_merged=1 ;; esac
+    case "${kv%%=*}" in pr) set_pr=1 new_pr="$(pr_list "${kv#*=}")" ;; merged) set_merged=1 ;; esac
   done
   if [ -n "$set_pr" ] && [ -z "$set_merged" ] && [ "$new_pr" != "$(fm_get "$f" pr)" ]; then
     local -a new_refs old_oids
@@ -103,7 +103,7 @@ cmd_set() {
       after=*) kv="after=$(word_list "${kv#*=}")" ;;
       # pr: is a space list, as agent-land and reap split it: a comma list read as one ref, and agent-land
       # failed all five PRs of release-lane-reserve 'no merge recorded' (2026-11-09, ar-1228).
-      pr=*) kv="pr=$(word_list "${kv#*=}")" ;;
+      pr=* | open_pr=*) kv="${kv%%=*}=$(pr_list "${kv#*=}")" ;;
       # a number set by hand wins: the keys add --plan wrote would move it back (phases_resolve)
       phases=*) kv="phases=$(word_list "${kv#*=}")"; header_del "$f" phase_keys ;;
       title=*) kv="title=$(oneline "${kv#*=}")" ;;
