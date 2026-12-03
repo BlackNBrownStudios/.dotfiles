@@ -203,6 +203,7 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
+RED_KEY_JQ=$(jq -rn --arg e "$RED_KEY_ERE" '$e | tojson')   # a red triage files by key, for ROW_JQ's triage_queued
 # shellcheck source=../src/agent-run/lib/sandbox.sh
 . "$HERE/../src/agent-run/lib/sandbox.sh"
 # The fleet worker roster (home-config's `fleet_workers` group) and the one ssh path to a worker.
@@ -428,12 +429,15 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
-# triage_queued: a triage red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh), whose one
-# promoter is triage_promote: it tags the item `red watch cause:<id>`, counts its tries, and on an owned: or
-# alert route queues nothing once one closed ok this trip. No fill takes one, since an untagged item is
-# invisible to all of that, and every close reopened the row for the fill to queue again (playground-gate-budget,
-# owned:hc-182, filled twice on 2026-11-30 after triage read its cause owned, ar-6096).
-def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
+# triage_queued: a red row fleet-triage triage filed on its board (KPI_BOARD; RED_KEY_ERE: a watch, an alert, or a
+# red, hold, logs, unit or runner fault, lib/board-keys.sh), whose one promoter is triage_promote: it tags the
+# item `red cause:<id>`, counts its tries, queues nothing while another item holds the cause, and on an owned:
+# or alert route nothing once one closed ok this trip. No fill takes one, since an untagged item is invisible
+# to all of that, and every close reopened the row for the fill to queue again (playground-gate-budget,
+# owned:hc-182, filled twice on 2026-11-30 after triage read its cause owned, ar-6096; the
+# agentctl@release-window.service unit row, refilled on 2026-12-03 while the nightly red ar-5746 held its
+# cause, ar-7445).
+def triage_queued: (triage_red or ((.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$RED_KEY_JQ"'))) and .project == $ENV.KPI_BOARD;
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');

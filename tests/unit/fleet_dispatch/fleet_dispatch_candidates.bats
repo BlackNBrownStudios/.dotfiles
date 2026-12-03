@@ -742,6 +742,38 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
 }
 
+@test "picks and t3_ready leave a unit, runner, hold, logs or red-watch fault row on KPI_BOARD to triage_promote; a lesson guard row still picks (ar-7445)" {
+  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gf-1 "- [ ] fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal $T <!-- id:gf-1 -->"
+  row game agent gf-2 "- [ ] fix(runner): release-window is STALLED: 2026-12-03 why: 1 failed $T <!-- id:gf-2 -->"
+  row game agent gf-3 "- [ ] fix(hold): liveness-x went red $T <!-- id:gf-3 -->"
+  row game agent gf-4 "- [ ] fix(logs): comms error 0123abcd: boom $T <!-- id:gf-4 -->"
+  row game agent gf-5 "- [ ] check(red): watch puck is red $T <!-- id:gf-5 -->"
+  row game agent gf-6 "- [ ] check(lesson): guard 0123abcd: lesson recurred $T <!-- id:gf-6 -->"
+  row game agent gf-7 "- [ ] fix(unit): agentctl@x.service failed: exit-code $T <!-- id:gf-7 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for i in 1 2 3 4 5 6 7; do board_row game agent "gf-$i" '[]' '[]'; done
+  # 2026-12-03: triage reopened the closed unit row while ar-5746 held its cause, and the fill queued it untagged
+  for i in 1 2 3 4 5 6; do verdict game agent "gf-$i" dispatch; done
+  verdict game agent gf-7 dispatch S 3
+  export KPI_BOARD=game
+  run picks "$(all_open)" 9
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-6'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_output ''
+  # negative control: on a board triage does not file on, the fill is each row's only promoter
+  export KPI_BOARD=agent-runtime
+  run picks "$(all_open)" 9
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-7'
+}
+
 @test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule is held on the agent board" {
   exits_fixture
   # the reason names no open row (zz-404 is not on the board), or the row is not clear: plan
