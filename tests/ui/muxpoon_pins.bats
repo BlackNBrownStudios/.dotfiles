@@ -24,13 +24,19 @@ setup() {
   # The server's own HOME, which the config's $HOME reads. Space-free, unlike the sandbox's: the
   # run-shell lines leave $HOME unquoted for the shell, as a real home needs.
   SHOME="$(mktemp -d /tmp/muxpin.XXXXXX)"
-  PINS="$SHOME/.local/state/tmx/harpoon"
   ln -s "$REPO_ROOT" "$SHOME/.dotfiles"
   mkdir -p "$SHOME/.local/bin"
   ln -s "$REPO_ROOT/.local/bin/keys" "$SHOME/.local/bin/keys"
 
   HOME="$SHOME" tmux -L "$SRV" -f /dev/null new-session -d -s s -x 120 -y 40 "sleep 600"
-  tmux -L "$SRV" source-file "$REPO_ROOT/.tmux.conf" || true
+  # The image's errors (no zsh for default-shell) are not the subject; the plugin or the wrap failing is.
+  local err
+  err="$(tmux -L "$SRV" source-file "$REPO_ROOT/.tmux.conf" 2>&1)" || true
+  printf '%s\n' "$err" >&2
+  ! grep -qE 'muxpoon\.tmux|keys wrap-tmux' <<<"$err" || { echo "the muxpoon or keys line of .tmux.conf failed" >&2; return 1; }
+  # The pin file the config names, read back from tmux, not copied here.
+  PINS="$(tmux -L "$SRV" show-option -gqv @muxpoon-file)"
+  [ -n "$PINS" ] || { echo ".tmux.conf set no @muxpoon-file" >&2; return 1; }
   # After the config, so its base-index applies; ids, not indexes, name them below.
   W1="$(tmux -L "$SRV" display-message -p -t '=s:' '#{window_id}')"
   W2="$(tmux -L "$SRV" new-window -d -P -F '#{window_id}' -t '=s:' "sleep 600")"
