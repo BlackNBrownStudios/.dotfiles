@@ -684,15 +684,15 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
   trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
 trap 'exit 1' "$AQ_TWIN_SIG"
-# A transition reads origin's copy of its item first (store-sync fresh), outside the queue lock and
-# bounded by AQ_FRESH_SECS: decided on a clone a sync interval behind, a start, claim or close of an item
-# another host had already moved went to lost/ and tripped store-sync-fresh (ar-3439: a worker's claim
-# started an item 12 seconds after origin held the dispatcher's start, 2026-12-03). Same guards as the hook.
-AQ_FRESH_SECS="${AQ_FRESH_SECS:-60}" # mechanism: a timeout guard on the pre-read, past any full sync (7.8 to 16.5s measured)
+# A transition reads origin's copy of its item first (store-sync fresh), outside the queue lock; fresh
+# bounds its own wait on the sync lock, so it is never killed mid-merge. Decided on a clone a sync
+# interval behind, a start, claim or close of an item another host had already moved went to lost/ and
+# tripped store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
+# dispatcher's start, 2026-12-03). Same guards as the hook.
 case "${1:-}" in
   claim | cancel | return | move | requeue | handoff | start | reopen)
     [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${2:-}" != [A-Za-z0-9]* ]] ||
-      AGENT_STORE_HOOK=1 timeout "$AQ_FRESH_SECS" store-sync fresh "$2" 8>&- </dev/null >/dev/null 2>&1 || true ;;
+      AGENT_STORE_HOOK=1 store-sync fresh "$2" 8>&- </dev/null >/dev/null 2>&1 || true ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in

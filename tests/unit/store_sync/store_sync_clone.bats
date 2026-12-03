@@ -674,6 +674,13 @@ EOF
   run on b fresh x
   assert_success
   assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" "$n"
+  # A second finish on one day is named <stamp>-<slug>-2.md: its slug: header, not its name, says whose it is.
+  mkdir -p "$SANDBOX/a/queue/done/2026-12-03"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/done/2026-12-03/20261203-103536-x-2.md"
+  on a
+  run on b fresh x
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
 }
 
 @test "agent-queue reads origin before a transition of the store's own items, never before a read (ar-3439)" {
