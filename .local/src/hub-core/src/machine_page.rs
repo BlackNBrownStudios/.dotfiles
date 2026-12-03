@@ -245,8 +245,11 @@ pub fn read(
     ))
 }
 
+/// GitHub's limit on one job's run, so the pods read before a boot cover every job that could span it.
+const JOB_LIMIT: u64 = 6 * 3600; // mechanism: GitHub's per-job run limit
+
 /// The CI job pods placed on a machine `Machine::rebooted` judged recent when it booted: every
-/// pod `kube_pod_info` put on its node from just before the boot to `now`. The runner of an ARC
+/// pod `kube_pod_info` put on its node from `JOB_LIMIT` before the boot to `now`. The runner of an ARC
 /// job is its pod, so this is what names the job a boot cut. None read when it did not reboot.
 fn booted_pods(m: &Machine, names: &[String], now: u64) -> Result<Vec<String>, String> {
     let Some(boot) = m.boot.filter(|_| m.rebooted.is_some()) else {
@@ -254,8 +257,9 @@ fn booted_pods(m: &Machine, names: &[String], now: u64) -> Result<Vec<String>, S
     };
     let alt = host_history::alternation(names)?;
     let ns = crate::jobpods::NAMESPACE;
-    // A pod alive a minute before the boot has a sample in the window.
-    let secs = now.saturating_sub(boot as u64) + 60;
+    // From a job's longest run before the boot, so a pod whose last scrape came well before the
+    // boot is still named; `cut` keeps only the jobs that were running at the boot.
+    let secs = now.saturating_sub(boot as u64) + JOB_LIMIT;
     let q = format!(
         r#"max by (pod) (last_over_time(kube_pod_info{{namespace="{ns}",node=~"{alt}"}}[{secs}s]))"#
     );
