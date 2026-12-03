@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# capabilities.md, read by more than one tool: agent-ask (`capability-keys`) and fleet-dispatch (the person
+# capabilities.md, read by more than one tool: agent-ask (`capability-keys` and the post check, judge.sh) and fleet-dispatch (the person
 # a human-rule skip names, judge_ask).
 
 # capability_keys <doc>: the keys of the human-only table in <doc> (its `## The human's` section, first

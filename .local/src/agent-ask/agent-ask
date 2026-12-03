@@ -256,7 +256,7 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 # shellcheck source=../lib/judge.sh
 . "$ASK_BIN/../lib/judge.sh"
 # shellcheck source=../lib/capabilities.sh
-. "$ASK_BIN/../lib/capabilities.sh"   # capability_keys: `capability-keys`
+. "$ASK_BIN/../lib/capabilities.sh"   # capability_keys: `capability-keys` and the post check (judge.sh)
 # shellcheck source=../lib/fmt.sh
 . "$ASK_BIN/../lib/fmt.sh"
 # shellcheck source=../lib/frontmatter.sh
