@@ -22,12 +22,13 @@ STUB
   chmod +x "$HUB"
 }
 
-# answer <level> <says-json> <states...>: hub_core::providers::Providers::doc, one row per state.
+# answer <level> <says-json> <states...>: hub_core::providers::Providers::doc, one row per state,
+# its open count the rows not ok as hub-core counts them.
 answer() {
   local level="$1" says="$2"
   shift 2
   printf '%s\n' "$@" | jq -Rn --arg l "$level" --argjson s "$says" \
-    '{at: 1764790000, error: null, level: $l, says: $s, rows: [inputs | {name: "P", state: .}]}' > "$FX/providers.json"
+    '[inputs | {name: "P", state: .}] | {at: 1764790000, error: null, level: $l, says: $s, open: map(select(.state != "ok")) | length, rows: .}' > "$FX/providers.json"
 }
 
 @test "all clear prints no text, so the chip hides" {
@@ -56,7 +57,7 @@ answer() {
 }
 
 @test "an answer provider-status never gave is amber ?, never hidden" {
-  jq -n '{at: 0, error: "provider-status exited 127", level: "warn", says: ["provider-status not read: provider-status exited 127"], rows: []}' > "$FX/providers.json"
+  jq -n '{at: 0, error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: []}' > "$FX/providers.json"
   run "$MODULE"
   assert_success
   assert_equal "$(jq -r .text <<< "$output")" "<span color='$Y'>$ICON ?</span>"

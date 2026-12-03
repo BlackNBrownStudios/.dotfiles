@@ -18,8 +18,8 @@ use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::vocab::Level;
 
-/// How long one answer serves every reader on this machine: the watch's own cadence.
-pub const KEEP_SECS: i64 = 300;
+/// How long one answer serves every reader on this machine.
+pub const KEEP_SECS: i64 = 300; // mechanism: the provider-status watch's own cadence; a feed answers no faster
 
 /// One open incident on a component we use, as provider-status names it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -142,7 +142,8 @@ pub struct Providers {
 }
 
 impl Providers {
-    fn failed(e: impl Into<String>) -> Self {
+    /// No answer, and why.
+    pub fn failed(e: impl Into<String>) -> Self {
         Self {
             error: Some(e.into()),
             ..Default::default()
@@ -172,16 +173,17 @@ impl Providers {
         match &self.error {
             Some(e) => vec![format!("provider-status not read: {e}")],
             None if self.rows.is_empty() => vec!["provider-status not read".into()],
-            None => self.open().iter().flat_map(|p| p.says()).collect(),
+            None => self.rows.iter().flat_map(Provider::says).collect(),
         }
     }
 
-    /// The answer with its `level` and `says`, as agent-web and `hub providers --json` send it,
-    /// so no reader judges the rows again.
+    /// The answer with its `level`, `says` and `open` (the count of providers not ok), as
+    /// agent-web and `hub providers --json` send it, so no reader judges the rows again.
     pub fn doc(&self) -> serde_json::Value {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         v["level"] = serde_json::json!(self.level());
         v["says"] = serde_json::json!(self.says());
+        v["open"] = serde_json::json!(self.open().len());
         v
     }
 }
@@ -207,15 +209,9 @@ pub fn parse(code: i32, out: &str, now: i64) -> Providers {
     }
 }
 
-/// Where this machine keeps the last answer.
+/// Where this machine keeps the last answer: hub's cache dir.
 pub fn cache_path() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")
-        })
-        .join("hub/providers.json")
+    crate::jobs::Paths::from_env().cache.join("providers.json")
 }
 
 /// The answer kept at `path` while it is younger than `KEEP_SECS`, else a fresh run of
@@ -352,10 +348,7 @@ mod tests {
         assert_eq!(read_with(&ok, &path, 1000).rows.len(), 3);
         assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS - 1).at, 1000);
         assert_eq!(*ok.calls.borrow(), 1, "a kept answer is not asked again");
-        assert_eq!(
-            read_with(&ok, &path, 1000 + KEEP_SECS).at,
-            1000 + KEEP_SECS
-        );
+        assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS).at, 1000 + KEEP_SECS);
         assert_eq!(*ok.calls.borrow(), 2, "a stale answer is asked again");
         let _ = std::fs::remove_dir_all(&dir);
     }

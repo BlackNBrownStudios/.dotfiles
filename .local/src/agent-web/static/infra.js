@@ -385,10 +385,9 @@ const PROV_CELLS = {
 };
 function providersSection(p) {
   if (!p) return "";
-  const open = (p.rows || []).filter((r) => r.state !== "ok").length;
   const says = (p.says || []).map((s) => `<div class="cline${lvl(p.level)}">${esc(s)}</div>`).join("");
   // No rows: its says line is the whole answer (hub_core Providers::says), never an empty table.
-  return secHead("providers", "Providers", open || null, p.level) + says +
+  return secHead("providers", "Providers", p.open || null, p.level) + says +
     ((p.rows || []).length && p.table ? pageTable(p, PROV_COLS, PROV_CELLS, "") : "");
 }
 

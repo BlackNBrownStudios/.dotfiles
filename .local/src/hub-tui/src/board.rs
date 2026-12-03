@@ -248,7 +248,7 @@ pub fn providers(
             p.dim(),
         )];
     };
-    // The count is the providers not ok, as agent-web's head and the waybar chip count them.
+    // The count is hub-core's `open`, the one agent-web's head and the waybar chip read.
     let head = match pr.open().len() {
         0 => "PROVIDERS".to_string(),
         n => format!("PROVIDERS  {n}"),
@@ -259,40 +259,42 @@ pub fn providers(
     }
     // No rows: its `says` line is the whole answer, never an empty table.
     if !pr.rows.is_empty() {
-        out.extend(provider_rows(&pr.rows, p));
+        out.extend(provider_rows(&pr.rows, p, w));
     }
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
 
-/// The providers as a table of words, every column left-aligned (`aligned` right-aligns its
-/// numbers): a dim header, then each row in its level's hue, `-` for no incident.
-fn provider_rows(rows: &[hub_core::providers::Provider], p: Palette) -> Vec<Line<'static>> {
-    let cells: Vec<[String; 3]> = rows
+/// The providers on the shared table (`fit::Table`): each row in its level's hue, `-` for no
+/// incident; the incident column takes the room left and the state drops last.
+fn provider_rows(
+    rows: &[hub_core::providers::Provider],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    use crate::fit::{cell, Table};
+    let cells = rows
         .iter()
         .map(|r| {
             let incident = match hub_core::table::Row::val(r, "incident") {
                 hub_core::table::Val::Text(t) if !t.is_empty() => t,
                 _ => "-".into(),
             };
-            [r.name.clone(), r.state.clone(), incident]
+            let st = p.hue(r.level());
+            vec![
+                cell(r.name.clone(), st),
+                cell(r.state.clone(), st),
+                cell(incident, st),
+            ]
         })
         .collect();
-    let head = ["provider".to_string(), "state".into(), "incident".into()];
-    let wid = |c: usize| {
-        cells
-            .iter()
-            .chain([&head])
-            .map(|r| r[c].len())
-            .max()
-            .unwrap_or(0)
-    };
-    let (a, b) = (wid(0), wid(1));
-    let styles = std::iter::once(p.dim()).chain(rows.iter().map(|r| p.hue(r.level())));
-    std::iter::once(&head)
-        .chain(&cells)
-        .zip(styles)
-        .map(|(r, st)| Line::styled(format!("  {:<a$}  {:<b$}  {}", r[0], r[1], r[2]), st))
-        .collect()
+    Table {
+        header: vec!["provider", "state", "incident"],
+        rows: cells,
+        keep: vec![0, 1, 2],
+        flex: Some(2),
+        ..Default::default()
+    }
+    .fit(w, p.dim())
 }
 
 /// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
@@ -877,9 +879,9 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(l[0], "PROVIDERS  1");
         assert_eq!(l[1], "! GitHub: Actions down (critical)");
-        assert_eq!(l[2], "  provider  state     incident");
-        assert_eq!(l[3], "  GitHub    incident  Actions down (critical)");
-        assert_eq!(l[4], "  Claude    ok        -");
+        assert_eq!(l[2], "provider  state     incident");
+        assert_eq!(l[3], "GitHub    incident  Actions down (critical)");
+        assert_eq!(l[4], "Claude    ok        -");
         let unread = hub_core::providers::parse(127, "", 0);
         let l: Vec<String> = providers(Some(&unread), Palette::default(), 120)
             .iter()

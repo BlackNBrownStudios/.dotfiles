@@ -24,20 +24,22 @@ PROVIDERS_TIMEOUT=45
 
 err="$(mktemp)"; trap 'rm -f "$err"' EXIT
 raw="$(timeout "$PROVIDERS_TIMEOUT" "$HUB" providers --json 2>"$err")" || waybar_unknown "$ICON" "$title" "hub providers failed: $(head -c 200 "$err")"
-jq -e '(.level | type) == "string" and (.says | type) == "array"' <<< "$raw" > /dev/null 2>&1 || waybar_unknown "$ICON" "$title" "hub providers: not its answer"
+# One jq pass: hub's level, its count of providers not ok, when it read, then its lines.
+out="$(jq -er 'if (.level | type) == "string" and (.says | type) == "array"
+  then .level, (.open // 0), (.at // 0), .says[] else error end' <<< "$raw" 2>/dev/null)" ||
+  waybar_unknown "$ICON" "$title" "hub providers: not its answer"
+mapfile -t ans <<< "$out"
+level="${ans[0]}" open="${ans[1]}" at="${ans[2]}"
 
-level="$(jq -r '.level' <<< "$raw")"
 [ "$level" = ok ] && { emit "" "" ok; exit 0; }
 case "$level" in bad) lv=2 ;; *) lv=1 ;; esac
-# The providers not ok; none means the answer itself was not read (its `says` names why).
-open="$(jq -r '[.rows[]? | select(.state != "ok")] | length' <<< "$raw")"
+# None open means the answer itself was not read (its `says` names why).
 ((open > 0)) || open='?'
 
 tip="$title"
-while IFS= read -r line; do
+for line in "${ans[@]:3}"; do
   tip+=$'\n'"$(pango_esc "$line")"
-done < <(jq -r '.says[]' <<< "$raw")
-at="$(jq -r '.at // 0' <<< "$raw")"
+done
 ((at > 0)) && tip+=$'\n\n'"$(paint "$C_DIM" "read $(date -d "@$at" +%H:%M); click for Infra's Providers")"
 
 emit "$(paint "${LEVEL_COLOUR[$lv]}" "$ICON $open")" "$tip" "${LEVEL_CLASS[$lv]}"

@@ -201,7 +201,7 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
 
 // hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
 const providers = (o = {}) => ({
-  level: "bad", says: ["GitHub: Actions down (critical)"],
+  level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
   rows: [
     { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: "Actions down", impact: "critical", url: "https://stspg.io/x" }] },
     { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
@@ -228,13 +228,13 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
-  const clear = providers({ level: "ok", says: [], rows: [providers().rows[1]], table: { columns: providers().table.columns, links: [{}] } });
+  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { columns: providers().table.columns, links: [{}] } });
   ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
   assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div class="panel/);
-  ist.data.providers = { error: "provider-status exited 127", level: "warn", says: ["provider-status not read: provider-status exited 127"], rows: [] };
+  ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
   run(`renderInfra()`);
   main = els["infra-main"].innerHTML;
   assert.match(main, /Providers <span class="pill warn">1<\/span>/, "an unread answer flags the tab");

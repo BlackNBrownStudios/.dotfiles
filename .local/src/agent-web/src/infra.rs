@@ -59,9 +59,7 @@ async fn providers() -> Value {
     let read = off(|| providers_doc(&hub_core::providers::read()));
     match PROVIDERS.get_if((), read, |d| d["error"].is_null()).await {
         Ok(d) => (*d).clone(),
-        Err(e) => {
-            json!({ "error": e, "level": "warn", "says": [format!("provider-status not read: {e}")], "rows": [] })
-        }
+        Err(e) => providers_doc(&hub_core::providers::Providers::failed(e)),
     }
 }
 
