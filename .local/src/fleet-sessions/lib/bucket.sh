@@ -763,11 +763,7 @@ pr_owner() {
   local repo="${3:--}"
   [[ "${4:-}" =~ ^[0-9]+$ ]] || return 0
   if [ "$repo" = - ]; then [ "${2:--}" != - ] && repo="$(origin_repo "$2")" || return 0; fi
-  jq -rn --arg p "${repo,,}#$4" --arg sid "${5:-}" --arg me "${6:-}" 'first(inputs
-    | select((.state // "") | test("^(queued|running|waiting|review)$"))
-    | select((.state == "queued") or ((((.session // "") == $me and $me != "")
-        or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
-    | select(.pr // "" | tostring | ascii_downcase | split(" ") | any(. == $p)) | .slug) // empty' <<<"$1" 2>/dev/null
+  open_pr_owner "${repo,,}#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
 }
 
 # salvaged_here <queue lines: q_row> <slug> <dir> -> exit 0 when the item that moved on from this session carries this
