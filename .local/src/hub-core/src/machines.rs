@@ -37,7 +37,7 @@ pub const LOAD_PER_CORE: f64 = 1.5;
 /// A CI machine that booted this recently says so on its row and page (`Machine::rebooted`): a
 /// job running there then lost its runner, and GitHub marks it failed minutes later. A day, the
 /// CI line's failed window.
-pub const REBOOTED_WITHIN: i64 = 24 * 3600;
+pub const REBOOTED_WITHIN: i64 = 24 * 3600; // mechanism: the CI line's failed window, so a boot shows while its reds do
 
 /// The hue of each judged cell of a machine row (`Machine::levels`). `Ok` is plain, `Neutral` a
 /// reading nobody takes (muted), `Warn` amber and `Bad` red.
