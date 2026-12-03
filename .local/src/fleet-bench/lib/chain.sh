@@ -716,12 +716,16 @@ chain_json() {
 # chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was counted under
 # CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
 # daemon pass), and read a number for <key>, else counted now and written there. Each chain KPI has its own watch probing
-# one key, and one count takes about 3 min, so under the lock the first probe of a pass or recheck counts and the rest read
+# one key, and one count takes about 6 min (2026-11-29), so under the lock the first probe of a pass or recheck counts and the rest read
 # it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
-# The caller grades the counts (kpi_json), so a thresholds edit holds at once. The file is per fix watermark (FIX_SINCE, from
-# SENTINEL_SINCE), since the counts honor it, and a key it could not read (`<key>=?`) is counted again, never read as clear.
+# The caller grades the counts (kpi_json), so a thresholds edit holds at once. A key in CHAIN_FIX_KEYS reads a file per fix
+# watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; every other key reads the one counted without, since a
+# watermark does not change it, and a file per watch's watermark held the pass lock an hour, a 6 min count each (ar-7458). A key
+# it could not read (`<key>=?`) is counted again, never read as clear.
 chain_snapshot() {
-  local f="$DIR/chain.$FIX_SINCE.counts" at counts
+  local FIX_SINCE=$FIX_SINCE at counts f
+  [[ " $CHAIN_FIX_KEYS " == *" $2 "* ]] || FIX_SINCE=0
+  f="$DIR/chain.$FIX_SINCE.counts"
   command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$1"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1

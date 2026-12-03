@@ -62,9 +62,13 @@ bats_require_minimum_version 1.5.0
   BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  # a watch with a fix watermark reads its own count, never one taken without it
+  # a watch with a fix watermark on a KPI that ignores one reads the hour's count: one count per resolved
+  # chain-<key> watch held the pass lock an hour (ar-7458)
   SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
-  assert_success
+  assert_failure 1
+  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "uncaused_close_share counted again under a watermark it ignores"
+  # NEGATIVE CONTROL: a CHAIN_FIX_KEYS KPI reads its own count, never one taken without its watermark
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi ledger_coverage
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts")" "$T0"
   # past CHAIN_SNAPSHOT_MAX_S it counts again, and a count from the future is never reused
   BENCH_NOW=$((T0 + 3300)) run "$SUBJECT" chain --check --kpi uncaused_close_share
