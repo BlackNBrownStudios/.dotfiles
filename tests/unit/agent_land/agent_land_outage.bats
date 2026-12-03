@@ -94,7 +94,10 @@ no_checks_then() {
 @test "a reopen that fails after the close stops at checks and names the command that reopens the PR" {
   no_checks_then 3 green
   printf '%s\n' "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
-  touch "$NOTES_FIXTURE/reopen.fail"
+  # gh pr reopen fails, so the PR outage_retrigger closed stays closed
+  mv "$SANDBOX/bin/gh" "$SANDBOX/bin/gh.real"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "pr reopen" ] || { echo "GraphQL: Could not open the pull request" >&2; exit 1; }\nexec "$0.real" "$@"\n' >"$SANDBOX/bin/gh"
+  chmod +x "$SANDBOX/bin/gh"
   fake_sleep
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_QUEUED_POLL=7 AGENT_LAND_CHECKS_TRIES=2 AGENT_LAND_CHECKS_FIRST_RUN_TRIES=0 run "$LAND" 42 --item ship --ran-checks
   assert_failure 1

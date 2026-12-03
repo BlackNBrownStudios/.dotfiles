@@ -322,20 +322,23 @@ wait_checks() {
       sleep "$CHECKS_QUEUED_POLL"
       continue
     fi
-    if [ "$try" -ge "$CHECKS_TRIES" ]; then
-      ! first_run_wait "$try" || continue
-      rc=0
-      outage_wait || rc=$?
-      case $rc in
-      # the outage holds the checks deadline off; a re-trigger starts the reads for a first run over
-      0) deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) && continue ;;
-      2) deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) try=0 && continue ;;
-      esac
-      no_checks
-      return 0
-    fi
+    [ "$try" -lt "$CHECKS_TRIES" ] || { checks_spent || return 0; continue; }
     sleep "$CHECKS_POLL"
   done
+}
+
+# checks_spent: wait_checks past CHECKS_TRIES with no check and no open run. Status 0 to read again: a
+# first-run wait, an outage wait (which holds the checks deadline off) or a re-trigger after one (which
+# starts the reads for a first run over), setting wait_checks' deadline and try by dynamic scope; 1 once
+# no_checks has decided.
+checks_spent() {
+  ! first_run_wait "$try" || return 0
+  local rc=0
+  outage_wait || rc=$?
+  [ "$rc" -ne 2 ] || try=0
+  [ "$rc" -eq 1 ] || { deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)); return 0; }
+  no_checks
+  return 1
 }
 
 # outage_wait: past CHECKS_TRIES and any first-run wait with no check and no open run on a GitHub head

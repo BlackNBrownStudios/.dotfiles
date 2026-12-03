@@ -96,8 +96,6 @@ case "$1 $2" in
   cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
-# reopen.fail: gh pr reopen fails, so the PR outage_retrigger closed stays closed
-'pr reopen') [ ! -f "$NOTES_FIXTURE/reopen.fail" ] || { echo 'GraphQL: Could not open the pull request' >&2; exit 1; } ;;
 'run list')
   case "$*" in
   # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty.
