@@ -3,6 +3,7 @@
 #
 #   store-sync [--store agent|notes] [--now] [--bg]  commit, merge the remote, push origin, then backup
 #   store-sync join [--keep-dirty]                   make this agent-store clone a peer (once per machine)
+#   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition)
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
@@ -1152,7 +1153,6 @@ rollback_head() {
   return 1
 }
 
-
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
@@ -1483,6 +1483,7 @@ cmd_join() {
 
 case "${1:-}" in
   join) shift; cmd_join "$@" ;;
+  fresh) shift; . "$(dirname "$(realpath "$0")")/../src/store-sync/fresh.sh"; cmd_fresh "$@" ;;
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
