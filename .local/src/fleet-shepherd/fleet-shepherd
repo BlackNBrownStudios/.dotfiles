@@ -376,7 +376,7 @@ PR_PARK_JQ='(.sessions // [])[]
 # test's failing cause, so it owns no shared red by name or by class (ar-7454: on 2026-12-03 ucp-4209,
 # "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests nothing", took a NetProtocolTests red).
 SHARED_WORD_JQ='def word: gsub("(?<c>[^A-Za-z0-9_])"; "\\\(.c)") | "(^|[^A-Za-z0-9_.])" + . + "($|[^A-Za-z0-9_])";
-  def tooling: test("[A-Za-z0-9_-]\\.(sh|py|ya?ml|ps1|js|ts|rb)($|[^A-Za-z0-9_])");'
+  def tooling: test("[A-Za-z0-9_-]\\.(sh|py|ya?ml|ps1)($|[^A-Za-z0-9_])");'
 # SHARED_OWNER_JQ: the active items as inputs, $proj the project the reds are in (an item of another
 # project cannot fix them, ar-7454), $t the test without its parameters, $q main's unexpired quarantine
 # entries, $full the test as it failed; each owning item's slug out, then row:<row> per quarantine row. A quarantine entry with no parameters covers every case.
