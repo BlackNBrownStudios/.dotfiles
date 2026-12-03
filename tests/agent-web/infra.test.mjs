@@ -207,6 +207,49 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
   assert.match(main, /role="tablist"/);
 });
 
+// hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
+const providers = (o = {}) => ({
+  level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
+  rows: [
+    { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: "Actions down", impact: "critical", url: "https://stspg.io/x" }] },
+    { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
+  ],
+  table: { columns: [{ key: "provider" }, { key: "state" }, { key: "incident" }], links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
+  ...o,
+});
+
+test("Providers names the open incident in red, flags its inner tab, and draws on the Prometheus-down path too", () => {
+  doc.getElementById = page;
+  Object.assign(ist, { open: {} });
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: providers() };
+  run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
+  const main = els["infra-main"].innerHTML;
+  assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
+  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
+  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
+  assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider has no tone and a dash");
+  ist.data = { ok: false, error: "no answer", providers: providers() };
+  run(`renderInfra()`);
+  assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
+  ist.data = null;
+});
+
+test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
+  doc.getElementById = page;
+  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { columns: providers().table.columns, links: [{}] } });
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: clear };
+  run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
+  let main = els["infra-main"].innerHTML;
+  assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div class="panel/);
+  ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
+  run(`renderInfra()`);
+  main = els["infra-main"].innerHTML;
+  assert.match(main, /Providers <span class="pill warn">1<\/span>/, "an unread answer flags the tab");
+  assert.match(main, /<h2 class="sec warn" id="sec-providers">Providers<\/h2><div class="cline warn">provider-status not read: provider-status exited 127<\/div><\/div>/, "the line alone, no table");
+  ist.data = null;
+});
+
 test("old Infra links open the inner tab holding their section", () => {
   const r = (h) => { const x = ctx.route(h); return [x.tab, x.arg, x.section]; };
   assert.deepEqual(r("#infra"), ["infra", "", undefined]);

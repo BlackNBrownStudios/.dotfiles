@@ -222,6 +222,10 @@ impl App {
                     self.read_infra_page();
                 }
             }
+            Msg::Providers(p) => {
+                self.polls.providers.got(*p);
+                self.polls.providers.read.done();
+            }
             Msg::Infra(i) => {
                 self.infra = Some(*i);
                 if self.infra_read.done() {

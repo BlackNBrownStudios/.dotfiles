@@ -450,12 +450,14 @@ pub const TABS: [Tab; 15] = [
             "tests",
             "quarantine",
             "jobs",
+            "providers",
         ],
         // What is red and its fixes moved to Alerts (MOVED). Runners keeps the `ci` section id
         // (the CI head), so `#ci`, `#infra/ci` and `hub --tab ci` still land on it; then the
         // jobs waiting for a runner and the local Unity gate's failures. Runs is every run of 30
         // days (`hub_core::builds`), Pipelines each repo's workflows (`hub_core::pipelines`),
         // Tests the declared test workflows' suites (`hub_core::junit`) and the quarantine.
+        // Providers is the third-party services we depend on (`hub_core::providers`).
         inner: &[
             Inner {
                 id: "machines",
@@ -486,6 +488,11 @@ pub const TABS: [Tab; 15] = [
                 id: "jobs",
                 title: "Jobs",
                 sections: &["jobs"],
+            },
+            Inner {
+                id: "providers",
+                title: "Providers",
+                sections: &["providers"],
             },
         ],
     },

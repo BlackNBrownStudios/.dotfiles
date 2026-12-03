@@ -41,7 +41,7 @@ widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "work"
-members = ["health", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "chain-review", "chain-done"]
+members = ["health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "chain-review", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 8.0
@@ -113,6 +113,11 @@ module = "custom/timebox"
 [widget.health]
 type = "dotfiles/chips:chip"
 module = "custom/health"
+divider = "after"
+
+[widget.providers]
+type = "dotfiles/chips:chip"
+module = "custom/providers"
 divider = "after"
 
 [widget.needs]

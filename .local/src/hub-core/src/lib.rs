@@ -75,6 +75,7 @@ pub mod project_sprints;
 pub mod projects;
 pub mod prom;
 pub mod proposals;
+pub mod providers;
 pub mod quarantine;
 pub mod queue;
 pub mod queue_verdict;

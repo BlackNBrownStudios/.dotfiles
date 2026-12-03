@@ -417,6 +417,8 @@ pub enum Msg {
     Tab(Tab, Option<String>),
     Boards(Box<Boards>),
     Infra(Box<Infra>),
+    /// provider-status's answer (`hub_core::providers`), read beside each Infra read.
+    Providers(Box<hub_core::providers::Providers>),
     Jobs(Box<Jobs>),
     Schedules(Box<Schedules>),
     Releases(Box<Releases>),
@@ -544,12 +546,13 @@ impl Read {
 }
 
 /// The polled reads: the Stack tab's (`STACK_REFRESH`), the Settings tab's (`SETTINGS_REFRESH`)
-/// and the Overview's Money (`MONEY_REFRESH`).
+/// and the Overview's Money (`MONEY_REFRESH`); and Infra's Providers, read beside each Infra read.
 #[derive(Default)]
 pub struct Polls {
     pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub money: Polled<hub_core::money::Read>,
+    pub providers: Polled<hub_core::providers::Providers>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
