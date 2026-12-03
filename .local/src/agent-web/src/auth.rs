@@ -55,8 +55,9 @@ pub fn random_hex(bytes: usize) -> Result<String> {
 }
 
 /// The home-screen widget's key (`widget.token` beside the sessions file, mode 600): it opens
-/// `/widget.json` and the two push routes and nothing else. Read on each request, so a rewrite rotates it
-/// and a delete revokes it with no restart. None when the file is missing or empty.
+/// `/widget.json` and the two push routes and nothing else. home-config's
+/// ansible writes the same one on every lease host; this server only reads it, on each request, so a
+/// change needs no restart. None when the file is missing or empty.
 pub fn widget_token() -> Option<String> {
     read_token(&widget_token_path())
 }
