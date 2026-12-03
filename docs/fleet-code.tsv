@@ -1074,7 +1074,6 @@ fleet-dispatch	chain_floor_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	other_source_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	short_floor_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	load_findings	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	landing_deep	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	finding_hold	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_by	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	firing_findings	.local/src/fleet-dispatch/lib/pace.sh
