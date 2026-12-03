@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, what holds a pass: firing findings, headroom, the load pace, the conf and the tier3 gate.
+# fleet-dispatch, what holds a pass: headroom, the load pace, the conf and the tier3 gate.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 51 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
@@ -101,23 +101,14 @@ load 'main'
   assert_output --partial '"key":"app crash"'
 }
 
-# 2026-12-01: a finding kept every row it would hold on the board (the human: block none): it holds starts, never the queue.
-@test "a starved host holds every item, the one the fill promotes too; a starved pool that names no repos holds none" {
+# 2026-12-03: no fleet-bench finding holds a start (the human: zero holds like the landing max, ar-7493).
+@test "a firing finding holds nothing: the row the fill promotes starts under a starved host" {
   game_ready
   findings "$(finding starved host)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  refute_output --partial 'every board row it holds waits'
-  assert_output --partial 'queued game: '
-  assert_output --partial '(starved host)'
-  assert_not_called 'wt new'
-  [ -n "$(agent-queue list --json --state queued 2>/dev/null)" ] || fail "the row the finding holds was not queued"
-  assert_equal "$(outcome)" BLOCKED
-  # Negative control: a starved pool naming no repos holds nothing, so the queued item starts.
-  findings "$(finding starved pool:unity)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
   assert_output --partial 'started game-agent-1'
+  refute_output --partial 'finding firing'
 }
 
 @test "headroom counts what could start now against each limit" {
@@ -279,12 +270,14 @@ load 'main'
   assert_equal "$PER_PASS $DISPATCH_PER_PASS" "6 3"
 }
 
-@test "run starts nothing while the findings cannot be read" {
+@test "unreadable findings hold nothing: the pass starts" {
   game_ready
-  stub fleet-bench 'exit 2'
-  refuses 'findings unreadable'
-  stub fleet-bench 'echo not json'
-  refuses 'findings unreadable'
+  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; exit 2'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
+  refute_output --partial 'findings unreadable'
+  assert_not_called 'fleet-bench findings'
 }
 
 @test "run starts nothing while the GitHub budget is low or unreadable" {

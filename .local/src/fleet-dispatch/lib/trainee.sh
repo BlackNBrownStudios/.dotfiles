@@ -766,8 +766,8 @@ trainee_land_items() {
   agent-queue list --json --points --state queued 2>/dev/null | jq -c 'select((.trainee // "") != "" and (.pr_owner // "") != "" and (.pr // "") != "")'
 }
 
-# trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first no
-# finding holds (own_parked_pr requeued it, past the queue cap), on the trainee floor, past the pace target as the batch review is,
+# trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing
+# holds (own_parked_pr requeued it, past the queue cap), on the trainee floor, past the pace target as the batch review is,
 # while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the
 # cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
 trainee_land_start() {

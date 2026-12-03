@@ -102,7 +102,7 @@ day_picks() {
 row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
 
 # top_up_fill -- after every pass, top the queue up to the low water from the board (under the queue cap), whatever
-# held the pass's starts: the dispatch hold, a closed gate, a full pace target or a finding stops starts only. Only
+# held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
 # the promote hold, a board behind origin (fill_day) and the cap stop it (the human, 2026-12-01: nothing stops
 # board -> queue but the cap). The run verb calls it after the pass, under its lock, just before the judge (main).
 top_up_fill() {
@@ -128,7 +128,7 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). Neither a full project share nor a firing finding leaves a row out: each holds starts, never the queue.
+# (floor_row). A full project share leaves no row out: it holds starts, never the queue.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
   [[ " ${2:-} " != *" cleanup "* ]] || CLEANUP_ONLY=1
