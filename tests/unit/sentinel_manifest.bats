@@ -742,12 +742,28 @@ EOF2
 }
 
 @test "a probe that runs codex, rbw or sops needs lease: tools in plain validate" {
-  for cmd in "timeout 60 /usr/bin/codex exec 'OK'" 'K=\$(rbw get mem0-key) && test -n "\$K"' 'sops -d x.secret.yaml | grep -q KEY'; do
+  local cmd tool
+  for cmd in "timeout 60 /usr/bin/codex exec 'OK'" 'K=$(rbw get mem0-key) && test -n "$K"' 'sops -d x.secret.yaml | grep -q KEY' \
+    "bash -c 'rbw unlocked'" 'ssh peer "sops -d s.yaml"' 'test -n "$(rbw)"' 'command -v codex'; do
     command_watch "$cmd"
+    tool=$(grep -oE 'rbw|codex|sops' <<<"$cmd" | head -n 1)
     run "$SM" validate "$M"
     assert_failure
-    assert_output --partial "add 'lease: tools'"
+    assert_output --partial "expect_cmd runs $tool, which only the tools lease holder has"
+    refute_output --partial 'not valid bash'
   done
+}
+
+@test "lease: fleet is no tools lease, and a probe that is not a command is left alone" {
+  command_watch 'sops -d x.secret.yaml'
+  echo 'lease: fleet' >> "$M"
+  run "$SM" validate "$M"
+  assert_failure
+  assert_output --partial "add 'lease: tools'"
+  base
+  echo 'expect_cmd: rbw get k' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
 }
 
 @test "the same probes validate with lease: tools" {

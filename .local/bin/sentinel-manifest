@@ -159,7 +159,10 @@ LEADING_REDIRECT = re.compile(r"^\s*[|<>]")
 # unlocked, the Codex login, the sops age key). Sentinel runs on the `fleet` holder, which can be a
 # machine without them, so such a probe says `lease: tools` and runs there. Without it, razer-laptop
 # took `fleet` on 2026-12-02 and codex-auth paged "login refused" for a login it never had (ar-7446).
-TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{])(?:[^\s;|&(`{]*/)?(rbw|codex|sops)(?=\s)")
+# It matches the word anywhere one can start, an argument too (`grep -q codex`): a command-position
+# match would miss `timeout 60 /usr/bin/codex exec`, codex-auth's own form, and an over-match only
+# asks for a lease line.
+TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?(rbw|codex|sops)(?=$|[\s;|&)`}'\"])")
 
 # A `gh api` read of a GitHub list endpoint returns one page (30 items) unless it
 # passes --paginate. unity-runners-online read page 1 of 54 org runners, found only
