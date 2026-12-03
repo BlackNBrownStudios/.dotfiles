@@ -716,6 +716,17 @@ def prom_series_errors(doc):
     ]
 
 
+def tools_lease_errors(doc):
+    """A command probe that runs rbw, codex or sops must say `lease: tools` (TOOLS_CALL)."""
+    if scalar(doc.get("probe")) != "command" or scalar(doc.get("lease")) == "tools":
+        return []
+    tools = sorted({m.group(1) for m in TOOLS_CALL.finditer(scalar(doc.get("expect_cmd")))})
+    return [
+        f"expect_cmd runs {', '.join(tools)}, which only the tools lease holder has; "
+        "add 'lease: tools' so it probes there, not on whichever machine holds fleet"
+    ] if tools else []
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -738,7 +749,7 @@ def cmd_validate(path, strict=False):
         if isinstance(value, dict):
             errors.append(f"key {key!r} is a nested mapping; the schema is flat")
 
-    errors.extend(flows_shape_errors(doc))
+    errors.extend(flows_shape_errors(doc) + tools_lease_errors(doc))
     errors.extend(system_shape_errors(doc))
     errors.extend(bookkeeping_errors(doc))
 
@@ -783,12 +794,6 @@ def cmd_validate(path, strict=False):
             reason = bash_syntax_error(cmd)
             if reason:
                 errors.append(f"expect_cmd is not valid bash: {reason}")
-        tools = sorted({m.group(1) for m in TOOLS_CALL.finditer(cmd)})
-        if tools and scalar(doc.get("lease")) != "tools":
-            errors.append(
-                f"expect_cmd runs {', '.join(tools)}, which only the tools lease holder has; "
-                "add 'lease: tools' so it probes there, not on whichever machine holds fleet"
-            )
 
     interval = scalar(doc.get("interval"))
     if interval and not DURATION.match(interval):
