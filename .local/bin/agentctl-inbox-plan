@@ -269,8 +269,15 @@ plan_row() {
 
   local size new d r why
   local -a dets=() rows=()
-  # A backfill's refusal is a row to drop or ask about, not a failed pass: 3.
-  plan_brief "$row" "$ans" || { refused "$p" "$BRIEF_FAULT" "$text" "$sig"; [ "$BACKFILL" = 1 ] && return 3; return 1; }
+  # A backfill's refusal is a row to drop or ask about, not a failed pass: 3. So is the model's own
+  # "needs info" in a plan pass: the row goes to the drop review and the pass is BLOCKED (ar-7443).
+  # A malformed plan (no goal, no check) is still a failed pass.
+  plan_brief "$row" "$ans" || {
+    refused "$p" "$BRIEF_FAULT" "$text" "$sig"
+    [ "$BACKFILL" = 1 ] && return 3
+    [[ "$BRIEF_FAULT" == "needs info: "* ]] || return 1
+    DECLINED=$((DECLINED + 1)); return 3
+  }
   [ "$BACKFILL" = 1 ] && { brief_row "$p" "$id" "$lane" "$raw" "$text"; return; }
   mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
