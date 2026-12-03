@@ -716,18 +716,19 @@ chain_json() {
 # chain_snapshot <now> [<key>...] -> chain_counts, reused from $DIR/chain.<since>.counts when that was counted under
 # CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
 # daemon pass), and read a number for each <key>, else counted now and written there. Each chain KPI has its own watch probing
-# one key, and one count takes 3 to 8 min, so under the lock the first probe of a pass or recheck counts and the rest read
+# one key, and one count takes minutes, so under the lock the first probe of a pass or recheck counts and the rest read
 # it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
-# The caller grades the counts (kpi_json), so a thresholds edit holds at once. <since> is the fix watermark (FIX_SINCE, from
-# SENTINEL_SINCE) when a <key> is one of CHAIN_FIX_KEYS, the counts that honor it, and 0 otherwise: the other counts read
-# the same under any watermark, so a watch `resolve` gave one shares the pass's count. Keyed on every watermark, the 13
-# resolved chain-<key> watches each took their own count, and passes ran 70-85 min back to back (2026-11-29, ar-7464).
-# A key it could not read (`<key>=?`) is counted again, never read as clear.
+# The caller grades the counts (kpi_json), so a thresholds edit holds at once. When a <key> is in CHAIN_FIX_KEYS it reads a
+# file per fix watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; any other keys read the one counted
+# without, since a watermark does not change it (a count per resolved watch held the Sentinel pass lock an hour, ar-7458).
+# `kpi --check` passes every chain key its ERE names (ar-7464). A key it could not read (`<key>=?`) is counted again, never
+# read as clear.
 chain_snapshot() {
-  local t=$1 k since=0 f at counts fresh
+  local t=$1 since=$FIX_SINCE k at counts f fresh
   shift
-  for k in "$@"; do [[ " $CHAIN_FIX_KEYS " != *" $k "* ]] || since=$FIX_SINCE; done
-  local FIX_SINCE=$since   # so chain_counts below counts under the watermark the file is named for
+  # a local, so chain_counts below (dynamic scope) counts with the watermark its keys read, and the caller keeps its own
+  local FIX_SINCE=0
+  for k in "$@"; do [[ " $CHAIN_FIX_KEYS " != *" $k "* ]] || FIX_SINCE=$since; done
   f="$DIR/chain.$FIX_SINCE.counts"
   command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$t"; return; }
   {

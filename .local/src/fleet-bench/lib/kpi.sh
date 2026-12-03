@@ -893,6 +893,7 @@ kpi_past() {
 cmd_kpi() {
   local json=0 vitals=0 at='' trend='' check='' re='' t
   local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_counts)
+  local KPI_CHECK_COUNTS   # the chain count a --check read for its KPI_CHECK_CHAIN keys
   local usage="usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -917,18 +918,22 @@ cmd_kpi() {
       (.[] | [.[$k[]] | if . == null then "-" else tostring end] | join(" | ") | "| \(.) |")' <<<"$rows"
     return 0
   fi
-  # a --check is a Sentinel probe: its chain KPIs read the pass's chain count (ledger_counts), checked readable for the
-  # chain keys its ERE names; an ERE jq cannot read counts now and fails at the filter below
-  # shellcheck disable=SC2034  # read by ledger_counts, under kpi_now
+  # a --check is a Sentinel probe: the chain KPIs its ERE names read the pass's chain count (chain_snapshot), which
+  # ledger_counts prints under kpi_now; one that failed (a lock wait past CHAIN_LOCK_WAIT_S) is no reading, so the
+  # check below says unreadable. An ERE jq cannot read counts now and fails at the filter below.
   if [ -n "$check" ]; then
     KPI_CHECK_CHAIN=$(jq -rn --arg re "$re" --arg k "$KPI_CHAIN" '[$k | splits(" ") | select(test($re))] | join(" ")' 2>/dev/null) || unset KPI_CHECK_CHAIN
+    # shellcheck disable=SC2086  # KPI_CHECK_CHAIN is a space-separated key list
+    [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(with_reads chain_snapshot "$t" $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
   fi
   if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}'); else t=$(kpi_now "$t"); fi || return 1
   if [ -n "$check" ]; then
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
-    kpi_past "$t"
+    kpi_past "$t" || return 1
+    # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
+    [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
     return
   fi
   if [ "$vitals" = 1 ]; then

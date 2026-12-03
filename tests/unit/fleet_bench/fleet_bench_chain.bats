@@ -62,14 +62,19 @@ bats_require_minimum_version 1.5.0
   BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  # a watch with a fix watermark on a key that counts from it (CHAIN_FIX_KEYS) reads its own count, never
-  # one taken without it; a key that ignores the watermark reads the shared count, so the watches a
-  # `resolve` gave one do not each take their own (ar-7464: 13 of them ran passes of 70-85 min)
+  # a watch with a fix watermark on a KPI that ignores one reads the hour's count: one count per resolved
+  # chain-<key> watch held the pass lock an hour (ar-7458)
   SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_failure 1
-  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "a key outside CHAIN_FIX_KEYS took its own count"
-  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi untracked_merged_prs
-  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts")" "$T0"
+  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "uncaused_close_share counted again under a watermark it ignores"
+  # NEGATIVE CONTROL: each CHAIN_FIX_KEYS KPI reads its own count, never one taken without its watermark
+  local k
+  for k in ledger_coverage untracked_merged_prs wants_unstamped reds_unfixed; do
+    rm -f "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts"
+    SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi "$k"
+    [ "$status" -le 2 ] || fail "$k: exit $status: $output"
+    assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" 2>/dev/null)" "$T0"
+  done
   # past CHAIN_SNAPSHOT_MAX_S it counts again, and a count from the future is never reused
   BENCH_NOW=$((T0 + 3300)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
@@ -159,17 +164,23 @@ bats_require_minimum_version 1.5.0
   : > "$DONE"
   BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
   assert_failure 1
-  assert_output --partial 'uncaused_close_share 0.5'
+  assert_output --partial 'uncaused_close_share 1 '
   # negative control: the KPI table a person reads counts now
   BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --json
   assert_success
-  [ "$(jq -c '.uncaused_close_share["7d"]' <<<"$output")" != 0.5 ] || fail "kpi --json read the cached count"
-  # a recheck counts now, and a scope that names no chain KPI still writes the count the next probe reads
+  [ "$(jq -c '.uncaused_close_share["7d"]' <<<"$output")" != 1 ] || fail "kpi --json read the cached count"
+  # a recheck counts now
   BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
   assert_success
+  # a scope that names no chain KPI takes no chain count, nor waits on another probe's
   rm "$FLEET_BENCH_DIR/chain.0.counts"
   BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^unowned'
-  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" $((T0 + 90))
+  [ ! -e "$FLEET_BENCH_DIR/chain.0.counts" ] || fail "a check that names no chain KPI counted the chain"
+  # a chain count it could not take (here the lock cannot open) is UNKNOWN to Sentinel, never clear
+  rm -f "$FLEET_BENCH_DIR/chain.lock" && mkdir "$FLEET_BENCH_DIR/chain.lock"
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_failure 2
+  assert_output --partial 'unreadable: uncaused_close_share'
 }
 
 @test "chain: a Forgejo row (host/owner/repo) is covered by the item that names owner/repo#N" {
@@ -837,6 +848,15 @@ LIB
   run "$SUBJECT" chain --json
   run jq -c '.done_inline_old["7d"]' <<<"$output"
   assert_output 'null'
+}
+
+@test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
+  # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
+  local lib="$REPO_ROOT/.local/src/fleet-bench" readers
+  readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
+  assert_equal "$readers" "bottleneck_check_stalled chain_links chain_snapshot reds_counts wants_stats "
+  # the list the test above walks is the one chain_snapshot reads
+  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs wants_unstamped reds_unfixed"
 }
 
 @test "chain: SENTINEL_SINCE starts the merged-PR links at a watch's fix, and a PR merged after the fix still trips (negative control)" {
