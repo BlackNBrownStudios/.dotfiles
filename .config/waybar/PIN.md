@@ -145,6 +145,7 @@ Only the default moves. An app set to Default follows it mid-call (WirePlumber `
 - `pin.sh`           - toggle / resize state machine (`/tmp/waybar-pin.state`)
 - `chain.sh`         - `custom/chain-<state>`, one stage of the work chain (inbox, Q, sessions, CI, Done; the board is on `projects.sh`): its node of `hub bar --json` `.chain`, `?` when unread or stale
 - `projects.sh`      - `custom/projects`, Projects: `A:`/`H:` board rows across every org, the per-org and per-project tables in the hover, from `hub projects --json`; `?` when unread
+- `providers.sh`     - `custom/providers`, Providers: the count of third-party services with an open incident or a feed not read, red or amber by hub-core's level, from `hub providers --json`; hidden while all are ok, `?` when unread
 - `needs.sh`         - `custom/needs`, Needs you: Home's count from the retained `agents/+/summary/overview` card, `?` when unread or stale
 - `webcam.sh`        - `custom/webcam`, the red CAM pill while a process holds the webcam
 - `audio_input.sh`   - `custom/audio-input`, the input apps hear and the switch between them (Noctalia only)

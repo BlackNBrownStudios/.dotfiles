@@ -145,6 +145,7 @@
         "orientation": "horizontal",
         "modules": [
             "custom/health",
+            "custom/providers",
             "custom/needs",
             "custom/chain-inbox",
             "custom/projects",
@@ -346,6 +347,19 @@
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
+        "tooltip": true
+    },
+    // Providers: shown only while a service we depend on names an incident or is not read, the
+    // count red or amber by hub-core's level (providers.sh, `hub providers --json`). Click opens
+    // the hub on Infra's Providers.
+    "custom/providers": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 60,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/providers $HOME/.config/waybar/providers.sh",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra providers'",
         "tooltip": true
     },
     // Machine mode: the mode's initial, in every mode. Placed by config.desktop only (right of

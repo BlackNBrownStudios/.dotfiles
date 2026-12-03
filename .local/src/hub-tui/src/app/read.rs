@@ -1465,6 +1465,14 @@ impl App {
                 let _ = tx.send(Msg::Infra(Box::new(hub_core::infra::gather())));
             });
         }
+        // Apart from the gather, so a slow status feed never holds the Prometheus numbers; the
+        // answer is kept for `providers::CACHE_SECS`, so most of these reads are a file read.
+        if self.providers_read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));
+            });
+        }
     }
     pub fn read_jobs(&mut self) {
         if self.jobs_read.want() {

@@ -62,6 +62,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub ui-text --json
        hub bar --json
        hub alerts --reasons --json
+       hub providers --json
        hub ci [--pods | --json | --pool-match SECS]
        hub ci pass [--since WHEN] [--until WHEN] [--branch B]
        hub ci hosts [--since WHEN] [--until WHEN] [--last N]
@@ -115,6 +116,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           sessions worst first, the items ready
           to start in start order, the top cleared board candidates; agent-mqtt-publish sends it
           retained as summary/bar. A source it could not read is in errors and the exit is still 0
+  providers the third-party services we depend on as {at, error, level, says, rows}
+          (hub_core::providers): provider-status --json, kept 5 minutes on this machine. The
+          waybar providers chip reads it
   briefing the human overview (what needs you, what landed, a line per project, builds and
           releases, overnight, money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
           the file agentctl-briefing writes as briefing.md, and --agents-md FILE writes the agent
@@ -252,6 +256,14 @@ fn main() {
             Ok(r) => println!("{}", serde_json::json!({ "reasons": r })),
             Err(e) => println!("{}", serde_json::json!({ "reasons": {}, "error": e })),
         }
+        return;
+    }
+    if it.peek().map(|a| a.as_str()) == Some("providers") {
+        it.next();
+        if it.cloned().collect::<Vec<String>>() != ["--json"] {
+            die(USAGE);
+        }
+        println!("{}", hub_core::providers::read().doc());
         return;
     }
     if it.peek().map(|a| a.as_str()) == Some("bar") {
