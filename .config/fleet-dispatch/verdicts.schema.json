@@ -20,6 +20,7 @@
           "area",
           "clear",
           "agent_only",
+          "capability",
           "verdict",
           "rule"
         ],

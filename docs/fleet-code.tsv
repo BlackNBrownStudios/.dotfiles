@@ -736,6 +736,7 @@ fleet-dispatch	all_open	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	cmd_covered	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	judge	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_ask	.local/src/fleet-dispatch/lib/verdicts.sh
+fleet-dispatch	capability_keyed	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_missing	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	size_back	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	verdict_errors	.local/src/fleet-dispatch/lib/verdicts.sh

@@ -470,7 +470,7 @@ skip_exit_pick() {
 capability_keyed() {
   local keys cap
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC")
-  [ -n "$keys" ] || return 0
+  [ -n "$keys" ] || { say "capability_keyed: no human-only keys read from $DISPATCH_CAPABILITIES_DOC, so the key check is off"; return 0; }
   cap=$(jq -r '.capability // ""' <<<"$1")
   [ -n "$cap" ] && grep -qxF -- "$cap" <<<"$keys"
 }

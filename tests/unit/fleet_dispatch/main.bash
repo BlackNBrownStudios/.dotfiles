@@ -98,7 +98,7 @@ sized_fixture() {
     | if .id == "gs-6" then .details = ["goal: a person wrote this"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b"
   mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   verdict game agent gs-5 skip
-  jq -c 'if .key == "gs-5" then .rule = "needs-person" | .size = "L" | .agent_only = false else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" \
+  jq -c 'if .key == "gs-5" then .rule = "needs-person" | .size = "L" | .agent_only = false | .capability = "physical" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" \
     && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   # one failed record: latest_verdicts drops it, so only the raw file says the session failed
   jq -cn '{project: "game", lane: "agent", key: "gs-12", verdict: "failed", at: "2026-11-23T00:00:00-0800"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
