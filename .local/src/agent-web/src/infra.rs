@@ -60,7 +60,7 @@ fn providers_doc(p: &hub_core::providers::Providers) -> Value {
 /// section saying so, and the read goes on in its own task and fills the cache for the next poll.
 const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // mechanism: a page answers in about this
 
-async fn providers() -> Value {
+pub(crate) async fn providers() -> Value {
     use hub_core::providers::Providers;
     let fill = tokio::spawn(async {
         let read = off(|| providers_doc(&hub_core::providers::read()));

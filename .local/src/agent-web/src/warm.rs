@@ -55,6 +55,7 @@ pub(crate) async fn rest(s: Shared) {
         settings::live_read(),
         built,
         tests,
+        infra::providers(),
     );
 }
 
