@@ -580,6 +580,7 @@ checkout_rows() {
 # delta, say), - or none when unknown: a branch counts by its latest one, and a test is shared only
 # when one fingerprint, with the unknown ones, reaches the bar. A different delta on each branch is
 # each branch's own diff, not a shared cause (ar-2448: FlakePatternTests on agent-4 and agent-23).
+# A test FLEET_SHARED_RED_OWN names fails by design on each branch's own change, so it makes no row (ar-7454).
 shared_rows() {
   local ledgers=() f test start n keys owners sid reason fact nu e win="${FLEET_SHARED_RED_MIN}m"
   for f in "$TEST_FAILURES" "$POOL_FAILURES"; do [ -f "$f" ] && ledgers+=("$f"); done
@@ -619,6 +620,7 @@ shared_rows() {
       }
     }' "$CACHE/cwds" - | sort |
   while IFS=$'\t' read -r test start n keys owners; do
+    [ -z "$FLEET_SHARED_RED_OWN" ] || ! [[ "$test" =~ $FLEET_SHARED_RED_OWN ]] || continue
     sid="shared-$(printf '%s' "$test" | tr -c 'A-Za-z0-9' _)"
     reason="$test red on $n branches in $win: $keys"
     fact="SHARED $test @$start"
