@@ -619,3 +619,38 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_failure; assert_output --partial "already queued"
   [ ! -s "$SANDBOX/gh.log" ] || fail "a writer asked gh: $(cat "$SANDBOX/gh.log")"
 }
+
+@test "trim returns the overflow of a queue past its cap, last-ranked first, never work make_room keeps; silent at the cap" {
+  # ar-5767, 2026-11-25 to 12-02: exempt adds, cleared holds and requeues carried the queue past its cap, where
+  # admission (per add) and make_room (exactly at the cap) never bring it back; dispatch now trims it each pass.
+  export AGENT_QUEUE_CAP=0
+  "$AQ" add --project game --from shepherd --priority high --slug a "a" >/dev/null
+  "$AQ" add --project game --from shepherd --priority normal --slug b "b" >/dev/null
+  "$AQ" add --project game --from shepherd --priority low --slug c "c" >/dev/null
+  "$AQ" add --project game --from shepherd --priority low --tags red --slug r "red" >/dev/null
+  legacy p "pr: Org/game#9" --project game --from shepherd --priority low "recorded pr"
+  "$AQ" add --project game --priority low --slug h "the human's" >/dev/null
+  for s in a b c r p h; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  export AGENT_QUEUE_CAP=4
+  run "$AQ" trim
+  assert_success
+  assert_output --partial "trim: returned 2 of the 2 runnable items over the cap of 4 to their board rows"
+  run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
+  assert_output "a,h,p,r"
+  run jq -r 'select(.why == "returned") | "\(.slug) \(.from) \(.runnable) \(.limit)"' "$AGENT_QUEUE_DIR/admission.jsonl"
+  assert_output "c agent-queue:trim 6 4
+b agent-queue:trim 6 4"
+  # At the cap it is silent and moves nothing.
+  run "$AQ" trim
+  assert_success
+  assert_output ""
+  # Negative control: past the cap with only kept work left (red, a recorded PR, the human's), it returns none and says so.
+  "$AQ" cancel a --why test >/dev/null
+  export AGENT_QUEUE_CAP=1
+  run "$AQ" trim
+  assert_success
+  refute_output --partial "returned"
+  assert_output --partial "trim: 2 stay over the cap of 1: no other runnable item may go back"
+  run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
+  assert_output "h,p,r"
+}

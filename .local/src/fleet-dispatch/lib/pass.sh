@@ -350,6 +350,7 @@ cmd_run() {
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
   [ "$DRY" = 1 ] || { pull_closed_after; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { trim_to_cap; pass_mark trimmed; }   # after the reap's requeues and the after: pulls, before triage's reds
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }

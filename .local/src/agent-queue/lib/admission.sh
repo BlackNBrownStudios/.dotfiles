@@ -42,25 +42,45 @@ admission_held() {
   echo '[]'
 }
 
+# room_victims <rank> [<n>] -> the runnable items a return may take to make room, last-ranked first, one slug a line, at
+# most <n>: none ranked above <rank> (prio_rank, 0 takes any). Never chosen: a held item (it takes no room), urgent or red
+# work, the human's (human_work), an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:,
+# salvage:, handoff:; the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item): its phases go in
+# past the cap (a --plan, a phase pull), and a returned one waits on its row behind dispatch's fill, which stops at the
+# cap, so its chain stops there; nor a slug in AQ_ROOM_KEEP. make_room and cmd_trim choose by it.
+room_victims() {
+  local cands c f k=0
+  cands="$(collect queued | jq -r --argjson pr "$1" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " '
+    ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
+    | [.[] | select(.hold == null and .priority != "urgent" and (.row // "") != "")
+        | select((" " + (.tags // "") + " ") | test(" (red|requested|#requested) ") | not)
+        | select(.from != "human")
+        | select(((.open_pr // "") + (.pr // "") + (.salvage // "") + (.handoff // "")) == "")
+        | select(($rank[.priority] // 1) >= $pr)
+        | select(.slug as $s | $keep | contains(" \($s) ") | not)
+        | select(.slug as $s | $heads | index($s) | not)] | reverse[] | "\(.slug)\t\(.file)"')" || return 1
+  while IFS=$'\t' read -r c f; do
+    [ -n "$c" ] && ! plan_phase_item "$f" || continue
+    printf '%s\n' "$c"; k=$((k + 1))
+    [ -z "${2:-}" ] || [ "$k" -lt "$2" ] || break
+  done <<<"$cands"
+}
+
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
 # #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
 # waited for a pass, and a pass then never took the backlog tier, retired by ar-4626; 2026-11-20, chain-after-stuck), returns
-# the last-ranked runnable item to its board row (cmd_return: lossless, the row is un-started and dispatch promotes it
-# again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves the count
-# at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
-# runnable against a cap of 50, ar-4026). Never chosen: a held item (it takes no room), urgent or red work, the human's (human_work),
-# an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:, salvage:, handoff:;
-# the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item), whatever the add's
-# priority: its phases go in past the cap (a --plan, a phase pull), and a returned one waits on its row behind
-# dispatch's fill, which stops at the cap, so its chain stops there; a held urgent add's row ranks first and
-# goes in at the next free place (ar-5357). No such item: nothing moves, and admit holds the add
-# like any other. Runs before the add takes the lock, since the return takes it: an add the lock would
-# refuse (already queued, finished ok, its cause: owned) moves nothing, and a victim that starts
-# meanwhile is not returned. A pull-after's pull returns only an item it does not outrank, and never one
-# that the same pull-after already queued (AQ_ROOM_KEEP, its slugs), so rows behind one close do not
-# push each other out.
+# the last-ranked runnable item room_victims allows to its board row (cmd_return: lossless, the row is un-started and
+# dispatch promotes it again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves
+# the count at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
+# runnable against a cap of 50, ar-4026); dispatch's trim brings an over-cap queue back to it each pass (cmd_trim).
+# Whatever the add's priority, an urgent or red add may return any rank; any other add only one it does not outrank.
+# No such item: nothing moves, and admit holds the add like any other; a held urgent add's row ranks first and goes in
+# at the next free place (ar-5357). Runs before the add takes the lock, since the return takes it: an add the lock would
+# refuse (already queued, finished ok, its cause: owned) moves nothing, and a victim that starts meanwhile is not
+# returned. A pull-after's pull never returns an item that the same pull-after already queued (AQ_ROOM_KEEP, its
+# slugs), so rows behind one close do not push each other out.
 make_room() {
-  local now r l victim="" cands c f pr=0 top='' cap
+  local now r l victim="" pr=0 top='' cap
   cap=$(aq_cap) || return 0   # admit, next, says the add goes in unchecked
   [ "$cap" != 0 ] || return 0
   { [ "$1" = urgent ] && admission_exempt aq-room-urgent && top=1; } || { [[ " $2 " == *" red "* ]] && admission_exempt aq-room-red && top=1; } ||
@@ -70,25 +90,45 @@ make_room() {
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0
   now="$(admission_now "$cap")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
-  cands="$(collect queued | jq -r --argjson pr "$pr" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " '
-    ([.[] | (.after // "") | splits("[ ,]+") | select(. != "")]) as $heads
-    | [.[] | select(.hold == null and .priority != "urgent" and (.row // "") != "")
-        | select((" " + (.tags // "") + " ") | test(" (red|requested|#requested) ") | not)
-        | select(.from != "human")
-        | select(((.open_pr // "") + (.pr // "") + (.salvage // "") + (.handoff // "")) == "")
-        | select(($rank[.priority] // 1) >= $pr)
-        | select(.slug as $s | $keep | contains(" \($s) ") | not)
-        | select(.slug as $s | $heads | index($s) | not)] | reverse[] | "\(.slug)\t\(.file)"')" || return 0
-  while IFS=$'\t' read -r c f; do
-    [ -n "$c" ] && ! plan_phase_item "$f" || continue
-    victim="$c"; break
-  done <<<"$cands"
+  victim="$(room_victims "$pr" 1)" || return 0
   [ -n "$victim" ] || return 0
   # Returned once it is no longer active, its row un-started or not (cmd_return says which).
   ( AQ_RETURN_QUEUED=1 cmd_return "$victim" --why "made room for $1 $3: the queue is at its cap of $l" ) >&2
   [ -z "$(find_item "$victim")" ] || return 0
   lock; admission_log "${from:-}" "${project:-}" "$victim" "returned for $3" "$r" "$l" returned; unlock
   echo "agent-queue: returned $victim to its board row to make room for $1 $3 under the cap of $l" >&2
+}
+
+# trim -> with the runnable items over the cap, returns the overflow to the board: the last-ranked items room_victims
+# allows, one per item over, each to its row (cmd_return, lossless; dispatch promotes it again once there is room).
+# Admission checks each add, but the count also climbs with no add checked: the adds admission.json exempts from the cap
+# (validate, merge-owed steps, epic verifies, plan phases), a hold that clears and an item requeued, so the queue sat
+# over its cap after each fix closed one filer (ar-3659, ar-5767 x3, 2026-11-25 to 12-02). Dispatch runs it once a
+# pass before triage queues reds, so a red finds the queue at the cap, where make_room takes it in. Prints one line when
+# it returned any, and the one line of why when it returned fewer than were over; silent at or under the cap.
+cmd_trim() {
+  local cap now r l n v f p k=0 vs=()
+  [ $# -eq 0 ] || die "usage: agent-queue trim"
+  cap=$(aq_cap) || die "the queue cap could not be read"
+  [ "$cap" != 0 ] || return 0
+  # No more queued files than the cap: nothing can be over it, and no hold is derived (each pass, and every test pass).
+  local qf=("$AQ_DIR"/queued/*.md); [ -e "${qf[0]}" ] && [ "${#qf[@]}" -gt "$cap" ] || return 0
+  now="$(admission_now "$cap")" || die "the queue could not be read"
+  read -r r l <<<"$now"
+  [ "$r" -gt "$l" ] || return 0
+  n=$((r - l))
+  mapfile -t vs < <(room_victims 0)
+  for v in "${vs[@]}"; do
+    [ "$k" -lt "$n" ] || break
+    f="$(find_item "$v")"; [ -n "$f" ] || continue
+    p="$(fm_get "$f" project)"
+    ( AQ_RETURN_QUEUED=1 cmd_return "$v" --why "trimmed to the cap: $r items can start now against a cap of $l" ) >&2 || continue
+    [ -z "$(find_item "$v")" ] || continue
+    lock; admission_log "agent-queue:trim" "$p" "$v" "trimmed to the cap" "$r" "$l" returned; unlock
+    k=$((k + 1))
+  done
+  [ "$k" -eq 0 ] || echo "trim: returned $k of the $n runnable items over the cap of $l to their board rows"
+  [ "$k" -eq "$n" ] || echo "trim: $((n - k)) stay over the cap of $l: no other runnable item may go back (urgent, red, the human's, a PR, a plan phase or no row)"
 }
 
 # aq_held_days -> the days the admission log and the held count keep: AGENT_QUEUE_HELD_DAYS (a test's), else the
