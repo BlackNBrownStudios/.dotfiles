@@ -229,16 +229,43 @@ pub fn read(
 ) -> Result<MachinePage, String> {
     let m = find(infra, host)?;
     let names = names(infra, &m.host);
-    let (history, live) = std::thread::scope(|s| {
+    let (history, live, boot_pods) = std::thread::scope(|s| {
         let live = s.spawn(|| host_now::read(&names));
+        let boot_pods = s.spawn(|| booted_pods(m, &names, now));
         let history = host_history::read(&names, now);
+        let join = |h: std::thread::ScopedJoinHandle<'_, _>| {
+            h.join().unwrap_or_else(|_| Some(Err("panicked".into())))
+        };
         (
             history,
             live.join().unwrap_or_else(|_| Err("panicked".into())),
+            join(boot_pods),
         )
     });
     let archive = std::fs::read_to_string(jobs).map_err(|e| format!("{}: {e}", jobs.display()));
-    Ok(build(infra, m, names, history, live, archive, alerts, now))
+    Ok(build(
+        infra, m, names, history, live, archive, alerts, boot_pods, now,
+    ))
+}
+
+/// The CI job pods placed on a machine `Machine::rebooted` judged recent when it booted: every
+/// pod `kube_pod_info` put on its node from just before the boot to `now`. The runner of an ARC
+/// job is its pod, so this is what names the job a boot cut. None when it did not reboot.
+fn booted_pods(m: &Machine, names: &[String], now: u64) -> Option<Result<Vec<String>, String>> {
+    m.rebooted.as_ref()?;
+    let boot = m.boot? as u64;
+    let read = || -> Result<Vec<String>, String> {
+        let alt = host_history::alternation(names)?;
+        let ns = crate::jobpods::NAMESPACE;
+        // A pod alive a minute before the boot has a sample in the window.
+        let secs = now.saturating_sub(boot) + 60;
+        let q = format!(
+            r#"max by (pod) (last_over_time(kube_pod_info{{namespace="{ns}",node=~"{alt}"}}[{secs}s]))"#
+        );
+        let pods = crate::prom::instant(&crate::prom::base()?, &q)?;
+        Ok(pods.iter().map(|s| s.label("pod").to_string()).collect())
+    };
+    Some(read())
 }
 
 /// The page from what was read: pure, for the tests.
@@ -251,6 +278,7 @@ pub fn build(
     live: Result<HostNow, String>,
     archive: Result<String, String>,
     alerts: Result<&[Alert], String>,
+    boot_pods: Option<Result<Vec<String>, String>>,
     now: u64,
 ) -> MachinePage {
     let mut errors = vec![];
@@ -267,10 +295,22 @@ pub fn build(
         .inspect(|h| errors.extend(h.unread.iter().map(|(part, why)| format!("{part}: {why}"))))
         .map_err(|e| errors.push(format!("now: {e}")))
         .ok();
-    let recent = archive
-        .map(|text| recent(&text, &runners, &names))
+    let archive = archive
         .map_err(|e| errors.push(format!("ci jobs: {e}")))
+        .ok();
+    let mut recent_jobs = archive
+        .as_deref()
+        .map(|text| ran_on(text, &runners, &names))
         .unwrap_or_default();
+    recent_jobs.truncate(RECENT);
+    let boot_pods = boot_pods
+        .and_then(|r| r.map_err(|e| errors.push(format!("pods at boot: {e}"))).ok());
+    let cut = match (archive.as_deref(), boot_pods) {
+        (Some(text), Some(pods)) => Some(cut(text, m, &runners, &names, pods)),
+        _ => None,
+    };
+    let mut page_parts = parts(m, infra.space.host(&m.host), infra.grafana.as_deref(), now);
+    page_parts.extend(rebooted(m, cut.as_deref()));
     let alerts = alerts
         .map(|a| naming(a, &names))
         .map_err(|e| errors.push(format!("alerts: {e}")))
@@ -280,7 +320,7 @@ pub fn build(
         host: m.host.clone(),
         at: now,
         head: format!("{}, {}, {}", m.host, m.place, m.state),
-        parts: parts(m, infra.space.host(&m.host), infra.grafana.as_deref(), now),
+        parts: page_parts,
         cores: m.cores,
         slots,
         slots_head,
@@ -295,7 +335,7 @@ pub fn build(
         machine: m.clone(),
         history,
         live,
-        recent,
+        recent: recent_jobs,
         alerts,
         errors,
     }
@@ -501,9 +541,56 @@ fn slots_head(runners: usize, busy: usize, pods: usize) -> String {
     out.join(", ")
 }
 
+/// The jobs a recent boot of `m` cut: those on its runners or on `pods` (the job pods placed on
+/// it then) that started before the boot and had not finished by it, and did not pass.
+fn cut(
+    text: &str,
+    m: &Machine,
+    runners: &HashSet<String>,
+    names: &[String],
+    pods: Vec<String>,
+) -> Vec<RecentJob> {
+    let Some(boot) = m.boot.map(|b| b as i64) else {
+        return vec![];
+    };
+    let mut on: HashSet<String> = runners.clone();
+    on.extend(pods);
+    let mut out: Vec<RecentJob> = ran_on(text, &on, names)
+        .into_iter()
+        .filter(|j| j.conclusion != "success")
+        .filter(|j| j.started.is_some_and(|s| s <= boot))
+        .filter(|j| j.took.is_none_or(|t| j.started.unwrap_or(0) + t >= boot))
+        .collect();
+    out.reverse();
+    out
+}
+
+/// The Rebooted part of a machine `Machine::rebooted` judged recent: when, and the CI jobs the
+/// boot cut, oldest first (`cut`); None for jobs that could not be read.
+fn rebooted(m: &Machine, cut: Option<&[RecentJob]>) -> Option<Part> {
+    let line = m.rebooted.as_ref()?;
+    let at = when(m.boot? as i64);
+    let jobs = match cut {
+        None => "the jobs it cut were not read".to_string(),
+        Some([]) => "no CI job in the archive ran across it".to_string(),
+        Some(c) => {
+            let each: Vec<String> = c
+                .iter()
+                .map(|j| format!("{} ({} run {} on {})", j.job, j.repo, j.run_id, j.runner))
+                .collect();
+            format!("it cut {}", each.join(", "))
+        }
+    };
+    let part = Part::new("Rebooted", format!("{line}, at {at}; {jobs}")).warn(true);
+    Some(match cut.and_then(|c| c.first()?.url.clone()) {
+        Some(u) => part.link(Link::Url(u)),
+        None => part,
+    })
+}
+
 /// The CI jobs that ran on one of `runners`, or on a runner named after one of `names`
-/// (`<name>-...`), newest first, the first `RECENT`.
-fn recent(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<RecentJob> {
+/// (`<name>-...`), newest first; the page lists the first `RECENT`.
+fn ran_on(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<RecentJob> {
     let mine = |r: &str| {
         runners.contains(r)
             || names.iter().any(|n| {
@@ -553,7 +640,6 @@ fn recent(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<Recent
     // A job in two records is one row, its finished copy when one has finished.
     let mut seen = HashSet::new();
     out.retain(|j| seen.insert(j.id));
-    out.truncate(RECENT);
     out
 }
 
@@ -607,6 +693,7 @@ mod tests {
             Err("prometheus down".into()),
             Ok(archive.into()),
             Ok(alerts),
+            None,
             1000,
         )
     }
@@ -686,6 +773,7 @@ mod tests {
             Err("prometheus down".into()),
             Ok(String::new()),
             Ok(&[]),
+            None,
             1000,
         );
         assert_eq!(p.errors, ["down: Loki answer 503", "now: prometheus down"]);
@@ -861,6 +949,58 @@ mod tests {
             Some(Link::Url("https://gh/j/3".into()))
         );
         assert_eq!(p.recent[0].link("repo"), Some(Link::to(Kind::CiRun, "3")));
+    }
+
+    #[test]
+    fn a_reboot_5_minutes_ago_names_the_jobs_it_cut() {
+        // Booted 2026-12-02T17:00:00Z, read at 17:05.
+        let mut i = infra();
+        crate::machines::tests::booted(&mut i, 1_796_231_100, &[("workstation", 300)]);
+        (i.machines, i.pools) = machines(&i);
+        let job = |run: u64, runner: &str, start: &str, end: &str, end_as: &str| {
+            format!(
+                r#"{{"forge":"github","repo":"o/r","run_id":{run},"attempt":1,"jobs":[{{"id":{run}0,"name":"rust","conclusion":{end_as},"runner_name":"{runner}","started_at":"{start}","completed_at":{end},"url":"https://gh/j/{run}"}}]}}"#
+            )
+        };
+        let text = [
+            // An ARC pod on the node at the boot, marked lost 14 minutes later: cut.
+            job(1, "arc-runner-a", "2026-12-02T16:50:00Z", r#""2026-12-02T17:14:00Z""#, r#""failure""#),
+            // Ended before the boot: not cut.
+            job(2, "ws-unity-1", "2026-12-02T16:40:00Z", r#""2026-12-02T16:55:00Z""#, r#""failure""#),
+            // Not marked yet: cut.
+            job(3, "ws-unity-2", "2026-12-02T16:58:00Z", "null", "null"),
+            // A pod on another node: not this machine's.
+            job(4, "arc-runner-b", "2026-12-02T16:50:00Z", r#""2026-12-02T17:14:00Z""#, r#""failure""#),
+        ]
+        .join("\n");
+        let read = |pods: Option<Result<Vec<String>, String>>| {
+            let m = find(&i, "workstation").unwrap();
+            let names = names(&i, &m.host);
+            let down = "prometheus down".to_string();
+            build(&i, m, names, Err(down.clone()), Err(down), Ok(text.clone()), Ok(&[]), pods, 1_796_231_100)
+        };
+        let p = read(Some(Ok(vec!["arc-runner-a".into()])));
+        let part = p.parts.iter().find(|x| x.label == "Rebooted").unwrap();
+        assert!(part.warn);
+        assert!(part.text.starts_with("rebooted 5m ago, at "), "{}", part.text);
+        assert!(
+            part.text.ends_with(
+                "; it cut rust (o/r run 1 on arc-runner-a), rust (o/r run 3 on ws-unity-2)"
+            ),
+            "{}",
+            part.text
+        );
+        assert_eq!(part.link, Some(Link::Url("https://gh/j/1".into())));
+        // Pods unread: the page says so, never that nothing was cut.
+        let p = read(Some(Err("503".into())));
+        let part = p.parts.iter().find(|x| x.label == "Rebooted").unwrap();
+        assert!(part.text.ends_with("; the jobs it cut were not read"), "{}", part.text);
+        assert!(p.errors.contains(&"pods at boot: 503".to_string()));
+        // A machine that did not reboot has no such part.
+        assert!(!page(&infra(), "workstation", &text, &[])
+            .parts
+            .iter()
+            .any(|x| x.label == "Rebooted"));
     }
 
     #[test]

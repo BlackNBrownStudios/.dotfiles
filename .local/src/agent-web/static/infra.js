@@ -134,7 +134,9 @@ const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "
   mem: ["mem"], temp: ["temp", "n"], disk: ["disk free", "n"], running: ["running"], next: ["next"], up: ["up since", "n"] };
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
-  state: (m) => td(m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn", esc(m.state)),
+  // hub_core::machines::Machine::rebooted: a CI machine's recent boot, amber beside its state.
+  state: (m) => td(m.rebooted || (m.state !== "up" && m.state !== NO_DATA) ? "warn" : m.state === NO_DATA ? "muted" : "",
+    esc(m.rebooted ? `${m.state}, ${m.rebooted}` : m.state)),
   booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
   cpu: (m) => td("m", `${m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)")} ${pct(m.cpu)}`),
   "6h": (m) => td("n", pct(m.cpu6h)),

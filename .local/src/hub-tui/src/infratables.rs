@@ -270,7 +270,9 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
         "no CI machine reports",
         None,
         |m| {
+            // A recent boot cut whatever ran there: amber, and said beside the state.
             let state = match m.state.as_str() {
+                _ if m.rebooted.is_some() => p.warn(),
                 "up" => Style::default(),
                 hub_core::reading::NO_DATA => p.dim(),
                 _ => p.warn(),
@@ -281,7 +283,10 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                 |f: fn(&hub_core::jobpods::Booked) -> String| b.as_ref().map_or("-".into(), f);
             vec![
                 m.host.clone().into(),
-                cell(&m.state, state),
+                match &m.rebooted {
+                    Some(r) => cell(format!("{}, {r}", m.state), state),
+                    None => cell(&m.state, state),
+                },
                 b.map_or("-".into(), |b| format!("{:.0}", b.cpu_alloc))
                     .into(),
                 or_dash(|b| b.taken_cell()).into(),
@@ -668,6 +673,20 @@ mod tests {
 
     fn infra() -> Infra {
         crate::board::tests::built(&crate::board::tests::fixture())
+    }
+
+    #[test]
+    fn a_ci_machine_that_rebooted_says_so_in_its_state() {
+        let mut i = infra();
+        let m = i.machines.iter_mut().find(|m| m.carries_ci()).unwrap();
+        m.rebooted = Some("rebooted 5m ago".into());
+        let host = m.host.clone();
+        let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, 200)
+            .iter()
+            .map(plain)
+            .collect();
+        let row = rows.iter().find(|r| r.starts_with(&host)).unwrap();
+        assert!(row.contains(", rebooted 5m ago"), "{rows:?}");
     }
 
     #[test]

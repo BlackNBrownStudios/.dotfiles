@@ -34,6 +34,10 @@ pub const DISK_LOW: f64 = 0.2;
 pub const DISK_CRIT: f64 = 0.1;
 /// Load past this many times its cores.
 pub const LOAD_PER_CORE: f64 = 1.5;
+/// A CI machine that booted this recently says so on its row and page (`Machine::rebooted`): a
+/// job running there then lost its runner, and GitHub marks it failed minutes later. A day, the
+/// CI line's failed window.
+pub const REBOOTED_WITHIN: i64 = 24 * 3600;
 
 /// The hue of each judged cell of a machine row (`Machine::levels`). `Ok` is plain, `Neutral` a
 /// reading nobody takes (muted), `Warn` amber and `Bad` red.
@@ -93,6 +97,10 @@ pub struct Machine {
     pub split: Vec<String>,
     /// When it last booted, unix seconds.
     pub boot: Option<f64>,
+    /// `rebooted 41m ago` for a CI machine that booted under `REBOOTED_WITHIN` before the read
+    /// (`Infra::at`), judged once here so the CI MACHINES row and agent-web say the same; none
+    /// otherwise. Its page names the jobs the boot cut (`machine_page`).
+    pub rebooted: Option<String>,
     /// The hue of each cell, judged once (`levels`, set by `build`).
     pub level: Levels,
 }
@@ -465,6 +473,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             }
             mm.state = state_of(&mm, node_state.get(&h));
             mm.level = mm.levels();
+            mm.rebooted = rebooted(&mm, infra.at as i64);
             mm
         })
         .chain(hosted_machine(infra))
@@ -476,6 +485,14 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             .then_with(|| a.host.cmp(&b.host))
     });
     (out, pools)
+}
+
+/// `rebooted 41m ago` when a CI machine booted at most `REBOOTED_WITHIN` before `now`. A boot
+/// after `now` (a clock skew) counts as just now.
+fn rebooted(m: &Machine, now: i64) -> Option<String> {
+    let ago = now - m.boot? as i64;
+    (m.carries_ci() && ago <= REBOOTED_WITHIN)
+        .then(|| format!("rebooted {} ago", agent_core::fmt::age(ago)))
 }
 
 /// Its cluster node's state when it is one, else `up` with any reading and `NO_DATA` with none.
@@ -821,6 +838,32 @@ pub(crate) mod tests {
         ms.iter()
             .find(|m| m.host == h)
             .unwrap_or_else(|| panic!("no {h}"))
+    }
+
+    /// Read at `at`, each host booted its seconds before it (the `boot` query).
+    pub(crate) fn booted(i: &mut Infra, at: u64, rows: &[(&str, u64)]) {
+        i.at = at;
+        let boots = rows
+            .iter()
+            .map(|(h, ago)| json!({"host": h, "v": (at - ago).to_string()}))
+            .collect();
+        i.instant.insert("boot", series(boots));
+    }
+
+    #[test]
+    fn a_ci_machine_booted_within_a_day_says_it_rebooted() {
+        let mut f = fleet();
+        booted(&mut f, 100_000, &[("workstation", 300), ("raspberrypi", 300)]);
+        let (ms, _) = build(&f);
+        assert_eq!(
+            machine(&ms, "workstation").rebooted.as_deref(),
+            Some("rebooted 5m ago")
+        );
+        // The Pi runs no CI, so its boot cut no job.
+        assert_eq!(machine(&ms, "raspberrypi").rebooted, None);
+        booted(&mut f, 100_000, &[("workstation", REBOOTED_WITHIN as u64 + 1)]);
+        let (ms, _) = build(&f);
+        assert_eq!(machine(&ms, "workstation").rebooted, None, "a day old");
     }
 
     #[test]
