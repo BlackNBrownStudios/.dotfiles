@@ -184,6 +184,17 @@ front_log() { cat "$SANDBOX/gh.log"; }
   [ -z "$(field "$(done_item own)" front)" ]
 }
 
+@test "a PR given as a URL is stored owner/repo#N, so an urgent item's PR still gets ci-front (ar-7472)" {
+  front_gh
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=https://github.com/Org/game/pull/8 priority=urgent >/dev/null
+  [ "$(field "$(item running own)" open_pr)" = "Org/game#8" ]
+  assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
+  # pr= too, a Forgejo /pulls/ URL and a trailing path, each once beside a ref already in the short form.
+  "$AQ" set own pr="Org/game#8, https://git.example/Org/srv/pulls/3/files" >/dev/null
+  [ "$(field "$(item running own)" pr)" = "Org/game#8 Org/srv#3" ]
+}
+
 @test "a cancelled urgent item gives its PR's ci-front back" {
   front_gh
   "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
