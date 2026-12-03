@@ -891,7 +891,8 @@ kpi_past() {
 }
 
 cmd_kpi() {
-  local json=0 vitals=0 at='' trend='' check='' re='' t KPI_CHECK_CHAIN
+  local json=0 vitals=0 at='' trend='' check='' re='' t
+  local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_counts)
   local usage="usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]"
   while [ $# -gt 0 ]; do
     case "$1" in
