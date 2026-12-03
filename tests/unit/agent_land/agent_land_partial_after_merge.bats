@@ -58,10 +58,6 @@ load 'common'
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'prs: a like row is already open on agent-runtime'
-  printf '5\n' >"$NOTES_FIXTURE/ptask.agent.add.rc"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line --partial 'prs: not filed, notes wants its shortlist read first: notes ptask agent-runtime --agent add --why runtime-fault --checked <ids>'
   printf '1\n' >"$NOTES_FIXTURE/ptask.agent.add.rc"; echo 'board locked' >"$NOTES_FIXTURE/ptask.agent.added"
   run "$LAND" 42 --item ship
   assert_success

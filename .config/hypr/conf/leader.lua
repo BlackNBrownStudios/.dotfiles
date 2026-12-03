@@ -53,7 +53,7 @@ local function paused(script) return float("sh -c '" .. script .. " ; echo ; rea
 local PANELS = {
     { "u", "needs you", "custom/needs" },
     { "h", "health", "custom/health" }, { "f", "fleet", "custom/fleet" },
-    { "e", "inbox", "custom/chain-inbox" }, { "p", "board", "custom/chain-backlog" },
+    { "e", "inbox", "custom/chain-inbox" }, { "p", "projects", "custom/projects" },
     { "d", "queue", "custom/chain-queued" }, { "a", "sessions", "custom/chain-running" },
     { "c", "ci", "custom/chain-review" }, { "g", "done", "custom/chain-done" },
     { "t", "timebox", "custom/timebox" }, { "w", "webcam", "custom/webcam" },

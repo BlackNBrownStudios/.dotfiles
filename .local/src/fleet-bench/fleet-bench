@@ -443,6 +443,7 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (board_reading reads one profile)
 : "${BENCH_BOARD_IDS_CMD:=notes board --json}"     # + `--id <id>`...: those rows wherever each sits, a later release's open rows included
 : "${BENCH_PROJECTS_CMD:=notes projects --stats --json}"   # each project's open epics with their rollups
+: "${BENCH_SYNC_CMD:=timeout 30 store-sync-age --peers --notes}"   # store-sync-fresh's probe: exit 0 while the ~/.agent syncs (here and each worker) and this host's ~/.notes sync are current; board_orphan_started reads ? while not (stores_behind)
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
 : "${BENCH_DUPS_CMD:=timeout 60 skill-drift --dups --json}"   # dup_pairs: the restated pairs over every home, counted now (about 3 s)
@@ -593,7 +594,7 @@ def door($runners): if human_writer then "human" elif (.by | type) == "string" a
 def id_num: (capture("-(?<n>[0-9]+)$") | .n | tonumber) // null;
 # the source of a board row, the one rule inflow, landed and prio-defaults count by: given its first added or filed
 # ingest event ($first, null when the record never saw the row), the ingest origin; else the #from/ its
-# triage carried in (from its text, else $text, the text of the row); else the self-check of a hand session; else
+# triage carried in (from its text, else $text, the text of the row); else self-check, the why a hand session row carried before ar-7422 removed that path; else
 # the human, a session (an 8-hex session id) or the writer. A row the record never saw is pre-log when
 # its id is below $logged, the first id the record minted for its project, else unrecorded.
 def row_source($first; $text; $logged; $id):

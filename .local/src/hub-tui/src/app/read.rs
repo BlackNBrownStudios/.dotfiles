@@ -81,7 +81,7 @@ impl App {
     /// The Stack tab reads on entering, on `r`, and on the tick while it is shown once
     /// `STACK_REFRESH` has passed: its stores (skills, hooks, rules) have no one file to watch.
     pub fn read_stack(&mut self) {
-        if self.stack.read.want() {
+        if self.polls.stack.read.want() {
             let (tx, runner) = (self.tx.clone(), self.runner.clone());
             std::thread::spawn(move || {
                 let paths = hub_core::stack::Paths::from_env();
@@ -95,16 +95,31 @@ impl App {
     /// has passed.
     pub fn read_polled(&mut self, tab: Tab, tick: bool) {
         match tab {
-            Tab::Stack if !tick || self.stack.due(STACK_REFRESH) => self.read_stack(),
-            Tab::Settings if !tick || self.settings.due(SETTINGS_REFRESH) => self.read_settings(),
+            Tab::Stack if !tick || self.polls.stack.due(STACK_REFRESH) => self.read_stack(),
+            Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
+                self.read_settings()
+            }
+            Tab::Overview if !tick || self.polls.money.due(MONEY_REFRESH) => self.read_money(),
             _ => {}
+        }
+    }
+
+    /// The Overview's Money reads on entering, on `r`, and on the tick while it is shown once
+    /// `MONEY_REFRESH` has passed: `store-sales` and Prometheus have no file to watch.
+    pub fn read_money(&mut self) {
+        if self.polls.money.read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let day = hub_core::briefing::date_before(jobs::now(), 1);
+                let _ = tx.send(Msg::Money(Box::new(hub_core::money::read(&day))));
+            });
         }
     }
 
     /// The Settings tab reads on entering, on `r`, and on the tick while it is shown once
     /// `SETTINGS_REFRESH` has passed: a setting is changed by hand and no file is watched.
     pub fn read_settings(&mut self) {
-        if self.settings.read.want() {
+        if self.polls.settings.read.want() {
             let (tx, runner) = (self.tx.clone(), self.runner.clone());
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Settings(Box::new(crate::settingstab::read(

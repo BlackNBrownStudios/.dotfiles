@@ -3,7 +3,7 @@
 #
 #   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
 #       [--weight heavy|light] [--after slug|row-id[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
-#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--checked <id>[,...]] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
+#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
 #       A --running add (or a session's own claim) from a worktree session on a machine that is not the fleet lease holder records `host:` too, so the holder's reap checks that worker's tmux (hand_host).
@@ -33,9 +33,10 @@
 #       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door); the --running link
 #       writes the promote ledger's step `promoted` with why door=self (self_door). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
-#       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
-#       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): start one with fleet-dispatch promote --row <id>, or
-#       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
+#       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
+#       fleet-dispatch skips the item while that one is running, waiting or in review; a --running add marks that item likewise, or tells its session (add_overlap, overlap_settle; ar-7421).
+#       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
+#       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
 #   add --plan <plan.md> [--dry-run | --check] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--repeat]
@@ -100,6 +101,9 @@
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
+#   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
+#       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
+#       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
 #   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to queued, held on that agent-hold
 #       or ask (hold:<res>, ask:<id>), row or no row: dispatch starts it once that clears
@@ -117,6 +121,8 @@
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
 #   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
+#   trim                  over the cap, returns the last-ranked runnable items that may go back to their board rows until
+#                         the queue is at it (fleet-dispatch, once a pass); silent at or under the cap. See cmd_trim.
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -314,9 +320,6 @@ AQ_EX_FINISHED=4
 # it live, and AGENT_QUEUE_CAP still wins for a test or a hand run. Why the number, and when to revisit it: its
 # provisional rules.jsonl row (`fleet-bench rules`).
 AQ_EX_HELD=5
-# An add whose own story row notes refused for similar open rows (its exit 5, a hand session's check): no
-# item is written, since a rowless item lands a PR no board row records (ar-4657, release-links).
-AQ_EX_SIMILAR=7
 # An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
@@ -575,7 +578,7 @@ SIZING_DONE_DAYS=60
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door outside_hold outside_cleared "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door outside_hold outside_cleared overlaps "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
@@ -685,10 +688,11 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | trim | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
+  overlaps) shift; cmd_overlaps "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;

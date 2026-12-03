@@ -23,6 +23,7 @@ setup() {
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
   export BENCH_BRANCHES_CMD=true   # nor the real clones' branches: none unless a test serves them
+  export BENCH_SYNC_CMD=true   # nor the real store syncs: current unless a test serves one behind
   export BENCH_ITEMS_CMD=true BENCH_QUEUE_SLOTS=3   # nor the real agent queue: empty unless a test serves one
   export BENCH_NEEDS_CMD='echo {"needs":[],"errors":[]}'   # nor the real hub: no needs unless a test serves them
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"

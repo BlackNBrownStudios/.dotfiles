@@ -451,6 +451,18 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
+# trim_to_cap -- agent-queue trim: an over-cap queue's last-ranked runnable items go back to their board rows, so
+# the queue is at its cap before triage queues reds (make_room takes a red in only exactly at the cap) and before
+# the fill reads queue_headroom. Exempt adds, holds that clear and requeues raise the count with no add checked
+# (agent-queue cmd_trim, ar-5767). A failed trim is a line and never stops the pass: admission still holds each add.
+trim_to_cap() {
+  local out rc
+  out=$(agent-queue trim 2>&1); rc=$?   # stderr is each return's lines, and on a failure its reason
+  if [ "$rc" = 0 ]; then
+    out=$(grep '^trim: ' <<<"$out"); [ -z "$out" ] || say "$out"
+  else say "trim: agent-queue trim exited $rc (${out##*$'\n'}), so the queue may stay over its cap this pass"; fi
+}
+
 # low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
 # when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
 # so the fill, the starved check and the under_low_water metric would read a queue full at its cap as

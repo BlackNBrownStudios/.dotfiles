@@ -462,8 +462,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
 }
 
 /// `notes outbox file [--dry-run]`: while inbox-triage is off (`stages::triage_off`), file each
-/// automated line waiting in the outbox on its board through `ptask add`'s own path, the checks
-/// a row its writer files while triage is off gets (`Writer::self_files`), and drop the line once
+/// automated line waiting in the outbox on its board through `ptask add`'s own path
+/// (`project_tasks::intake::file`, gated and capped as `Writer::self_files` says), and drop the line once
 /// its row is on the board or joined an open twin. A line the gate or the daily cap refuses (exit
 /// 6), or the add refuses, stays, its reason on stderr; the human's own words always stay. While
 /// triage is on the outbox is its own, so this refuses. A dry run prints each line it would file.
@@ -471,11 +471,12 @@ pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
     if !crate::stages::triage_off() {
         bail!("inbox-triage is on, so the outbox is its to file: `notes outbox file` runs only while `agentctl enabled inbox-triage` exits 1");
     }
-    file_lines(p, log, dry)
+    file_lines(p, log, dry, Some(project_tasks::QUEUE_BIN))
 }
 
-/// [`file_waiting`] once triage reads off: a test calls it directly.
-pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
+/// [`file_waiting`] once triage reads off, `queue` the agent-queue its rows ask for overlapping
+/// live work (`project_tasks::overlap`): a test calls it directly, with none.
+pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&str>) -> Result<i32> {
     let (mut filed, mut joined, mut left) = (0, 0, 0);
     for l in lines(p)? {
         let Some(w) = waiting(&l) else {
@@ -488,7 +489,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
         let _sheet = project_tasks::lock(p)?;
-        let rc = project_tasks::add_via(
+        let rc = project_tasks::intake::file(
             p,
             log,
             &w.project,
@@ -497,7 +498,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
             None,
             w.want.as_deref(),
             w.lane,
-            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()),
+            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue),
             Some(crate::standing::SYSTEMS_BIN),
         );
         let why = match rc {

@@ -566,6 +566,28 @@ LIB
   rm -f "$BENCH_DISPATCH_CONF"; g5_started 5
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
+  # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
+  # so the KPI is unreadable, never a trip, and says which sync (ar-6517: razer-laptop's notes stalled 11:08 to 16:54)
+  jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  printf '#!/usr/bin/env bash\necho "this machine: store sync current: last COMPLETE 0 min ago (limit 30)"\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
+  chmod +x "$SANDBOX/bin/sync-stub"
+  BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output --partial 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
+  assert_output --partial 'unreadable: board_orphan_started '
+  refute_output --partial 'board_orphan_started 1'
+  BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain
+  assert_line 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
+  # a probe that cannot say (only unreadable, or it did not run) is no proof of a sync behind: the row still counts
+  printf '#!/usr/bin/env bash\necho "unreadable: /x/sync.log is missing"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
+  for probe in sync-stub no-such-probe; do
+    BENCH_SYNC_CMD=$probe run "$SUBJECT" chain --check
+    assert_failure 1
+    assert_line 'board_orphan_started 1 (max 0)'
+    assert_line --partial "board_orphan_started: counted, the store sync probe could not say ($probe exit"
+  done
+  # current again, the same row counts
+  check 'board_orphan_started 1 (max 0)'
   # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
   # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
   plan_row='{project: "game", lane: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],

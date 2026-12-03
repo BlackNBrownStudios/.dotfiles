@@ -74,7 +74,7 @@ local function draw()
   if divider == "after" then
     parts[#parts + 1] = bar()
   end
-  barWidget.render(ui.row({ gap = 10, align = "center" }, parts))
+  barWidget.render(ui.row({ gap = 6, align = "center" }, parts))
 end
 
 local function paint(text, color, runs)

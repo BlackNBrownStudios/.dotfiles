@@ -225,23 +225,8 @@ impl App {
             KeyCode::Char('G') | KeyCode::End => self.scroll = usize::MAX / 2,
             _ => {}
         }
-        let line_key = matches!(
-            k.code,
-            KeyCode::Char('[' | ']' | '{' | '}') | KeyCode::Esc | KeyCode::Enter
-        );
-        if line_key && !typing && !k.modifiers.contains(KeyModifiers::CONTROL) {
-            if let Some(q) = &self.queue {
-                let rail = self.rail(q, jobs::now());
-                match self.qv.line.key(k.code, &rail) {
-                    flowline::Took::No => {}
-                    flowline::Took::Moved => return true,
-                    flowline::Took::Open(slug) => {
-                        self.open_queue(&slug);
-                        self.scroll = 0;
-                        return true;
-                    }
-                }
-            }
+        if !typing && self.rail_key(k) {
+            return true;
         }
         match self.qv.key(
             k,
@@ -273,6 +258,40 @@ impl App {
             }
             queuetab::Ask::Follow(l) => {
                 self.follow(&l);
+                true
+            }
+        }
+    }
+
+    /// The rail's keys over the Flow table (flowline.rs): `[ ] { }` move the pick, Enter opens
+    /// the marked problem's item and Esc unmarks it. A new pick on the rail picks the table's state
+    /// with it.
+    fn rail_key(&mut self, k: KeyEvent) -> bool {
+        let line_key = matches!(
+            k.code,
+            KeyCode::Char('[' | ']' | '{' | '}') | KeyCode::Esc | KeyCode::Enter
+        );
+        let Some(q) = self.queue.as_ref().filter(|_| line_key) else {
+            return false;
+        };
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        let rail = self.rail(q, jobs::now());
+        let was = self.qv.line.picked(&rail).map(|e| e.key().to_string());
+        match self.qv.line.key(k.code, &rail) {
+            flowline::Took::No => false,
+            flowline::Took::Moved => {
+                if let Some(e) = self.qv.line.picked(&rail) {
+                    if was.as_deref() != Some(e.key()) {
+                        self.qv.follow(e);
+                    }
+                }
+                true
+            }
+            flowline::Took::Open(slug) => {
+                self.open_queue(&slug);
+                self.scroll = 0;
                 true
             }
         }

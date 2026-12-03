@@ -69,6 +69,9 @@ pub const STACK_REFRESH: Duration = Duration::from_secs(120);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
+/// The Overview's Money covers a finished day and `store-sales` is slow, so the tick re-reads it
+/// this often while the tab is shown; entering it and `r` read at once.
+pub const MONEY_REFRESH: Duration = Duration::from_secs(600);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
@@ -464,6 +467,8 @@ pub enum Msg {
     Costs(Box<hub_core::costs::Costs>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
+    /// The Overview's Money: yesterday's stores and trader (hub_core::money::read).
+    Money(Box<hub_core::money::Read>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
     Settings(Box<crate::settingstab::Read>),
     Fleet(Box<hub_core::fleet::Fleet>),
@@ -536,6 +541,15 @@ impl Read {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
+}
+
+/// The polled reads: the Stack tab's (`STACK_REFRESH`), the Settings tab's (`SETTINGS_REFRESH`)
+/// and the Overview's Money (`MONEY_REFRESH`).
+#[derive(Default)]
+pub struct Polls {
+    pub stack: Polled<hub_core::stack::Stack>,
+    pub settings: Polled<crate::settingstab::Read>,
+    pub money: Polled<hub_core::money::Read>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
@@ -627,10 +641,8 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The Stack tab's read, polled by `STACK_REFRESH`.
-    pub stack: Polled<hub_core::stack::Stack>,
-    /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
-    pub settings: Polled<crate::settingstab::Read>,
+    /// The reads no file feeds: Stack, Settings and the Overview's Money.
+    pub polls: Polls,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
@@ -869,8 +881,7 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            stack: Polled::default(),
-            settings: Polled::default(),
+            polls: Polls::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,

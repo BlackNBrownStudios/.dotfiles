@@ -89,8 +89,13 @@ impl Stages {
         }
         row.held.as_ref().map(|h| {
             let why = h.reason.full();
+            // `-` is a hold with no end; a human's always has one.
+            let until = match h.until.as_str() {
+                "" | "-" => String::new(),
+                u => format!(" until {u}"),
+            };
             format!(
-                "held by {} since {}{}{} (agent-hold release {})",
+                "held by {} since {}{until}{}{} (agent-hold release {})",
                 h.by,
                 h.since,
                 if why.is_empty() { "" } else { ": " },
@@ -147,6 +152,13 @@ mod tests {
         assert_eq!(
             s.stop("promote").as_deref(),
             Some("held by human since Dec 01 10:00: verify (agent-hold release promote)")
+        );
+        // A hold with an end says it.
+        let mut until = holds.clone();
+        until.rows[0].until = "Dec 01 14:00".into();
+        assert_eq!(
+            Stages::of(Ok(reg.clone()), &until).stop("promote").as_deref(),
+            Some("held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release promote)")
         );
         // A hold on a resource no stage names stops none.
         assert_eq!(s.rows.iter().filter(|r| r.held.is_some()).count(), 1);
