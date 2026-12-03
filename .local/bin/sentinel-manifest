@@ -69,6 +69,10 @@ Verbs
 its shape, for the same reason it never checks `flows:` names. `fleet-triage triage` reads it to name the
 skills of that system in a tripped watch's red item.
 
+`lease: tools` runs a command probe on the `tools` fleet-lease holder over the fleet ssh path. Plain
+`validate` requires it of an expect_cmd that runs rbw, codex or sops, since the `fleet` holder Sentinel
+runs on may have none of them (ar-7446).
+
 `row: <type>(<area>)` is optional: `fleet-triage triage` then files the watch's red as a
 `<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
 `validate --strict` checks its shape; fleet-triage files a value of another shape as the plain row.
@@ -150,6 +154,15 @@ DURATION = re.compile(r"^[0-9]+[smhd]?$")
 # exactly what a mis-read `expect_cmd: >-` degrades into, and why four watches
 # reported OK for weeks. Syntax-checking alone does NOT catch it; this does.
 LEADING_REDIRECT = re.compile(r"^\s*[|<>]")
+
+# A command probe that runs rbw, codex or sops reads what only the `tools` lease holder has (rbw
+# unlocked, the Codex login, the sops age key). Sentinel runs on the `fleet` holder, which can be a
+# machine without them, so such a probe says `lease: tools` and runs there. Without it, razer-laptop
+# took `fleet` on 2026-12-02 and codex-auth paged "login refused" for a login it never had (ar-7446).
+# It matches the word anywhere one can start, an argument too (`grep -q codex`): a command-position
+# match would miss `timeout 60 /usr/bin/codex exec`, codex-auth's own form, and an over-match only
+# asks for a lease line.
+TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?(rbw|codex|sops)(?=$|[\s;|&)`}'\"])")
 
 # A `gh api` read of a GitHub list endpoint returns one page (30 items) unless it
 # passes --paginate. unity-runners-online read page 1 of 54 org runners, found only
@@ -706,6 +719,17 @@ def prom_series_errors(doc):
     ]
 
 
+def tools_lease_errors(doc):
+    """A command probe that runs rbw, codex or sops must say `lease: tools` (TOOLS_CALL)."""
+    if scalar(doc.get("probe")) != "command" or scalar(doc.get("lease")) == "tools":
+        return []
+    tools = sorted({m.group(1) for m in TOOLS_CALL.finditer(scalar(doc.get("expect_cmd")))})
+    return [
+        f"expect_cmd runs {', '.join(tools)}, which only the tools lease holder has; "
+        "add 'lease: tools' so it probes there, not on whichever machine holds fleet"
+    ] if tools else []
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -728,7 +752,7 @@ def cmd_validate(path, strict=False):
         if isinstance(value, dict):
             errors.append(f"key {key!r} is a nested mapping; the schema is flat")
 
-    errors.extend(flows_shape_errors(doc))
+    errors.extend(flows_shape_errors(doc) + tools_lease_errors(doc))
     errors.extend(system_shape_errors(doc))
     errors.extend(bookkeeping_errors(doc))
 

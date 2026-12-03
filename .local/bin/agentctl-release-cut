@@ -364,9 +364,12 @@ while IFS= read -r name; do
   fixes="$(jq -r --arg r "$repo" 'def nm: split("/") | last | ascii_downcase;
     [.tasks[] | select(.state == "done" and .interrupt == true and .priority == "urgent" and ((.commit // "") | test("^[0-9a-f]{7,}$")) and ((.pr_repo // $r) | nm) == ($r | nm)) | "\(.id // "-")=\(.commit)"] | join(" ")' <<<"$sp")"
   # Epic rows closed on landed work alone, not on proof of their outcome, keep an early cut off.
-  unverified="$(jq -r --argjson st "$STATS" --arg pr "$profile" --arg p "$name" '
-    ([$st[] | select(.profile == $pr and .name == $p) | .epics[]? | {key: .id, value: .verified}] | from_entries) as $ep
-    | [.tasks[] | select(.state == "done" and .id != null and $ep[.id] == false) | .id] | join(", ")' <<<"$sp")"
+  # The stats go in on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq never ran,
+  # so no epic read as unverified (ar-7445).
+  unverified="$(printf '%s\n%s\n' "$STATS" "$sp" | jq -nr --arg pr "$profile" --arg p "$name" 'input as $st | input
+    | ([$st[] | select(.profile == $pr and .name == $p) | .epics[]? | {key: .id, value: .verified}] | from_entries) as $ep
+    | [.tasks[] | select(.state == "done" and .id != null and $ep[.id] == false) | .id] | join(", ")')" || {
+    fail "$name $ver: cannot read its epics' proof from the stats, so no early cut"; continue; }
   at="$(jq -r '.cut // empty' <<<"$sp")"
   [ -n "$at" ] || at="$(jq -r '.due // empty' <<<"$sp")"
   [[ ! "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || at="${at}T$(jq -r '.cut_hour' <<<"$cfg")"
