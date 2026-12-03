@@ -205,7 +205,7 @@ github_over_https() {
 # token whatever the username.
 so_forgejo_git_env() {
   [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
-  local n=${GIT_CONFIG_COUNT:-0} host helper bin
+  local n=${GIT_CONFIG_COUNT:-0} host helper bin # mechanism: git's env-config index, appended to
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/forgejo-token"
   bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
   helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
