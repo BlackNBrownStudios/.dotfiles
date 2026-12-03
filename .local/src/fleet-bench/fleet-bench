@@ -62,7 +62,8 @@
 #                                against KPI_THRESHOLDS;
 #                                --vitals the BENCH_VITALS rows, the front page every view reads,
 #                                --at as of a past time, --trend one row a day of the 7d values,
-#                                --check exits 1 past a threshold, on the KPIs whose name matches ERE
+#                                --check exits 1 past a threshold, on the KPIs whose name matches ERE; its chain KPIs read the chain count
+#                                as chain --kpi does (chain_snapshot), so a Sentinel pass counts the chain once
 #   fleet-bench chain [--json|--check] [--kpi <key>]
 #                                the work-chain KPIs counted now (also in kpi); --check exits 1 past a threshold,
 #                                2 with an unreadable: line for a KPI it could not count;
@@ -462,9 +463,10 @@ BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: mor
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
 : "${CHAIN_DAYS:=7}"                 # the merged PRs ledger_coverage counts
 CHAIN_SNAPSHOT_MAX_S=3300            # how old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval
+CHAIN_FIX_KEYS="ledger_coverage untracked_merged_prs wants_unstamped reds_unfixed"   # the chain counts that read FIX_SINCE (below); chain_snapshot keys its file on the watermark only for these
 CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe waits on another probe's count (about 3 min) before it reads unreadable
 # A Sentinel probe's fix watermark (SENTINEL_SINCE, set by watch-companion-loop resolve), an epoch, 0 for
-# none. ledger_coverage, untracked_merged_prs, wants_unstamped, reds_unfixed and bottleneck --check
+# none. The CHAIN_FIX_KEYS counts and bottleneck --check
 # stalled count from the later of their window start and this, so a watch's fixed red stops counting the
 # events before its fix; a row with no readable time still counts, so a watermark never hides it. The step
 # ages and the other chain KPIs read the state now, which a watermark would only hide. bottleneck --check

@@ -891,7 +891,7 @@ kpi_past() {
 }
 
 cmd_kpi() {
-  local json=0 vitals=0 at='' trend='' check='' re='' t
+  local json=0 vitals=0 at='' trend='' check='' re='' t KPI_CHECK_CHAIN
   local usage="usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -915,6 +915,12 @@ cmd_kpi() {
     jq -rs '(.[0] | keys_unsorted) as $k | ($k | join(" | ") | "| \(.) |"), ($k | map("---") | join("|") | "|\(.)|"),
       (.[] | [.[$k[]] | if . == null then "-" else tostring end] | join(" | ") | "| \(.) |")' <<<"$rows"
     return 0
+  fi
+  # a --check is a Sentinel probe: its chain KPIs read the pass's chain count (ledger_counts), checked readable for the
+  # chain keys its ERE names; an ERE jq cannot read counts now and fails at the filter below
+  # shellcheck disable=SC2034  # read by ledger_counts, under kpi_now
+  if [ -n "$check" ]; then
+    KPI_CHECK_CHAIN=$(jq -rn --arg re "$re" --arg k "$KPI_CHAIN" '[$k | splits(" ") | select(test($re))] | join(" ")' 2>/dev/null) || unset KPI_CHECK_CHAIN
   fi
   if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}'); else t=$(kpi_now "$t"); fi || return 1
   if [ -n "$check" ]; then

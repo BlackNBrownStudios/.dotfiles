@@ -200,6 +200,9 @@ ledger_roster() {
 # ledger_counts -> key=value lines: the roster, then the fleet's live counts. Its sections read on
 # their own, so they run at once in one read cache and print in this order (ar-4590: serial, the
 # kpi call took 345 s at load 13).
+# The chain section counts now, except under `kpi --check` (KPI_CHECK_CHAIN set, to the chain keys its ERE
+# names): that is a Sentinel probe, which reads the pass's chain count (chain_snapshot) as the chain-<key>
+# watches do, rather than a count of its own each (ar-7464).
 ledger_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads ledger_counts; return; }
   local t PAR PAR_PIDS s
@@ -211,7 +214,8 @@ ledger_counts() {
   par_go 4 ledger_points "$t"
   par_go 5 ledger_local "$t"
   par_go 6 ledger_systems
-  par_go 7 chain_counts "$t"
+  # shellcheck disable=SC2086  # KPI_CHECK_CHAIN is a space-separated key list
+  if [ -n "${KPI_CHECK_CHAIN+x}" ]; then par_go 7 chain_snapshot "$t" $KPI_CHECK_CHAIN; else par_go 7 chain_counts "$t"; fi
   par_wait
   for s in 1 2 3 4 5 6 7; do cat "$PAR/$s"; done
 }

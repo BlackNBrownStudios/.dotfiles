@@ -62,9 +62,13 @@ bats_require_minimum_version 1.5.0
   BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  # a watch with a fix watermark reads its own count, never one taken without it
+  # a watch with a fix watermark on a key that counts from it (CHAIN_FIX_KEYS) reads its own count, never
+  # one taken without it; a key that ignores the watermark reads the shared count, so the watches a
+  # `resolve` gave one do not each take their own (ar-7464: 13 of them ran passes of 70-85 min)
   SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
-  assert_success
+  assert_failure 1
+  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "a key outside CHAIN_FIX_KEYS took its own count"
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi untracked_merged_prs
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts")" "$T0"
   # past CHAIN_SNAPSHOT_MAX_S it counts again, and a count from the future is never reused
   BENCH_NOW=$((T0 + 3300)) run "$SUBJECT" chain --check --kpi uncaused_close_share
@@ -142,6 +146,30 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'not_a_kpi is not a chain KPI'
   run "$SUBJECT" chain --check --kpi
   assert_failure 2
+}
+
+@test "kpi --check: reads the chain count the chain-<key> watches took, not a count of its own (ar-7464)" {
+  chain_fixture
+  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}" > "$DONE"
+  run "$SUBJECT" chain --check --kpi uncaused_close_share
+  assert_failure 1
+  # the sources change, and the probe of a later watch in the same pass still grades the pass's count
+  : > "$DONE"
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_failure 1
+  assert_output --partial 'uncaused_close_share 0.5'
+  # negative control: the KPI table a person reads counts now
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --json
+  assert_success
+  [ "$(jq -c '.uncaused_close_share["7d"]' <<<"$output")" != 0.5 ] || fail "kpi --json read the cached count"
+  # a recheck counts now, and a scope that names no chain KPI still writes the count the next probe reads
+  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_success
+  rm "$FLEET_BENCH_DIR/chain.0.counts"
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^unowned'
+  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" $((T0 + 90))
 }
 
 @test "chain: a Forgejo row (host/owner/repo) is covered by the item that names owner/repo#N" {
