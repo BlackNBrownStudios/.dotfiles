@@ -23,7 +23,7 @@
 #   fleet-node tools
 #       whether this machine may take the tools lease, which runs the singleton lanes that need what a
 #       worker lacks: rbw unlocked, a codex login, the sops age key, ansible-playbook (lfs-store) and the admin cluster contexts
-#       (each context in FLEET_TOOLS_CONTEXTS_FILE, default home-k3s, named by the default kubeconfig). One line per lack, exit 1; nothing and exit 0
+#       (each context in FLEET_TOOLS_CONTEXTS_FILE, default home-k3s, named by the default kubeconfig); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.

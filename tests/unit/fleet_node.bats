@@ -555,6 +555,13 @@ tools_all() {
   assert_equal "${#lines[@]}" 1
 }
 
+@test "a missing ansible-playbook is the only line tools prints when every other need is there" {
+  tools_all
+  FLEET_TOOLS_ANSIBLE=fleet-node-test-no-ansible run "$FLEET_NODE" tools
+  assert_failure 1
+  assert_output "ansible-playbook is not installed: lfs-store runs home-config's play with it, from the workstation's LFS store"
+}
+
 @test "ready tools is ready plus the tools lease's needs" {
   lease_ready_all
   run "$FLEET_NODE" ready

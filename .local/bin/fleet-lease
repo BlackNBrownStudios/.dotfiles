@@ -16,8 +16,8 @@
 #                                no remote answered
 #
 # Any peer of the store may hold a lease. Singleton lanes share one of two: `fleet` (the portable
-# lanes) and `tools` (the lanes that need rbw, codex, the sops age key or the admin cluster
-# contexts: only a machine `fleet-node tools` passes takes it). A lane's conf says SCOPE=singleton
+# lanes) and `tools` (the lanes that need rbw, codex, the sops age key, ansible-playbook or the admin
+# cluster contexts: only a machine `fleet-node tools` passes takes it). A lane's conf says SCOPE=singleton
 # or every-node and LEASE=fleet|tools; no conf, no SCOPE or no LEASE is a singleton on `fleet`. A
 # lease is the branch lease/<name> on the store's remotes, taken by a push without force, so exactly
 # one of two takers lands. <lane> exits 0 run, 1 another machine holds its lease, 2 cannot tell;
