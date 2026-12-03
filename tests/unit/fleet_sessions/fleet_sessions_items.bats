@@ -276,6 +276,19 @@ load 'common'
   assert_output ''
   run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
   assert_output 'w1'
+  # base_red_owner: any item but a done one or the row's own whose pr: or open_pr: lists it; a state that is no
+  # string or no state at all is not done (ar-7349)
+  local red
+  red="$(jq -nc '{slug: "d1", state: "done", pr: "o/c#9"}, {slug: "own1", state: "running", pr: "o/c#9"},
+    {slug: "num", state: 5, open_pr: "o/c#9"}, {slug: "bare", open_pr: "O/C#9"}')"
+  run base_red_owner "$SANDBOX/c" 9 "$red" -
+  assert_output 'own1'
+  run base_red_owner "$SANDBOX/c" 9 "$red" own1
+  assert_output 'num'
+  run base_red_owner "$SANDBOX/c" 9 "$red" own1,num
+  assert_output 'bare'
+  run base_red_owner "$SANDBOX/c" 9 "$(grep -v bare <<<"$red")" own1,num
+  assert_output ''
   # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
   # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
   local m='moved:a moved on (queued)'

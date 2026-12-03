@@ -1778,6 +1778,7 @@ fleet-sessions	session_prs	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	prs_cell	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	open_pr_ci	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	refused_wait	.local/src/fleet-sessions/lib/prs.sh
+fleet-sessions	open_pr_owner	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	base_red_owner	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	pr_not_here	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	validate_failed_here	.local/src/fleet-sessions/lib/prs.sh
