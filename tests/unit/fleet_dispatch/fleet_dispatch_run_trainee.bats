@@ -271,13 +271,22 @@ load 'fleet_dispatch_run_trainee'
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   # A watch red on the board triage files on is triage_promote's alone (ar-6096).
   row game agent tr-red "- [ ] check(watch): game-budget tripped since 2026-11-16, expected: x #pts/1 #low $T <!-- id:tr-red -->"
-  export KPI_BOARD=game
+  # So is a keyed red its route queues: the trainee floor promoted the release-window unit row while the
+  # nightly red held its cause (2026-12-03, ar-7445).
+  row game agent tr-unit "- [ ] fix(unit): agentctl@release-window.service failed: exit-code #pts/1 #low $T <!-- id:tr-unit -->"
+  export KPI_BOARD=game TRIAGE_ROUTES="$SANDBOX/triage-routes"
+  printf '%s\tagent\tfleet-runners\tfix it\t-\n' '^fix\(unit\): ([^ ]+) failed' > "$TRIAGE_ROUTES"
   run trainee_rows
   assert_success
   assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
   assert_equal "$(jq -r 'select(.key == "t3-a") | "\(.worker) \(.area)"' <<<"$output")" 'tier3 wt'
   run row_task "$(jq -c 'select(.key == "t3-a")' <<<"$output")"
   assert_output 'wt done never reaps (worktree.sh:213) #tier/3 #high'
+  # Negative control: a route that matches but queues nothing (an alert route, the row no watch) leaves it to the floor.
+  printf '%s\talert\t-\tpage\t-\n' '^fix\(unit\): ([^ ]+) failed' > "$SANDBOX/alert-routes"
+  TRIAGE_ROUTES="$SANDBOX/alert-routes" run trainee_rows
+  assert_success
+  assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output" | sort | paste -sd,)" tr-ok,tr-unit
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success
   assert_equal "$(jq -r .eligible <<<"$output")" 1
