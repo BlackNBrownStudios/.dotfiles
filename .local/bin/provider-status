@@ -2,59 +2,104 @@
 # provider-status - is an upstream we depend on having an incident right now?
 #
 # An upstream outage reaches the fleet as its own fault (API Error passes, red CI, offline
-# runners), so the sentinel `provider-status` watch reads each Statuspage feed to name it.
-# Only incidents on components we use count: GitHub's feed is mostly Copilot, Cloudflare's
-# is mostly regional, and Claude's carries connector incidents under "Claude Code". A major
-# Cloudflare incident counts when it names no component, a regional data center, or a product
-# the fleet uses. A page that cannot be read is not evidence that all is well, so it never
-# exits 0. The watch keeps what it prints as the trip's evidence, so a red names its incident.
+# runners), so the sentinel `provider-status` watch reads each provider's status feed to name it.
+# Only incidents on components we use count. The roster (which providers, which feed, which
+# components) is data: ~/.config/provider-status/providers.tsv, which says why each row filters
+# as it does. A feed that cannot be read is not evidence that all is well, so it never exits 0.
+# The watch keeps what it prints as the trip's evidence, so a red names its incident.
 #
 # Usage:
-#   provider-status   one line per relevant incident or unreachable page
-# Exit: 0 all clear, 1 a relevant incident is open, 2 a page could not be read.
+#   provider-status          one line per relevant incident or unreachable feed
+#   provider-status --json   a JSON array, one object per roster row:
+#                            {name, kind, page, state: ok|incident|unreachable,
+#                             incidents: [{name, impact, url}]}
+# A roster that cannot be read or holds no rows is one unreachable row named "roster", so
+# neither form ever reads it as all clear. A malformed row (not four tab-separated fields) is
+# unreachable too, with its line number on stderr.
+# Exit (both forms): 0 all clear, 1 a relevant incident is open, 2 a feed or the roster could
+# not be read.
+# Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
 set -uo pipefail
 
-# name | statuspage host | jq test on one incident: does it touch something we use?
-PROVIDERS=(
-  'GitHub|www.githubstatus.com|any(.components[]?.name; IN("Git Operations","API Requests","Pull Requests","Actions","Webhooks"))'
-  'Claude|status.claude.com|any(.components[]?.name; startswith("Claude API"))'
-  'Cloudflare|www.cloudflarestatus.com|any(.components[]?.name; (. // "") | test("Tunnel|DNS")) or ((.impact | IN("major","critical")) and ((.components // []) == [] or any(.components[]; .group_id != $cf_services or IN(.name; $cf_used[]))))'
-  'Mistral|status.mistral.ai|any(.components[]?.name; IN("Completion API","Embedding API"))'
-  'Cerebras|status.cerebras.ai|any(.components[]?.name; . != "Developer Console")'
-  'SambaNova|status.sambanova.ai|any(.components[]?.name; . == "SambaCloud API Gateway")'
-)
-# Groq, OpenRouter, Hugging Face and Together have no Statuspage JSON feed (read 2026-11-19): no row.
-# Cloudflare products the fleet uses, from its "Sites and Services" group (components.json
-# group id below): calls by API token, Tunnel and Access in front of home services, proxied
-# sites, cert-manager DNS-01, and the Workers AI LLM route. Any DNS component counts at any
-# impact above. A major incident naming only other products (Magic Transit 2026-11-24, the
-# Dashboard 2026-11-28, R2 uploads 2026-12-01, ar-4698) is not ours. A component outside
-# that group is a regional data center, which counts, so a changed group id trips on every
-# major incident and never hides one.
-CF_SERVICES='1km35smx8p41'
-CF_USED=('API' 'Tunnel' 'Access' 'Zero Trust' 'CDN/Cache' 'Network' 'Infrastructure' 'WebSockets'
-  'SSL Certificate Provisioning' 'Workers AI')
+ROSTER="${PROVIDER_STATUS_ROSTER:-${XDG_CONFIG_HOME:-$HOME/.config}/provider-status/providers.tsv}"
 
+json=0
 case "${1:-}" in
   "") ;;
+  --json) json=1 ;;
   -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
   *) echo "provider-status: unknown argument: $1" >&2; exit 64 ;;
 esac
 
-cf_used="$(printf '%s\n' "${CF_USED[@]}" | jq -R . | jq -sc .)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 rc=0
-for p in "${PROVIDERS[@]}"; do
-  IFS='|' read -r name host relevant <<<"$p"
-  if ! body="$(curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 5 \
-        "https://$host/api/v2/incidents/unresolved.json")" \
-     || ! hits="$(jq -r --arg n "$name" --argjson cf_used "$cf_used" --arg cf_services "$CF_SERVICES" ".incidents[] | select($relevant)
-          | \"\(\$n): \(.name) (\(.impact))\"" <<<"$body" 2>/dev/null)"; then
-    echo "UNREACHABLE $name: $host"
-    [ "$rc" = 0 ] && rc=2
-    continue
-  fi
-  [ -n "$hits" ] || continue
-  printf '%s\n' "$hits"
-  rc=1
-done
+: > "$tmp/rows"
+
+# verdict <name> <kind> <page> <state> <incidents json>: one roster row's verdict; an incident
+# outranks an unreachable feed in the exit code.
+verdict() {
+  case "$4" in
+    incident) rc=1 ;;
+    unreachable) [ "$rc" = 0 ] && rc=2 ;;
+  esac
+  jq -nc --arg name "$1" --arg kind "$2" --arg page "$3" --arg state "$4" --argjson incidents "$5" \
+    '{$name, $kind, $page, $state, $incidents}' >> "$tmp/rows"
+}
+
+# incidents <kind> <url>: the feed's open incidents as a Statuspage-shaped JSON array on stdout
+# ({name, impact, components: [{name}], shortlink}); nonzero when it cannot be read.
+incidents() {
+  curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 5 "$2" > "$tmp/raw" || return 1
+  case "$1" in
+    statuspage) jq -ce '.incidents | arrays' "$tmp/raw" 2>/dev/null ;;
+    aws-health)
+      # UTF-16 with a byte order mark when it has events; UTF-8 (a BOM dropped) is read as is.
+      case "$(head -c 3 "$tmp/raw" | od -An -tx1 | tr -d ' \n')" in
+        feff*|fffe*) iconv -f UTF-16 -t UTF-8 "$tmp/raw" > "$tmp/feed" 2>/dev/null || return 1 ;;
+        efbbbf) tail -c +4 "$tmp/raw" > "$tmp/feed" ;;
+        *) cp "$tmp/raw" "$tmp/feed" ;;
+      esac
+      jq -ce 'arrays | map(select((.status | tostring) != "0") | {
+          name: "\(.region_name // "global") \(.service_name // .service): \(.summary // "event")",
+          impact: ({"1": "minor", "2": "major", "3": "critical"}[.status | tostring] // "minor"),
+          components: ([{name: .service}] + [.impacted_services // {} | objects | to_entries[]
+            | select((.value.current | tostring) != "0") | {name: .key}]),
+          shortlink: null})' "$tmp/feed" 2>/dev/null ;;
+    *) echo "provider-status: unknown kind: $1" >&2; return 1 ;;
+  esac
+}
+
+rows=0 lineno=0
+if [ -r "$ROSTER" ]; then
+  while IFS= read -r line <&3 || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    case "$line" in ''|'#'*) continue ;; esac
+    rows=$((rows + 1))
+    IFS=$'\t' read -r name kind feed relevant <<<"$line"
+    host="${feed#*://}"; host="${host%%/*}"
+    tabs="${line//[^$'\t']/}"
+    if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
+      echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
+      verdict "$name" "$kind" "https://$host" unreachable '[]'
+    elif all="$(incidents "$kind" "$feed")" \
+       && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null)})" <<<"$all" 2>/dev/null)"; then
+      if [ "$hits" = '[]' ]; then verdict "$name" "$kind" "https://$host" ok '[]'
+      else verdict "$name" "$kind" "https://$host" incident "$hits"; fi
+    else
+      verdict "$name" "$kind" "https://$host" unreachable '[]'
+    fi
+  done 3< "$ROSTER"
+fi
+if [ "$rows" = 0 ]; then
+  echo "provider-status: no roster rows in $ROSTER" >&2
+  verdict roster roster "$ROSTER" unreachable '[]'
+fi
+
+if [ "$json" = 1 ]; then
+  jq -s . "$tmp/rows"
+else
+  jq -r 'if .state == "unreachable" then "UNREACHABLE \(.name): \(.page | ltrimstr("https://"))"
+    else .incidents[] as $i | "\(.name): \($i.name) (\($i.impact))" end' "$tmp/rows"
+fi
 exit "$rc"
