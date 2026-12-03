@@ -18,6 +18,19 @@ load 'common'
   assert_output 2
 }
 
+@test "a red whose job lost its runner names the machine and its boot after the check (ar-7471)" {
+  printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
+  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  printf '%s\n' '{"statusCheckRollup":[{"name":"Checks","workflowName":"Checks","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
+  # ci-lost-runner: logs its args, prints its line (ci_lost_runner.bats tests what it reads)
+  printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$NOTES_FIXTURE/lost.args"' 'echo "rust: lost its runner arc-a on deskslim-1, which rebooted at Dec 2 09:04 (5m ago) while the job ran"' >"$BATS_TEST_TMPDIR/lost"
+  chmod +x "$BATS_TEST_TMPDIR/lost"
+  LOST_RUNNER_BIN="$BATS_TEST_TMPDIR/lost" run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: Checks; rust: lost its runner arc-a on deskslim-1, which rebooted at Dec 2 09:04 (5m ago) while the job ran'
+  assert_equal "$(cat "$NOTES_FIXTURE/lost.args")" 'o/r 137130856490'
+}
+
 @test "no checks reported: polled a bounded number of times, then it lands" {
   printf "no checks reported on the 'x' branch\n" >"$NOTES_FIXTURE/checks.out"
   # A land that lands on the local gate does not take the first-run wait.

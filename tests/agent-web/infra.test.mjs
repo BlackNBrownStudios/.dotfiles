@@ -87,6 +87,14 @@ test("a job kind's RUNNING and MACHINES read as hub_core's Pool cells", () => {
   assert.equal(run(`poolSeats({ machines: [] })`), "-");
 });
 
+test("a machine's STATE says a recent boot beside its state, amber (hub_core Machine::rebooted)", () => {
+  const cell = (m) => run(`MACH_CELLS.state(${JSON.stringify(m)})`);
+  assert.equal(cell({ state: "up", rebooted: "rebooted 5m ago" }), '<td class="warn">up, rebooted 5m ago</td>');
+  assert.equal(cell({ state: "up" }), "<td>up</td>");
+  assert.equal(cell({ state: "NotReady" }), '<td class="warn">NotReady</td>');
+  assert.equal(cell({ state: run("NO_DATA") }), `<td class="muted">${run("NO_DATA")}</td>`);
+});
+
 test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
   Object.assign(ist, { open: {} });
   const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };

@@ -45,7 +45,7 @@ The Tilecast app (git.kennethblack.me/kblack0610/tilecast) is the main mobile vi
 
 The Companion app's Template widget is the maintained second option: Home, shortened to what fits at 4x4. `hub phone --json` (`hub_core::phone`) gives its rows from the same `home::build` join, `agent-mqtt-publish` sends them as `sensor.agent_overview`, and home-config's `phone_widget.jinja` lays them out, the only place with HTML or colours. The System block is read in the cluster, so it still shows with the workstation off. The widget clips at the bottom, so sections run most important first, a green section is one line and reds cap at 6. Row lengths are the `phone` channel in `channels.toml`.
 
-To set Tilecast up on a phone: open agent-web on the phone, sign in with Forgejo, tap Phone widget in the menu (`/widget/setup`) and tap Add to Tilecast. Only after losing a phone or leaking the key, tap New key there: it stops every phone on the old key, so tap Add to Tilecast again on each phone you keep (agent-web README, Widget setup).
+To set Tilecast up on a phone: open agent-web on the phone, sign in with Forgejo, tap Phone widget in the menu (`/widget/setup`) and tap Add to Tilecast. After losing a phone or leaking the key, rotate it (agent-web README, Widget key), then tap Add to Tilecast again on each phone you keep.
 
 ## Hub layout
 
