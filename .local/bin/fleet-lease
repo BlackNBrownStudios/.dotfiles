@@ -10,9 +10,10 @@
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
-#   fleet-lease check [--lease L]  the watch probe, run on the holder: exit 0 the lease is live on the
-#                                remote that decides and this machine is its holder with more than
-#                                MARGIN_S left; 1 a line per fault; 2 `unreadable:` no remote answered
+#   fleet-lease check [--lease L]  the watch probe, from any machine: exit 0 the remote that decides
+#                                names a holder with more than MARGIN_S left, and this machine's record
+#                                agrees on whether it is that holder; 1 a line per fault; 2 `unreadable:`
+#                                no remote answered
 #
 # Any peer of the store may hold a lease. Singleton lanes share one of two: `fleet` (the portable
 # lanes) and `tools` (the lanes that need rbw, codex, the sops age key or the admin cluster
@@ -459,9 +460,11 @@ cmd_status() {
   fi
 }
 
-# cmd_check: the lease as the remote that decides (the first that answers) holds it, against this
-# machine's own record. Sentinel runs only on the holder, so a lease another machine holds is a fault
-# here, not a state; a renewer that stopped shows as the expiry closing in, a MARGIN_S before it lapses.
+# cmd_check: the lease as the remote that decides (the first that answers) holds it, read from any
+# machine: Sentinel holds `tools`, so it checks `fleet` from wherever that is. A fault is no holder, the
+# expiry closing in (the holder's renewer stopped, a MARGIN_S before it lapses; the renewer writes with
+# half the TTL left, so a live one never gets that close), or this machine's own record disagreeing with
+# the remote about whether this machine holds it. Another machine holding the lease is a state.
 cmd_check() {
   local j faults
   j=$(cmd_status --json) || { echo "unreadable: fleet-lease status failed"; exit 2; }
@@ -469,11 +472,12 @@ cmd_check() {
     { echo "unreadable: no lease remote answered"; exit 2; }
   faults=$(jq -r --argjson t "$(now)" --argjson m "$MARGIN_S" '
     ([.remotes[] | select(.reached)][0]) as $d
-    | (if .held then empty else "\(.me) does not hold the \(.lease) lease on its own record (fleet-lease held --lease \(.lease))" end),
-      (if $d.holder == .me then empty else "\($d.remote) names \($d.holder // "no one") as holder, not \(.me)" end),
-      (if $d.holder != .me then empty
-       elif $d.expires <= $t then "\($d.remote) lease lapsed at \($d.expires | strftime("%H:%M")) UTC, so the renewer has stopped (fleet-lease.timer)"
-       elif ($d.expires - $t) < $m then "\($d.remote) lease expires in \($d.expires - $t)s, so the renewer has stopped (fleet-lease.timer)"
+    | (if .held == ($d.holder == .me) then empty
+       elif .held then "\(.me) holds the \(.lease) lease on its own record, but \($d.remote) names \($d.holder // "no one")"
+       else "\($d.remote) names \(.me) as holder of the \(.lease) lease, but its own record does not (fleet-lease held --lease \(.lease))" end),
+      (if $d.holder == null then "\($d.remote) names no holder of the \(.lease) lease"
+       elif $d.expires <= $t then "\($d.remote) lease lapsed at \($d.expires | strftime("%H:%M")) UTC, so the renewer on \($d.holder) has stopped (fleet-lease.timer)"
+       elif ($d.expires - $t) < $m then "\($d.remote) lease expires in \($d.expires - $t)s, so the renewer on \($d.holder) has stopped (fleet-lease.timer)"
        else empty end)' <<<"$j") ||
     { echo "unreadable: fleet-lease check could not read the status"; exit 2; }
   [ -z "$faults" ] || { printf '%s\n' "$faults"; exit 1; }
