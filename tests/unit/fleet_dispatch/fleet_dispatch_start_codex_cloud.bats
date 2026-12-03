@@ -470,7 +470,20 @@ load 'common'
   assert_output 'agy: it names no lane sandbox, and a worker runs only a sandboxed harness'
   harness_set '.harnesses.agy.sandbox = "pub"'
   stub agy '[ ! -e "$NOTES_FIXTURE/agy.hang" ] || exit 124
+[ "$*" != models ] || { printf "Fetching available models...\n  Gemini 3.8 Flash (Medium)\n  Gemini 4 Carbon (High)\n"; exit 0; }
 [ "$*" = "--output-format json -p /usage" ]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
+  assert_output agy
+  # a mapped id agy models no longer lists: one refusal that names it, not a start agy refuses (ar-7425); agy lists
+  # display names, so the listed "Gemini 4 Carbon (High)" is the id gemini-4-carbon-high and no other effort
+  harness_set '.harnesses.agy.models = {flash: "gemini-3.8-flash-medium", carbon: "gemini-4-carbon-medium"}'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
+  assert_output "agy: agy models does not list gemini-4-carbon-medium, which agy maps in harnesses.json: agy retired it, so every start would be refused; map its current id"
+  # a list that matches none of the map is said as such, with what agy printed, not as every model retired
+  harness_set '.harnesses.agy.models = {x: "gemini-9-x-medium"}'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
+  assert_output --partial "agy: agy models lists none of the models agy maps (gemini-9-x-medium): its list is empty or unreadable, or all of them are retired; it printed: Fetching available models..."
+  harness_set '.harnesses.agy.models = {flash: "gemini-3.8-flash-medium", carbon: "gemini-4-carbon-high"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready agy
   assert_output agy
   touch "$NOTES_FIXTURE/agy.hang"

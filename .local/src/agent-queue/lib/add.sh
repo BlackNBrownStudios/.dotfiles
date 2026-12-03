@@ -881,33 +881,32 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
-# add_overlap -- the add's row is like one a live item holds (file_story's `overlaps <slug>`, ar-7421). A queued add
-# waits after that item, so the same work is not run twice at once; as no phase of its plan, it waits for that item's
-# merge (stack_dependent). A --running add is the session's own work, never stopped: it records `overlaps: <slug>`,
-# the session is told here, and overlap_settle tells the other once the item is written. An urgent, red or interrupt
-# add is never held behind other work either: it records `overlaps: <slug>` and says so, as a --running one does,
-# and neither is the person's own add at a terminal (no claude, no item; admission row notes-similar-person, ar-7422).
+# add_overlap -- the add's row is like one a live item holds (file_story's `overlaps <slug>`, ar-7421). The item records
+# `overlaps: <slug>`, a fact and never a hold: fleet-dispatch skips a queued one while that item is running, waiting or in review
+# (overlap_why), so no close of that item, cancelled or failed, takes this one with it as an after: would (dead_root).
+# A --running add is the session's own work, never stopped: the session is told here, and overlap_settle marks or
+# tells the other once the item is written.
 add_overlap() {
   [ -n "$overlap" ] || return 0
-  if [ -n "$running" ] || [ "$priority" = urgent ] || [[ " $tags " == *" red "* ]] || interrupt_tag "$tags" ||
-    { caller_is human && ! caller_in_session && admission_exempt notes-similar-person; }; then
+  if [ -n "$running" ]; then
     echo "agent-queue: $slug overlaps $overlap, which already works a row like this one: agent-queue show $overlap; check its work before you build the same thing" >&2
-  elif [[ " $after " != *" $overlap "* ]]; then
-    echo "agent-queue: $slug waits after $overlap, which already works a row like this one; agent-queue set $slug after= runs it now" >&2
-    after="${after:+$after }$overlap" overlap=''
-  else overlap=''; fi
+  else
+    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one; dispatch skips it while $overlap is running, waiting or in review, unless it is urgent or red; agent-queue set $slug overlaps= clears it" >&2
+  fi
 }
 
-# overlap_settle -- a --running add that overlaps a live item (add_overlap): a queued one now waits after this item,
-# and a running one's session is told. Best effort: a failure is a stderr line, never a failed add.
+# overlap_settle -- a --running add that overlaps a live item (add_overlap): a queued one records `overlaps:` this item,
+# so dispatch skips it while this one runs, and a running one's session is told. Best effort: a failure is a stderr line, never a failed add.
 overlap_settle() {
   local f st sid pane
   [ -n "$overlap" ] && [ -n "$running" ] || return 0
   f="$(find_item "$overlap")" && [ -n "$f" ] || return 0
   st="$(state_of "$f")"
   if [ "$st" = queued ]; then
-    "$0" set "$overlap" after="$(fm_get "$f" after) $slug" >/dev/null ||
-      echo "agent-queue: $overlap did not take after: $slug; hold it with agent-queue set $overlap after=$slug" >&2
+    # One it already records keeps it: a second slug would let it start when the first is still live.
+    [ -z "$(fm_get "$f" overlaps)" ] || return 0
+    "$0" set "$overlap" overlaps="$slug" >/dev/null ||
+      echo "agent-queue: $overlap did not take overlaps: $slug; mark it with agent-queue set $overlap overlaps=$slug" >&2
     return 0
   fi
   sid="$(fm_get "$f" sessions)"; sid="${sid##* }"

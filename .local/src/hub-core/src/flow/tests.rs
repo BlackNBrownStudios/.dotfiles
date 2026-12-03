@@ -205,9 +205,9 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
         [
             Some(("daily", "")),
             Some(("flow", "candidates")),
-            Some(("flow", "next")),
-            Some(("flow", "running")),
-            Some(("flow", "pr")),
+            Some(("flow", "state")),
+            Some(("flow", "state")),
+            Some(("flow", "state")),
             Some(("log", ""))
         ]
     );
@@ -281,6 +281,24 @@ fn no_fact_repeats_the_count_or_the_in_and_out() {
     assert!(old_style(
         "2 items, p90 2.8d, oldest 3.8d, bound 12h00m (5.7x), 24h +110/-220"
     ));
+}
+
+#[test]
+fn the_wait_median_sits_on_up_next_and_the_to_pr_median_on_running() {
+    let mut q = queue();
+    let st = q.stats.as_mut().unwrap();
+    (st.wait_minutes_median, st.to_pr_minutes_median) = (Some(17), Some(79));
+    let r = build(Some(&q), Some(pipe(0.5)), &stages());
+    let has = |key: &str, f: &str| node_at(&r, key).facts.iter().any(|x| x == f);
+    assert!(has("queued", "Wait median 17m"));
+    assert!(has("running", "To PR median 1h19m"));
+    // NEGATIVE CONTROL: each median is on its own state only, and no window total rides along.
+    assert!(!has("running", "Wait median 17m") && !has("queued", "To PR median 1h19m"));
+    assert!(r
+        .nodes
+        .iter()
+        .flat_map(|n| &n.facts)
+        .all(|f| !f.contains("done since")));
 }
 
 #[test]
@@ -847,16 +865,19 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
     assert!(node_at(&r, "queued").subs.is_empty());
 }
 
-#[test]
-fn each_verdict_line_rides_its_node_or_link_and_a_verdict_about_itself_rides_the_rail() {
-    let line = |level, text: &str, node: &'static str| Line {
+fn line(level: crate::home::Level, text: &str, node: &'static str) -> Line {
+    Line {
         level,
         text: text.into(),
         act: String::new(),
-        to: "#flow/next".into(),
+        to: crate::queue_verdict::UP_NEXT.into(),
         run: "",
         node,
-    };
+    }
+}
+
+#[test]
+fn each_verdict_line_rides_its_node_or_link() {
     let mut q = queue();
     q.verdict = Some(Verdict {
         exceptions: vec![
@@ -877,8 +898,16 @@ fn each_verdict_line_rides_its_node_or_link_and_a_verdict_about_itself_rides_the
         said(&node_at(&r, "running").said),
         ["1 shepherd due line(s) unhandled.", "2 asks unanswered."]
     );
-    assert_eq!(link_at(&r, "dispatch").said[0].to, "#flow/next");
+    assert_eq!(
+        link_at(&r, "dispatch").said[0].to,
+        crate::queue_verdict::UP_NEXT
+    );
     assert!(r.unplaced.is_empty());
+}
+
+#[test]
+fn a_verdict_about_itself_or_an_unknown_node_rides_the_rail() {
+    let mut q = queue();
     // NEGATIVE CONTROL: a flowing verdict says nothing anywhere, and one that could not be read
     // rides the rail as a line of its own, under no node.
     q.verdict = Some(Verdict::default());

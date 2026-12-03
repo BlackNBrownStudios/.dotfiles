@@ -2,15 +2,15 @@
 //!
 //! agent-queue is the only writer of `~/.agent/queue` (design: `~/.config/agentctl/QUEUE.md`).
 //! The list, add, cancel and bump go through `hub_core::queue`, which the hub TUI uses too.
-//! The Candidates section is hub-core's `candidates` on the shared table under its own key
-//! prefix; its Promote posts the board's Start (`POST /api/board`). Every call is plain
+//! The Candidates, the agent backlog's panel, are hub-core's `candidates` on the shared table under
+//! its own key prefix; its Promote posts the board's Start (`POST /api/board`). Every call is plain
 //! arguments, never a shell, and agent-queue's stderr comes back as the error the page shows.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::layout;
-use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow, Section, Stats};
+use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow, Stats};
 use hub_core::session_actions::System;
 use hub_core::table::{self, View};
 use serde::Deserialize;
@@ -120,26 +120,33 @@ impl Cache {
     }
 }
 
-/// The view over the list: the keys the page keeps in its URL (`#flow?q=&s=`) filter every
-/// section alike, each section sorts and pages on its own prefixed keys (`Section::pre`: `nxsort`,
-/// `nxdir`, `nxpg`), and `sel`, an item a link opens: with no `pg` for its section, the page that
-/// holds it is the one served.
+/// The view over the list: the keys the page keeps in its URL (`#flow/state?s=ready&q=`): the
+/// search, the picked state's chip (`s`: ready, running or on a PR, the rail's pick), its sort,
+/// direction and page, `stuck=1` (only the stuck rows of that state), and `sel`, an item a link
+/// opens: with no `pg`, the page that holds it is the one served.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct QueueQuery {
     pub q: String,
     pub s: String,
+    pub sort: String,
+    pub dir: String,
+    pub pg: String,
+    pub stuck: String,
     pub sel: String,
-    #[serde(flatten)]
-    keys: std::collections::HashMap<String, String>,
 }
 
-impl QueueQuery {
-    /// A section's own view key (`sort`, `dir` or `pg`), blank when the URL has none.
-    fn key(&self, sec: Section, k: &str) -> &str {
-        self.keys
-            .get(&format!("{}{k}", sec.pre()))
-            .map_or("", String::as_str)
+/// The states whose items the Flow tab's one table lists, by their chip: the rail's up next,
+/// running and on a PR. What waits on the human is Home's, finished work Log's.
+pub(crate) const PICKS: [&str; 3] = ["ready", "running", "on a PR"];
+
+/// The chip of the state an item is in, when the table lists that state.
+fn pick_of(state: hub_queue::State) -> Option<&'static str> {
+    match state {
+        hub_queue::State::Queued => Some("ready"),
+        hub_queue::State::Running => Some("running"),
+        hub_queue::State::Review => Some("on a PR"),
+        _ => None,
     }
 }
 
@@ -156,10 +163,8 @@ pub(crate) async fn verdict() -> hub_core::queue_verdict::Verdict {
 }
 
 /// Every active item plus those finished in the last `DONE_DAYS` days, read through hub-core,
-/// then filtered, sorted and cut into sections by `hub_core::table` so the page only draws
-/// (`render`). The flow verdict is not here: the Flow tab's rail draws each line under its node
-/// (`/api/flow`). The Candidates counts are their own read
-/// (`candidates?counts=1`), so the items never wait on the snapshot's parse.
+/// then filtered, sorted and paged by `hub_core::table` so the page only draws (`render`). The
+/// flow verdict is not here: the Flow tab's rail draws each line under its node (`/api/flow`).
 pub async fn list(
     State(s): State<Shared>,
     Query(q): Query<QueueQuery>,
@@ -173,12 +178,13 @@ pub async fn list(
     Ok(Json(render(hq.items, &q, now)))
 }
 
-/// The tab's rows in sections (`Section::ALL`, worst first): each the rows its state holds under
-/// the shared view, sorted and paged on its own keys, with the controls that drew them (`table`).
-/// `table` is the one search bar over them all (its states and sort are the sections' own).
-/// `needs_you` counts every item whatever the view, for the tab's badge; `done_today` (shipped) and
-/// `checks_today` (closed with no merge) are the line that links to Log, where finished work lives; `sel` is the item a
-/// link opened, a finished one included.
+/// The picked state's rows (`state`, one of `PICKS`: the `s` asked, else the state of the item
+/// `sel` names, else up next; an old `s=stuck` is running with `stuck`) under the shared view,
+/// sorted stuck first and paged at `layout`'s `flow/state` size, with the controls that drew them
+/// (`table`: the search and the project and priority dropdowns; the state is the rail's pick, so
+/// no chips). `all` and `stuck` count the state's rows and its stuck ones under the search, for
+/// the `[all N] [stuck M]` filter, and `stuck_on` says the filter is on. `needs_you` counts every waiting item whatever the
+/// view, for the tab's badge; `sel` is the item a link opened, a finished one included.
 fn render(
     items: Vec<Item>,
     q: &QueueQuery,
@@ -188,13 +194,6 @@ fn render(
         .iter()
         .filter(|i| i.state == hub_queue::State::Waiting)
         .count();
-    let midnight = hub_core::text::local_day_start(now.timestamp());
-    // The one done: items shipped since midnight and the checks closed with no merge, as hub-core
-    // counts them for the rail, the Done card and the phone, never a count of runs of this page's own.
-    let today = hub_queue::done_today(
-        items.iter().filter(|i| i.state == hub_queue::State::Done),
-        midnight,
-    );
     let queue = hub_queue::Queue {
         items,
         sessions: hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp()),
@@ -204,60 +203,50 @@ fn render(
     let sel = rows
         .iter()
         .find(|r| !q.sel.is_empty() && r.item.slug == q.sel);
-    // No section holds finished work, so an old `?s=done` link narrows nothing.
-    let s = if ["done", "cancelled"]
-        .iter()
-        .any(|f| q.s.eq_ignore_ascii_case(f))
-    {
-        ""
-    } else {
-        q.s.as_str()
-    };
-    let (_, mut bar) = View::new::<QueueRow>(&q.q, s, "", "").summary(&rows);
-    // The sections are the states and sort apart, so the bar keeps the search and the facets.
-    (bar.states, bar.columns, bar.links, bar.legend) = Default::default();
-    let sections: Vec<serde_json::Value> = Section::ALL
-        .iter()
-        .map(|&sec| {
-            let view = View::new::<QueueRow>(&q.q, s, q.key(sec, "sort"), q.key(sec, "dir"));
-            let (mut shown, mut table) = view.summary(&rows);
-            shown.retain(|r| r.section() == Some(sec));
-            table.total = rows.iter().filter(|r| r.section() == Some(sec)).count();
-            table.shown = shown.len();
-            table.states.clear();
-            table.facets.clear();
-            table.legend = None;
-            table.links = table::links(&shown);
-            let per = layout::page_rows(&format!("flow/{}", sec.id()));
-            let page = q.key(sec, "pg").parse().unwrap_or_else(|_| {
-                let at = shown
-                    .iter()
-                    .position(|r| !q.sel.is_empty() && r.item.slug == q.sel);
-                at.map_or(1, |at| at / per + 1)
-            });
-            table::page(&mut shown, &mut table, page, per);
-            serde_json::json!({
-                "id": sec.id(), "title": sec.title(), "pre": sec.pre(),
-                "items": shown.iter().map(|r| row_view(r, now)).collect::<Vec<_>>(),
-                "table": table,
-            })
-        })
-        .collect();
+    let old_stuck = q.s.eq_ignore_ascii_case("stuck");
+    let state = PICKS
+        .into_iter()
+        .find(|c| c.eq_ignore_ascii_case(q.s.trim()))
+        .or_else(|| old_stuck.then_some("running"))
+        .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
+        .unwrap_or("ready");
+    // Up next has no stuck rows and draws no stuck tiles, so the filter is off there.
+    let stuck_on = state != "ready" && (old_stuck || q.stuck == "1");
+    let view = View::new::<QueueRow>(&q.q, state, &q.sort, &q.dir);
+    let (mut shown, mut table) = view.summary(&rows);
+    let stuck = shown.iter().filter(|r| r.stuck()).count();
+    let all = shown.len();
+    if stuck_on {
+        shown.retain(|r| r.stuck());
+        table.shown = shown.len();
+    }
+    table.states.clear();
+    table.legend = None;
+    table.links = table::links(&shown);
+    let per = layout::page_rows(&format!("flow/{}", hub_core::flow::STATE_TABLE));
+    let page = q.pg.parse().unwrap_or_else(|_| {
+        let at = shown
+            .iter()
+            .position(|r| !q.sel.is_empty() && r.item.slug == q.sel);
+        at.map_or(1, |at| at / per + 1)
+    });
+    table::page(&mut shown, &mut table, page, per);
     serde_json::json!({
         "at": now.timestamp(),
-        "table": bar,
-        "sections": sections,
+        "state": state,
+        "table": table,
+        "items": shown.iter().map(|r| row_view(r, now)).collect::<Vec<_>>(),
+        "all": all,
+        "stuck": stuck,
+        "stuck_on": stuck_on,
         "needs_you": needs_you,
-        "done_today": today.shipped,
-        "checks_today": today.checks,
-        "finished_at": "#log/work",
         "sel": sel.map(|r| row_view(r, now)),
     })
 }
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
-/// only), the state cell (`state_word`, `stuck` for amber, `state_why` for its hover) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
-/// `waits_for`, `source`, `row_id`, `session_name` (its own session's window), `ci` (that session's PR CI state) and `ci_tone` (its hue,
+/// only), why a stuck row is (`state_word`, `stuck`, `state_why`: the title's second line) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
+/// `waits_for`, `source`, `row_id`, `ci` (its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
 fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
     use hub_core::table::Row;
@@ -276,7 +265,6 @@ fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Val
         ("waits_for", "hold"),
         ("source", "from"),
         ("row_id", "row"),
-        ("session_name", "session"),
         ("ci", "ci"),
     ] {
         if let Some(t) = r.val(col).shown() {
@@ -319,16 +307,6 @@ fn item_view(i: &Item, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value 
     v
 }
 
-/// The window as the one line the Pipeline head carries, worded by hub-core as the hub TUI words it.
-pub async fn stats(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
-    let s = s
-        .queue
-        .stats()
-        .await
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(serde_json::json!({ "line": s.line() })))
-}
-
 /// One page of the rows the view keeps (`layout`'s `candidates` size; a search narrows on the
 /// server), each with the title and start label hub-core words; the controls that drew them
 /// (`table`), and the head's facts over every row.
@@ -356,15 +334,6 @@ fn candidates_view(
     })
 }
 
-/// The counts the shut Candidates heading shows, not the rows: the agent backlog
-/// (`Candidates::backlog`, the Flow rail's count too), how many a worker takes, how many urgent ones
-/// something blocks (red while any are), and its time.
-fn cand_counts(c: &Candidates, now: chrono::DateTime<chrono::Local>) -> serde_json::Value {
-    serde_json::json!({
-        "total": c.backlog(), "auto": c.auto, "urgent_blocked": c.urgent_blocked, "as_of": c.as_of(now),
-    })
-}
-
 /// The snapshot stays the same until fleet-dispatch rewrites it, so a read is kept by `snapshot_key`;
 /// this only bounds how long one is kept at all. The kept parse holds the raw write time and
 /// `as_of` is worded per answer, so it names the day once the snapshot is old.
@@ -388,8 +357,7 @@ pub async fn read_candidates() -> ApiResult<Arc<Candidates>> {
 }
 
 /// The Candidates table's view keys, under its own prefix in the URL and the API (`cq`, `cs`,
-/// `csort`, `cdir`, `cpg`), since the Flow table holds the plain ones, and `counts=1` asks for
-/// the heading's counts only (`cand_counts`), not the rows.
+/// `csort`, `cdir`, `cpg`), since the Flow table holds the plain ones.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct CandQuery {
@@ -398,20 +366,14 @@ pub struct CandQuery {
     pub csort: String,
     pub cdir: String,
     pub cpg: String,
-    pub counts: String,
 }
 
 /// The ranked board rows of fleet-dispatch's snapshot (`suggest --write`, each real pass), read
-/// through hub-core and filtered and sorted by `hub_core::table`: the page asks for the counts once its table has painted and when the
-/// snapshot changes, and for the rows while its Candidates fold is open.
+/// through hub-core and filtered and sorted by `hub_core::table`: the page reads them while the
+/// rail's agent backlog is picked, and again when the snapshot changes.
 pub async fn candidates(Query(q): Query<CandQuery>) -> ApiResult<Json<serde_json::Value>> {
     let c = read_candidates().await?;
-    let now = chrono::Local::now();
-    Ok(Json(if q.counts.is_empty() {
-        candidates_view(&c, &q, now)
-    } else {
-        cand_counts(&c, now)
-    }))
+    Ok(Json(candidates_view(&c, &q, chrono::Local::now())))
 }
 
 #[derive(Deserialize)]
@@ -608,13 +570,16 @@ mod tests {
     fn qs(text: &str) -> QueueQuery {
         let mut q = QueueQuery::default();
         for (k, v) in text.split('&').filter_map(|p| p.split_once('=')) {
+            let v = v.replace("%20", " ");
             match k {
-                "q" => q.q = v.into(),
-                "s" => q.s = v.into(),
-                "sel" => q.sel = v.into(),
-                _ => {
-                    q.keys.insert(k.into(), v.into());
-                }
+                "q" => q.q = v,
+                "s" => q.s = v,
+                "sort" => q.sort = v,
+                "dir" => q.dir = v,
+                "pg" => q.pg = v,
+                "stuck" => q.stuck = v,
+                "sel" => q.sel = v,
+                _ => panic!("the page sends no {k}"),
             }
         }
         q
@@ -626,18 +591,9 @@ mod tests {
             .with_timezone(&chrono::Utc)
     }
 
-    /// The slugs of one section's rows, and the section itself.
-    fn section<'a>(v: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
-        v["sections"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["id"] == id)
-            .unwrap_or_else(|| panic!("no section {id}"))
-    }
-
-    fn slugs(v: &serde_json::Value, id: &str) -> Vec<String> {
-        section(v, id)["items"]
+    /// The slugs of the one table's rows.
+    fn slugs(v: &serde_json::Value) -> Vec<String> {
+        v["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -648,8 +604,6 @@ mod tests {
     fn mixed() -> Vec<Item> {
         hub_queue::parse(concat!(
             r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-11-06T10:00:00Z","task":"fix(a): done"}"#,
-            "\n",
-            r#"{"slug":"d3","state":"done","status":"ok","project":"dotfiles","finished":"2026-11-06T10:10:00Z","task":"chore(a): a check"}"#,
             "\n",
             r#"{"slug":"c1","state":"done","status":"cancelled","project":"dotfiles","finished":"2026-11-06T10:30:00Z","task":"fix(a): dropped"}"#,
             "\n",
@@ -664,96 +618,133 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_one_section_per_state_worst_first_with_finished_work_as_a_count() {
+    fn the_list_is_one_table_of_the_picked_state_up_next_by_default() {
         let now = at("2026-11-06T12:00:00Z");
         let v = render(mixed(), &QueueQuery::default(), now);
-        let ids: Vec<&str> = v["sections"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, ["needs", "stuck", "running", "pr", "next"]);
-        assert_eq!(slugs(&v, "needs"), ["w1"]);
-        assert_eq!(slugs(&v, "running"), ["r1"]);
-        assert_eq!(slugs(&v, "pr"), ["p1"]);
-        assert_eq!(slugs(&v, "next"), ["q1"]);
+        assert!(v.get("sections").is_none(), "one table, no sections");
         assert_eq!(
-            section(&v, "next")["items"][0]["start"],
-            1,
-            "q1 starts first"
+            (&v["state"], slugs(&v)),
+            (&"ready".into(), vec!["q1".into()])
         );
+        assert_eq!(v["items"][0]["start"], 1, "q1 starts first");
+        for (s, want) in [("running", "r1"), ("on%20a%20PR", "p1"), ("RUNNING", "r1")] {
+            let v = render(mixed(), &qs(&format!("s={s}")), now);
+            assert_eq!(slugs(&v), [want], "{s}");
+        }
+        let run = render(mixed(), &qs("s=running"), now);
         assert!(
-            section(&v, "running")["items"][0]["start"].is_null(),
+            run["items"][0]["start"].is_null(),
             "only a ready item has a place"
         );
         assert_eq!(
-            section(&v, "running")["items"][0]["timing"]["run"],
-            150,
+            run["items"][0]["timing"]["run"], 150,
             "the page draws hub-core's minutes"
         );
-        // Done leaves the sections for a count: shipped apart from the checks closed with no merge.
-        for id in ["needs", "stuck", "running", "pr", "next"] {
-            assert!(
-                !slugs(&v, id).iter().any(|s| s == "d1" || s == "c1"),
-                "{id}"
+        assert_eq!(
+            v["needs_you"], 1,
+            "the badge counts waiting whatever the view"
+        );
+        // NEGATIVE CONTROL: a chip the table does not list (waiting is Home's, done Log's)
+        // falls back to up next, never to an empty or a mixed table.
+        for s in ["done", "needs%20you", "all", "nonsense"] {
+            let v = render(mixed(), &qs(&format!("s={s}")), now);
+            assert_eq!(
+                (&v["state"], slugs(&v)),
+                (&"ready".into(), vec!["q1".into()]),
+                "{s}"
             );
         }
-        assert_eq!(
-            (&v["done_today"], &v["checks_today"]),
-            (&1.into(), &1.into())
-        );
-        assert_eq!(v["needs_you"], 1);
-        assert_eq!(
-            v["finished_at"], "#log/work",
-            "where the finished count links"
-        );
-        assert!(v.get("section_aliases").is_none() && v["sel"].is_null());
-        // The sections are the states: the bar keeps search and facets, no chips or sort of its own.
-        assert!(v["table"]["states"].as_array().unwrap().is_empty());
-        assert!(!v["table"]["facets"].as_array().unwrap().is_empty());
-        assert!(
-            v["table"].get("legend").is_none()
-                && section(&v, "next")["table"].get("legend").is_none(),
-            "no chip, so no legend of chips"
-        );
-        // An old `?s=done` link narrows nothing: no section holds finished work.
-        let old = render(mixed(), &qs("s=done"), now);
-        assert_eq!(slugs(&old, "needs"), ["w1"]);
-        assert_eq!(slugs(&old, "next"), ["q1"]);
-        // NEGATIVE CONTROL: a section with no rows is still sent, with its head's zero and no pager.
         let none = render(vec![], &QueueQuery::default(), now);
-        assert_eq!(section(&none, "stuck")["table"]["shown"], 0);
-        assert!(section(&none, "stuck")["table"].get("pager").is_none());
-        assert_eq!(none["needs_you"], 0);
+        assert_eq!(none["table"]["shown"], 0);
+        assert!(none["table"].get("pager").is_none());
+        assert_eq!((&none["needs_you"], &none["stuck"]), (&0.into(), &0.into()));
     }
 
     #[test]
-    fn a_filter_reaches_every_section_and_a_sort_only_its_own() {
+    fn the_bar_has_no_state_chips_and_the_old_counts_are_gone() {
+        let v = render(mixed(), &QueueQuery::default(), at("2026-11-06T12:00:00Z"));
+        // The state is the rail's pick: the bar keeps search and the dropdowns, no chips.
+        assert!(v["table"]["states"].as_array().unwrap().is_empty());
+        assert!(
+            v["table"].get("legend").is_none(),
+            "no chip, so no legend of chips"
+        );
+        let facets: Vec<&str> = v["table"]["facets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(facets, ["project", "priority"]);
+        for gone in [
+            "done_today",
+            "checks_today",
+            "finished_at",
+            "section_aliases",
+        ] {
+            assert!(v.get(gone).is_none(), "{gone}");
+        }
+    }
+
+    #[test]
+    fn the_stuck_filter_keeps_the_states_stuck_rows_and_counts_them_first() {
         let now = at("2026-11-06T12:00:00Z");
-        let by = |q: &str| QueueQuery {
-            q: q.into(),
-            ..Default::default()
-        };
-        let v = render(mixed(), &by("project:playground"), now);
-        assert_eq!(slugs(&v, "needs"), ["w1"]);
-        assert!(slugs(&v, "running").is_empty() && slugs(&v, "next").is_empty());
-        assert_eq!(
-            section(&v, "next")["table"]["total"],
-            1,
-            "the head counts the section's rows"
+        // r-old ran past the stuck line with no session; r-new just started.
+        let items = hub_queue::parse(concat!(
+            r#"{"slug":"r-old","state":"running","project":"dotfiles","started":"2026-11-01T09:00:00Z","task":"fix: old"}"#,
+            "\n",
+            r#"{"slug":"r-new","state":"running","project":"dotfiles","started":"2026-11-06T11:59:00Z","task":"fix: new"}"#,
+        ));
+        let all = render(items.clone(), &qs("s=running"), now);
+        let stuck: Vec<String> = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["stuck"] == true)
+            .map(|i| i["slug"].as_str().unwrap().into())
+            .collect();
+        assert!(
+            !stuck.contains(&"r-new".to_string()),
+            "a minute's run is not stuck"
         );
-        let chip = QueueQuery {
-            s: "running".into(),
-            ..Default::default()
-        };
-        let v = render(mixed(), &chip, now);
         assert_eq!(
-            slugs(&v, "running"),
-            ["r1"],
-            "an old ?s= chip still narrows"
+            all["stuck"],
+            stuck.len(),
+            "the chip counts what the filter keeps"
         );
-        assert!(slugs(&v, "needs").is_empty());
+        assert_eq!(all["table"]["shown"], 2);
+        assert_eq!(all["stuck_on"], false);
+        let on = render(items.clone(), &qs("s=running&stuck=1"), now);
+        assert_eq!(slugs(&on), stuck);
+        assert_eq!(
+            (&on["table"]["shown"], &on["stuck_on"]),
+            (&stuck.len().into(), &true.into())
+        );
+        assert_eq!(
+            (&on["stuck"], &on["all"]),
+            (&all["stuck"], &2.into()),
+            "the counts are taken before the filter"
+        );
+        // An old `#flow/stuck` link (`s=stuck`) is running with the filter on.
+        let old = render(items, &qs("s=stuck"), now);
+        assert_eq!(
+            (&old["state"], &old["stuck_on"]),
+            (&"running".into(), &true.into())
+        );
+        assert_eq!(slugs(&old), stuck);
+        // NEGATIVE CONTROL: up next draws no stuck tiles, so the filter cannot strand it empty.
+        let ready = render(vec![], &qs("s=ready&stuck=1"), now);
+        assert_eq!(ready["stuck_on"], false);
+    }
+
+    #[test]
+    fn a_search_and_a_sort_reach_the_one_table() {
+        let now = at("2026-11-06T12:00:00Z");
+        let v = render(mixed(), &qs("q=project:playground"), now);
+        assert!(
+            slugs(&v).is_empty(),
+            "w1 waits on the human: Home's, not this table's"
+        );
         let items = hub_queue::parse(concat!(
             r#"{"slug":"a","state":"queued","project":"x","queued":"2026-11-06T09:00:00Z","task":"feat: a"}"#,
             "\n",
@@ -761,67 +752,67 @@ mod tests {
             "\n",
             r#"{"slug":"r","state":"running","project":"y","started":"2026-11-06T09:05:00Z","task":"feat: r"}"#,
         ));
-        let sorted = |dir: &str| {
-            let q = qs(&format!("nxsort=project&nxdir={dir}"));
-            render(items.clone(), &q, now)
-        };
-        assert_eq!(slugs(&sorted("desc"), "next"), ["b", "a"]);
-        assert_eq!(slugs(&sorted("asc"), "next"), ["a", "b"]);
-        assert_eq!(section(&sorted("desc"), "next")["table"]["sort"], "project");
-        assert_eq!(
-            section(&sorted("desc"), "running")["table"]["sort"],
-            "",
-            "NEGATIVE CONTROL: another section's sort key leaves this one alone"
-        );
+        let get = |text: &str| render(items.clone(), &qs(text), now);
+        assert_eq!(slugs(&get("q=project:y")), ["b"]);
+        assert_eq!(slugs(&get("sort=project&dir=desc")), ["b", "a"]);
+        assert_eq!(slugs(&get("sort=project&dir=asc")), ["a", "b"]);
+        assert_eq!(get("sort=project&dir=desc")["table"]["sort"], "project");
     }
 
     #[test]
-    fn a_section_pages_at_its_layout_size_and_a_linked_item_opens_on_its_page() {
-        let per = layout::page_rows("flow/next");
+    fn the_table_pages_at_its_layout_size_and_a_linked_item_opens_on_its_page() {
+        let per = layout::page_rows("flow/state");
         let lines: Vec<String> = (0..per + 4)
             .map(|i| format!(r#"{{"slug":"q{i}","state":"queued","project":"dotfiles","queued":"2026-11-06T09:{:02}:00Z","task":"feat(b): up"}}"#, i % 60))
             .collect();
         let items = hub_queue::parse(&lines.join("\n"));
         let now = at("2026-11-06T12:00:00Z");
-        let n = |v: &serde_json::Value| slugs(v, "next").len();
         let one = render(items.clone(), &QueueQuery::default(), now);
-        let t = &section(&one, "next")["table"];
-        assert_eq!((n(&one), &t["pager"]["page"]), (per, &1.into()));
-        assert_eq!(t["shown"], per + 4, "the count is every page's");
-        let last = slugs(&one, "next")[0].clone();
-        let get = |text: &str| render(items.clone(), &qs(text), now);
-        let v = get("nxpg=2");
         assert_eq!(
-            (n(&v), &section(&v, "next")["table"]["pager"]["page"]),
+            (slugs(&one).len(), &one["table"]["pager"]["page"]),
+            (per, &1.into())
+        );
+        assert_eq!(one["table"]["shown"], per + 4, "the count is every page's");
+        let first = slugs(&one)[0].clone();
+        let get = |text: &str| render(items.clone(), &qs(text), now);
+        let v = get("pg=2");
+        assert_eq!(
+            (slugs(&v).len(), &v["table"]["pager"]["page"]),
             (4, &2.into())
         );
-        let tail = slugs(&v, "next")[3].clone();
+        let tail = slugs(&v)[3].clone();
         let v = get(&format!("sel={tail}"));
-        assert_eq!(
-            section(&v, "next")["table"]["pager"]["page"],
-            2,
-            "the page that holds it"
-        );
-        assert!(slugs(&v, "next").contains(&tail));
+        assert_eq!(v["table"]["pager"]["page"], 2, "the page that holds it");
+        assert!(slugs(&v).contains(&tail));
         assert_eq!(v["sel"]["slug"], tail.as_str());
-        let v = get(&format!("sel={tail}&nxpg=1"));
         assert_eq!(
-            section(&v, "next")["table"]["pager"]["page"],
+            get(&format!("sel={tail}&pg=1"))["table"]["pager"]["page"],
             1,
             "a page asked for wins"
         );
-        let v = get(&format!("sel={last}"));
-        assert_eq!(section(&v, "next")["table"]["pager"]["page"], 1);
+        assert_eq!(get(&format!("sel={first}"))["table"]["pager"]["page"], 1);
     }
 
     #[test]
-    fn a_linked_finished_item_comes_back_as_sel_though_no_section_holds_it() {
-        let v = render(mixed(), &qs("sel=d1"), at("2026-11-06T12:00:00Z"));
-        assert_eq!(v["sel"]["slug"], "d1");
-        assert_eq!(v["sel"]["state"], "done");
-        for id in ["needs", "stuck", "running", "pr", "next"] {
-            assert!(!slugs(&v, id).contains(&"d1".to_string()), "{id}");
-        }
+    fn a_linked_item_picks_its_state_and_a_finished_one_comes_back_as_sel_alone() {
+        let now = at("2026-11-06T12:00:00Z");
+        let v = render(mixed(), &qs("sel=p1"), now);
+        assert_eq!(
+            (&v["state"], slugs(&v)),
+            (&"on a PR".into(), vec!["p1".into()])
+        );
+        assert_eq!(
+            render(mixed(), &qs("sel=p1&s=running"), now)["state"],
+            "running",
+            "a state asked for wins"
+        );
+        let v = render(mixed(), &qs("sel=d1"), now);
+        assert_eq!(
+            (&v["sel"]["slug"], &v["sel"]["state"]),
+            (&"d1".into(), &"done".into())
+        );
+        assert_eq!(v["state"], "ready");
+        assert!(!slugs(&v).contains(&"d1".to_string()));
     }
 
     #[test]
@@ -907,23 +898,6 @@ mod tests {
             "Nov 9 08:07",
             "the same kept parse names its day the next morning"
         );
-    }
-
-    #[test]
-    fn the_counts_read_carries_the_heading_and_no_row() {
-        let c = hub_queue::parse_candidates(concat!(
-            r##"{"key":"k-2","lane":"agent","prio":0,"blocked":["judge: skip, vague"],"auto":true}"##,
-            "\n",
-            r##"{"key":"h-1","lane":"human"}"##,
-        ));
-        let v = cand_counts(&c, chrono::Local::now());
-        // The total is the agent backlog the Flow rail counts, never the human's rows with it.
-        assert_eq!(
-            (&v["total"], &v["auto"], &v["urgent_blocked"]),
-            (&c.backlog().into(), &1.into(), &1.into())
-        );
-        assert_eq!(v["total"], 1);
-        assert!(v.get("rows").is_none() && v.get("blocked_rows").is_none());
     }
 
     #[test]

@@ -602,7 +602,7 @@ pub fn top_strip(
     w: usize,
 ) -> Line<'static> {
     let total = |i: &layout::Inner| match i.id {
-        ALL => feed.and_then(|f| f.totals).map(|t| t.agent),
+        ALL => feed.and_then(|f| f.totals.as_ref()).map(|t| t.agent),
         SPRINTS => feed.map(|f| {
             f.sprint_rows(None, chrono::Local::now().naive_local())
                 .len()

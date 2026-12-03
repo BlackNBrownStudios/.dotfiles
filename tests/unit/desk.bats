@@ -448,7 +448,7 @@ sys.exit(1 if bad else 0)
   # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
   # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
   waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
-  chain="custom/health custom/needs$(printf ' custom/chain-%s' inbox backlog queued running review done)"
+  chain="custom/health custom/needs custom/chain-inbox custom/projects$(printf ' custom/chain-%s' queued running review done)"
   run python3 -c '
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))

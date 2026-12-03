@@ -99,11 +99,11 @@ chain_notes() {
   local t=$1 stats lead held
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
-  local orphans
-  if orphans=$(orphan_started_rows "$t"); then
-    [ -z "$orphans" ] || echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
-  else
-    echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+  local orphans behind
+  if ! orphans=$(orphan_started_rows "$t"); then echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+  elif [ -z "$orphans" ]; then :
+  elif behind=$(stores_behind 2>/dev/null) && [ -n "$behind" ]; then echo "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $behind"
+  else echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
   fi
   oldest_requested "$t" | jq -r '"requested_unstarted_h: oldest is \(.project):\(.id), open since \(.since) (\(.h)h)"' 2>/dev/null
   board_links "$t" | jq -r 'def few: (.[0:8] | join(", ")) + (if length > 8 then ", \(length - 8) more" else "" end);
@@ -233,6 +233,34 @@ ORPHAN_STARTED_JQ='
     | map(select(.lane == "agent" and .state == "doing" and (row_owned($own) | not)
         and ($started["\(.project):\(.id)"] // 0) <= $t - $grace));'
 
+# stores_behind -> nothing while every store sync is current, else the probe's first red line (BENCH_SYNC_CMD, store-sync-fresh's
+# own probe), said on stderr too; one verdict per read cache, so chain_links and chain_notes agree. board_orphan_started joins
+# the queue (~/.agent) and the board (~/.notes), each synced across hosts on its own, so while one is behind, a row closed on
+# another host reads as a started row no item owns: store-sync-fresh's red, not an orphan, so the KPI reads ? (ar-6517:
+# razer-laptop's notes sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos, ucp-4174 among them, tripped it
+# twice). Only exit 1 with a stuck, stale or lost line is behind; a probe that cannot say (a timeout, unreadable) keeps the count.
+stores_behind() {
+  local f=${BENCH_READ_CACHE:+$BENCH_READ_CACHE/stores-behind} out rc=0
+  [ -n "$f" ] && [ -e "$f" ] && { cat "$f"; return; }
+  out=$($BENCH_SYNC_CMD 2>&1) || rc=$?
+  if [ "$rc" -eq 1 ] && out=$(grep -m1 -E 'store sync (stuck|stale|lost)' <<<"$out"); then
+    say "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $out"
+  else
+    [ "$rc" -eq 0 ] || say "board_orphan_started: counted, the store sync probe could not say ($BENCH_SYNC_CMD exit $rc)"; out=
+  fi
+  [ -z "$f" ] || printf '%s' "$out" >"$f"
+  printf '%s' "$out"
+}
+
+# orphans_unless_behind: chain_links' lines through, but board_orphan_started as ? when it counts rows while a store sync is
+# behind (stores_behind); the probe runs only then, so a count of 0 costs no ssh to the workers
+orphans_unless_behind() {
+  local links behind; links=$(cat)
+  grep -qE '^board_orphan_started=[1-9]' <<<"$links" && behind=$(stores_behind) && [ -n "$behind" ] \
+    && links=$(sed 's/^board_orphan_started=.*/board_orphan_started=?/' <<<"$links")
+  printf '%s\n' "$links"
+}
+
 # orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line, read now; rc 1
 # when the board or the queue cannot be read
 orphan_started_rows() {
@@ -304,7 +332,7 @@ chain_links() {
       "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(landed and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
         | [.cost_usd, .gateway_cost_usd] | map(tonumber? // empty) | select(length > 0) | add]
         | if length == 0 then null else add / length * 100 | round / 100 end end))"')
-  [ -n "$links" ] && printf '%s\n' "$links"
+  [ -n "$links" ] && orphans_unless_behind <<<"$links"
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift

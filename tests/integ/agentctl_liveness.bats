@@ -318,7 +318,7 @@ outcome() {
   # lease_skip <seconds ago> - the stop hook's record of a fire another holder ran
   lease_skip() { printf 'b holds the fleet lease\n' > "$AGENTCTL_STATE_DIR/$1/lease_skip"; touch -d "@$((NOW - $2))" "$AGENTCTL_STATE_DIR/$1/lease_skip"; }
   export FLEET_LEASE_STUB_RC=0
-  # Never run here (the lease moved by headroom after its fire on the old holder): briefing, 2026-12-02.
+  # Never run here (the lease moved after its fire on the old holder): briefing, 2026-12-02.
   rm "$AGENTCTL_STATE_DIR/alpha/last-outcome"
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   lease_skip alpha 595

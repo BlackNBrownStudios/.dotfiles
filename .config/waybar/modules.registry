@@ -11,7 +11,7 @@
 
 needs|Needs you: what only you can do|custom/needs
 inbox|Chain In: inbox lines per project|custom/chain-inbox
-board|Chain Board: open agent rows and next to promote|custom/chain-backlog
+projects|Projects: progress per project|custom/projects
 queue|Chain Q: up next and held|custom/chain-queued
 session|Chain sessions: working and stuck|custom/chain-running
 ci|Chain CI: agent PRs by check state|custom/chain-review

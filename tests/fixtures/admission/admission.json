@@ -333,16 +333,6 @@
       "active": true
     },
     {
-      "id": "notes-similar-person",
-      "layer": "agent-queue",
-      "who": "the human at a terminal",
-      "trigger": "an add with no claude ancestor or queue item whose story row notes reports overlaps a live item's (add_overlap)",
-      "skips": "overlap-hold",
-      "reason": "the person knows their own board: told of the overlap, never held behind it",
-      "owner": "human",
-      "active": true
-    },
-    {
       "id": "notes-inbox-bypass",
       "layer": "notes-cli",
       "who": "fleet-bench's own shell (the runner fleet-triage files watch reds as)",

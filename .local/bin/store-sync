@@ -231,12 +231,12 @@ apply_merge_drivers() {
   # of these. A profile's tree (`lab/bnb/projects/...`) holds sheets and `.ids` as the personal one does;
   # a version sheet holds closed rows, merged as `board` with no renumbering, as its ids came from the
   # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds and a refs `_index.md` are
-  # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day. A job
+  # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day; `improvements.md` takes bullets as a lesson file does. A job
   # profile (`employment/jobs/<job>/`) keeps its projects, refs and continuous log under its own root.
   local root
   [ "$STORE_NAME" = notes ] && for root in 'lab' 'lab/*' 'employment/jobs/*'; do
     agent_attrs+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
-      "$root/projects/*/*/versions/*.md merge=board" "$root/projects/*/*/agent/versions/*.md merge=board")
+      "$root/projects/*/*/versions/*.md merge=board" "$root/projects/*/*/agent/versions/*.md merge=board" "$root/projects/*/*/improvements.md merge=lesson")
     [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board"
       "$root/projects/*/*/agent/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
   done

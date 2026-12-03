@@ -58,7 +58,8 @@ send() {
   assert_line --index 0 "<b>Done</b>  10"
   assert_line --index 1 "ar-1 the chain doc"
   assert_line --index 2 "ar-2 &lt;b&gt;tags&lt;/b&gt; &amp; more"
-  assert_line --index 3 "<span color='$D'>As of 03:45, hub bar on the lease holder</span>"
+  # A young document needs no as-of line: a stale one never draws rows (the test below).
+  refute_output --partial "lease holder"
   grep -q -- "-t agents/+/summary/bar --retained-only" "$FX/msgs.args"
 }
 
@@ -90,7 +91,7 @@ send() {
   assert_equal "$(class)" critical
   run tip
   assert_line --index 0 "<b>Review</b>  -"
-  assert_output --partial "<span color='$Y'>Not all read: gh pr list: &lt;rate&gt; limited &amp; slow</span>"
+  assert_output --partial "<span color='$Y'>Not read: gh pr list: &lt;rate&gt; limited &amp; slow</span>"
 }
 
 @test "no document, a stale one, or no node for the state reads the chip word and ? in amber" {
@@ -120,11 +121,11 @@ send() {
   send main 99940 '[]' "$(mknode backlog Board '"13"' "" ok "" 5 r1 r2 r3 r4 r5 r6 r7 r8)"
   run "$MODULE" backlog
   run tip
-  # 8 lines: the head, a blank, 3 rows, +N more, a blank, the as-of line.
+  # 8 lines: the head, a blank, 5 rows, +N more.
   assert_line --index 1 "r1"
-  assert_line --index 3 "r3"
-  assert_line --index 4 "+10 more: click for the hub"
-  refute_output --partial "r4"
+  assert_line --index 5 "r5"
+  assert_line --index 6 "+8 more"
+  refute_output --partial "r6"
 }
 
 @test "the six chips share one broker read while it is young" {
@@ -137,11 +138,34 @@ send() {
 }
 
 @test "each chain module is gated on signal 10 and registered" {
-  for s in inbox backlog queued running review done; do
+  for s in inbox queued running review done; do
     run sed -n "/\"custom\/chain-$s\": {/,/^    }/p" "$W/config.base"
     assert_output --partial "modules.sh gate custom/chain-$s \$HOME/.config/waybar/chain.sh $s"
     assert_output --partial '"signal": 10,'
     run grep -c "|custom/chain-$s\$" "$W/modules.registry"
     assert_output 1
   done
+}
+
+# hub-core's table (chain.rs `head`, `table`, `table_at`): the rows from table_at are drawn as one
+# <tt> block of padded columns under a bold head, prose rows around it stay plain. Negative
+# control: a node with no table draws its rows as they are.
+@test "a node's table is one aligned <tt> block under its head, prose rows outside it" {
+  node="$(mknode queued Q '"3"' "" ok "" 0 'lead line' 'high web: a' 'low shop-front: b' | jq -c \
+    '.head = ["PRI", "PROJECT", "TASK"] | .table = [["high", "web", "a"], ["low", "shop-front", "b"]] | .table_at = 1')"
+  send main 99940 '[]' "$node"
+  run "$MODULE" queued
+  run tip
+  assert_line --index 1 "lead line"
+  assert_line --index 2 "<tt><b>PRI   PROJECT     TASK</b>"
+  assert_line --index 3 "high  web         a"
+  assert_line --index 4 "low   shop-front  b</tt>"
+  refute_output --partial "high web: a"
+  rm -f "$CHAIN_CACHE"
+  : > "$FX/msgs"
+  send main 99940 '[]' "$(mknode queued Q '"1"' "" ok "" 0 'high web: a')"
+  run "$MODULE" queued
+  run tip
+  assert_line --index 1 "high web: a"
+  refute_output --partial "<tt>"
 }

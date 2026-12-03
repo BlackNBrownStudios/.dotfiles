@@ -62,6 +62,11 @@ impl LineView {
             .unwrap_or(0)
     }
 
+    /// The entry picked: the human's, else the rail's open one.
+    pub fn picked<'a>(&self, r: &'a Rail) -> Option<Pick<'a>> {
+        r.walk().get(self.at(r)).copied()
+    }
+
     pub fn key(&mut self, code: KeyCode, r: &Rail) -> Took {
         let walk = r.walk();
         let at = self.at(r);
