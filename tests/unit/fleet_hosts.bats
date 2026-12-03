@@ -402,6 +402,10 @@ roster_lists() {
   # The worker runs the workstation's fleet-worker-panel.sh, sent as text, never a copy of its own.
   assert_called 'kb@192.0.2.30 PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env '\''timeout'\'' '\''45'\'' '\''bash'\'' '\''-c'\'' '\''# shellcheck shell=bash'
   assert_called "wp_main' 'fleet-worker-panel'  <<none"
+  # This machine's FLEET_GATE_LOGS goes with it, so a worker's gate log reads the same files as a local one (ar-7461).
+  FLEET_GATE_LOGS='a b' run fleet_host_panel hp-victus
+  assert_called "FLEET_GATE_LOGS=a\\ b
+wp_main'"
   echo 3 > "$NOTES_FIXTURE/ssh.rc"
   run fleet_host_panel hp-victus
   assert_failure 3
@@ -468,12 +472,13 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   local w="$HOME/.worktrees/r-agent-1" gate snap="$SANDBOX/snap"
   mkdir -p "$w/Logs" "$SANDBOX/away"
   git -C "$w" init -q
-  printf 'sleep 30\n' > "$w/gate-and-land.sh"
+  # The gate says it runs through a fifo, so the test reads it after its exec, with no delay or poll.
+  printf 'echo up > "$READY"\nsleep 30\n' > "$w/gate-and-land.sh"
+  mkfifo "$SANDBOX/ready"
   touch -d '-3 min' "$w/Logs/gate.txt"
-  (cd "$w" && exec -a x bash gate-and-land.sh 12) >/dev/null 2>&1 3>&- &
+  (cd "$w" && READY="$SANDBOX/ready" exec -a x bash gate-and-land.sh 12) >/dev/null 2>&1 3>&- &
   gate=$!
-  # the process is the event: wait until /proc shows its exec, not for a delay
-  until grep -q gate-and-land "/proc/$gate/cmdline" 2>/dev/null; do :; done
+  assert_equal "$(timeout 10 cat "$SANDBOX/ready")" up
   proc_snapshot "$snap"
   local me='{"target":"lab/a:1","cwd":"'"$w"'"}'
   run wp_wait "$w" 0 lab/a:1 "$me" "$snap"
@@ -536,8 +541,10 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
   export FLEET_HOST=razer-laptop
   printf '%s\n' '{"target":"razer-laptop@lab/r:1","pane":"lab/%1","session_id":"s1","host":"razer-laptop"}' \
     '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' \
-    '{"target":"hp-victus@lab/d:2","pane":"lab/%8","session_id":"s2","host":"hp-victus"}' | fleet_panel_publish 180
+    '{"target":"hp-victus@lab/d:2","pane":"lab/%8","session_id":"s2","host":"hp-victus","wait":{"procs":[]}}' | fleet_panel_publish 180
   assert_equal "$(jq -c '[.ttl, (.rows | length)]' "$(fleet_panel_file)")" '[180,3]'
+  # A row's wait is the pass's own read, never published (ar-7461).
+  assert_equal "$(jq -c '[.rows[] | has("wait")] | any' "$(fleet_panel_file)")" false
   run fleet_panel_row s1
   assert_success
   assert_output '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}'
