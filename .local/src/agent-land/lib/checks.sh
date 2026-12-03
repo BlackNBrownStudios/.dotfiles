@@ -491,6 +491,71 @@ base_touches_head() {
   echo "it changes files the head changes ($(paste -sd, - <<<"${near%$'\n'}" | sed 's/,/, /g'))"
 }
 
+# own_files <rev>: the files <rev> changes since it last had <base>.
+own_files() {
+  local mb
+  mb=$(git merge-base "$1" "$remote/$base" 2>/dev/null) || return 1
+  git diff --name-only --no-renames "$mb" "$1" 2>/dev/null
+}
+
+# landing_marked <rev>: <rev> is a merge-up catch_up pushed for a base that changed lines near the head's own (LANDING_TRAILER).
+landing_marked() { git log -1 --format=%B "$1" 2>/dev/null | grep -qxF "$LANDING_TRAILER"; }
+
+# landing_blocker <merge-up|land> <strict yes|no>: prints the landing in flight on <base> that this
+# step would make stale ("#<n>, <why>"), or fails when there is none. Strict: an open PR up to date
+# with <base> whose checks are pending lands first, and a merge-up beside it would be outrun. Not
+# strict: a marked head (landing_marked) in its checks that shares a file with this head's own
+# changes; a marked head of this PR lands without waiting, since it already lost one race and is green.
+landing_blocker() {
+  local n oid own='' shared list
+  if [ "$2" = no ]; then
+    [ "$1" = merge-up ] || ! landing_marked HEAD || return 1
+    own=$(own_files HEAD) && [ -n "$own" ] || return 1
+  fi
+  list=$(pr_open_pending) && [ -n "$list" ] || return 1
+  while read -r n oid; do
+    git cat-file -e "$oid^{commit}" 2>/dev/null || git fetch -q "$remote" "$oid" 2>/dev/null || continue
+    if [ "$2" = yes ]; then
+      git merge-base --is-ancestor "$remote/$base" "$oid" 2>/dev/null || continue
+      echo "#$n, up to date with $remote/$base with its checks pending,"
+      return 0
+    fi
+    landing_marked "$oid" || continue
+    shared=$(grep -xFf <(own_files "$oid") <<<"$own" | awk 'NR <= 3' | paste -sd, - | sed 's/,/, /g') || true
+    [ -n "$shared" ] || continue
+    echo "#$n, a merged-up head in its checks that changes files this head changes ($shared),"
+    return 0
+  done <<<"$list"
+  return 1
+}
+
+# landing_turn <merge-up|land>: landers on one GitHub base take turns (ar-7346). While landing_blocker
+# names a landing in flight, this one waits for it: a merge-up or a landing now would make that
+# head's run stale, and on a busy base each lander then outran the other's run in turn (#3511 merged
+# main up 13 times). GitHub sends no event when another PR's checks finish, so it polls every
+# CHECKS_POLL, up to CHECKS_WAIT_TIMEOUT, then goes on as if nothing was in flight; a dispatched session
+# hands off at HANDOFF_AFTER (wait_handoff). Status 0 when it waited, since the base may have moved;
+# once a wait reaches the cap, no later step of this run waits again (turn_spent), or the re-read would
+# start a fresh cap on the same landing.
+landing_turn() {
+  [ -z "$fj" ] && [ -z "${turn_spent:-}" ] || return 1
+  local s=no who seen='' t0=$SECONDS
+  ! strict_checks || s=yes
+  [ "$s" = no ] || [ "$1" = merge-up ] || return 1
+  while who=$(landing_blocker "$1" "$s"); do
+    [ "$who" = "$seen" ] || echo "fetch: $who lands first; waiting for it before this $1"
+    seen=$who
+    if [ $((SECONDS - t0)) -ge "$CHECKS_WAIT_TIMEOUT" ]; then
+      echo "fetch: still in flight after ${CHECKS_WAIT_TIMEOUT}s; going on without it"
+      turn_spent=1
+      break
+    fi
+    wait_handoff
+    sleep "$CHECKS_POLL"
+  done
+  [ -n "$seen" ]
+}
+
 # head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
 # the side that merges up as before).
 head_checks_red() {
@@ -525,11 +590,16 @@ catch_up() {
   local out behind
   out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
   behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
+  # A landing that would outrun another PR's in-flight run waits its turn first, then reads the base again.
+  if [ "${1:-}" = after ] && landing_turn land; then
+    catch_up "$@"
+    return
+  fi
   if [ "$behind" -eq 0 ]; then
     [ "${1:-}" = before ] || echo "fetch: current with $remote/$base"
     return 0
   fi
-  local why=''
+  local why='' mark=()
   if [ "${1:-}" = after ]; then
     if [ -z "$fj" ] && [ "${2:-0}" -ge "$CATCHUP_WAITS" ]; then
       why='during the checks on the merged-up head'
@@ -567,12 +637,17 @@ catch_up() {
       exit 3
     fi
     echo "fetch: $remote/$base moved on by $behind $why, but $shared; merging it up and re-checking"
+    mark=(-m "Merge $remote/$base into $head_ref" -m "$LANDING_TRAILER")
+  fi
+  if landing_turn merge-up; then
+    catch_up "$@"
+    return
   fi
   # Before the merge, so a refusal leaves the checkout as it was. A fork head is not origin's branch.
   [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
   local pre
   pre=$(git rev-parse HEAD)
-  if ! out=$(git merge -q --no-edit "$remote/$base" 2>&1); then
+  if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
     git merge --abort >/dev/null 2>&1 || true
     printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
     land_failed conflict "behind $remote/$base by $behind and merging it conflicts"

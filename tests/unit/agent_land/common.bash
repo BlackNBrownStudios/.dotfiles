@@ -86,8 +86,16 @@ case "$1 $2" in
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
-# recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
-'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
+'pr list') case "$*" in
+  # open.seq: the base's open PRs as landing_turn reads them (number, isDraft, headRefOid, statusCheckRollup),
+  # one answer per read, popped as read; then [] once empty. A line "ERR": that read fails
+  *isDraft*) q="$NOTES_FIXTURE/open.seq" r='[]'
+    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
+    [ "$r" != ERR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+    echo "$r" ;;
+  # recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
+  *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
+  esac ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
@@ -189,7 +197,10 @@ worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
-merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+# behind.<oid>: an open PR's head <oid> lacks the base's tip (merge-base --is-ancestor origin/main <oid> fails)
+merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+# msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
+log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
@@ -201,7 +212,7 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
 archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
-# head.files: the head's own changes (diff <mb> HEAD; nothing when absent)
+# head.files: the head's own changes (diff <mb> HEAD; nothing when absent); own.<oid>: an open PR's head's own changes (diff <mb> <oid>)
 # hunks.base, hunks.head: the `@@` lines of diff -U0 <mb> <base|HEAD> -- <file>, for every file; with
 # hunks.<base|head>.<file's basename> beside them, that file's own (nothing when absent: no readable
 # hunk, which counts as near). The call must carry the merge base, or the diff fails.
@@ -213,7 +224,7 @@ diff) case "$*" in *' -U0 '*)
   case "${*: -1}" in
   HEAD...*) cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
-  *) cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
+  *) cat "$NOTES_FIXTURE/own.${*: -1}" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   esac ;;
 # no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
 ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
