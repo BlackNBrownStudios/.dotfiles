@@ -313,6 +313,19 @@ chain_phase() {
   assert_success
   assert_output --partial 'started game-agent-1: app: fix-app'
   [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
+  # It records the landing queue as its outside hold, so the queued age skips it (ar-4554, 2026-12-03),
+  # and the mark names no depth, so a deeper queue leaves it as it is.
+  hold_ready() { agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == "fix-game") | [.outside_hold, .ready, .hold]'; }
+  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
+  landing_rows game 12 17
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
+  # A stale state document reads no depth: the mark it cannot check stays.
+  jq '.generated_epoch = 0' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
+  landing_rows game 12 16
   # An urgent item goes past it: gate-line.py seats an urgent PR ahead of the queue.
   agent-queue add --project game --slug urgent-1 --priority urgent "fix the gate"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
