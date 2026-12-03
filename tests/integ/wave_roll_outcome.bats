@@ -69,6 +69,27 @@ HOOKS
   assert_output NOOP
 }
 
+@test "the tag fetch carries a worker's Forgejo token for a listed host, and none without one (ar-7456)" {
+  # razer-laptop's tilecast fetch asked for a username: the worker's bot token never reached it.
+  git -C "$REPO" remote add origin "$SANDBOX/origin.git"
+  local real_git
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) env | grep "^GIT_CONFIG_" > "%s/fetch-env" ;; esac\nexec "%s" "$@"\n' \
+    "$SANDBOX" "$real_git" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"
+  export SO_FORGEJO_HOSTS=git.example.test
+  # NEGATIVE CONTROL: no token file (the workstation), so the fetch keeps git's own helpers.
+  run "$WAVE_ROLL"
+  assert_success
+  run grep -c 'credential.https://git.example.test.helper' "$SANDBOX/fetch-env"
+  assert_output 0
+  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
+  run "$WAVE_ROLL"
+  assert_success
+  run grep -c 'credential.https://git.example.test.helper' "$SANDBOX/fetch-env"
+  assert_output 2
+}
+
 @test "--dry-run publishes nothing" {
   git -C "$REPO" remote add origin "$SANDBOX/origin.git"
   run "$WAVE_ROLL" --dry-run

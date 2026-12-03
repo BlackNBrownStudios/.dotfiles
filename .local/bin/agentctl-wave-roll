@@ -96,7 +96,7 @@ fetch_tags() { # $1=project
   [ "$rc" != 124 ] || err="timed out after 60s"
   err="${err%%$'\n'*}"
   fetch_failed=$((fetch_failed + 1))
-  log "fetch failed for $repo (${err:-git exit $rc}): comparing against local tags"
+  log "fetch failed for $repo from $remote (${err:-git exit $rc}): comparing against local tags"
 }
 
 # roll PROFILE NAME LEVEL NEXT WHY [TAG]: one roll of the open version $ver through notes-roll
