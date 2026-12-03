@@ -55,11 +55,24 @@ fn providers_doc(p: &hub_core::providers::Providers) -> Value {
     doc
 }
 
+/// How long a request waits on the Providers read. A cold read runs provider-status, which reads
+/// each feed in turn (one dead feed costs about 20s), so past this the page is served with the
+/// section saying so, and the read goes on in its own task and fills the cache for the next poll.
+const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // mechanism: a page answers in about this
+
 async fn providers() -> Value {
-    let read = off(|| providers_doc(&hub_core::providers::read()));
-    match PROVIDERS.get_if((), read, |d| d["error"].is_null()).await {
-        Ok(d) => (*d).clone(),
-        Err(e) => providers_doc(&hub_core::providers::Providers::failed(e)),
+    use hub_core::providers::Providers;
+    let fill = tokio::spawn(async {
+        let read = off(|| providers_doc(&hub_core::providers::read()));
+        match PROVIDERS.get_if((), read, |d| d["error"].is_null()).await {
+            Ok(d) => (*d).clone(),
+            Err(e) => providers_doc(&Providers::failed(e)),
+        }
+    });
+    match tokio::time::timeout(PROVIDERS_WAIT, fill).await {
+        Ok(Ok(d)) => d,
+        Ok(Err(e)) => providers_doc(&Providers::failed(format!("the read failed: {e}"))),
+        Err(_) => providers_doc(&Providers::failed("still reading; the next poll shows it")),
     }
 }
 

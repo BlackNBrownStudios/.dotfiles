@@ -235,13 +235,16 @@ pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Providers {
     fresh
 }
 
-/// Write the answer whole or not at all: a reader never sees half a file.
+/// Write the answer whole or not at all: a reader never sees half a file, and two writers in one
+/// process (agent-web's refresh beside a request) each write their own temp file.
 fn keep(path: &Path, p: &Providers) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let Ok(body) = serde_json::to_string(p) else {
         return;
     };
     let Some(dir) = path.parent() else { return };
-    let tmp = dir.join(format!(".providers.{}.tmp", std::process::id()));
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".providers.{}.{n}.tmp", std::process::id()));
     if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, body).is_ok() {
         let _ = std::fs::rename(&tmp, path);
     }
