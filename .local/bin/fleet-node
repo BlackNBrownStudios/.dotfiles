@@ -15,9 +15,10 @@
 #       list, each signin line,
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
 #       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
-#       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web), exit 1; nothing and exit 0 when
-#       it lacks none. It fetches both dotfiles checkouts and asks the store remotes and the
-#       cluster, so it takes seconds.
+#       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web, another lease
+#       home it cannot log in to), exit 1; nothing and exit 0 when it lacks none. It fetches both
+#       dotfiles checkouts and asks the store remotes, the cluster and each other lease home over ssh,
+#       so it takes seconds.
 #   fleet-node ready tools
 #       `ready`, and each need of the tools lease as well (`tools` below).
 #   fleet-node tools
@@ -262,6 +263,28 @@ web_needs() {
   return 0
 }
 
+# home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
+# reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
+# 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
+# not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
+# home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
+home_logins() {
+  # shellcheck source=../lib/fleet-hosts.sh
+  . "$here/../lib/fleet-hosts.sh"
+  local h err
+  fleet_hosts >/dev/null
+  for h in $("$LEASE" homes 2>/dev/null); do
+    [ "$h" != "$HOST" ] || continue
+    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT).
+    err=$(fleet_host_run "$h" true 2>&1) && continue
+    case "$err" in
+      *"Permission denied ("*) echo "$h refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)" ;;
+      *"Host key verification failed"*) echo "$h's ssh host key is not the one this machine knows, so its sessions go uncounted here: home-config docs/host-access.md" ;;
+    esac
+  done
+  return 0
+}
+
 # The admin cluster contexts the tools lanes read (release-state's prod rows, the deploy checks), one a
 # line in a file the private overlay stows; with none, home-k3s alone. A fleet worker holds only the scoped
 # home-k3s account, in its own file (fleet-kubeconfig.sh), so it never has these in the default kubeconfig.
@@ -342,6 +365,7 @@ lease_needs() {
   store_unreachable
   kube_needs
   web_needs
+  home_logins
 }
 
 # mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it

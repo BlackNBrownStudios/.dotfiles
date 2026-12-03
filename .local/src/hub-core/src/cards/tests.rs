@@ -593,6 +593,44 @@ fn a_card_with_nothing_counted_is_no_data_never_green() {
 }
 
 #[test]
+fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green() {
+    let silent = crate::session_table::silent(&serde_json::json!({
+        "silent": [{"host": "razer-laptop", "why": "did not answer"}]}));
+    let c = with_unread(sessions(&[live("WORKING", "a")]), &silent);
+    assert_eq!((c.big.as_str(), c.level), ("1", Level::Warn));
+    assert_eq!(c.lists[0].head, "Missing machines");
+    assert!(c.lists[0].rows[0].text.contains("razer-laptop"));
+    // The machines that did answer still publish their count.
+    let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(figs.get("sessions_working"), Some(&1));
+    // Red stays red, and with every machine read the card names none.
+    assert_eq!(
+        with_unread(sessions(&[live("NEEDS", "a")]), &silent).level,
+        Level::Red
+    );
+    let all = with_unread(sessions(&[live("WORKING", "a")]), &[]);
+    assert_eq!(all.level, Level::Ok);
+    assert!(all.lists.iter().all(|l| l.head != "Missing machines"));
+}
+
+#[test]
+fn no_live_row_with_a_machine_unread_is_a_dash_through_the_grid_never_0() {
+    let silent = ["not read: razer-laptop did not answer".to_string()];
+    let g = grid(&Reads {
+        sessions: Some(Ok(&[])),
+        silent: &silent,
+        ..Default::default()
+    });
+    let c = g.iter().find(|c| c.tab == "sessions").unwrap();
+    assert_eq!((c.big.as_str(), c.level), ("-", Level::Warn));
+    assert!(c.parts.is_empty(), "no part counts a 0 either");
+    assert_eq!(c.lists[0].rows[0].text, silent[0]);
+    assert!(crate::widget_doc::figures(std::slice::from_ref(c)).is_empty());
+    // Negative control: every machine answered, so none live is a counted 0.
+    assert_eq!(with_unread(sessions(&[]), &[]).big, "0");
+}
+
+#[test]
 fn the_old_infra_id_still_names_its_card_now_health() {
     let picked = pick(grid(&Default::default()), &["infra", "nope", "queue"]);
     assert_eq!(
