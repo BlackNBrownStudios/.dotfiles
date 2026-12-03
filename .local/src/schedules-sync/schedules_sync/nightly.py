@@ -32,7 +32,7 @@ from .config import (
     NIGHT_TITLE,
     NOW_PASSES,
     QUARANTINE,
-    QUARANTINE_DIR,
+    QUARANTINE_DIRS,
     QUARANTINE_FILES,
     QUARANTINE_RECHECK,
     QUARANTINE_WITH,
@@ -267,37 +267,41 @@ def sync_repo(repo, base, prev, t, sched, jobs_last):
 
 
 def quarantine_report(repo, base, old, t):
-    """(report, etag, files) of `repo`'s quarantine on `base`: its own `quarantine.py report
+    """(report, etags, files) of `repo`'s quarantine on `base`: its own `quarantine.py report
     --json` over its quarantine.txt, both and their QUARANTINE_WITH siblings read through gh and
-    kept beside QUARANTINE at their repo paths, so a pass where the listing is unchanged (a 304,
-    free) asks for nothing more. None for no quarantine."""
-    listing, etag = gh_page(f"repos/{repo}/contents/{QUARANTINE_DIR}?ref={base}", old.get("etag"), missing=[])
+    kept beside QUARANTINE at their repo paths, one conditional listing per QUARANTINE_DIRS entry,
+    so a pass where every listing is unchanged (a 304, free) asks for nothing more. None for no quarantine."""
     root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
-    cache = os.path.join(root, QUARANTINE_DIR)
-    files = dict(old.get("files") or {})
+    etags, files = dict(old.get("etags") or {}), dict(old.get("files") or {})
     today = t.astimezone().date().isoformat()
-    if listing is None:  # unchanged since the last pass
-        etag = old.get("etag")
-        if (old.get("report") or {}).get("today") == today:
-            return old["report"], etag, files  # same files, same day: the same report
-    else:
-        shas = {f.get("name"): f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
-        if not all(shas.get(n) for n in QUARANTINE_FILES):
-            return None, None, {}
-        files = {n: shas[n] for n in QUARANTINE_FILES + QUARANTINE_WITH if shas.get(n)}
-    os.makedirs(cache, exist_ok=True)
-    for name, sha in files.items():
-        path = os.path.join(cache, name)
-        if old.get("files", {}).get(name) == sha and os.path.isfile(path):
+    changed = False
+    for d in QUARANTINE_DIRS:
+        listing, etag = gh_page(f"repos/{repo}/contents/{d}?ref={base}", etags.get(d), missing=[])
+        if listing is None:  # unchanged since the last pass
             continue
-        with open(path, "wb") as f:
+        changed, etags[d] = True, etag
+        shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
+        files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
+        files.update({p: shas[p] for p in QUARANTINE_FILES + QUARANTINE_WITH if os.path.dirname(p) == d and shas.get(p)})
+        if not all(files.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
+            return None, None, {}
+    if not changed and (old.get("report") or {}).get("today") == today:
+        return old["report"], etags, files  # same files, same day: the same report
+    for path, sha in files.items():
+        dest = os.path.join(root, path)
+        if old.get("files", {}).get(path) == sha and os.path.isfile(dest):
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
             f.write(blob_bytes(repo, sha))
-    for name in os.listdir(cache):  # a file the base dropped is never imported from the cache
-        if name not in files and os.path.isfile(os.path.join(cache, name)):
-            os.remove(os.path.join(cache, name))
+    for d in QUARANTINE_DIRS:  # a file the base dropped is never imported or read from the cache
+        cache = os.path.join(root, d)
+        for name in os.listdir(cache) if os.path.isdir(cache) else []:
+            if f"{d}/{name}" not in files and os.path.isfile(os.path.join(cache, name)):
+                os.remove(os.path.join(cache, name))
     # -E -s, not -I: -I also drops the script's own directory, which holds only `files`, from sys.path
-    p = subprocess.run([sys.executable, "-E", "-s", os.path.join(cache, "quarantine.py"), "report", "--json",
-                        "--today", today, "--file", os.path.join(cache, "quarantine.txt")],
+    p = subprocess.run([sys.executable, "-E", "-s", os.path.join(root, QUARANTINE_FILES[0]), "report", "--json",
+                        "--today", today, "--file", os.path.join(root, QUARANTINE_FILES[1])],
                        capture_output=True, text=True, timeout=GH_CALL_TIMEOUT_S, cwd=root)
     try:
         report = json.loads(p.stdout) if p.returncode == 0 else None
@@ -306,7 +310,7 @@ def quarantine_report(repo, base, old, t):
     if not isinstance(report, dict):
         why = (p.stderr or p.stdout).strip().splitlines()
         raise GhError(f"quarantine.py report: {why[-1] if why else f'exit {p.returncode}'}")
-    return report, etag, files
+    return report, etags, files
 
 
 def store_of(repo):
@@ -425,11 +429,11 @@ def quarantine_pass(repos, runs_last, t):
             continue
         lane = {**old, "repo": repo, "base": base}
         try:
-            report, etag, files = quarantine_report(repo, base, old, t)
+            report, etags, files = quarantine_report(repo, base, old, t)
             if report is None:
                 gone[repo] = iso(t)
                 continue
-            lane.update(report=report, etag=etag, files=files)
+            lane.update(report=report, etags=etags, files=files)
             lane["nightly"], lane["no_summary"] = last_nightly(repo, base, runs_last, old)
             lane.update(synced_at=iso(t), error=None)
         except Exception as e:  # any failure stays on its lane: the run facts above are written

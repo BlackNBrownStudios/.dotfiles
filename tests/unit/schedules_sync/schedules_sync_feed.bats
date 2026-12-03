@@ -6,11 +6,14 @@
 load 'common'
 
 # quarantine_files: o/game's base has scripts/test/quarantine.py, a stand-in that reports the
-# list's line count and the --today it was given, and a two-entry quarantine.txt.
+# list's line count and the --today it was given, and a two-entry config/ci/quarantine.txt.
 quarantine_files() {
   QUAR="$XDG_STATE_HOME/ci/quarantine.json"
   serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
-[{"name":"quarantine.py","sha":"q1","type":"file"},{"name":"quarantine.txt","sha":"q2","type":"file"},{"name":"results.py","sha":"q3","type":"file"}]
+[{"name":"quarantine.py","sha":"q1","type":"file"},{"name":"results.py","sha":"q3","type":"file"}]
+EOF
+  serve 'repos/o/game/contents/config/ci?ref=main' <<'EOF'
+[{"name":"quarantine.txt","sha":"q2","type":"file"},{"name":"nightly.json","sha":"q7","type":"file"}]
 EOF
   blob o/game q1 'import json, sys
 a = sys.argv
@@ -47,13 +50,13 @@ PY
   printf '%s\n' 'ok    A  ==> 3/5 passed, 0 failed, 2 known red, 0 skipped' 'FAIL  B  ==> 1/3 passed, 1 failed, 1 known red, 0 skipped' \
     'NOT RUN C  never started' > "$s/50/playmode-summary/summary.txt"
   echo '12 P.A' > "$s/50/playmode-summary/durations.txt"
-  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one' '  KNOWN    P.B.four (2.5s)' \
+  printf '%s\n' '==> known red now passes, take it off /w/config/ci/quarantine.txt: P.A.one' '  KNOWN    P.B.four (2.5s)' \
     '  Passed   P.A.one (0.3s)' '==> 3/5 passed' > "$s/50/test-runs-playmode-1/suite-1/A.txt"
-  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.one' \
-    '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.A.two' > "$s/50/test-runs-playmode-1/suite-1/batch-1.txt"
-  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.Log.ignored' \
+  printf '%s\n' '==> known red now passes, take it off /w/config/ci/quarantine.txt: P.A.one' \
+    '==> known red now passes, take it off /w/config/ci/quarantine.txt: P.A.two' > "$s/50/test-runs-playmode-1/suite-1/batch-1.txt"
+  printf '%s\n' '==> known red now passes, take it off /w/config/ci/quarantine.txt: P.Log.ignored' \
     '  KNOWN    P.Log.ignored (1.0s)' > "$s/50/test-runs-playmode-1/run/editor.log"
-  printf '%s\n' '==> known red now passes, take it off /w/scripts/test/quarantine.txt: P.E.three("a b")' \
+  printf '%s\n' '==> known red now passes, take it off /w/config/ci/quarantine.txt: P.E.three("a b")' \
     '  KNOWN    P.E.five("x (y)") (10.0s)' '  KNOWN    P.B.four (2.4s)' > "$s/50/test-runs-editmode/suite-2/E.txt"
   jq --arg c "$c" '.paths = {($c): "game"} | .trackers.game.artifactStore = ".github/actions/artifact/artifact.py"' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
 }
@@ -370,12 +373,12 @@ night_file() {
   assert_failure 2
 }
 
-@test "quarantine: a lane per repo with quarantine.py on its base: its report, and the last nightly's KNOWN and now-passing counts" {
+@test "quarantine: a lane per repo with quarantine.py and quarantine.txt on its base: its report, and the last nightly's KNOWN and now-passing counts" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos | map([.repo, .base, .error, .report.today, .report.entries, .report.rows[0].row, .files])' "$QUAR"
-  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"quarantine.py":"q1","quarantine.txt":"q2"}]]'
+  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2"}]]'
   # 51 has no summary (a skipped night), so 50 is the last nightly; an editor.log is not read,
   # and a test named in a batch and alone counts once.
   run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing, .nightly.now_passing_tests, .nightly.logs, .no_summary]' "$QUAR"
@@ -390,9 +393,10 @@ night_file() {
   : > "$GHD/calls"
   TZ=UTC run "$SUBJECT"
   assert_success
-  # warm: an unchanged listing is a 304, no blob is asked again, o/empty waits
-  run grep -E 'scripts/test|blobs/q|artifacts' "$GHD/calls"
-  assert_output 'repos/o/game/contents/scripts/test?ref=main (conditional)'
+  # warm: each unchanged listing is a 304, no blob is asked again, o/empty waits
+  run grep -E 'scripts/test|config/ci\?|blobs/q|artifacts' "$GHD/calls"
+  assert_output 'repos/o/game/contents/scripts/test?ref=main (conditional)
+repos/o/game/contents/config/ci?ref=main (conditional)'
   run jq -c '.repos[0] | [.nightly.run_id, .nightly.now_passing, .report.entries, .error]' "$QUAR"
   assert_output '[50,3,2,null]'
 
@@ -467,30 +471,36 @@ night_file() {
   assert_output '[2,"quarantine.py report: quarantine.txt:3: needs a date"]'
 }
 
-@test "quarantine: a report that imports a sibling, which reads a table by its repo-root path, runs from the cache" {
+@test "quarantine: a report that imports siblings, which read a table by its repo-root path, runs from the cache" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
-  # as the playground's: quarantine.py imports flake_patterns.py, which reads
-  # scripts/test/flake-causes.json from the repo root two levels above itself
+  # as the playground's: quarantine.py imports flake_patterns.py, which reads config/ci/flake-causes.json
+  # at the path config_paths.py gives, from the repo root two levels above itself
   serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
-[{"name":"quarantine.py","sha":"q4","type":"file"},{"name":"quarantine.txt","sha":"q2","type":"file"},
- {"name":"flake_patterns.py","sha":"q5","type":"file"},{"name":"flake-causes.json","sha":"q6","type":"file"}]
+[{"name":"quarantine.py","sha":"q4","type":"file"},{"name":"flake_patterns.py","sha":"q5","type":"file"},
+ {"name":"config_paths.py","sha":"q8","type":"file"}]
+EOF
+  serve 'repos/o/game/contents/config/ci?ref=main' <<'EOF'
+[{"name":"quarantine.txt","sha":"q2","type":"file"},{"name":"flake-causes.json","sha":"q6","type":"file"}]
 EOF
   blob o/game q4 'import json, sys
 import flake_patterns
 a = sys.argv
 print(json.dumps({"today": a[a.index("--today") + 1], "entries": 2, "rows": [], "causes": flake_patterns.names()}))'
-  blob o/game q5 'import json, os
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+  blob o/game q5 'import json
+import config_paths
 def names():
-    with open(os.path.join(ROOT, "scripts", "test", "flake-causes.json")) as f:
+    with open(config_paths.FLAKE_CAUSES) as f:
         return [c["name"] for c in json.load(f)["causes"]]'
+  blob o/game q8 'import os
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+FLAKE_CAUSES = os.path.join(ROOT, "config/ci/flake-causes.json")'
   blob o/game q6 '{"causes":[{"name":"frame-timing"}]}'
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos[0] | [.error, .report.causes, (.files | keys)]' "$QUAR"
-  assert_output '[null,["frame-timing"],["flake-causes.json","flake_patterns.py","quarantine.py","quarantine.txt"]]'
+  assert_output '[null,["frame-timing"],["config/ci/flake-causes.json","config/ci/quarantine.txt","scripts/test/config_paths.py","scripts/test/flake_patterns.py","scripts/test/quarantine.py"]]'
 
-  # a day later the listing is a 304: the report runs again from the cached siblings, no blob read
+  # a day later both listings are a 304: the report runs again from the cached siblings, no blob read
   : > "$GHD/calls"
   SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
   run jq -c '.repos[0] | [.error, .report.today, .report.causes]' "$QUAR"
@@ -500,7 +510,7 @@ def names():
 
   # the table moves: only its blob is read again
   blob o/game q6b '{"causes":[{"name":"frame-timing"},{"name":"scene-load"}]}'
-  sed -i 's/"q6"/"q6b"/' "$GHD/$(key 'repos/o/game/contents/scripts/test?ref=main')"
+  sed -i 's/"q6"/"q6b"/' "$GHD/$(key 'repos/o/game/contents/config/ci?ref=main')"
   : > "$GHD/calls"
   SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
   run jq -c '.repos[0] | [.error, .report.causes]' "$QUAR"
@@ -508,12 +518,21 @@ def names():
   run grep -o 'blobs/q[0-9a-z]*' "$GHD/calls"
   assert_output 'blobs/q6b'
 
-  # a sibling the base drops leaves the cache, so it is never imported from there
+  # a sibling the base drops leaves the cache, so it is never imported or read from there
   quarantine_files
   SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
-  run bash -c 'find "$1" -maxdepth 1 -type f -printf "%f\n" | sort' _ "$XDG_STATE_HOME/ci/quarantine/o/game/scripts/test"
-  assert_output 'quarantine.py
-quarantine.txt'
+  run bash -c 'cd "$1" && find scripts/test config/ci -maxdepth 1 -type f | sort' _ "$XDG_STATE_HOME/ci/quarantine/o/game"
+  assert_output 'config/ci/quarantine.txt
+scripts/test/quarantine.py'
+}
+
+@test "negative control: a base with quarantine.py but no config/ci/quarantine.txt has no lane" {
+  game_files; quarantine_files; nightly_runs
+  echo '[{"name":"nightly.json","sha":"q7","type":"file"}]' | serve 'repos/o/game/contents/config/ci?ref=main'
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '[.repos, (.absent | keys)]' "$QUAR"
+  assert_output '[[],["o/empty","o/game"]]'
 }
 
 @test "night set: config/ci/nightly.json is kept on the repo's entry, an unchanged one is a 304, a missing one is asked again a day later" {

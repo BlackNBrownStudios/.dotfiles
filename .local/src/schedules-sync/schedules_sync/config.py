@@ -38,12 +38,13 @@ BIN_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file_
 RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(BIN_DIR, "../../.config/ci/run-classes.toml")
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
-# The repo's own quarantine reader and list; a repo whose base has the script has a lane.
-QUARANTINE_DIR = "scripts/test"
-QUARANTINE_FILES = ("quarantine.py", "quarantine.txt")
-# What quarantine.py imports or reads beside it (flake_patterns reads flake-causes.json by its
-# repo-root path), cached when the base has them; an older quarantine.py needs neither.
-QUARANTINE_WITH = ("flake_patterns.py", "flake-causes.json")
+# The repo's own quarantine reader and list, at their repo paths; a repo whose base has both has a lane.
+QUARANTINE_FILES = ("scripts/test/quarantine.py", "config/ci/quarantine.txt")
+# What quarantine.py imports or reads (config_paths places each config file from the repo root
+# two levels above itself), cached when the base has them.
+QUARANTINE_WITH = ("scripts/test/config_paths.py", "scripts/test/flake_patterns.py", "config/ci/flake-causes.json")
+# The directories listed for them, the reader's first: a base without it costs one call.
+QUARANTINE_DIRS = tuple(dict.fromkeys(os.path.dirname(p) for p in QUARANTINE_FILES + QUARANTINE_WITH))
 QUARANTINE_RECHECK = timedelta(days=1)  # how often a repo with no quarantine is asked again
 NIGHT_FILE = "config/ci/nightly.json"  # the repo's night set: which workflows the nightly runs (night, then wide) or holds
 NIGHT_BROKEN = f"{NIGHT_FILE}: not a JSON object"  # the error a broken file keeps until its sha moves
