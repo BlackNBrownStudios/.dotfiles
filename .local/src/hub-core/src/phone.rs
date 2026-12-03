@@ -336,7 +336,7 @@ fn done(i: &Inputs) -> Vec<Row> {
     out
 }
 
-/// "Chain: In 1448 Board 13 Q 49 Running 27 CI 18 Done 10", the six counts of the Home head
+/// "Chain: Inbox 1448 Board 13 Up next 49 Running 27 On a PR 18 Done today 10", the six counts of the Home head
 /// (`chain::Chain`, no icon font on the phone), then one detail line: the oldest queued item's
 /// wait and what a PR costs, "oldest waited 37h, $4.24 per PR (28d $5.90)". What the queue
 /// delivered today is the Done section's. The cost stands without the queue.
