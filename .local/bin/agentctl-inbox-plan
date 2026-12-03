@@ -402,7 +402,9 @@ main() {
   board="$BOARD"
   local pick="$WAITING_JQ"
   [ "$BACKFILL" = 1 ] && pick="$BACKFILL_JQ"
-  rows="$(jq -c --arg only "$ONLY" --argjson seen "$(seen)" "$pick" <<<"$board")"
+  # The record's refusals go in on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq
+  # never ran, so no row was picked (ar-7449, as release-cut's stats in ar-7445).
+  rows="$( { seen; printf '%s\n' "$board"; } | jq -cn --arg only "$ONLY" 'input as $seen | input | '"$pick")"
   if grep -q '"hold":true' <<<"$rows"; then
     if open="$(agent-queue list --json --state active 2>/dev/null | jq -s "$REVIEWS_JQ" 2>/dev/null)" && [ -n "$open" ]; then
       slots=$((INBOX_PLAN_REVIEW_MAX - open))
