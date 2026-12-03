@@ -472,8 +472,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
                 mm.core_busy = c.into_iter().map(|(_, v)| v).collect();
             }
             mm.state = state_of(&mm, node_state.get(&h));
-            mm.level = mm.levels();
-            mm.rebooted = rebooted(&mm, infra.at as i64);
+            (mm.level, mm.rebooted) = (mm.levels(), rebooted(&mm, infra.at as i64));
             mm
         })
         .chain(hosted_machine(infra))
@@ -853,7 +852,11 @@ pub(crate) mod tests {
     #[test]
     fn a_ci_machine_booted_within_a_day_says_it_rebooted() {
         let mut f = fleet();
-        booted(&mut f, 100_000, &[("workstation", 300), ("raspberrypi", 300)]);
+        booted(
+            &mut f,
+            100_000,
+            &[("workstation", 300), ("raspberrypi", 300)],
+        );
         let (ms, _) = build(&f);
         assert_eq!(
             machine(&ms, "workstation").rebooted.as_deref(),
@@ -861,7 +864,11 @@ pub(crate) mod tests {
         );
         // The Pi runs no CI, so its boot cut no job.
         assert_eq!(machine(&ms, "raspberrypi").rebooted, None);
-        booted(&mut f, 100_000, &[("workstation", REBOOTED_WITHIN as u64 + 1)]);
+        booted(
+            &mut f,
+            100_000,
+            &[("workstation", REBOOTED_WITHIN as u64 + 1)],
+        );
         let (ms, _) = build(&f);
         assert_eq!(machine(&ms, "workstation").rebooted, None, "a day old");
     }

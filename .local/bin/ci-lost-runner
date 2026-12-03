@@ -22,9 +22,9 @@ set -uo pipefail
 LOST_RUNNER_RE="${LOST_RUNNER_RE-lost communication with the server|runner has received a shutdown signal}"
 repo=$1
 
-# label <promql> <label> -> the first series' value of <label>, empty for none; rc 1 when Prometheus
+# series_label <promql> <label> -> the first series' value of <label>, empty for none; rc 1 when Prometheus
 # did not answer.
-label() {
+series_label() {
   local out
   out=$(prom_q "$1") || return 1
   jq -r --arg l "$2" '.data.result[0].metric[$l] // empty' <<<"$out" 2>/dev/null
@@ -35,14 +35,14 @@ label() {
 machine() {
   local r=${1//[^A-Za-z0-9_-]/} m
   [ -n "$r" ] || return 0
-  m=$(label "max by (node) (last_over_time(kube_pod_info{pod=\"$r\"}[2d]))" node) || return 1
-  [ -n "$m" ] || m=$(label "max by (host) (last_over_time(github_runner_state{name=\"$r\"}[2d]))" host) || return 1
+  m=$(series_label "max by (node) (last_over_time(kube_pod_info{pod=\"$r\"}[2d]))" node) || return 1
+  [ -n "$m" ] || m=$(series_label "max by (host) (last_over_time(github_runner_state{name=\"$r\"}[2d]))" host) || return 1
   printf '%s' "$m"
 }
 
-# booted <machine> -> its boot epoch, empty when not read. A k8s node is named by its nodename, a
+# boot_epoch <machine> -> its boot epoch, empty when not read. A k8s node is named by its nodename, a
 # runner's host by cc:host_instance's host, so either label matches.
-booted() {
+boot_epoch() {
   prom_q 'max by (host, nodename) (node_boot_time_seconds * on (instance) group_left (host) cc:host_instance * on (instance) group_left (nodename) node_uname_info)' |
     jq -r --arg m "$1" '[.data.result[] | select(.metric.host == $m or .metric.nodename == $m) | .value[1] | tonumber | floor] | max // empty' 2>/dev/null
 }
@@ -62,7 +62,7 @@ for id in ${2//,/ }; do
     echo "$line; its machine is not known (no kube_pod_info or github_runner_state names it)"
     continue
   fi
-  boot=$(booted "$m")
+  boot=$(boot_epoch "$m")
   if [ -z "$boot" ]; then
     echo "$line on $m, whose boot time was not read"
     continue
