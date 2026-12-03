@@ -392,6 +392,36 @@ load 'common'
   assert_output --partial 'cannot read'
 }
 
+@test "triage_queued_rows: prints each board row text a red fix is queued for, by its route; an unrouted, script, human or owned non-watch row is not (ar-7445)" {
+  coverage_setup
+  printf '%s\n' \
+    $'^fix\\(unit\\): ([^ ]+) failed\tagent\tfleet-runners\tread the unit journal\t#size/s' \
+    $'^fix\\(runner\\): deploy-x is\tscript\t-\trun it\t-' \
+    $'^check\\(red\\): watch voice_[a-z]+_puck\thuman:home-config\t-\tpower it\t-' \
+    $'^fix\\(hold\\): liveness-y went\towned:ar-1\t-\tchase it\t-' \
+    $'^check\\(watch\\): spend tripped\talert\t-\tpage\t-' > "$TRIAGE_ROUTES"
+  run bash -c '. "$1"; triage_queued_rows' _ "$REPO_ROOT/.local/lib/triage-routes.sh" <<'ROWS'
+fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal #size/s <!-- id:ar-7445 -->
+fix(runner): deploy-x is FAILED: boom
+check(red): watch voice_kitchen_puck is red #low
+fix(hold): liveness-y went red after cleanup merge 1: x
+check(red): runner foo is red
+check(lesson): guard 0123abcd: lesson recurred
+
+check(watch): spend tripped since 2026-12-01, expected: under cap
+check(watch): unrouted-one tripped since 2026-12-01, expected: -
+ROWS
+  assert_success
+  assert_equal "$output" "$(printf '%s\n' \
+    'fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal #size/s <!-- id:ar-7445 -->' \
+    'check(watch): spend tripped since 2026-12-01, expected: under cap' \
+    'check(watch): unrouted-one tripped since 2026-12-01, expected: -')"
+  # an unreadable table routes nothing: only a watch red is still queued
+  TRIAGE_ROUTES="$SANDBOX/no-such-routes" run bash -c '. "$1"; triage_queued_rows' _ "$REPO_ROOT/.local/lib/triage-routes.sh" <<<$'fix(unit): a.service failed: x\ncheck(watch): spend tripped since 2026-12-01, expected: x'
+  assert_success
+  assert_output 'check(watch): spend tripped since 2026-12-01, expected: x'
+}
+
 @test "triage: a cc:red_now item another host watches gets a row; one with local state does not" {
   log_triage_setup
   export TRIAGE_RED_CMD=red-stub

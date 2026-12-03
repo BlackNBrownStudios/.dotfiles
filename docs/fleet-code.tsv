@@ -1514,7 +1514,6 @@ fleet-bench	log_sig	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_log_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	bench_red_items	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_red_rows	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	triage_line	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	reds_spent	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	hold_ledger	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	hold_runs	.local/src/fleet-bench/lib/reds.sh
@@ -1619,7 +1618,6 @@ fleet-bench	triage_reset_gone	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	log_recent	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_shape	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_route	.local/src/fleet-bench/lib/routes.sh
-fleet-bench	triage_queues	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_filed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_open	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_twins	.local/src/fleet-triage/lib/triage.sh
