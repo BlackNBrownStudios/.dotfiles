@@ -62,7 +62,10 @@
 #                                against KPI_THRESHOLDS;
 #                                --vitals the BENCH_VITALS rows, the front page every view reads,
 #                                --at as of a past time, --trend one row a day of the 7d values,
-#                                --check exits 1 past a threshold, on the KPIs whose name matches ERE
+#                                --check exits 1 past a threshold, on the KPIs whose name matches ERE; its chain KPIs read the chain count
+#                                as chain --kpi does (chain_snapshot), so a Sentinel pass counts the chain once: up to
+#                                CHAIN_SNAPSHOT_MAX_S old (SENTINEL_RECHECK_AT=<epoch> reads one from then on), and exit 2
+#                                (unreadable:) on a chain KPI it could not count; an ERE that names none counts no chain
 #   fleet-bench chain [--json|--check] [--kpi <key>]
 #                                the work-chain KPIs counted now (also in kpi); --check exits 1 past a threshold,
 #                                2 with an unreadable: line for a KPI it could not count;

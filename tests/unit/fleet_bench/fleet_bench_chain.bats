@@ -153,6 +153,36 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
 }
 
+@test "kpi --check: reads the chain count the chain-<key> watches took, not a count of its own (ar-7464)" {
+  chain_fixture
+  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}" > "$DONE"
+  run "$SUBJECT" chain --check --kpi uncaused_close_share
+  assert_failure 1
+  # the sources change, and the probe of a later watch in the same pass still grades the pass's count
+  : > "$DONE"
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_failure 1
+  assert_output --partial 'uncaused_close_share 1 '
+  # negative control: the KPI table a person reads counts now
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --json
+  assert_success
+  [ "$(jq -c '.uncaused_close_share["7d"]' <<<"$output")" != 1 ] || fail "kpi --json read the cached count"
+  # a recheck counts now
+  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_success
+  # a scope that names no chain KPI takes no chain count, nor waits on another probe's
+  rm "$FLEET_BENCH_DIR/chain.0.counts"
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^unowned'
+  [ ! -e "$FLEET_BENCH_DIR/chain.0.counts" ] || fail "a check that names no chain KPI counted the chain"
+  # a chain count it could not take (here the lock cannot open) is UNKNOWN to Sentinel, never clear
+  rm -f "$FLEET_BENCH_DIR/chain.lock" && mkdir "$FLEET_BENCH_DIR/chain.lock"
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_failure 2
+  assert_output --partial 'unreadable: uncaused_close_share'
+}
+
 @test "chain: a Forgejo row (host/owner/repo) is covered by the item that names owner/repo#N" {
   chain_fixture
   jq -c 'if .number == 7 then .repo = "git.example.test/O/R" else . end' "$FLEET_BENCH_DIR/pr-ci.jsonl" > "$SANDBOX/ci" && mv "$SANDBOX/ci" "$FLEET_BENCH_DIR/pr-ci.jsonl"

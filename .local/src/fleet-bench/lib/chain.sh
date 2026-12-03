@@ -713,30 +713,35 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
 }
 
-# chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was counted under
+# chain_snapshot <now> [<key>...] -> chain_counts, reused from $DIR/chain.<since>.counts when that was counted under
 # CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
-# daemon pass), and read a number for <key>, else counted now and written there. Each chain KPI has its own watch probing
+# daemon pass), and read a number for each <key>, else counted now and written there. Each chain KPI has its own watch probing
 # one key, and one count takes minutes, so under the lock the first probe of a pass or recheck counts and the rest read
 # it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
-# The caller grades the counts (kpi_json), so a thresholds edit holds at once. A key in CHAIN_FIX_KEYS reads a file per fix
-# watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; every other key reads the one counted without, since a
-# watermark does not change it (a count per resolved watch held the Sentinel pass lock an hour, ar-7458). A key
-# it could not read (`<key>=?`) is counted again, never read as clear.
+# The caller grades the counts (kpi_json), so a thresholds edit holds at once. When a <key> is in CHAIN_FIX_KEYS it reads a
+# file per fix watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; any other keys read the one counted
+# without, since a watermark does not change it (a count per resolved watch held the Sentinel pass lock an hour, ar-7458).
+# `kpi --check` passes every chain key its ERE names (ar-7464). A key it could not read (`<key>=?`) is counted again, never
+# read as clear.
 chain_snapshot() {
-  # a local, so chain_counts below (dynamic scope) counts with the watermark this key reads, and the caller keeps its own
-  local FIX_SINCE=$FIX_SINCE at counts f
-  [[ " $CHAIN_FIX_KEYS " == *" $2 "* ]] || FIX_SINCE=0
+  local t=$1 since=$FIX_SINCE k at counts f fresh
+  shift
+  # a local, so chain_counts below (dynamic scope) counts with the watermark its keys read, and the caller keeps its own
+  local FIX_SINCE=0
+  for k in "$@"; do [[ " $CHAIN_FIX_KEYS " != *" $k "* ]] || FIX_SINCE=$since; done
   f="$DIR/chain.$FIX_SINCE.counts"
-  command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$1"; return; }
+  command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$t"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
-    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
-       && grep -qE "^$2=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f"; then
-      tail -n +2 "$f"; return 0
+    fresh=0
+    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$t" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( t - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ]; then
+      fresh=1
+      for k in "$@"; do grep -qE "^$k=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f" || { fresh=0; break; }; done
     fi
+    if [ "$fresh" = 1 ]; then tail -n +2 "$f"; return 0; fi
     # the count's own sections must not hold the lock: a killed probe would leave them holding it
-    counts=$(chain_counts "$1" 8>&-) || return 1
-    printf '%s\n%s\n' "$1" "$counts" > "$f.tmp" && mv -f "$f.tmp" "$f"
+    counts=$(chain_counts "$t" 8>&-) || return 1
+    printf '%s\n%s\n' "$t" "$counts" > "$f.tmp" && mv -f "$f.tmp" "$f"
     find "$DIR" -maxdepth 1 -name 'chain.*.counts' -mmin +120 -delete 2>/dev/null
     printf '%s\n' "$counts"
   } 8>"$DIR/chain.lock"
