@@ -3,6 +3,8 @@
 # that cannot be read is never read as all clear. The roster is the repo's
 # .config/provider-status/providers.tsv, so these cases pin its filters too.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -167,6 +169,12 @@ cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id
   assert_line 'DigitalOcean: DOKS node connectivity (minor)'
   assert_line 'DigitalOcean: NYC3 databases (major)'
   assert_line 'DigitalOcean: API errors (minor)'
+
+  # a product group the roster does not know counts, so a changed group id never hides one
+  feed status.digitalocean.com "[$(inc 'New product down' major "$(do_c NYC3 zzzznewgroup)")]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'DigitalOcean: New product down (major)'
 }
 
 @test "AWS trips on a us-east-2 service the runners use or a region-wide event, not another region" {
@@ -191,22 +199,36 @@ cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id
   printf '[]' > "$SANDBOX/feeds/health.aws.amazon.com.json"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_success
+  printf '\xef\xbb\xbf[%s]' "$(ev Ohio 3 ec2-us-east-2)" > "$SANDBOX/feeds/health.aws.amazon.com.json"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'AWS: Ohio ec2-us-east-2: Increased Error Rates (critical)'
   printf '<html>' | iconv -f UTF-8 -t UTF-16 > "$SANDBOX/feeds/health.aws.amazon.com.json"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
   assert_line 'UNREACHABLE AWS: health.aws.amazon.com'
 }
 
-@test "a missing roster or an unknown kind is unreachable, never clear" {
+@test "a missing, empty or malformed roster or an unknown kind is unreachable, never clear" {
   PROVIDER_STATUS_ROSTER="$SANDBOX/none.tsv" run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
-  assert_line --partial 'UNREACHABLE roster:'
-  PROVIDER_STATUS_ROSTER="$SANDBOX/none.tsv" run "$REPO_ROOT/.local/bin/provider-status" --json
+  assert_line "UNREACHABLE roster: $SANDBOX/none.tsv"
+  PROVIDER_STATUS_ROSTER="$SANDBOX/none.tsv" run --separate-stderr "$REPO_ROOT/.local/bin/provider-status" --json
   assert_failure 2
+  jq -e 'length == 1 and .[0].name == "roster" and .[0].state == "unreachable"' <<<"$output"
 
-  printf '# comment\n\nGitHub\tstatuspage\thttps://www.githubstatus.com/x\ttrue\nOdd\trss\thttps://www.githubstatus.com/y\ttrue\n' > "$SANDBOX/roster.tsv"
+  # a roster cut down to its comments is no roster
+  printf '# comment\n\n' > "$SANDBOX/roster.tsv"
+  PROVIDER_STATUS_ROSTER="$SANDBOX/roster.tsv" run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 2
+  assert_line "UNREACHABLE roster: $SANDBOX/roster.tsv"
+
+  printf '# comment\n\nGitHub\tstatuspage\thttps://www.githubstatus.com/x\ttrue\nOdd\trss\thttps://www.githubstatus.com/y\ttrue\nTwo\t\tstatuspage\thttps://www.githubstatus.com/z\n' > "$SANDBOX/roster.tsv"
   PROVIDER_STATUS_ROSTER="$SANDBOX/roster.tsv" run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
   assert_line 'UNREACHABLE Odd: www.githubstatus.com'
   assert_line --partial 'unknown kind: rss'
+  assert_line "provider-status: $SANDBOX/roster.tsv:5: not four tab-separated fields"
+  assert_line --partial 'UNREACHABLE Two:'
+  refute_line --partial 'UNREACHABLE GitHub'
 }

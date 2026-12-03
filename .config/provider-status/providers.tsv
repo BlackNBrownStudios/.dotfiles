@@ -23,8 +23,10 @@
 # Groq, OpenRouter, Hugging Face and Together have no Statuspage JSON feed (read 2026-11-19): no row.
 # DigitalOcean: the app platform prod cluster (its infra/environments/prod, region nyc3). Its
 # components are regions ("Global", "NYC3") inside a product group, so the test reads the group
-# ids (components.json, read 2026-12-03) of Kubernetes, Managed Databases, Container Registry,
-# Spaces, Spaces CDN, Load Balancers, Droplets, Volumes, VPC and Networking, plus the top-level API.
+# id. It lists the groups the cluster does not use (components.json, read 2026-12-03: Agentic
+# Inference Cloud, App Platform, Event Processing, Functions, GPU Droplets, Insights, Monitoring,
+# Network File Storage, Secrets Manager), so a new or changed group id counts, as Cloudflare's
+# does. Of the top-level components only the API counts.
 # AWS: the aws-burst CI runners (the app platform infra/aws-ci-burst, region us-east-2): EC2, Systems
 # Manager (the SSM tunnel), S3 (the libraries bucket), STS, VPC, internet connectivity, a
 # region-wide event, and IAM, which is global.
@@ -34,5 +36,5 @@ Cloudflare	statuspage	https://www.cloudflarestatus.com/api/v2/incidents/unresolv
 Mistral	statuspage	https://status.mistral.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; IN("Completion API","Embedding API"))
 Cerebras	statuspage	https://status.cerebras.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; . != "Developer Console")
 SambaNova	statuspage	https://status.sambanova.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; . == "SambaCloud API Gateway")
-DigitalOcean	statuspage	https://status.digitalocean.com/api/v2/incidents/unresolved.json	any(.components[]?; (IN(.name; "Global","NYC3") and IN(.group_id; "gb3gs5vj7js2","kl8qv98c9brp","nmb3bbtqfgsj","fdg768pfw7v3","0fycrqvyvqf3","jg6pzd84p7bn","4rgs7bbljl8d","hjz5ry9b7nl6","0m9zj5r96xhd","sjlhrm4vf4pr")) or (.group_id == null and .name == "API"))
+DigitalOcean	statuspage	https://status.digitalocean.com/api/v2/incidents/unresolved.json	any(.components[]?; (.group_id == null and .name == "API") or (.group_id != null and IN(.name; "Global","NYC3") and (IN(.group_id; "gg1fsz7m9gvs","jjs48vwjlqjr","b3tklvcyzvh0","q6r6dg0ss2js","hz17hg2dwjj5","w58nj58q89nt","2d23wwyqgq6m","yvtl1p0j2qd7","x3cbs997brly") | not)))
 AWS	aws-health	https://health.aws.amazon.com/public/currentevents	any(.components[]?.name; IN("ec2-us-east-2","ec2systemsmanager-us-east-2","s3-us-east-2","sts-us-east-2","vpc-us-east-2","internetconnectivity-us-east-2","multipleservices-us-east-2","iam"))

@@ -13,6 +13,9 @@
 #   provider-status --json   a JSON array, one object per roster row:
 #                            {name, kind, page, state: ok|incident|unreachable,
 #                             incidents: [{name, impact, url}]}
+# A roster that cannot be read or holds no rows is one unreachable row named "roster", so
+# neither form ever reads it as all clear. A malformed row (not four tab-separated fields) is
+# unreachable too, with its line number on stderr.
 # Exit (both forms): 0 all clear, 1 a relevant incident is open, 2 a feed or the roster could
 # not be read.
 # Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
@@ -28,14 +31,21 @@ case "${1:-}" in
   *) echo "provider-status: unknown argument: $1" >&2; exit 64 ;;
 esac
 
-if [ ! -r "$ROSTER" ]; then
-  echo "provider-status: no roster at $ROSTER" >&2
-  [ "$json" = 1 ] && echo '[]' || echo "UNREACHABLE roster: $ROSTER"
-  exit 2
-fi
-
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+rc=0
+: > "$tmp/rows"
+
+# row <name> <kind> <page> <state> <incidents json>: one roster row's verdict; an incident
+# outranks an unreachable feed in the exit code.
+row() {
+  case "$4" in
+    incident) rc=1 ;;
+    unreachable) [ "$rc" = 0 ] && rc=2 ;;
+  esac
+  jq -nc --arg name "$1" --arg kind "$2" --arg page "$3" --arg state "$4" --argjson incidents "$5" \
+    '{$name, $kind, $page, $state, $incidents}' >> "$tmp/rows"
+}
 
 # incidents <kind> <url>: the feed's open incidents as a Statuspage-shaped JSON array on stdout
 # ({name, impact, components: [{name}], shortlink}); nonzero when it cannot be read.
@@ -44,9 +54,10 @@ incidents() {
   case "$1" in
     statuspage) jq -ce '.incidents | arrays' "$tmp/raw" 2>/dev/null ;;
     aws-health)
-      # UTF-16 with a byte order mark when it has events; plain UTF-8 is read as is.
-      case "$(head -c 2 "$tmp/raw" | od -An -tx1 | tr -d ' \n')" in
-        feff|fffe) iconv -f UTF-16 -t UTF-8 "$tmp/raw" > "$tmp/feed" 2>/dev/null || return 1 ;;
+      # UTF-16 with a byte order mark when it has events; UTF-8 (a BOM dropped) is read as is.
+      case "$(head -c 3 "$tmp/raw" | od -An -tx1 | tr -d ' \n')" in
+        feff*|fffe*) iconv -f UTF-16 -t UTF-8 "$tmp/raw" > "$tmp/feed" 2>/dev/null || return 1 ;;
+        efbbbf) tail -c +4 "$tmp/raw" > "$tmp/feed" ;;
         *) cp "$tmp/raw" "$tmp/feed" ;;
       esac
       jq -ce 'arrays | map(select((.status | tostring) != "0") | {
@@ -59,21 +70,31 @@ incidents() {
   esac
 }
 
-rc=0
-: > "$tmp/rows"
-while IFS=$'\t' read -r name kind feed relevant <&3 || [ -n "$name" ]; do
-  case "$name" in ''|'#'*) continue ;; esac
-  host="${feed#*://}"; host="${host%%/*}"
-  if all="$(incidents "$kind" "$feed")" \
-     && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null)})" <<<"$all" 2>/dev/null)"; then
-    if [ "$hits" = '[]' ]; then state=ok; else state=incident; rc=1; fi
-  else
-    state=unreachable hits='[]'
-    [ "$rc" = 0 ] && rc=2
-  fi
-  jq -nc --arg name "$name" --arg kind "$kind" --arg page "https://$host" --arg state "$state" \
-    --argjson incidents "$hits" '{$name, $kind, $page, $state, $incidents}' >> "$tmp/rows"
-done 3< "$ROSTER"
+rows=0 lineno=0
+if [ -r "$ROSTER" ]; then
+  while IFS= read -r line <&3 || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    case "$line" in ''|'#'*) continue ;; esac
+    rows=$((rows + 1))
+    IFS=$'\t' read -r name kind feed relevant <<<"$line"
+    host="${feed#*://}"; host="${host%%/*}"
+    tabs="${line//[^$'\t']/}"
+    if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
+      echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
+      row "$name" "$kind" "https://$host" unreachable '[]'
+    elif all="$(incidents "$kind" "$feed")" \
+       && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null)})" <<<"$all" 2>/dev/null)"; then
+      if [ "$hits" = '[]' ]; then row "$name" "$kind" "https://$host" ok '[]'
+      else row "$name" "$kind" "https://$host" incident "$hits"; fi
+    else
+      row "$name" "$kind" "https://$host" unreachable '[]'
+    fi
+  done 3< "$ROSTER"
+fi
+if [ "$rows" = 0 ]; then
+  echo "provider-status: no roster rows in $ROSTER" >&2
+  row roster roster "$ROSTER" unreachable '[]'
+fi
 
 if [ "$json" = 1 ]; then
   jq -s . "$tmp/rows"
