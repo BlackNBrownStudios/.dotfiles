@@ -142,11 +142,10 @@ checks_by_conclusion() {
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
 # session once the checks finish. A hand session, a dry run, an item that is not this session's launch
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
-# a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too (outage_wait).
+# a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
+# lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
   [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
-  # Not during an outage wait: own_parked_pr starts a lander only on a PR whose checks finished, and one
-  # with no run coming would sit in review with nothing to re-trigger its CI (outage_wait).
   [ -z "$outage_open" ] || return 0
   [ $((SECONDS - LAND_T0)) -ge "$HANDOFF_AFTER" ] || return 0
   local note out
@@ -327,40 +326,35 @@ wait_checks() {
   done
 }
 
-# checks_spent: wait_checks past CHECKS_TRIES with no check and no open run. Status 0 to read again: a
-# first-run wait, an outage wait (which holds the checks deadline off) or a re-trigger after one (which
-# starts the reads for a first run over), setting wait_checks' deadline and try by dynamic scope; 1 once
+# checks_spent: wait_checks past CHECKS_TRIES with no check and no open run. Status 0 to read again, after
+# a first-run wait or an outage wait (which holds wait_checks' deadline off, by dynamic scope); 1 once
 # no_checks has decided.
 checks_spent() {
   ! first_run_wait "$try" || return 0
-  local rc=0
-  outage_wait || rc=$?
-  [ "$rc" -ne 2 ] || try=0
-  [ "$rc" -eq 1 ] || { deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)); return 0; }
+  outage_wait && { deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)); return 0; }
   no_checks
   return 1
 }
 
-# outage_wait: past CHECKS_TRIES and any first-run wait with no check and no open run on a GitHub head
-# with workflow files, whether GitHub's incident is why. Status 0 after one CHECKS_QUEUED_POLL sleep while
-# provider-status names an open incident on an OUTAGE_COMPONENTS component (an "outage:" line when the
-# incident is new); 2 once it has cleared after such a wait, with CI re-triggered (outage_retrigger); 1 when
-# none is open, the feed cannot be read or the land is on Forgejo, so no_checks decides as before (an
-# unread page is no outage either way: it keeps today's give-up). Past OUTAGE_WAIT from the first such read
-# it stops at checks.
+# outage_wait: whether GitHub's incident is why a GitHub head with workflow files has no checks (#4530:
+# GitHub drops an outage's pull_request events and never replays them). Status 0 after one
+# CHECKS_QUEUED_POLL sleep while provider-status names an open incident on an OUTAGE_COMPONENTS component
+# (an "outage:" line when the incident is new), and once it clears after such a wait, with CI re-triggered
+# (outage_retrigger) and wait_checks' try reset, by dynamic scope, so its run is waited on as a first one.
+# 1 when none is open, the page cannot be read or the land is on Forgejo, so no_checks decides as before.
+# Each outage stops at checks OUTAGE_WAIT s after the first read that named it.
 outage_wait() {
-  [ -z "$fj" ] || return 1
-  git ls-tree -d --name-only HEAD .github/workflows 2>/dev/null | grep -q . || return 1
+  [ -z "$fj" ] && head_has_workflows .github/workflows || return 1
   local js inc
   js=$("${PROVIDER_STATUS_BIN:-provider-status}" --json GitHub 2>/dev/null) || true
-  inc=$(jq -r --argjson c "$OUTAGE_COMPONENTS" '[.[]? | select(.name == "GitHub") | .incidents[]?
-    | select(any(.components[]?; IN($c[]))) | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null) || inc=''
+  inc=$(jq -r --argjson c "$OUTAGE_COMPONENTS" '[.[]?.incidents[]? | select(any(.components[]?; IN($c[])))
+    | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null) || inc=''
   if [ -z "$inc" ]; then
     [ -n "$outage_open" ] || return 1
     echo "outage: over ($outage_open), after $(((SECONDS - outage_t0) / 60))m; the head still has no checks, so CI is re-triggered"
-    outage_open=''
+    outage_open='' outage_t0='' try=0
     outage_retrigger
-    return 2
+    return 0
   fi
   [ -n "$outage_t0" ] || outage_t0=$SECONDS
   if [ $((SECONDS - outage_t0)) -ge "$OUTAGE_WAIT" ]; then
@@ -424,10 +418,15 @@ no_checks_refusal() {
 # no_checks.
 first_run_wait() {
   local extra=$(($1 - CHECKS_TRIES))
-  [ "$extra" -lt "$CHECKS_FIRST_RUN_TRIES" ] && no_checks_refusal || return 1
-  git ls-tree -d --name-only HEAD .github/workflows .forgejo/workflows .gitea/workflows 2>/dev/null | grep -q . || return 1
+  [ "$extra" -lt "$CHECKS_FIRST_RUN_TRIES" ] && no_checks_refusal && head_has_workflows || return 1
   [ "$extra" -ne 0 ] || echo "checks: none reported yet, which this land would refuse; waiting up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for the head's first run"
   sleep "$CHECKS_QUEUED_POLL"
+}
+
+# head_has_workflows [<dir>...]: whether HEAD has any of these workflow dirs (default: every forge's).
+head_has_workflows() {
+  [ $# -gt 0 ] || set -- .github/workflows .forgejo/workflows .gitea/workflows
+  git ls-tree -d --name-only HEAD "$@" 2>/dev/null | grep -q .
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are

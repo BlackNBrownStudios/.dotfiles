@@ -157,16 +157,14 @@ CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count, since G
 # The same count bounds the wait for a required check to register on a head that lists none of it yet
 # (required_unlisted).
 CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}" # mechanism: a poll count sized to the merge-ref delay
-# A head that still has no checks once those waits are spent, while provider-status names an open GitHub
-# incident on Actions or Webhooks, has no run coming: GitHub drops the pull_request events of an outage and
-# never replays them, and #4530 gave up after 20 minutes of one (2026-12-03). outage_wait waits it out,
-# one provider-status read per CHECKS_QUEUED_POLL (GitHub sends no recovery event), up to OUTAGE_WAIT s
-# from the first read that named it, then re-triggers CI on recovery (outage_retrigger).
+# A head with no checks once those waits are spent, during a GitHub incident, waits it out (outage_wait):
+# one provider-status read per CHECKS_QUEUED_POLL, since GitHub sends no recovery event, up to OUTAGE_WAIT.
 OUTAGE_WAIT="${AGENT_LAND_OUTAGE_WAIT:-21600}" # mechanism: a cap on one outage wait; GitHub's long Actions incidents run hours
 case $OUTAGE_WAIT in '' | *[!0-9]*) OUTAGE_WAIT=21600 ;; esac
-# The components of GitHub's status page whose incident means no run is coming (provider-status --json names them).
+# GitHub status components whose incident means no run is coming; narrower than the roster's GitHub row,
+# which also trips on Git Operations, API Requests and Pull Requests.
 OUTAGE_COMPONENTS='["Actions","Webhooks"]'
-# outage_t0: SECONDS when the outage wait began (empty: none yet); outage_open: the incident it waits on now.
+# outage_t0: SECONDS when this outage's wait began; outage_open: the incident it waits on (both empty: none).
 outage_t0='' outage_open=''
 # How many merged PRs into <base> dead_required reads for a required check that never reports.
 CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
