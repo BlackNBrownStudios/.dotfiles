@@ -742,7 +742,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
 }
 
-@test "picks and t3_ready leave a unit, runner, hold, logs or red-watch fault row on KPI_BOARD to triage_promote; a lesson guard row still picks (ar-7445)" {
+@test "picks and t3_ready leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gf-1 "- [ ] fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal $T <!-- id:gf-1 -->"
@@ -752,15 +752,20 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   row game agent gf-5 "- [ ] check(red): watch puck is red $T <!-- id:gf-5 -->"
   row game agent gf-6 "- [ ] check(lesson): guard 0123abcd: lesson recurred $T <!-- id:gf-6 -->"
   row game agent gf-7 "- [ ] fix(unit): agentctl@x.service failed: exit-code $T <!-- id:gf-7 -->"
+  row game agent gf-8 "- [ ] check(red): runner foo is red $T <!-- id:gf-8 -->"
+  row game agent gf-9 "- [ ] feat(x): plain work $T <!-- id:gf-9 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for i in 1 2 3 4 5 6 7; do board_row game agent "gf-$i" '[]' '[]'; done
+  for i in 1 2 3 4 5 6 7 8 9; do board_row game agent "gf-$i" '[]' '[]'; done
   # 2026-12-03: triage reopened the closed unit row while ar-5746 held its cause, and the fill queued it untagged
-  for i in 1 2 3 4 5 6; do verdict game agent "gf-$i" dispatch; done
+  for i in 1 2 3 4 5 6 8 9; do verdict game agent "gf-$i" dispatch; done
   verdict game agent gf-7 dispatch S 3
+  # the route table (lib/triage-routes.sh): an agent route for every keyed row but the runner red and the lesson guard
+  export TRIAGE_ROUTES="$SANDBOX/triage-routes"
+  printf '%s\tagent\t-\tfix it\t-\n' '^fix\((unit|runner|hold|logs)\): ' '^check\(red\): watch ' > "$TRIAGE_ROUTES"
   export KPI_BOARD=game
   run picks "$(all_open)" 9
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-6'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-6,gf-8,gf-9'
   run t3_ready "$(all_open)"
   assert_success
   assert_output ''
@@ -768,10 +773,15 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   export KPI_BOARD=agent-runtime
   run picks "$(all_open)" 9
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-7'
+  # an unreadable route table: triage_promote queues none of them, so the fill still may
+  export KPI_BOARD=game TRIAGE_ROUTES="$SANDBOX/no-such-routes"
+  run picks "$(all_open)" 9
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
 }
 
 @test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule is held on the agent board" {

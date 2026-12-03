@@ -210,16 +210,6 @@ triage_red_rows() {
   done
 }
 
-# triage_line <text>: the first TRIAGE_ROUTES line whose ERE matches, into the caller's re, route,
-# skill, fix and tags. Status 1 when none does.
-triage_line() {
-  [ -r "$TRIAGE_ROUTES" ] || return 1
-  while IFS=$'\t' read -r re route skill fix tags; do
-    [[ -n "$re" && "$re" != \#* && -n "$fix" ]] || continue
-    [[ "$1" =~ $re ]] && return 0
-  done < "$TRIAGE_ROUTES"
-  return 1
-}
 
 # reds_spent -> the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
 reds_spent() {

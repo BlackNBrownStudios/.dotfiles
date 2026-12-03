@@ -31,11 +31,9 @@
 # tests/unit/fleet_bench/fleet_bench_triage_rows.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
 #
-#   RED_KEY_ERE     the keys of the reds fleet-triage triage files: every BOARD_KEY_ERE shape but the
-#                   lesson guard, which board_upsert files and the fill queues. Group 1 is the key.
 #   KPI_BOARD       the agent board fleet-bench files its keyed rows on and triage_promote queues them
-#                   from. fleet-dispatch's fill leaves a red row there (RED_KEY_ERE) to triage (ROW_JQ
-#                   triage_queued), so it reads the name from here; exported for jq's $ENV.
+#                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
+#                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
 #                   version column cut), so a keyed row aimed at a later release is still its key's
@@ -48,9 +46,8 @@ export KPI_BOARD
 WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
-RED_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
 # shellcheck disable=SC2034 # read by the scripts that source this file
-BOARD_KEY_ERE="${RED_KEY_ERE%)}"'|check\(lesson\): guard [0-9a-f]{8}:)'
+BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
 WATCH_KEY_ERE='^(check\(watch\): ([A-Za-z0-9._-]+)|'"$WATCH_ROW_ERE"': ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})'
 
 watch_row_ok() {
