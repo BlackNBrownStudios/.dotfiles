@@ -585,6 +585,7 @@ mod tests {
             (Default::default(), Default::default(), Default::default());
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
+            silent: &[],
             board: Some(Ok(&board)),
             queue: Some(Ok(&queue)),
             merged: Some(&[]),

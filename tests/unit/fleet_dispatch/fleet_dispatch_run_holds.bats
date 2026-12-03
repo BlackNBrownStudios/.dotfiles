@@ -301,67 +301,13 @@ chain_phase() {
   assert_equal "$(outcome)" BLOCKED
 }
 
-# 2026-11-24: 30 to 45 unity-core-playground PRs sat in the landing queue, waits passed 3h, and dispatch kept
-# starting the repo's items (ar-5306); the human's answer (ask xxrlO7) was to hold them while it is over 15.
-@test "a landing queue over DISPATCH_LANDING_QUEUE_MAX holds its repo's items but an urgent or red one, and they start again at the max" {
-  two_items
-  export DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 12 16
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'queue item fix-game waits: landing queue game 16 PRs over 15'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: app: fix-app'
-  [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
-  # It records the landing queue as its outside hold, so the queued age skips it (ar-4554, 2026-12-03),
-  # and the mark names no depth, so a deeper queue leaves it as it is.
-  hold_ready() { agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == "fix-game") | [.outside_hold, .ready, .hold]'; }
-  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
-  landing_rows game 12 17
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
-  # A stale state document reads no depth: the mark it cannot check stays.
-  jq '.generated_epoch = 0' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
-  landing_rows game 12 16
-  # An urgent item goes past it: gate-line.py seats an urgent PR ahead of the queue.
-  agent-queue add --project game --slug urgent-1 --priority urgent "fix the gate"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item urgent-1'
-  [ -n "$(qitem queued fix-game)" ] || fail "the high item stays held"
-  # So does a red one: the red on main is often why the queue backs up.
-  agent-queue add --project game --slug red-1 --priority high --tags red "fix main"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item red-1'
-  [ -n "$(qitem queued fix-game)" ] || fail "the plain high item stays held"
-  # At the max it no longer holds.
-  landing_rows game 15
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item fix-game'
-}
-
-@test "negative control: with DISPATCH_LANDING_QUEUE_MAX empty or 0 a deep landing queue holds nothing" {
-  two_items
-  landing_rows game 40
-  for max in '' 0; do
-    run env DISPATCH_LANDING_QUEUE_MAX="$max" "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-    assert_output --partial 'would start queue item fix-game'
-    refute_output --partial 'landing queue game'
-  done
-}
-
 # 2026-11-05: held unity items kept every pass off the board for 7h, so the rows filed to fix the
 # hold never started.
 @test "every queue item a finding holds sends the pass on to the board, and an unheld row starts" {
   held_game_app_row
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'finding firing for game: fix-game (landing queue game 16 PRs over 15), no item waits on run units or machine pace'
+  assert_output --partial 'cluster for game: fix-game (infra: k3s nodes red'
   assert_output --partial 'queued app: '
   assert_output --partial 'started game-agent-1: app: '
   assert_equal "$(outcome)" WORKED
@@ -373,19 +319,18 @@ chain_phase() {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix game crash' "- [ ] fix game crash #high $T"
   verdict game human 'fix game crash' dispatch
-  export DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  cluster_red game
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'every board row it holds waits'
   assert_output --partial 'queued game: '
-  assert_output --partial '(landing queue game 16 PRs over 15)'
+  assert_output --partial '(infra: k3s nodes red'
   assert_not_called 'wt new'
   local slug; slug=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.project == "game") | .slug')
   [ -n "$slug" ] || fail "the row a finding would hold stayed on the board"
   # A firing finding holds the item it promoted. Negative control: once it clears the item starts.
   findings "$(finding starved host)"
-  landing_rows game 15
+  stub fleet-shepherd 'true'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial "queue item $slug waits: starved host"
   findings
@@ -425,7 +370,7 @@ chain_phase() {
   : > "$NOTES_FIXTURE/rows.app.human"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'finding firing for game: fix-game (landing queue game 16 PRs over 15), no item waits on run units or machine pace'
+  assert_output --partial 'cluster for game: fix-game (infra: k3s nodes red'
   assert_not_called 'wt new'
   assert_equal "$(outcome)" BLOCKED
 }

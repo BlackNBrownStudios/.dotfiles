@@ -32,11 +32,8 @@ newer_runs() {
 # CHECKS_WAIT_TIMEOUT cap bounds the waits.
 rerun_pending() {
   local runs open
-  pr_runs_read runs --commit "$(git rev-parse HEAD)" --limit 100 --json status,conclusion,workflowName,attempt || {
-    net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
-    net_retry "$gh_err"
-    return 0
-  }
+  head_runs_read runs || return 0
+  ! rerun_stuck "$runs" || return 0
   open=$(jq -r --argjson c "$1" '[.[] | select(.status != "completed" and .status != "waiting" and (.conclusion // "") == "")
     | select((.attempt // 1) > 1 or (.workflowName as $w | $c | any(.workflow == $w) | not))] | length' <<<"$runs" 2>/dev/null) &&
     [[ $open =~ ^[0-9]+$ ]] || fail checks "reading the runs on the head: not a run list: $(lastline "$runs")"
@@ -44,6 +41,49 @@ rerun_pending() {
   echo "checks: green so far, but a run on the head has no check for its jobs yet (a re-run, or a workflow with none listed); waiting on it"
   sleep "$CHECKS_QUEUED_POLL"
 }
+
+# head_runs_read <var>: the runs on HEAD into <var>, with the fields rerun_pending and rerun_stuck read.
+# Status 1 after a read that lost its connection and its retry wait; any other failed read stops at checks.
+head_runs_read() {
+  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt && return 0
+  net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
+  net_retry "$gh_err"
+  return 1
+}
+
+# rerun_stuck <runs json>: whether an open run on HEAD is a re-run GitHub took but never started: the run
+# reads queued again with its startedAt moved to the request, yet no new attempt exists, so every job it
+# lists is the old attempt's, done before the request. Meanwhile `gh pr checks` drops the failed jobs'
+# checks and the run's job list reads all green: #4530's run 46930091495 sat that way at attempt 1 from
+# 17:15 UTC for hours, and agent-land blamed a required check that "never registered" (2026-12-02,
+# ar-7472). Status 0 after one poll's wait while the oldest such request is younger than
+# RERUN_START_BUDGET; past it, it stops at checks naming the run, the wait and its failed jobs. Status 1
+# when there is none; a job read that fails counts as none, so the caller's own wait goes on.
+rerun_stuck() {
+  local run jobs age id wf att failed what
+  IFS=$'\t' read -r age id wf att failed < <(while IFS= read -r run; do
+    gh_read jobs run view "$(jq -r .databaseId <<<"$run")" "${R[@]}" --json jobs </dev/null || continue
+    jq -r --argjson r "$run" '(.jobs // []) as $j
+      | select(($j | length) > 0 and all($j[]; .status == "completed") and ($r.startedAt // "") > ([$j[].completedAt // ""] | max))
+      | [((now - ($r.startedAt | fromdateiso8601)) | floor), $r.databaseId, $r.workflowName, ($r.attempt // 1),
+         ([$j[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .name] | join(", "))] | @tsv' <<<"$jobs" 2>/dev/null || true
+  done < <(jq -c '.[] | select((.status | IN("queued", "requested", "pending")) and (.databaseId // 0) > 0)' <<<"$1" 2>/dev/null) | sort -rn | awk 'NR == 1') || return 1
+  what="the re-run of $wf run $id, asked for $(since "$age") ago"
+  [ "$age" -lt "$RERUN_START_BUDGET" ] || fail checks "$what, never started: it is still attempt $att with no new job, past the $(since "$RERUN_START_BUDGET") CI budget, so its failed jobs stand: ${failed:-none named}. gh run cancel $id${R[*]:+ ${R[*]}}, then gh run rerun $id${R[*]:+ ${R[*]}} --failed (or push), and re-run"
+  echo "checks: not green: $what, has not started (still attempt $att, no new job); waiting up to $(since "$RERUN_START_BUDGET")"
+  sleep "$CHECKS_QUEUED_POLL"
+}
+
+# since <seconds>: a wait as a person reads it, "45s" under two minutes, else whole minutes.
+since() { if [ "$1" -lt 120 ]; then echo "${1}s"; else echo "$(($1 / 60))m"; fi; }
+
+# green_held <checks json>: whether a green read waits instead (status 0, after its wait): on an open run
+# on HEAD with no check for its jobs yet or a re-run that never started (rerun_pending, which resets the
+# required-check count), or on a check the base requires that the head does not list (required_unlisted).
+# The watch's "checks: green" passes it. The rollup's after a timed-out watch passes rerun_stuck and
+# required_unlisted alone, since a check left IN_PROGRESS keeps its run open: it skipped both, so a
+# re-run that dropped a failed required check read green there (ar-7472).
+green_held() { { rerun_pending "$1" && unlisted=0; } || required_unlisted "$1"; }
 
 # dead_required <names json>: whether none of the last CHECKS_DEAD_PRS PRs merged into <base> reported
 # any of these checks, so its app is gone and the ruleset only names it: fleet-platform's main kept
@@ -94,16 +134,18 @@ lost_runner_note() {
 # checks_by_conclusion: after `gh pr checks --watch` times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
-# watch again (still pending, or a red that a newer run on HEAD supersedes, as newer_runs reads it),
+# watch again (still pending, a pass held by a re-run not started yet or an unlisted required check,
+# after their wait, or a red that a newer run on HEAD supersedes, as newer_runs reads it),
 # 2 when none is reported (sets out). Any other red, or a verdict it cannot read, stops at checks.
 checks_by_conclusion() {
-  local rollup red queued
+  local rollup red queued runs
   until pr_rollup_read rollup; do
     net_error "$gh_err" || fail checks "reading the checks after the watch timed out: $(lastline "$gh_err")"
     net_retry "$gh_err"
   done
   case "$(jq -r "$CI_JQ"' ci' <<<"$rollup")" in
   PASS)
+    head_runs_read runs && ! rerun_stuck "$runs" && ! required_unlisted "$(jq -c '[.statusCheckRollup[]? | {name: (.name // .context)}]' <<<"$rollup")" || return 1
     echo "checks: green"
     had_checks=yes
     return 0
@@ -203,13 +245,7 @@ wait_checks() {
         continue
       fi
       if [ "$cancelled" = '[]' ]; then
-        # an open run is the pending check: waited on first, and it resets the required-check count
-        if rerun_pending "$listed"; then
-          unlisted=0
-          try=0
-          continue
-        fi
-        if required_unlisted "$listed"; then
+        if green_held "$listed"; then
           try=0
           continue
         fi
@@ -236,6 +272,7 @@ wait_checks() {
       if pr_rollup_read rollup; then
         if [ "$(jq -r --argjson c "$cancelled" "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c | all(.name as $k | $n | index([$k])))
             then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
+          ! green_held "$listed" || { try=0; continue; }
           echo "checks: green (cancelled: $names, a matrix job of an older run of its workflow on the head)"
           had_checks=yes
           return 0
