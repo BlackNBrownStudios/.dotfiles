@@ -409,7 +409,7 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 # queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
 # A queued item whose `outside_hold` names another open red that holds it (fleet-dispatch outside_mark: a
-# red cluster, a firing finding or a landing queue over its max) has no ready either, but no hold: dispatch still weighs it each pass and
+# red cluster or a firing finding) has no ready either, but no hold: dispatch still weighs it each pass and
 # starts it once that red clears. Its `outside_cleared` (when dispatch last saw that red clear) counts as
 # a return to the queue, as `requeued` does; one that started before a pass cleared its mark is ready at its
 # start, since the red let it go at most one pass before. Why: the queued age p90 counted each outage's held items
