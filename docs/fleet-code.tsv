@@ -297,6 +297,7 @@ agent-land	hunks_near	.local/src/agent-land/lib/checks.sh
 agent-land	base_touches_head	.local/src/agent-land/lib/checks.sh
 agent-land	head_checks_red	.local/src/agent-land/lib/checks.sh
 agent-land	head_checks_live	.local/src/agent-land/lib/checks.sh
+agent-land	head_run_replaces	.local/src/agent-land/lib/checks.sh
 agent-land	catch_up	.local/src/agent-land/lib/checks.sh
 agent-land	admin_origin_ok	.local/src/agent-land/lib/gates.sh
 agent-land	workflow_gate	.local/src/agent-land/lib/gates.sh

@@ -118,7 +118,7 @@ case "$1 $2" in
   *'"cancel" or .bucket == "fail")'*) cat "$NOTES_FIXTURE/checks.red" 2>/dev/null || echo false ;;
   # checks.failed: the failed or cancelled names after a failed watch
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
-  # checks.stale: the failed checks as JSON after a failed watch ([] when absent)
+  # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
   # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
   *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;

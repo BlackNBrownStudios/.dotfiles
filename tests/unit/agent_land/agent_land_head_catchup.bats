@@ -146,6 +146,76 @@ load 'common'
   assert_output 1
 }
 
+# no_merge_up: the head landed with no merge of the base and no push (dotfiles#3778 pushed three, ar-7348)
+no_merge_up() {
+  assert_success
+  assert_line 'landed #42'
+  refute_output --partial 'merging it up and re-checking'
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$\|^git merge -q --no-edit origin/main$' "$LOG"
+  assert_output 0
+}
+
+# A cancelled check (a ci-front label moved the pool run to a hosted one) and the newer run of its workflow, queued on the head
+SUPERSEDED='[{"name":"Checks","bucket":"cancel","workflow":"Checks","event":"pull_request","completedAt":"2026-11-27T18:00:00Z","link":"https://github.com/o/r/actions/runs/1/job/2"}]'
+QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-27T18:01:00Z","startedAt":""}]'
+
+@test "re-run after a checks timeout with the head's run pending, behind main by a clean move moved_misses_pick clears: no merge-up, no push, the green head lands behind it (ar-7348)" {
+  pick_fixture
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  echo live >"$NOTES_FIXTURE/checks.live"
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  : >"$NOTES_FIXTURE/behind.seq"
+  printf '2\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_line "fetch: the head's own checks are pending or green; waiting on them before any merge of origin/main"
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picked; landing that green head behind it (no strict checks on main)"
+  no_merge_up
+}
+
+@test "behind main before the checks with a cancelled check whose newer run is queued on the head: that run is waited on, nothing pushed, and the green head lands behind a move that picks its tests (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  echo "$QUEUED_RUN" >"$NOTES_FIXTURE/runs.open"
+  printf '2\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_line "fetch: the head's own run is still to come (Checks failed or cancelled, and a newer run of its workflow is open on the head); waiting on it before any merge of origin/main"
+  assert_line 'fetch: origin/main moved on by 2 during the checks; landing that green head behind it (no strict checks on main)'
+  no_merge_up
+}
+
+@test "behind main before the checks with no check listed yet but a run open on the head: waited on, nothing pushed (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo 1 >"$NOTES_FIXTURE/runs.queued"
+  printf '2\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_line "fetch: the head's own run is still to come (no check listed yet, but a run is open on the head); waiting on it before any merge of origin/main"
+  no_merge_up
+}
+
+@test "behind main before the checks with two cancelled checks and a newer run for only one: merged up before the gate, as before (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  jq -c '. + [.[0] | .name = "gate guard" | .workflow = "gate guard"]' <<<"$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  echo "$QUEUED_RUN" >"$NOTES_FIXTURE/runs.open"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "waiting on it before any merge"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "behind main before the checks with a cancelled check and no newer run of its workflow on the head: merged up before the gate, as before (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "waiting on it before any merge"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
 @test "no strict checks, behind main before the checks and none of it can affect a picked test but it changes a file the head changes: merged up before the gate (ar-6492)" {
   pick_fixture
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
