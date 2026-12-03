@@ -17,11 +17,11 @@
 set -uo pipefail
 
 [ $# -eq 2 ] || { sed -n '/^#   ci-lost-runner/p' "$0" | sed 's/^#   /usage: /' >&2; exit 2; }
-LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
+CLR_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
 # shellcheck source=../lib/prom.sh
-. "$LIB/prom.sh"
+. "$CLR_LIB/prom.sh"
 # shellcheck source=../lib/pr-ci.sh
-. "$LIB/pr-ci.sh"
+. "$CLR_LIB/pr-ci.sh"
 LOST_RUNNER_RE="${LOST_RUNNER_RE-lost communication with the server|runner has received a shutdown signal}"
 repo=$1
 
