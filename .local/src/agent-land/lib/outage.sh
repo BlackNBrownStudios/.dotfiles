@@ -68,7 +68,7 @@ outage_quiet() {
 # 2026-11-30). So does a change that reaches the rust, notes or ui tier, which need the bigger images
 # and toolchains; those wait for Actions.
 outage_pick() {
-  local top pick mb t out err
+  local top pick mb t out err msg=''
   top=$(git rev-parse --show-toplevel 2>&1) || fail outage "git rev-parse --show-toplevel: $(lastline "$top")"
   pick=${AGENT_LAND_OUTAGE_PICK:-$top/tests/pick.sh}
   [ -x "$pick" ] || fail outage "$pick: this repo has no test pick, so no outage run can stand in for its CI"
@@ -76,16 +76,20 @@ outage_pick() {
   err=$(mktemp)
   outage_files=''
   for t in unit integ rust notes ui; do
-    out=$("$pick" "$t" "$mb" 2>"$err") || { t="$t: $(lastline "$(cat "$err")")"; rm -f "$err"; fail outage "tests/pick.sh $t"; }
-    case "$t" in
-      unit | integ)
-        ! grep -q '(full:' "$err" || { t="$(grep -m1 '(full:' "$err")"; rm -f "$err"; fail outage "tests/pick.sh picks a whole tier ($t), too long for an outage run: agent-land $pr waits for Actions"; }
-        outage_files+=${out:+$out$'\n'} ;;
-      *) [ -z "$out" ] || { rm -f "$err"; fail outage "the change reaches the $t tier ($(paste -sd' ' <<<"$out" | cut -c1-120)), which an outage run does not take: agent-land $pr waits for Actions"; } ;;
-    esac
+    if ! out=$("$pick" "$t" "$mb" 2>"$err"); then
+      msg="tests/pick.sh $t: $(lastline "$(cat "$err")")"
+    elif [ "$t" != unit ] && [ "$t" != integ ]; then
+      [ -z "$out" ] || msg="the change reaches the $t tier ($(paste -sd' ' <<<"$out" | cut -c1-120)), which an outage run does not take: agent-land $pr waits for Actions"
+    elif grep -q '(full:' "$err"; then
+      msg="tests/pick.sh picks a whole tier ($(grep -m1 '(full:' "$err")), too long for an outage run: agent-land $pr waits for Actions"
+    else
+      outage_files+=${out:+ ${out//$'\n'/ }}
+    fi
+    [ -z "$msg" ] || break
   done
   rm -f "$err"
-  outage_files=$(grep . <<<"$outage_files" | paste -sd' ' || true)
+  [ -z "$msg" ] || fail outage "$msg"
+  outage_files=${outage_files# }
 }
 
 # outage_run: the lint and the picked files on the first fleet worker (AGENT_LAND_OUTAGE_WORKERS, else
@@ -98,8 +102,8 @@ outage_run() {
   # shellcheck source=../../../lib/fleet-hosts.sh
   . "$LAND_BIN/../lib/fleet-hosts.sh"
   # .local: the roster's workstation (its inventory connection is local), where no test suite runs
+  fleet_hosts >/dev/null # once, into FLEET_HOSTS_JSON, which a $(...) below would not keep
   local workers=${AGENT_LAND_OUTAGE_WORKERS:-$(fleet_peer_rows | jq -r 'select(.local | not) | .name')}
-  outage_worker=''
   for w in $workers; do
     fleet_host_run "$w" docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 && { outage_worker=$w; break; }
   done
@@ -115,39 +119,12 @@ outage_run() {
   echo "outage: green on $outage_worker: lint and ${outage_tests:-?} tests"
 }
 
-# outage_script: the run on the worker, as bash -c text. Args: <owner>/<repo> <pr> <head sha> <base sha>
-# <files> <checkouts...>. It takes the checkout whose origin is that repo, fetches the PR head and the
-# base, and builds in a detached worktree under ~/.cache/agent-land the merge commit CI tests (the
-# base its first parent, so the secret scan reads what the PR adds); it then runs tests.yml's lint job
-# (lint, secret scan) and its fast job's test-files on the picked files, and removes the worktree and
-# refs on any exit. Exit 3: the run could not start (no checkout, a fetch, a conflict).
+# outage_script: the run on the worker as bash -c text: origin-repo.sh (origin_repo picks the checkout)
+# and outage-run.sh, whose header holds its args and steps.
 outage_script() {
-  cat <<'SCRIPT'
-set -uo pipefail
-slug=$1 pr=$2 sha=$3 bsha=$4 files=$5
-shift 5
-clone=''
-for d in "$@"; do
-  case "$(git -C "$d" remote get-url origin 2>/dev/null)" in *"$slug" | *"$slug.git" | *"$slug/") clone=$d && break ;; esac
-done
-[ -n "$clone" ] || { echo "no checkout of $slug among: $*"; exit 3; }
-ref=refs/agent-land/outage-$pr dir=${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/outage-$pr-${sha:0:12}
-trap 'git -C "$clone" worktree remove --force "$dir" >/dev/null 2>&1; git -C "$clone" update-ref -d "$ref"; git -C "$clone" update-ref -d "$ref-base"' EXIT
-git -C "$clone" fetch -q origin "+refs/pull/$pr/head:$ref" "+$bsha:$ref-base" || { echo "git fetch of #$pr's head and base into $clone failed"; exit 3; }
-[ "$(git -C "$clone" rev-parse "$ref")" = "$sha" ] || { echo "#$pr's head on origin is not $sha"; exit 3; }
-git -C "$clone" worktree add -q --detach "$dir" "$bsha" || exit 3
-cd "$dir" || exit 3
-git -c user.name=agent-land -c user.email=agent-land@localhost merge -q --no-ff --no-edit "$sha" || { echo "#$pr does not merge cleanly into its base ${bsha:0:12}"; exit 3; }
-[ ! -d "$clone/tests/vendor" ] || cp -a "$clone/tests/vendor/." tests/vendor/
-tests/bootstrap.sh >/dev/null || { echo "tests/bootstrap.sh failed"; exit 3; }
-export TEST_IMAGE_KIND=lean
-tests/docker.sh lint || exit 1
-tests/docker.sh --run tests/secret-scan.sh || exit 1
-if [ -n "$files" ]; then
-  TEST_IMAGE_KIND=editors tests/docker.sh test-files FILES="$files" || exit 1
-fi
-echo "outage-run: $(cd tests && cat $files /dev/null | grep -c '^@test') tests"
-SCRIPT
+  local d
+  d=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+  cat "$d/../../../lib/origin-repo.sh" "$d/../outage-run.sh"
 }
 
 # outage_record: after a merge past the gate, the PR body gets "Outage-land: <incident>, <worker>, <n>
@@ -155,7 +132,7 @@ SCRIPT
 # <base> once Actions is back, so CI still judges the change and a red becomes a red item. The merge
 # stands: either step that fails is said, with what to run by hand.
 outage_record() {
-  local line body out rc=0 slug at repo=${pr_ref%#*} project
+  local line body out slug at repo=${pr_ref%#*} project
   line="Outage-land: GitHub: $outage_inc, $outage_worker, ${outage_tests:-?} tests"
   if body=$(pr_view body .body 2>&1) && out=$(printf '%s\n\n%s\n' "$body" "$line" | pr_edit_body 2>&1); then
     echo "outage: $line"
@@ -165,13 +142,7 @@ outage_record() {
   project=$(jq -r '.project // empty' <<<"$it")
   slug="outage-ci-$pr-${repo##*/}"
   at=$(date -d "+$OUTAGE_RECHECK seconds" +%Y-%m-%dT%H:%M)
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags "at:$at" \
-    "ci($base): run tests.yml on $base for $pr_ref, merged past the gate in a GitHub outage"$'\n\n'"$pr_ref merged at ${merged:0:12} by agent-land --outage during GitHub: $outage_inc, on a run of lint and ${outage_tests:-?} picked tests on $outage_worker. No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R $repo --ref $base and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set $slug tags=at:<an hour on> and stop." 2>&1) || rc=$?
-  case "$rc" in
-    0) echo "outage: queued $slug, tests.yml on $base once Actions is back (held to $at)" ;;
-    5) echo "outage: $slug filed on the $project board, the queue takes it from there" ;;
-    4) echo "outage: $slug already ran" ;;
-    *) if [[ "$out" == *"already in the queue"* ]]; then echo "outage: $slug already queued"
-       else echo "outage: $slug not queued ($(lastline "$out")): gh workflow run tests.yml -R $repo --ref $base once Actions is back" >&2; fi ;;
-  esac
+  merge_step_add outage "$slug" "at:$at" "tests.yml on $base once Actions is back (held to $at)" \
+    "ci($base): run tests.yml on $base for $pr_ref, merged past the gate in a GitHub outage" \
+    "$pr_ref merged at ${merged:0:12} by agent-land --outage during GitHub: $outage_inc, on a run of lint and ${outage_tests:-?} picked tests on $outage_worker. No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R $repo --ref $base and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set $slug tags=at:<an hour on> and stop."
 }
