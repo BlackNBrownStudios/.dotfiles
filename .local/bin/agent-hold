@@ -733,6 +733,16 @@ cmd_list() {
 # nothing asks the human to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
+# A chore hold (set by agent-ask's route_physical for a physical action) is also left out while its
+# sheet row is open: that row, on the human's sheet, is the chore's record, and a chore not done in a
+# day is no hold forgotten. Once the row is closed or gone the hold counts: its work ended and nobody
+# released it (ar-4665).
+# chore_row_open <resource>: exit 0 while an open row (`- [ ]` or `- [/]`) on a lab sheet carries
+# route_physical's `agent-hold release <resource>)`; a closed row is ticked `[x]`.
+chore_row_open() {
+  grep -rhF --include='*.md' -- "agent-hold release $1)" "$HOME/.notes/lab" 2>/dev/null \
+    | grep -qE '^[[:space:]]*- \[[ /]\] '
+}
 cmd_aged() {
   local days="${AGENT_HOLD_AGE_DAYS:-1}" f since s age now n=0 kind
   case "${1:-}" in
@@ -747,6 +757,7 @@ cmd_aged() {
     kind="$(hold_kind "$f")"
     [ "$kind" = resource ] || { [ "$kind" != claim ] && [ "$(field "$f" by)" = human ]; } || continue
     [ -z "$(field "$f" until)" ] || continue
+    ! { [ "$(field "$f" by)" = agent-ask ] && chore_row_open "${f##*/}"; } || continue
     since="$(field "$f" since)"
     # A since no date reads is a hold nobody can age: it shows, since it is as old as anything. An
     # empty one too: `date -d ""` reads as today's midnight.
