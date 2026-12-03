@@ -830,6 +830,61 @@ SH
   assert_line --index 0 "keep: land it: PR #11 open, CI PENDING"
 }
 
+@test "close --self on a fleet worker: a landing the holder has not read yet (no PR, item running) reads landed here (hc-1550)" {
+  rm -f "$SANDBOX/lease-held"
+  bats_require_minimum_version 1.5.0
+  export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state"
+  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  worker_ssh
+  # This worker's refreshed store reads the branch's PR #11 MERGED (after_sync_); the holder's store never listed it.
+  forgejo_stale_fixture
+  local w="$SANDBOX/fjwt" d="$HOME/.agent/queue/done/$(date +%F)"
+  git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  git -C "$w" update-ref refs/remotes/origin/main HEAD
+  git -C "$w" checkout -q -b feat/x
+  git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
+  local head; head="$(git -C "$w" rev-parse HEAD)"
+  printf 'feat/x\t11\tMERGED\tPASS\t%s\t-\t\n' "$head" > "$LEDGER_DIR/after_sync_fj.example_o_r.tsv"
+  # agent-land moved the item done here; the holder's queue read predates the store sync (home-config#1996, hc-1547).
+  mkdir -p "$d"
+  printf 'slug: hc-x\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-03T08:29:08Z\nsessions: sid-w\n---\nfix x\n' \
+    > "$d/20261203-082908-hc-x.md"
+  jq -nc --argjson t "$now" --arg w "$w" '{generated_epoch: $t, sessions: [{session_id: "sid-w", host: "razer-laptop",
+    bucket: "STALLED", cwd: $w, branch: "feat/x", pr: "-", blockers: ["4 file(s) not on the default branch, no PR",
+    "no plan file and nothing merged", "its item hc-x is running here"]}]}' > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  [ "$(grep -c '^sync-prs --wait fj.example/o/r$' "$LEDGER_DIR/calls")" -eq 1 ]
+  # NEGATIVE CONTROL: an item the queue here still reads running keeps the holder's blocker.
+  mkdir -p "$HOME/.agent/queue/running"; mv "$d/20261203-082908-hc-x.md" "$HOME/.agent/queue/running/"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-x is running here"
+  refute_line --partial "no PR"
+  # Of two items, only the one the queue reads done is dropped; the other's wording ("still open") too.
+  mv "$HOME/.agent/queue/running/20261203-082908-hc-x.md" "$d/"
+  sed 's/hc-x/hc-y/' "$d/20261203-082908-hc-x.md" > "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
+  jq -c '.sessions[0].blockers = ["4 file(s) not on the default branch, no PR", "its item hc-x is still open with every phase done or queued",
+    "its item hc-y is running here"]' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
+  rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
+  # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
+  git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: land it: 4 file(s) not on the default branch, no PR"
+  # NEGATIVE CONTROL: a branch the refreshed store lists no PR for keeps the holder's no-PR blocker.
+  printf 'feat/other\t11\tMERGED\tPASS\tabc\t-\t\n' > "$LEDGER_DIR/after_sync_fj.example_o_r.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: land it: 4 file(s) not on the default branch, no PR"
+}
+
 @test "close --self on a fleet worker: a submodule pin behind master is not unlanded work (ar-2445)" {
   rm -f "$SANDBOX/lease-held"
   bats_require_minimum_version 1.5.0
