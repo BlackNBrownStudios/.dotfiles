@@ -16,7 +16,9 @@ INCIDENT='[{"name":"GitHub","state":"incident","incidents":[{"name":"Actions del
 #   ruleset.can  the ruleset's current_user_can_bypass (always)
 #   reflog       what git reflog prints for the head branch (HEAD's sha, two hours ago)
 #   pick.<tier>  the files tests/pick.sh picks for <tier> (none), pick.<tier>.err its stderr
-#   docker.rc    the worker's docker info exit (0); run.out, run.rc: the worker run's output and exit
+#   docker.rc    the probe's exit on every worker (0), probe.<ip> on the worker at <ip> (docker answers and it
+#                has a checkout); run.out, run.rc: the worker run's output and exit
+#   base.seq     what git rev-parse origin/main prints, one line a call (the stub's 0123456789abcdef after)
 outage_on() {
   # the human runs agent-land, so the derivation reads tool agent-land, and its agent-queue add is caller_land
   export AGENT_CALLER_FAKE='{"kind":"human","tool":"agent-land"}'
@@ -36,6 +38,10 @@ EOF
   mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.real"
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
+q="$NOTES_FIXTURE/base.seq"
+if [ "$*" = 'rev-parse origin/main' ] && [ -s "$q" ]; then
+  printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; head -1 "$q"; sed -i 1d "$q"; exit 0
+fi
 [ "$1" = reflog ] || exec "$0.real" "$@"
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 cat "$NOTES_FIXTURE/reflog" 2>/dev/null || true
@@ -51,8 +57,9 @@ EOF
 # one line a call: the run's script text spans many
 printf 'ssh %s\n' "$(tr '\n' ' ' <<<"$*")" >>"$NOTES_FIXTURE/calls.log"
 case "$*" in
+*"'--probe'"*) h=$(grep -o '192\.0\.2\.[0-9]*' <<<"$*" | head -1)
+  exit "$(cat "$NOTES_FIXTURE/probe.$h" 2>/dev/null || cat "$NOTES_FIXTURE/docker.rc" 2>/dev/null || echo 0)" ;;
 *"'outage-run'"*) cat "$NOTES_FIXTURE/run.out"; exit "$(cat "$NOTES_FIXTURE/run.rc" 2>/dev/null || echo 0)" ;;
-*"'docker' 'info'"*) exit "$(cat "$NOTES_FIXTURE/docker.rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 255
 EOF
@@ -64,14 +71,14 @@ EOF
 
 land_outage() { run "$LAND" 42 --item ship --outage "$@"; }
 
-# refused <step text> [<runs>]: the land stopped at outage naming it, with no merge and <runs> worker runs
-# so far in the case (0)
+# refused <step text> [<runs>] [<step>]: the land stopped at <step> (outage) naming it, with no merge and
+# <runs> worker runs so far in the case (0)
 refused() {
   assert_failure 1
-  assert_output --partial "agent-land: outage failed: $1"
+  assert_output --partial "agent-land: ${3:-outage} failed: $1"
   run grep -c '^gh pr merge' "$LOG"
   assert_output 0
-  run grep -c "'outage-run'" "$LOG"
+  run grep -c "'outage-run' 'o/r'" "$LOG"
   assert_output "${2:-0}"
 }
 
@@ -102,6 +109,10 @@ refused() {
   # each tier was asked against the merge base
   run grep -c '^pick [a-z]* 5eedbase5eedbase$' "$LOG"
   assert_output 5
+  # the base was fetched before the pick and again after the run; the line went in before the merge
+  run grep -c '^git fetch -q origin$' "$LOG"
+  assert_output 2
+  [ "$(grep -n '^gh pr edit' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
   run grep -c 'Outage-land: GitHub: Actions delayed (major), w1, 3 tests' "$NOTES_FIXTURE/body"
   assert_output 1
   run agent-queue show outage-ci-42-r
@@ -184,10 +195,55 @@ refused() {
   echo 1 >"$NOTES_FIXTURE/run.rc"
   land_outage
   assert_output --partial 'outage: not ok 1 a thing'
-  refused 'the run on w1 exited 1, so nothing merged' 1
+  refused 'the run on w1 exited 1, so nothing merged' 1 outage-run
   echo 255 >"$NOTES_FIXTURE/docker.rc"
   land_outage
-  refused 'no fleet worker answered with docker (w1), and the outage run never runs on this machine' 1
+  refused 'no fleet worker answered with docker and a checkout of o/r (w1), and the outage run never runs on this machine' 1 outage-run
+  # a base that moved during a green run: GitHub would merge into another
+  rm "$NOTES_FIXTURE/docker.rc" "$NOTES_FIXTURE/run.rc"
+  printf 'outage-run: 3 tests\n' >"$NOTES_FIXTURE/run.out"
+  printf '0123456789abcdef\nfeedfeedfeedfeed\n' >"$NOTES_FIXTURE/base.seq"
+  land_outage
+  refused 'origin/main moved past 0123456789ab during the run' 2 outage-run
+}
+
+@test "--outage takes the first worker with docker and a checkout of the repo, and on a head with no workflow it is refused" {
+  outage_on
+  export FLEET_HOSTS_JSON='{"name":"w1","dest":"u@192.0.2.40","port":22,"repos":["/w1/other"],"local":false}
+{"name":"w2","dest":"u@192.0.2.41","port":22,"repos":["/w2/.dotfiles"],"local":false}'
+  echo 1 >"$NOTES_FIXTURE/probe.192.0.2.40"
+  : >"$NOTES_FIXTURE/ci.shape"
+  land_outage
+  assert_success
+  assert_line 'outage: green on w2: lint and 3 tests'
+  run grep "'outage-run' 'o/r'" "$LOG"
+  assert_output --partial 'u@192.0.2.41'
+  assert_output --partial "'/w2/.dotfiles'"
+  run grep -c "'--probe' 'o/r' '/w1/other'" "$LOG"
+  assert_output 1
+  # no workflow on the head: no GitHub check gates it, so there is nothing to break glass on
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  : >"$NOTES_FIXTURE/no.workflows" && : >"$LOG"
+  land_outage
+  refused 'the head has no workflow, so no GitHub check gates it'
+}
+
+@test "--outage replaces an earlier Outage-land line, and a re-run on the merged PR still queues tests.yml from it" {
+  outage_on
+  printf 'The change.\n\nOutage-land: GitHub: old, w9, 1 tests\n' >"$NOTES_FIXTURE/body"
+  : >"$NOTES_FIXTURE/ci.shape"
+  land_outage
+  assert_success
+  run grep '^Outage-land:' "$NOTES_FIXTURE/body"
+  assert_output 'Outage-land: GitHub: Actions delayed (major), w1, 3 tests'
+  # a record step that failed after the merge is re-run without --outage: the body's line still queues the run
+  rm "$AGENT_QUEUE_DIR"/*/*-outage-ci-42-r.md
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'merge: #42 already MERGED, recording it'
+  assert_line --partial 'outage: added outage-ci-42-r: tests.yml on main once Actions is back'
+  run agent-queue show outage-ci-42-r
+  assert_output --partial 'merged at fedcba987654 by agent-land --outage (Outage-land: GitHub: Actions delayed (major), w1, 3 tests)'
 }
 
 @test "--outage --dry-run prints the gate and the worker command, and runs neither" {
@@ -249,4 +305,11 @@ EOF
   run bash -c "$(outage_script)" outage-run x/y 42 "$head" "$base" unit/a.bats "$clone"
   assert_failure 3
   assert_output --partial 'no checkout of x/y'
+  # --probe: this worker has a checkout of the repo and its docker answers, and runs nothing else
+  printf '#!/bin/sh\necho 27.0\n' >"$SANDBOX/bin/docker" && chmod +x "$SANDBOX/bin/docker"
+  run bash -c "$(outage_script)" outage-run --probe o/r "$SANDBOX/none" "$clone"
+  assert_success
+  assert_output '27.0'
+  run bash -c "$(outage_script)" outage-run --probe x/y "$clone"
+  assert_failure 3
 }

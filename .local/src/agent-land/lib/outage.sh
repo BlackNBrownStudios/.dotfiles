@@ -16,13 +16,17 @@ outage_incident() {
 # outage_gate: --outage merges past the required gate, so it runs only while GitHub cannot run the gate
 # at all: an open incident on Actions or Webhooks, a ruleset this caller may bypass, a head with no
 # check and no run that reached the remote OUTAGE_QUIET s ago or more, and a pick the worker can run in
-# minutes. Each refusal names the normal landing, which outage_wait carries to recovery. Before the
-# catch-up, so a refused run pushes nothing. That the caller is the human is checked with --admin's.
+# minutes. Each refusal names the normal landing, which outage_wait carries to recovery. In place of the
+# catch-up, so a refused run pushes nothing; its fetch makes the base the pick and the run read GitHub's.
+# That the caller is the human is checked with --admin's.
 outage_gate() {
+  local out
   [ -z "$fj" ] || fail outage "#$pr is on Forgejo; --outage stands in for GitHub Actions only"
+  head_has_workflows || fail outage "the head has no workflow, so no GitHub check gates it and an outage holds nothing up: agent-land $pr without --outage"
   outage_inc=$(outage_incident) || fail outage "provider-status could not read GitHub's status page, so no outage is on record and the gate stands: agent-land $pr waits for the checks"
   [ -n "$outage_inc" ] || fail outage "provider-status names no open GitHub incident on Actions or Webhooks, so the gate stands: agent-land $pr waits for the checks"
   echo "outage: GitHub: $outage_inc"
+  out=$(git fetch -q "$remote" 2>&1) || fail outage "git fetch $remote: $(lastline "$out")"
   outage_bypass
   outage_quiet
   outage_pick
@@ -32,9 +36,11 @@ outage_gate() {
 # current_user_can_bypass: always or pull_requests_only); else the merge would be refused after the
 # worker run. Adding the bypass actor is the human's `github-lock` action (capabilities.md).
 outage_bypass() {
-  local repo=${pr_ref%#*} rules id can
+  local repo=${pr_ref%#*} rules ids id can
   rules=$(gh api "repos/$repo/rules/branches/$base" 2>&1) || fail outage "reading $repo/$base's rules: $(lastline "$rules")"
-  for id in $(jq -r '[.[] | select(.type == "required_status_checks") | .ruleset_id] | unique[]' <<<"$rules" 2>/dev/null); do
+  ids=$(jq -r 'if type == "array" then [.[] | select(.type == "required_status_checks") | .ruleset_id] | unique[] else error("") end' <<<"$rules" 2>/dev/null) ||
+    fail outage "reading $repo/$base's rules: not a rule list: $(lastline "$rules")"
+  for id in $ids; do
     can=$(gh api "repos/$repo/rulesets/$id" --jq .current_user_can_bypass 2>&1) || fail outage "reading ruleset $id of $repo: $(lastline "$can")"
     case "$can" in
       always | pull_requests_only) ;;
@@ -93,30 +99,36 @@ outage_pick() {
 }
 
 # outage_run: the lint and the picked files on the first fleet worker (AGENT_LAND_OUTAGE_WORKERS, else
-# the roster's peers) whose docker answers, in the test image there, never on this machine (AGENTS.md,
-# "Tests: CI is the gate"). The worker tests the PR head as GitHub serves it (outage_script). Sets
-# outage_worker and outage_tests; a red, or a run past OUTAGE_RUN_TIMEOUT, stops at outage.
+# the roster's peers) whose docker answers and that has a checkout of the repo (outage-run.sh --probe), in
+# the test image there, never on this machine (AGENTS.md, "Tests: CI is the gate"). The worker tests the
+# PR head as GitHub serves it, merged into the base outage_gate fetched (outage_script); a base that moved
+# during the run refuses, since GitHub would merge into another. Sets outage_worker and outage_tests; a
+# red, a run past OUTAGE_RUN_TIMEOUT or a moved base stops at outage-run.
 outage_run() {
-  local w out rc=0 repos=() bsha
+  local w out rc=0 repos=() bsha script
   bsha=$(git rev-parse "$remote/$base" 2>&1) || fail outage "git rev-parse $remote/$base: $(lastline "$bsha")"
   # shellcheck source=../../../lib/fleet-hosts.sh
   . "$LAND_BIN/../lib/fleet-hosts.sh"
   # .local: the roster's workstation (its inventory connection is local), where no test suite runs
   fleet_hosts >/dev/null # once, into FLEET_HOSTS_JSON, which a $(...) below would not keep
   local workers=${AGENT_LAND_OUTAGE_WORKERS:-$(fleet_peer_rows | jq -r 'select(.local | not) | .name')}
+  script=$(outage_script)
   for w in $workers; do
-    fleet_host_run "$w" docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 && { outage_worker=$w; break; }
+    mapfile -t repos < <(fleet_host "$w" | jq -r '.repos[]?')
+    fleet_host_run "$w" bash -c "$script" outage-run --probe "${pr_ref%#*}" "${repos[@]}" >/dev/null 2>&1 && { outage_worker=$w; break; }
   done
-  [ -n "$outage_worker" ] || fail outage "no fleet worker answered with docker (${workers:-the roster lists none}), and the outage run never runs on this machine"
-  mapfile -t repos < <(fleet_host "$outage_worker" | jq -r '.repos[]?')
+  [ -n "$outage_worker" ] || fail outage-run "no fleet worker answered with docker and a checkout of ${pr_ref%#*} (${workers:-the roster lists none}), and the outage run never runs on this machine"
   echo "outage: on $outage_worker: the merge into ${bsha:0:12}, tests/docker.sh lint and secret-scan, then test-files for ${outage_files:-no picked file}"
-  out=$(fleet_host_run "$outage_worker" timeout "$OUTAGE_RUN_TIMEOUT" bash -c "$(outage_script)" outage-run "${pr_ref%#*}" "$pr" "$(git rev-parse HEAD)" "$bsha" "$outage_files" "${repos[@]}" 2>&1) || rc=$?
+  out=$(fleet_host_run "$outage_worker" timeout "$OUTAGE_RUN_TIMEOUT" bash -c "$script" outage-run "${pr_ref%#*}" "$pr" "$(git rev-parse HEAD)" "$bsha" "$outage_files" "${repos[@]}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || {
     printf '%s\n' "$out" | tail -n 30 | sed 's/^/outage: /'
-    fail outage "the run on $outage_worker exited $rc$([ "$rc" -ne 124 ] || echo ", past ${OUTAGE_RUN_TIMEOUT}s"), so nothing merged: fix the red, or agent-land $pr waits for Actions"
+    fail outage-run "the run on $outage_worker exited $rc$([ "$rc" -ne 124 ] || echo ", past ${OUTAGE_RUN_TIMEOUT}s"), so nothing merged: fix the red, or agent-land $pr waits for Actions"
   }
   outage_tests=$(sed -n 's/^outage-run: \([0-9][0-9]*\) tests$/\1/p' <<<"$out" | tail -1)
   echo "outage: green on $outage_worker: lint and ${outage_tests:-?} tests"
+  out=$(git fetch -q "$remote" 2>&1) || fail outage-run "git fetch $remote after the run: $(lastline "$out")"
+  [ "$(git rev-parse "$remote/$base")" = "$bsha" ] ||
+    fail outage-run "$remote/$base moved past ${bsha:0:12} during the run, so the merge it tested is not the one GitHub would make: agent-land $pr --outage again"
 }
 
 # outage_script: the run on the worker as bash -c text: origin-repo.sh (origin_repo picks the checkout)
@@ -127,22 +139,37 @@ outage_script() {
   cat "$d/../../../lib/origin-repo.sh" "$d/../outage-run.sh"
 }
 
-# outage_record: after a merge past the gate, the PR body gets "Outage-land: <incident>, <worker>, <n>
-# tests" (fleet-bench and day-log count them), and one item, held OUTAGE_RECHECK s, runs tests.yml on
-# <base> once Actions is back, so CI still judges the change and a red becomes a red item. The merge
-# stands: either step that fails is said, with what to run by hand.
+# outage_note: just before the merge, the PR body gets "Outage-land: GitHub: <incident>, <worker>, <n>
+# tests" in place of any an earlier try left (fleet-bench and day-log count them). The line is the record
+# outage_record reads after the merge, a re-run on the merged PR included, so a body it cannot write
+# merges nothing.
+outage_note() {
+  local body out
+  outage_line="Outage-land: GitHub: $outage_inc, $outage_worker, ${outage_tests:-?} tests"
+  body=$(pr_view body .body 2>&1) || fail outage-run "$api pr view: $(lastline "$body")"
+  out=$(printf '%s\n\n%s\n' "$(grep -v '^Outage-land: ' <<<"$body")" "$outage_line" | pr_edit_body 2>&1) ||
+    fail outage-run "the Outage-land line goes in the body before the merge, and the edit failed: $(lastline "$out")"
+  echo "outage: $outage_line"
+}
+
+# outage_recall: a re-run on a merged PR reads the Outage-land line outage_note left into outage_line,
+# so outage_record still queues the tests.yml run a failed record step left out.
+outage_recall() {
+  local body
+  body=$(pr_view body .body 2>&1) ||
+    { echo "outage: no Outage-land line read ($api pr view: $(lastline "$body")): if #$pr merged with --outage, re-run agent-land $pr to queue its tests.yml run" >&2; return 0; }
+  outage_line=$(grep -m1 '^Outage-land: ' <<<"$body") || true
+}
+
+# outage_record: a merge with an Outage-land line (outage_line) had no CI judge it, so one item, held
+# OUTAGE_RECHECK s, runs tests.yml on <base> once Actions is back, and a red there becomes a red item.
+# merge_step_add says a failed add with the command to run by hand; the merge stands.
 outage_record() {
-  local line body out slug at repo=${pr_ref%#*} project
-  line="Outage-land: GitHub: $outage_inc, $outage_worker, ${outage_tests:-?} tests"
-  if body=$(pr_view body .body 2>&1) && out=$(printf '%s\n\n%s\n' "$body" "$line" | pr_edit_body 2>&1); then
-    echo "outage: $line"
-  else
-    echo "outage: the PR body has no Outage-land line ($(lastline "${out:-$body}")): add \"$line\" to it by hand" >&2
-  fi
+  local slug at repo=${pr_ref%#*} project
   project=$(jq -r '.project // empty' <<<"$it")
   slug="outage-ci-$pr-${repo##*/}"
   at=$(date -d "+$OUTAGE_RECHECK seconds" +%Y-%m-%dT%H:%M)
   merge_step_add outage "$slug" "at:$at" "tests.yml on $base once Actions is back (held to $at)" \
     "ci($base): run tests.yml on $base for $pr_ref, merged past the gate in a GitHub outage" \
-    "$pr_ref merged at ${merged:0:12} by agent-land --outage during GitHub: $outage_inc, on a run of lint and ${outage_tests:-?} picked tests on $outage_worker. No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R $repo --ref $base and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set $slug tags=at:<an hour on> and stop."
+    "$pr_ref merged at ${merged:0:12} by agent-land --outage ($outage_line). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R $repo --ref $base and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set $slug tags=at:<an hour on> and stop."
 }

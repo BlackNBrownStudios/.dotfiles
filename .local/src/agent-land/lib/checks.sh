@@ -398,7 +398,7 @@ outage_wait() {
   fi
   [ -n "$outage_t0" ] || outage_t0=$SECONDS
   if [ $((SECONDS - outage_t0)) -ge "$OUTAGE_WAIT" ]; then
-    fail checks "outage: GitHub: $inc, still open after ${OUTAGE_WAIT}s with no checks on the head $(git rev-parse --short HEAD): re-run once githubstatus.com reads it resolved, or from your own session agent-land $pr --outage tests the pick on a fleet worker and merges past the gate"
+    fail checks "outage: GitHub: $inc, still open after ${OUTAGE_WAIT}s with no checks on the head $(git rev-parse --short HEAD): re-run once githubstatus.com reads it resolved; or the human, from their own session, runs agent-land $pr --outage, which tests the pick on a fleet worker and merges past the gate"
   fi
   [ "$inc" = "$outage_open" ] || echo "outage: GitHub: $inc; no checks on the head, so the land waits for GitHub to recover (up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s)"
   outage_open=$inc
