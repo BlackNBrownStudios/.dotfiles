@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/checks.sh: The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, fj_wait_checks, reruns, newer runs, no-checks refusals), the check policy, and catch_up of a branch behind its base.
+# agent-land lib/checks.sh: The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, fj_wait_checks, reruns, newer runs, no-checks refusals, a GitHub outage's wait and re-trigger), the check policy, and catch_up of a branch behind its base.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # newer_runs <checks json>: how many runs on HEAD of a check's workflow have not completed, the newer
@@ -142,9 +142,12 @@ checks_by_conclusion() {
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
 # session once the checks finish. A hand session, a dry run, an item that is not this session's launch
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
-# a refusal sets handoff_off, so it is asked once.
+# a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too (outage_wait).
 wait_handoff() {
   [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
+  # Not during an outage wait: own_parked_pr starts a lander only on a PR whose checks finished, and one
+  # with no run coming would sit in review with nothing to re-trigger its CI (outage_wait).
+  [ -z "$outage_open" ] || return 0
   [ $((SECONDS - LAND_T0)) -ge "$HANDOFF_AFTER" ] || return 0
   local note out
   note="$HOME/.agent/handoffs/$item-land-${pr_ref//[\/#]/-}.md"
@@ -319,9 +322,62 @@ wait_checks() {
       sleep "$CHECKS_QUEUED_POLL"
       continue
     fi
-    [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }
+    if [ "$try" -ge "$CHECKS_TRIES" ]; then
+      ! first_run_wait "$try" || continue
+      rc=0
+      outage_wait || rc=$?
+      case $rc in
+      # the outage holds the checks deadline off; a re-trigger starts the reads for a first run over
+      0) deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) && continue ;;
+      2) deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) try=0 && continue ;;
+      esac
+      no_checks
+      return 0
+    fi
     sleep "$CHECKS_POLL"
   done
+}
+
+# outage_wait: past CHECKS_TRIES and any first-run wait with no check and no open run on a GitHub head
+# with workflow files, whether GitHub's incident is why. Status 0 after one CHECKS_QUEUED_POLL sleep while
+# provider-status names an open incident on an OUTAGE_COMPONENTS component (an "outage:" line when the
+# incident is new); 2 once it has cleared after such a wait, with CI re-triggered (outage_retrigger); 1 when
+# none is open, the feed cannot be read or the land is on Forgejo, so no_checks decides as before (an
+# unread page is no outage either way: it keeps today's give-up). Past OUTAGE_WAIT from the first such read
+# it stops at checks.
+outage_wait() {
+  [ -z "$fj" ] || return 1
+  git ls-tree -d --name-only HEAD .github/workflows 2>/dev/null | grep -q . || return 1
+  local js inc
+  js=$("${PROVIDER_STATUS_BIN:-provider-status}" --json GitHub 2>/dev/null) || true
+  inc=$(jq -r --argjson c "$OUTAGE_COMPONENTS" '[.[]? | select(.name == "GitHub") | .incidents[]?
+    | select(any(.components[]?; IN($c[]))) | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null) || inc=''
+  if [ -z "$inc" ]; then
+    [ -n "$outage_open" ] || return 1
+    echo "outage: over ($outage_open), after $(((SECONDS - outage_t0) / 60))m; the head still has no checks, so CI is re-triggered"
+    outage_open=''
+    outage_retrigger
+    return 2
+  fi
+  [ -n "$outage_t0" ] || outage_t0=$SECONDS
+  if [ $((SECONDS - outage_t0)) -ge "$OUTAGE_WAIT" ]; then
+    fail checks "outage: GitHub: $inc, still open after ${OUTAGE_WAIT}s with no checks on the head $(git rev-parse --short HEAD): re-run once githubstatus.com reads it resolved"
+  fi
+  [ "$inc" = "$outage_open" ] || echo "outage: GitHub: $inc; no checks on the head, so the land waits for GitHub to recover (up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s)"
+  outage_open=$inc
+  sleep "$CHECKS_QUEUED_POLL"
+}
+
+# outage_retrigger: GitHub never replays a pull_request event it dropped in an outage, so the head gets a
+# new one: the merge-up push catch_up makes when the base moved on in a way its rules merge up for (a
+# synchronize event), else a close and reopen of the PR (a reopened event; tests.yml runs on it).
+outage_retrigger() {
+  if ! catch_up before; then
+    echo "outage: the merge-up push starts the head's run"
+    return 0
+  fi
+  pr_reopen
+  echo "outage: closed and reopened #$pr, which starts the head's run"
 }
 
 # head_open_runs VAR: how many runs on HEAD have not completed, into VAR (pr_runs_read's status): what

@@ -96,6 +96,8 @@ case "$1 $2" in
   cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
+# reopen.fail: gh pr reopen fails, so the PR outage_retrigger closed stays closed
+'pr reopen') [ ! -f "$NOTES_FIXTURE/reopen.fail" ] || { echo 'GraphQL: Could not open the pull request' >&2; exit 1; } ;;
 'run list')
   case "$*" in
   # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty.
@@ -251,6 +253,19 @@ EOF
   # schedules-sync: the shared stub; it logs its call, exits ss.rc (0 by default) with ss.err on stderr
   ss_stub
 
+  # provider-status: outage_wait's read. Each call is logged to provider.calls (not calls.log, which the
+  # call-order cases read) and answers the next line of provider.seq, popped as read, then provider.json,
+  # then GitHub all clear; it exits 1 on an incident as the real one does
+  cat >"$SANDBOX/bin/provider-status" <<'EOF'
+#!/usr/bin/env bash
+printf 'provider-status %s\n' "$*" >>"$NOTES_FIXTURE/provider.calls"
+q="$NOTES_FIXTURE/provider.seq"
+if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; else r=$(cat "$NOTES_FIXTURE/provider.json" 2>/dev/null || echo '[{"name":"GitHub","state":"ok","incidents":[]}]'); fi
+echo "$r"
+case "$r" in *'"incident"'*) exit 1 ;; esac
+EOF
+  chmod +x "$SANDBOX/bin/provider-status"
+
   # shape-grow: logs its call, keeps its stdin (the body) in shape.body, prints shape.out and exits
   # shape.rc (0, nothing grew, by default)
   cat >"$SANDBOX/bin/shape-grow" <<'EOF'
@@ -317,6 +332,23 @@ moved_again() {
 # gh's watch exits 0 when the only Checks is a cancelled run, while the newer run on the same head
 # has no check yet; GitHub then refused the merge BLOCKED (unity-core-playground#2166).
 CANCELLED='[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]'
+
+# handoff_stub <rc>: for the wait handoff (ar-6496), the sandbox agent-queue answers handoff with <rc> and logs its argv, then runs for real.
+handoff_stub() {
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = handoff ]; then
+  echo "\$*" >>"$SANDBOX/handoff.log"
+  [ $1 -eq 0 ] || { echo "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session" >&2; exit $1; }
+  echo "ship: handed off (1 of 2) to wait on \$6 in review"
+  exit 0
+fi
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"

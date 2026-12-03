@@ -153,8 +153,20 @@ cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id
   run "$REPO_ROOT/.local/bin/provider-status" --json
   assert_failure 1
   jq -e '.[] | select(.name == "GitHub") | .state == "incident" and .kind == "statuspage"
-    and .page == "https://www.githubstatus.com" and .incidents == [{"name":"Actions delayed","impact":"major","url":null}]' <<<"$output"
+    and .page == "https://www.githubstatus.com" and .incidents == [{"name":"Actions delayed","impact":"major","url":null,"components":["Actions","Webhooks"]}]' <<<"$output"
   jq -e '.[] | select(.name == "Claude") | .state == "ok" and .incidents == []' <<<"$output"
+}
+
+@test "names read only their own rows, and a name no row has reads unreachable, never clear" {
+  feed www.githubstatus.com "[$(inc 'Actions delayed' major '{"name":"Actions"}')]"
+  rm "$SANDBOX/feeds/status.claude.com.json"
+  # agent-land's outage read: GitHub alone, so a dead page elsewhere does not change its answer
+  run "$REPO_ROOT/.local/bin/provider-status" --json GitHub
+  assert_failure 1
+  jq -e 'length == 1 and .[0].name == "GitHub" and .[0].incidents[0].components == ["Actions"]' <<<"$output"
+  run --separate-stderr "$REPO_ROOT/.local/bin/provider-status" --json GitHubX
+  assert_failure 2
+  jq -e 'length == 1 and .[0].name == "roster" and .[0].state == "unreachable"' <<<"$output"
 }
 
 @test "DigitalOcean trips on a product we use in Global or NYC3, not elsewhere" {
