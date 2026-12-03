@@ -656,13 +656,15 @@ pull_closed_after() {
 # carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so
 # promote queues it, the answer going onto the item as its ask:<id>=<option> tag, and the item closes the row
 # when it lands. A bare #ask/<id> clears on any answer, so it approves nothing. A row naming a DISPATCH_T3_SKIP
-# word stays with the human, whose merge it is (human-merge). At most queue_headroom rows a pass; the pass's own
+# word stays with the human, whose merge it is (human-merge), and so does a row of a project before dev or off
+# (exits_eligible), as its agent rows would. At most queue_headroom rows a pass; the pass's own
 # start takes them. On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on
 # their sheet (plan id-like-to-go-fluffy-pelican).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local PROMOTED board room id tags c g gs ok err rc n=0   # promote sets PROMOTED
+  local PROMOTED board elig room id tags c g gs ok err rc n=0   # promote sets PROMOTED
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
+  elig=$(exits_eligible)
   room=$(queue_headroom); err=$(mktemp) || return 0
   while IFS=$'\t' read -r -u 3 id tags c; do
     [ "$n" -lt "$room" ] || break
@@ -680,8 +682,9 @@ take_approved_rows() {
     else
       say "take_approved_rows: human row $id was not queued: $(tail -n 1 "$err" | sed 's/^fleet-dispatch: //')"
     fi
-  done 3< <(jq -r '[.rows[]? | select(.state != "done") | .parent // empty] as $par
+  done 3< <(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
     | .rows[]? | select(.lane == "human" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
+    | select(.project as $p | $elig | index($p))
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
     | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, lane, key: .id, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
   rm -f "$err"

@@ -56,6 +56,11 @@ exits: plan 2 sheet 1'
   assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
   assert_equal "$(jq -c '.properties.verdicts.items.properties.capability.enum' "$NOTES_FIXTURE/schema.json")" \
     '["","external","knowledge","pay","physical","taste"]'
+  # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
+  local cl
+  for cl in $DISPATCH_HUMAN_CLASSES; do
+    sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md" | grep -q "^- ($cl) " || fail "no ($cl) in the ask policy's The human's"
+  done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
   assert_equal "$(capability_names)" '["","external","knowledge","taste"]'
@@ -63,9 +68,10 @@ exits: plan 2 sheet 1'
 
 # approved_fixture -- open human rows of game, each gated on an ask: answered with the option it names (gh-1),
 # a bare ask answered (gh-2), the option's ask still pending (gh-3), answered the other way (gh-4), and an
-# answered row naming a human-merge word (gh-5)
+# answered row naming a human-merge word (gh-5), and the answered option's row on a draft project (gi-1)
 approved_fixture() {
   project game beta "$SANDBOX/repos/game"
+  project idea draft "$SANDBOX/repos/app"
   local d="$HOME/.agent/asks/game"
   mkdir -p "$d"
   ask() { printf 'id: %s\nstatus: %s\nanswered_by: human\nkind: question\nanswer: %s\nquestion: q?\noptions: a|b\n' "$@" > "$d/$1.md"; }
@@ -75,6 +81,7 @@ approved_fixture() {
   row game human gh-3 "- [ ] feat(game): the door #ask/wait1/a <!-- id:gh-3 -->"
   row game human gh-4 "- [ ] feat(game): the shed #ask/no1/a <!-- id:gh-4 -->"
   row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a <!-- id:gh-5 -->"
+  row idea human gi-1 "- [ ] feat(idea): the porch #ask/ok1/a <!-- id:gi-1 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
 }
 
@@ -86,7 +93,9 @@ approved_fixture() {
   grep -q 'take_approved_rows: human row gh-1 is answered, queued as gh-1' "$LOG" || fail "no log line: $(cat "$LOG")"
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" 'gh-1'
   [[ " $(item_tags gh-1) " == *" ask:ok1=a "* ]] || fail "the answer is not on the item: $(item_tags gh-1)"
-  # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row stays
+  # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row and a
+  # draft project's row stay
+  refute_output --partial 'gi-1'
   refute_output --partial 'gh-2'
   refute_output --partial 'gh-3'
   refute_output --partial 'gh-4'

@@ -100,7 +100,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
         and (.project | type) == "string" and (.lane | type) == "string"
         and (.key | type) == "string" and (.verdict == "dispatch" or .verdict == "skip"))
       | ([.project, .lane, .key] | tostring) as $k | select(any($c[]; .k == $k))
-      | {project, lane, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $c | if any($caps[]; . == $c) then $c else "" end), verdict, rule, reason, at: $at,
+      | {project, lane, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $cap | if any($caps[]; . == $cap) then $cap else "" end), verdict, rule, reason, at: $at,
          policy: $sig, line: ([$c[] | select(.k == $k) | .line] | first),
          dsig: ([$c[] | select(.k == $k) | .dsig] | first), judge_call: $call}
       | . as $v | if any($rules[]; . == $v.rule) then $v
