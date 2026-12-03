@@ -510,6 +510,9 @@ renew_until() {
   assert_equal "$(holder "$BACKUP")" b
   run -1 on a fleet-dispatch
   assert_output --partial "b holds the fleet lease"
+  # The tools lease does not move with it.
+  run on a held --lease tools
+  assert_success
   # b takes it as its own and, first in the order, keeps it while a stays ready: no flapping.
   record b a true 100
   record b b true 100
@@ -520,9 +523,6 @@ renew_until() {
   run on a renew
   refute_output --partial handed
   assert_equal "$(holder "$ORIGIN")" b
-  # The tools lease does not move with it.
-  run on a held --lease tools
-  assert_success
 }
 
 @test "a home that is not ready, stale, or published before this tenure is passed over for the next ready one" {
