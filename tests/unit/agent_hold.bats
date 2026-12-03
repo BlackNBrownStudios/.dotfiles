@@ -92,6 +92,14 @@ setup() {
   run "$HOLD" aged
   assert_failure 1
   assert_line --index 0 --partial 'human-Ab12: held 2d'
+  # a doc quoting the open row is no record of it; a row still in the outbox is
+  grep -h 'dm-1' "$sheet" | sed 's/- \[x\]/- [ ]/' > "${sheet%/*}/improvements.md"
+  run "$HOLD" aged
+  assert_failure 1
+  grep -h 'dm-1' "${sheet%/*}/improvements.md" > "$HOME/.notes/outbox.md"
+  run "$HOLD" aged
+  assert_success
+  rm "$HOME/.notes/outbox.md"
   # negative control: another setter's hold named on an open row still pages
   sed -i 's/- \[x\]/- [ ]/' "$sheet"
   "$HOLD" release human-Ab12
