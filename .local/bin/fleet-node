@@ -11,7 +11,8 @@
 #       when none is left.
 #   fleet-node ready
 #       whether this peer can hold the fleet lease and run every singleton lane, checked here
-#       rather than found missing at failover: one line per need it lacks (each signin line,
+#       rather than found missing at failover: one line per need it lacks (a board notes cannot
+#       list, a state document fleet-sessions cannot read fresh while another machine holds the lease, each signin line,
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
 #       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
 #       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web), exit 1; nothing and exit 0 when
@@ -34,7 +35,8 @@
 #       Local reads only: the fleet lease holder asks it each minute with its home order (fleet-lease).
 #   fleet-node publish
 #       write what `ready` found to lease-ready/<host> in the store and push it
-#       (fleet-node-publish.timer, every machine), so any peer can count the others.
+#       (fleet-node-publish.timer, every machine), so any peer can count the others. A machine that does not
+#       hold the lease and cannot read the board also writes .sync/no-lease, and removes that marker once it can.
 #   fleet-node peers [--names] [--tools]
 #       one line per machine that published: lease-ready, never holds the lease (no-lease), not ready and
 #       why, or silent for too long; then "N lease-ready of M". Exit 1 when N is under FLEET_LEASE_MIN_READY
@@ -56,12 +58,16 @@ set -euo pipefail
 : "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
 STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
 READY_DIR="$STORE/lease-ready"
+NOLEASE="$STORE/.sync/no-lease"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$here/../lib/dotfiles-repos.sh"
 dotfiles=$(cd "$here/../.." && pwd)
+# Siblings in this checkout, so a run over ssh finds them (tests point them at stubs).
+LEASE="${FLEET_NODE_LEASE:-$here/fleet-lease}"
+SESSIONS="${FLEET_NODE_SESSIONS:-$here/fleet-sessions}"
 # The accounts file claude-acct itself reads (its CONF), so the two cannot name different accounts.
 accounts="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
 
@@ -222,6 +228,36 @@ kube_needs() {
   return 0
 }
 
+# The board dispatch reads first: a peer whose notes cannot list it fails every dispatch run (hp-victus,
+# 2026-12-02: no ~/.config/notes/config.toml there, so notes saw no project).
+: "${FLEET_NODE_BOARD:=agent-runtime}"
+# The first line of a no-lease marker publish writes for a board it cannot read, so it removes only its own.
+BOARD_MARK="fleet-node: no board read"
+
+# board_needs -> one line when notes cannot list FLEET_NODE_BOARD here.
+board_needs() {
+  # Over ssh, PATH has no ~/.local/bin, where notes installs.
+  local notes err
+  notes=$(command -v notes 2>/dev/null) || notes="$HOME/.local/bin/notes"
+  [ -x "$notes" ] || { echo "notes is not installed: dispatch reads the board with it (install.sh)"; return 0; }
+  err=$(timeout 30 "$notes" ptask "$FLEET_NODE_BOARD" list 2>&1 >/dev/null) && return 0
+  echo "notes cannot read the $FLEET_NODE_BOARD board here (${err%%$'\n'*}): copy ~/.config/notes/config.toml from the lease holder"
+}
+
+# sessions_needs -> one line when another machine holds the fleet lease and fleet-sessions here cannot
+# read the fresh state document that holder pushes. Not asked on the holder: its own document going
+# stale would make it hand the lease to a home that reads fine, which then hands it straight back. Not
+# asked with no holder known: every document goes stale with its holder, so none would read ready.
+sessions_needs() {
+  local rc=0 err
+  "$LEASE" held >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  # FLEET_LEASE: fleet-sessions asks it who holds the lease, and over ssh it is not on PATH.
+  err=$(FLEET_LEASE="$LEASE" timeout 30 "$SESSIONS" 2>&1 >/dev/null) && return 0
+  err=${err%%$'\n'*}
+  echo "fleet-sessions reads no fresh state document here: ${err#fleet-sessions: }"
+}
+
 # web_needs -> what agent-web lacks here: the holder serves it (home-config fleet-worker tasks/peer.yml).
 web_needs() {
   # The path its unit runs, not PATH: over ssh, PATH has no ~/.local/bin.
@@ -285,12 +321,28 @@ home() {
 
 # lease_needs -> every line `fleet-node ready` prints.
 lease_needs() {
+  board_needs
+  sessions_needs
   missing
   behind
   clone_shape
   store_unreachable
   kube_needs
   web_needs
+}
+
+# mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it
+# never takes even a lapsed lease, and removes it once the board reads again. A marker it did not write
+# (home-config's fleet-worker play, the drill) is left alone. The holder writes none: its not-ready record
+# hands the lease to the next ready home (fleet-lease rehome), and a fleet left with no holder has no
+# Sentinel to say so.
+mark_board() {
+  if [ -z "$1" ]; then
+    [ "$(head -n 1 "$NOLEASE" 2>/dev/null)" != "$BOARD_MARK" ] || rm -f "$NOLEASE"
+  elif [ ! -e "$NOLEASE" ] && ! "$LEASE" held >/dev/null 2>&1; then
+    printf '%s\n%s\n' "$BOARD_MARK" "$1" >"$NOLEASE"
+  fi
+  return 0
 }
 
 # publish -> this machine's record in lease-ready/<host>: whether it may hold the lease (no no-lease marker)
@@ -301,8 +353,9 @@ publish() {
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$STORE/.sync" ] || { echo "fleet-node: $STORE is no store peer, so nothing was published" >&2; return 2; }
   local needs tneeds cand=true f="$READY_DIR/$HOST" now rec
+  mark_board "$(board_needs)"
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
-  [ -f "$STORE/.sync/peer" ] && [ ! -e "$STORE/.sync/no-lease" ] || cand=false
+  [ -f "$STORE/.sync/peer" ] && [ ! -e "$NOLEASE" ] || cand=false
   needs=$(lease_needs)
   tneeds=$(tools_needs)
   now=$(date +%s)

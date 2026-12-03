@@ -19,6 +19,21 @@ setup() {
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
+  # fleet-lease held exits $SANDBOX/held-rc (2, no holder known, unless a test writes one); fleet-sessions
+  # reads a stale state document while $SANDBOX/state-stale exists, and logs the FLEET_LEASE it was given.
+  export FLEET_NODE_LEASE="$SANDBOX/lease-stub" FLEET_NODE_SESSIONS="$SANDBOX/sessions-stub"
+  printf '#!/bin/sh\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" >"$FLEET_NODE_LEASE"
+  cat >"$FLEET_NODE_SESSIONS" <<EOF
+#!/bin/sh
+echo "\$FLEET_LEASE" >>"$SANDBOX/sessions.log"
+[ ! -e "$SANDBOX/state-stale" ] || { echo "fleet-sessions: the state document /x/holder-state.json is 12m old: ask again shortly" >&2; exit 1; }
+EOF
+  chmod +x "$FLEET_NODE_LEASE" "$FLEET_NODE_SESSIONS"
+}
+
+# notes_board_unreadable -> a notes that lists no board, as on a machine with no notes config.toml.
+notes_board_unreadable() {
+  printf '#!/bin/sh\necho "Error: no current project named '"'"'agent-runtime'"'"' in any org" >&2\nexit 1\n' >"$SANDBOX/bin/notes"
 }
 
 # sign_in_all -> a token for every account, gh, the overlay and codex present.
@@ -384,6 +399,81 @@ stub_store_sync() {
   assert_success
   run jq -r .candidate "$HOME/.agent/lease-ready/node1"
   assert_output false
+}
+
+@test "a peer whose notes cannot read the board is not ready, and stays off the lease until it can" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  notes_board_unreadable
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output "notes cannot read the agent-runtime board here (Error: no current project named 'agent-runtime' in any org): copy ~/.config/notes/config.toml from the lease holder"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[false,false]'
+  run head -n 1 "$HOME/.agent/.sync/no-lease"
+  assert_output 'fleet-node: no board read'
+  # The board reads again: publish removes its own marker and the record is a ready candidate.
+  cp "$TESTS_DIR/helpers/stubs/notes" "$SANDBOX/bin/notes"
+  run "$FLEET_NODE" publish
+  assert_success
+  assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,true]'
+}
+
+@test "the holder that cannot read the board writes no marker, and a marker publish did not write stays" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  notes_board_unreadable
+  echo 0 >"$SANDBOX/held-rc"
+  run "$FLEET_NODE" publish
+  assert_success
+  assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  # Not ready, so fleet-lease rehome hands the lease to the next ready home.
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,false]'
+  # The play's marker (or the drill's) is not fleet-node's to remove.
+  cp "$TESTS_DIR/helpers/stubs/notes" "$SANDBOX/bin/notes"
+  echo 2 >"$SANDBOX/held-rc"
+  echo 'fleet_lease: false' >"$HOME/.agent/.sync/no-lease"
+  run "$FLEET_NODE" publish
+  assert_success
+  run cat "$HOME/.agent/.sync/no-lease"
+  assert_output 'fleet_lease: false'
+}
+
+@test "a stale state document is a need only while another machine holds the lease, and writes no marker" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  touch "$SANDBOX/state-stale"
+  # No holder known: every document goes stale with its holder, so it is not asked.
+  run "$FLEET_NODE" ready
+  assert_success
+  # This machine holds the lease: not asked either, or a holder with a stale document would flap.
+  echo 0 >"$SANDBOX/held-rc"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert [ ! -e "$SANDBOX/sessions.log" ]
+  echo 1 >"$SANDBOX/held-rc"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output 'fleet-sessions reads no fresh state document here: the state document /x/holder-state.json is 12m old: ask again shortly'
+  # fleet-sessions was pointed at the same fleet-lease, which is not on PATH over ssh.
+  run cat "$SANDBOX/sessions.log"
+  assert_output "$FLEET_NODE_LEASE"
+  run "$FLEET_NODE" publish
+  assert_success
+  assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,false]'
+  rm "$SANDBOX/state-stale"
+  run "$FLEET_NODE" ready
+  assert_success
 }
 
 @test "publish on a machine with no store says so and writes nothing" {
