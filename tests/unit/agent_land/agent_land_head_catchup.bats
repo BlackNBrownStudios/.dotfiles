@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-land: the head and catch-up steps: the PR head check, a base that moves on (merge-up, strictness, the picker, turn-taking with another landing in flight), --admin and --merge-commit.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 60 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
+# shard-seconds: 62 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -876,6 +876,28 @@ no_turn_wait() {
   fake_sleep
   strict_base
   printf '%s\n' '[{"number":42,"isDraft":false,"headRefOid":"0123456789abcdef","statusCheckRollup":[{"__typename":"CheckRun","status":"QUEUED"}]},{"number":51,"isDraft":true,"headRefOid":"5151515151515151","statusCheckRollup":[{"__typename":"StatusContext","state":"PENDING"}]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  second_wait
+  no_turn_wait
+}
+
+@test "strict base, an up-to-date PR pushed seconds ago with no check registered yet: in flight, waited for (ar-7346)" {
+  fake_sleep
+  strict_base
+  printf '%s\n' '[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: #50, up to date with origin/main with its checks pending, lands first; waiting for it before this merge-up'
+  second_wait
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 1
+}
+
+@test "strict base, an up-to-date PR whose only open status is EXPECTED (posted by nobody yet, maybe a person): no wait (ar-7346)" {
+  fake_sleep
+  strict_base
+  printf '%s\n' '[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[{"__typename":"StatusContext","state":"EXPECTED"},{"__typename":"CheckRun","status":"COMPLETED"}]}]' >"$NOTES_FIXTURE/open.seq"
   printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
   second_wait

@@ -237,7 +237,7 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # safe side of a busy base: a re-run starts the count again, and master stays green.
 # On GitHub, landers on one base take turns (landing_turn, ar-7346), since each merge-up's run was
 # outrun by another landing in turn (#3511, 13 merge-ups): on a strict base no merge-up is pushed while
-# another PR up to date with it has checks pending; on any other, a merge-up for a base that changed
+# another PR up to date with it has checks pending; on any other, a merge-up after green checks for a base that changed
 # lines near the head's own carries LANDING_TRAILER, and no other lander lands or merges up while such
 # a head that shares a file with it is in its checks. Auto-merge cannot stand in: GitHub never updates
 # a branch a strict base outran, and unity-core-playground, the strict base, does not allow it.

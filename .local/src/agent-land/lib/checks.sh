@@ -533,20 +533,20 @@ landing_blocker() {
 # names a landing in flight, this one waits for it: a merge-up or a landing now would make that
 # head's run stale, and on a busy base each lander then outran the other's run in turn (#3511 merged
 # main up 13 times). GitHub sends no event when another PR's checks finish, so it polls every
-# CHECKS_POLL, up to CHECKS_WAIT_TIMEOUT, then goes on as if nothing was in flight; a dispatched session
-# hands off at HANDOFF_AFTER (wait_handoff). Status 0 when it waited, since the base may have moved;
-# once a wait reaches the cap, no later step of this run waits again (turn_spent), or the re-read would
-# start a fresh cap on the same landing.
+# CHECKS_POLL, up to CHECKS_WAIT_TIMEOUT over all of this run's turn waits (turn_t0, from the first),
+# then goes on as if nothing was in flight and waits no more (turn_spent); a dispatched session hands
+# off at HANDOFF_AFTER (wait_handoff). Status 0 when it waited, since the base may have moved.
 landing_turn() {
   [ -z "$fj" ] && [ -z "${turn_spent:-}" ] || return 1
-  local s=no who seen='' t0=$SECONDS
+  local s=no who seen=''
   ! strict_checks || s=yes
   [ "$s" = no ] || [ "$1" = merge-up ] || return 1
   while who=$(landing_blocker "$1" "$s"); do
     [ "$who" = "$seen" ] || echo "fetch: $who lands first; waiting for it before this $1"
     seen=$who
-    if [ $((SECONDS - t0)) -ge "$CHECKS_WAIT_TIMEOUT" ]; then
-      echo "fetch: still in flight after ${CHECKS_WAIT_TIMEOUT}s; going on without it"
+    : "${turn_t0:=$SECONDS}"
+    if [ $((SECONDS - turn_t0)) -ge "$CHECKS_WAIT_TIMEOUT" ]; then
+      echo "fetch: still in flight after ${CHECKS_WAIT_TIMEOUT}s of waits for a turn; going on without it"
       turn_spent=1
       break
     fi
