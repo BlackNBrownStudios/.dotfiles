@@ -121,6 +121,8 @@
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
 #   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
+#   trim                  over the cap, returns the last-ranked runnable items that may go back to their board rows until
+#                         the queue is at it (fleet-dispatch, once a pass); silent at or under the cap. See cmd_trim.
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -686,7 +688,7 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | trim | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
