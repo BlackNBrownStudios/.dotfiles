@@ -487,26 +487,21 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
-# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
-# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
-landing_rows() {
-  local p="$1"; shift
-  fleet_state 0
-  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
-    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+# cluster_red <projects>: those projects are cluster work and the k3s cluster reads red, so their items wait
+# (the hold scoped to a project).
+cluster_red() {
+  export DISPATCH_CLUSTER_PROJECTS="$1"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
 }
 
-# held_game_app_row: a game queue item the game repo's deep landing queue holds (the one hold scoped to a
-# repo), and an app board row it does not
+# held_game_app_row: a game queue item a red cluster holds, and an app board row it does not
 held_game_app_row() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   verdict app human 'fix app crash' dispatch
-  export DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  cluster_red game
 }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,

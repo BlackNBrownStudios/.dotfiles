@@ -146,13 +146,12 @@ load 'common'
   assert_not_called 'wt new'
 }
 
-@test "run --dry-run names each held item and the one that would start while its head's repo has a deep landing queue" {
+@test "run --dry-run names each held item and the one that would start while its head's project is held" {
   two_items
-  export DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  cluster_red game
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  assert_output --partial 'queue item fix-game waits: landing queue game 16 PRs over 15'
+  assert_output --partial 'queue item fix-game waits: infra: k3s nodes red'
   assert_output --partial 'would start queue item fix-app: app oneshot low'
   assert_not_called 'wt new'
 }
