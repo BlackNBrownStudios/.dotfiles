@@ -508,6 +508,10 @@ jobs:
         tmux: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
       - uses: actions/checkout@v4
+      # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
+      # no submodule, and the container has no network to fetch it.
+      - name: Check out the muxpoon submodule for the ui tier
+        run: git submodule update --init --depth 1 .local/src/muxpoon
       # The test-image step pulls the image from the registry (a pull that fails fails the job; a
       # runner with no registry restores or builds it); bats-vendor puts
       # bats on the host, where docker.sh finds it, then the tier runs inside the container. Runners have no tty; that is fine -- new-session -d, send-keys
