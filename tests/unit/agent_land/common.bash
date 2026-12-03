@@ -86,16 +86,8 @@ case "$1 $2" in
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
-'pr list') case "$*" in
-  # open.seq: the base's open PRs as landing_turn reads them (number, isDraft, headRefOid, statusCheckRollup),
-  # one answer per read, popped as read; then [] once empty. A line "ERR": that read fails
-  *isDraft*) q="$NOTES_FIXTURE/open.seq" r='[]'
-    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    [ "$r" != ERR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
-    echo "$r" ;;
-  # recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
-  *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
-  esac ;;
+# recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
+'pr list') q="$NOTES_FIXTURE/open.seq" r='[]'; case "$*" in *isDraft*) [ ! -s "$q" ] || { r=$(head -1 "$q"); sed -i 1d "$q"; }; [ "$r" != ERR ] || exit 1; echo "$r" ;; *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;; esac ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
