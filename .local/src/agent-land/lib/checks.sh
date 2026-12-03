@@ -78,6 +78,19 @@ required_unlisted() {
   sleep "$CHECKS_QUEUED_POLL"
 }
 
+# lost_runner_note [<rollup json>]: "; " and ci-lost-runner's line for each red job of the PR that lost its
+# runner: its machine and that machine's boot. Nothing on Forgejo, for a red that lost none, or when a read
+# fails, so a red reads as before. Why: a red a reboot cut read like a code red (ar-7471).
+lost_runner_note() {
+  local rollup=${1-} ids repo="${pr_ref%#*}"
+  [ -z "$fj" ] || return 0
+  [ -n "$rollup" ] || pr_rollup_read rollup || return 0
+  ids=$(jq -r "$CI_JQ"' red' <<<"$rollup" 2>/dev/null) || return 0
+  [ -n "$ids" ] && [ "$ids" != - ] || return 0
+  [ "$repo" != "$pr_ref" ] || repo='{owner}/{repo}'
+  "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
+}
+
 # checks_by_conclusion: after `gh pr checks --watch` times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
@@ -117,7 +130,7 @@ checks_by_conclusion() {
       sleep "$CHECKS_QUEUED_POLL"
       return 1
     fi
-    fail checks "$(jq -r 'map(.name) | join(", ")' <<<"$red")"
+    fail checks "$(jq -r 'map(.name) | join(", ")' <<<"$red")$(lost_runner_note "$rollup")"
     ;;
   *) fail checks "reading the checks after the watch timed out: the rollup gave no verdict" ;;
   esac
@@ -288,7 +301,7 @@ wait_checks() {
             continue
           fi
         fi
-        fail checks "$failed"
+        fail checks "$failed$(lost_runner_note)"
       fi
       ;;
     esac
