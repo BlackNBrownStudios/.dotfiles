@@ -150,17 +150,20 @@ pr_post_status() {
   fi
 }
 
-# pr_open_naming ITEM: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
-# repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
-# Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
+# pr_open_owner: every open PR of the PR's owner, as gh's JSON (number, repository, body, forge: gh or
+# fj), from GitHub's search and from Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a
+# landing from either forge. split_gate reads each body for an "Item:" line and plan_pr_gate each ref
+# the item's plan names, so the search takes no body query. Why: the
 # private repo moved to Forgejo, and public #4351 closed ar-7141 while private #103 naming it was open
 # (2026-12-01, ar-646); the mirror case, a Forgejo landing that never searched GitHub, closed ar-7188 on
 # private #106 while public #4357 stayed open (2026-12-01, ar-7279). On a Forgejo landing, an owner that
 # GitHub has no user for has no GitHub PRs there, so it lists none; an owner that exists but cannot be
 # searched (a token without its org), and any other failure, refuse.
-pr_open_naming() {
+# The most results one GitHub search returns: a list that long may be cut short, so it refuses.
+OPEN_PRS_MAX=1000
+pr_open_owner() {
   local gh_hits fj_hits owner=${pr_ref%%/*}
-  gh_hits=$(gh search prs --owner "$owner" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1) || {
+  gh_hits=$(gh search prs --owner "$owner" --state open --limit "$OPEN_PRS_MAX" --json number,repository,body 2>&1) || {
     if [ -n "$fj" ] && [[ "$gh_hits" == *"cannot be searched either because the resources do not exist"* ]] &&
       ! gh api "users/$owner" >/dev/null 2>&1; then
       gh_hits='[]'
@@ -168,13 +171,15 @@ pr_open_naming() {
       printf '%s' "$gh_hits"; return 1
     fi
   }
+  [ "$(jq length <<<"$gh_hits" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
+    { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $owner, more than one search returns"; return 1; }
   fj_hits=$(fj_open_prs "$owner") || { printf '%s' "$fj_hits"; return 1; }
   jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))' <<<"$gh_hits$fj_hits" 2>&1
 }
 
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
 # body search a script can trust (its keyword index may be off), so this lists them all, a page of
-# SO_FORGEJO_PAGE at a time, and split_gate reads each body.
+# SO_FORGEJO_PAGE at a time, and split_gate and plan_pr_gate read them.
 # On a GitHub landing, an owner Forgejo has no user for has no PRs there, so it lists none. That is asked first, of the public
 # user lookup without the token (a 404 with Forgejo's own "does not exist" message, so a proxy's 404 is no answer), not read from the search's 400: a token without read:issue gets a 403 for every owner
 # and a worker with no token gets none, so a GitHub org with no Forgejo namesake could never land (ar-7359, since #4360).
