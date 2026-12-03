@@ -321,6 +321,10 @@ chain_phase() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
+  # A stale state document reads no depth: the mark it cannot check stays.
+  jq '.generated_epoch = 0' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(hold_ready)" '["landing queue game over 15",null,null]'
   landing_rows game 12 16
   # An urgent item goes past it: gate-line.py seats an urgent PR ahead of the queue.
   agent-queue add --project game --slug urgent-1 --priority urgent "fix the gate"
