@@ -688,7 +688,7 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # bounded by AQ_FRESH_SECS: decided on a clone a sync interval behind, a start, claim or close of an item
 # another host had already moved went to lost/ and tripped store-sync-fresh (ar-3439: a worker's claim
 # started an item 12 seconds after origin held the dispatcher's start, 2026-12-03). Same guards as the hook.
-AQ_FRESH_SECS="${AQ_FRESH_SECS:-60}"
+AQ_FRESH_SECS="${AQ_FRESH_SECS:-60}" # mechanism: a timeout guard on the pre-read, past any full sync (7.8 to 16.5s measured)
 case "${1:-}" in
   claim | cancel | return | move | requeue | handoff | start | reopen)
     [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${2:-}" != [A-Za-z0-9]* ]] ||
