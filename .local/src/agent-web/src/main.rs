@@ -382,7 +382,6 @@ fn router(state: Shared) -> Router {
         .route("/widget/push-send", post(push::send))
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
-        .route("/widget/setup/new-key", post(setup::new_key))
         .merge(api.merge(phone_routes(&state)));
     hosts::mount(guard_writes(app, state.oauth.base()), &state)
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))

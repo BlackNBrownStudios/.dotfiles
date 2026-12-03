@@ -115,8 +115,20 @@ pub(crate) fn opens(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> Option<
     None
 }
 
-pub(crate) fn refused() -> Response {
-    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+/// The 401 for a request `opens` did not open with the key, with a body the widget app shows and a
+/// link its tap opens (tilecast `docs/format.md`, "Fetching").
+pub(crate) fn refused(s: &Shared) -> Response {
+    let body = refusal_body(s.oauth.base(), auth::widget_token().is_some());
+    (StatusCode::UNAUTHORIZED, [NO_STORE], Json(body)).into_response()
+}
+
+fn refusal_body(base: &str, key_set: bool) -> serde_json::Value {
+    let message = if key_set {
+        "Widget key refused"
+    } else {
+        "Server has no widget key"
+    };
+    serde_json::json!({"error": {"message": message, "url": format!("{base}{}", crate::setup::PATH)}})
 }
 
 /// The cards `names` lists, in its order (None: every card, in Home's order), the names no card
@@ -167,7 +179,7 @@ pub async fn doc(
     Query(q): Query<WidgetQuery>,
 ) -> Response {
     let Some(by_key) = opens(&s, &headers, q.t.as_deref()) else {
-        return refused();
+        return refused(&s);
     };
     let (shown, missing, now) = read(&s, listed(q.cards.as_deref()).as_deref()).await;
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
@@ -298,6 +310,19 @@ mod tests {
         assert_eq!(refusal(None, None), "no key in the URL");
         assert_eq!(refusal(Some("k3y"), None), "no key set on the server");
         assert_eq!(refusal(Some("old"), Some("k3y")), "key does not match");
+    }
+
+    #[test]
+    fn a_refusal_body_says_which_side_to_fix_and_links_the_setup_page() {
+        let url = "https://agents.example/widget/setup";
+        assert_eq!(
+            refusal_body("https://agents.example", true),
+            serde_json::json!({"error": {"message": "Widget key refused", "url": url}})
+        );
+        assert_eq!(
+            refusal_body("https://agents.example", false),
+            serde_json::json!({"error": {"message": "Server has no widget key", "url": url}})
+        );
     }
 
     #[test]

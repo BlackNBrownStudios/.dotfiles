@@ -71,11 +71,6 @@ pub fn read_token(path: &std::path::Path) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-/// Writes a fresh key to `path` (`write_private`): the strength of `openssl rand -hex 24`.
-pub fn rotate_token(path: &std::path::Path) -> Result<()> {
-    write_private(path, random_hex(24)?.as_bytes())
-}
-
 /// Writes `bytes` to `path`, mode 600, creating its directory (700) when missing. A new file
 /// renamed over the old, so a reader sees the old content or the new, never half, and an old file
 /// with looser bits does not keep them.
@@ -86,7 +81,7 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> 
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    // Its own temp name per write, so two writes at once (a double tap on New key) never share one.
+    // Its own temp name per write, so two writes at once never share one.
     let tmp = path.with_extension(format!("new.{}", random_hex(6)?));
     let wrote = fs::OpenOptions::new()
         .write(true)
@@ -421,6 +416,35 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_file_is_0600_in_a_0700_dir_and_a_looser_old_one_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let (dir, file) = (top.join("agent-web"), top.join("agent-web/f.json"));
+        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        write_private(&file, b"one").unwrap();
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&file, b"two").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        assert_eq!(mode(&file), 0o600);
+        let _ = fs::remove_dir_all(top);
+    }
+
+    #[test]
+    fn private_writes_at_once_all_succeed_and_leave_one_whole_file() {
+        let dir = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let file = dir.join("f.json");
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| write_private(&file, &[b'x'; 48]).unwrap());
+            }
+        });
+        assert_eq!(fs::read(&file).unwrap(), [b'x'; 48]);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn next_path_keeps_a_path_on_this_site_and_sends_anything_else_home() {
