@@ -377,12 +377,12 @@ fn read_costs() -> crate::costs::Costs {
     costs
 }
 
-/// The queue head must be the chain line, whose last count (the done node, named by its
-/// `plain()` word: an icon chip reads as its label) is the Done card's shipped.
+/// The queue head must be the chain line, whose last node is Done (by its `plain()` word: the
+/// fixture's icon chip reads as its label) and whose count is the Done card's shipped.
 fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
-    let last = chain.rsplit(' ').next();
-    (!chain.starts_with("Chain: ") || last != Some(shipped))
-        .then(|| format!("phone queue: {chain:?}, the Done card says {shipped}"))
+    let done = format!("Done today {shipped}");
+    (!chain.starts_with("Chain: ") || !chain.ends_with(&done))
+        .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
 }
 
 /// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and
