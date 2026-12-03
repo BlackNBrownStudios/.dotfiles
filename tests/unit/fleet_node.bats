@@ -512,13 +512,14 @@ stub_store_sync() {
   assert_line 'bad: its record does not parse'
 }
 
-# tools_all -> every need of the tools lease present: rbw unlocked, codex, the age key, both admin contexts.
+# tools_all -> every need of the tools lease present: rbw unlocked, codex, the age key, ansible-playbook, both admin contexts.
 tools_all() {
   # Unlocked, and holding a setup token for every claude-acct account.
   printf '#!/bin/sh\ncase "$1" in unlocked) exit 0 ;; get) echo sk-ant-oat01-fake ;; *) exit 1 ;; esac\n' >"$SANDBOX/bin/rbw"
   mkdir -p "$HOME/.codex" "$HOME/.config/sops/age"
   echo '{}' >"$HOME/.codex/auth.json"
   echo 'AGE-SECRET-KEY-1X' >"$HOME/.config/sops/age/keys.txt"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/ansible-playbook" && chmod +x "$SANDBOX/bin/ansible-playbook"
   export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
   export FLEET_TOOLS_CONTEXTS_FILE="$SANDBOX/tools-contexts"
   printf '# the admin contexts\nhome-k3s\nprod-ctx\n' >"$FLEET_TOOLS_CONTEXTS_FILE"
@@ -530,8 +531,9 @@ tools_all() {
 @test "tools names each need of the tools lease a worker lacks, and nothing when every one is there" {
   export FLEET_TOOLS_CONTEXTS_FILE="$SANDBOX/tools-contexts"
   printf 'home-k3s\nprod-ctx\n' >"$FLEET_TOOLS_CONTEXTS_FILE"
-  run "$FLEET_NODE" tools
+  FLEET_TOOLS_ANSIBLE=fleet-node-test-no-ansible run "$FLEET_NODE" tools
   assert_failure 1
+  assert_output --partial 'ansible-playbook is not installed: lfs-store'
   assert_output --partial 'rbw is locked'
   assert_output --partial 'sign in to codex'
   assert_output --partial 'the sops age key is missing'
